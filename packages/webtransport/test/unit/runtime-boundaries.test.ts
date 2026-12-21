@@ -38,6 +38,15 @@ test("candidate load messages preserve thrown details and count only omitted att
 	expect(buildNativeAddonLoadErrorMessage(failures, 2)).toBe(
 		"Native addon not loaded. Candidate load errors:\n- base/a: first\n- base/b: second",
 	);
+	expect(
+		buildNativeAddonLoadErrorMessage(
+			[...failures, { request: "base/c", message: "third" }],
+			1,
+		),
+		"count only omitted attempts",
+	).toBe(
+		"Native addon not loaded. Candidate load errors:\n- base/a: first\n- ... and 2 more attempt(s)",
+	);
 	expect(buildNativeAddonLoadErrorMessage(failures, 1)).toBe(
 		"Native addon not loaded. Candidate load errors:\n- base/a: first\n- ... and 1 more attempt(s)",
 	);
@@ -104,8 +113,8 @@ test("dial rejection fails both promises without overwriting failed state", asyn
 		isClosedWhileConnecting: () => false,
 		setFailConnecting() {},
 	});
-	expect(await ready.catch((reason) => reason)).toBe(failure);
-	expect(await closed.catch((reason) => reason)).toBe(failure);
+	await expect(ready, "dial ready must reject").rejects.toBe(failure);
+	await expect(closed, "dial closed must reject").rejects.toBe(failure);
 	expect(transitions).toEqual(["failed"]);
 });
 
@@ -252,9 +261,7 @@ test("peer stream credit uses polling for strings and errors without waiting for
 
 test("throwing receive callbacks return the exact host reservation only when present", () => {
 	const failure = new Error("rejected");
-	const fail = () => {
-		throw failure;
-	};
+
 	for (const hostToken of [undefined, 73]) {
 		const payload = Uint8Array.of(42);
 		for (const ev of [
@@ -269,16 +276,33 @@ test("throwing receive callbacks return the exact host reservation only when pre
 			},
 		] as const) {
 			const tokens: number[] = [];
-			expect(() =>
+			const routed: unknown[][] = [];
+			const fail = (kind: string, ...args: unknown[]) => {
+				routed.push([kind, ...args]);
+				throw failure;
+			};
+			let caught: unknown;
+			try {
 				dispatchDecodedWasmEvent(
 					ev,
-					{ onDatagram: fail, onStreamData: fail },
+					{
+						onDatagram: (...args) => fail("datagram", ...args),
+						onStreamData: (...args) => fail("stream-data", ...args),
+					},
 					(token) => {
 						tokens.push(token);
 						return true;
 					},
-				),
-			).toThrow(failure);
+				);
+			} catch (error) {
+				caught = error;
+			}
+			expect(caught).toBe(failure);
+			expect(routed, "route callback and token").toEqual([
+				ev.type === "datagram"
+					? ["datagram", 1, 0n, Uint8Array.of(42), hostToken]
+					: ["stream-data", 1, 2, Uint8Array.of(42), false, hostToken],
+			]);
 			expect(tokens).toEqual(hostToken ? [73] : []);
 		}
 	}
@@ -326,19 +350,20 @@ test("idle WASM counts include only the selected session's unused streams", () =
 
 test("UDP close reports details without adding a nested Error prefix", async () => {
 	for (const cause of [new Error("failed"), "failed"]) {
-		await expect(
-			boundedUdpClose(
-				() => {
-					throw cause;
-				},
-				1000,
-				"close",
-			),
-		).rejects.toMatchObject({
+		const closing = boundedUdpClose(
+			() => {
+				throw cause;
+			},
+			1000,
+			"close",
+		);
+		await expect(closing).rejects.toMatchObject({
 			code: "E_INTERNAL",
 			message: "E_INTERNAL: close failed: failed",
 			cause,
 		});
+		const error = await closing.catch((e: unknown) => e);
+		expect((error as Error).cause, "UDP original close cause").toBe(cause);
 	}
 });
 

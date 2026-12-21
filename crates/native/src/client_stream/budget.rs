@@ -1,8 +1,8 @@
 //! Global, per-session, and per-stream byte budgets and backpressure reservation.
 
 use super::*;
-use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering};
 use tokio::sync::oneshot;
 
 #[derive(Clone)]
@@ -42,6 +42,23 @@ pub enum BudgetDirection {
 /// a read/write bridge. Keep only the shared metrics and scalar limits in that
 /// deferred state; the per-stream counter and notifier are allocated when the
 /// first bridge actually starts.
+/// A receive half's byte budget: none, a retained config not yet turned into
+/// counters, or the budget in force.
+pub enum BudgetSlot {
+    None,
+    Deferred(DeferredStreamBudgetConfig),
+    Installed(StreamBudget),
+}
+
+impl BudgetSlot {
+    pub(crate) fn installed(&self) -> Option<&StreamBudget> {
+        match self {
+            Self::Installed(budget) => Some(budget),
+            Self::None | Self::Deferred(_) => None,
+        }
+    }
+}
+
 #[derive(Clone)]
 pub struct DeferredStreamBudgetConfig {
     server_metrics: Arc<crate::server_metrics::ServerMetrics>,
@@ -189,7 +206,8 @@ impl StreamBudget {
 
     /// Each direction's share of a session or global cap.
     pub(super) fn half(cap: u64) -> u64 {
-        (cap / 2).max(1)
+        // A positive cap always allows a single byte. Zero disables queueing.
+        (cap / 2).max(u64::from(cap != 0))
     }
 
     pub(super) fn global_counter(&self) -> &AtomicU64 {
@@ -211,29 +229,55 @@ impl StreamBudget {
     /// before releasing them, such as marking the session ended.
     pub(super) fn try_counter(counter: &AtomicU64, n: u64, max: u64) -> bool {
         counter
-            .fetch_update(Ordering::AcqRel, Ordering::Relaxed, |c| {
+            .try_update(Ordering::AcqRel, Ordering::Relaxed, |c| {
                 c.checked_add(n)
                     .and_then(|next| (next <= max).then_some(next))
             })
             .is_ok()
     }
 
+    /// A full session or stream is refused before the global budget is
+    /// touched, so only a lost race rolls a charge back.
     pub fn try_reserve(&self, n: u64) -> bool {
         let global = self.global_counter();
         let session = self.session_counter();
+        let session_max = Self::half(self.max_session);
+        let fits = |counter: &AtomicU64, max: u64| {
+            let next = counter.load(Ordering::Relaxed).checked_add(n);
+            next.is_some_and(|next| next <= max)
+        };
+        if !fits(session, session_max) || !fits(&self.stream_queued, self.max_stream) {
+            return false;
+        }
         if !Self::try_counter(global, n, Self::half(self.max_global)) {
             return false;
         }
-        if !Self::try_counter(session, n, Self::half(self.max_session)) {
+        crate::server_metrics::after_global_charge();
+        if !Self::try_counter(session, n, session_max) {
             global.fetch_sub(n, Ordering::Relaxed);
+            self.wake_datagram_waiters();
             return false;
         }
         if !Self::try_counter(&self.stream_queued, n, self.max_stream) {
             session.fetch_sub(n, Ordering::Relaxed);
             global.fetch_sub(n, Ordering::Relaxed);
+            self.wake_datagram_waiters();
             return false;
         }
         true
+    }
+
+    /// Received stream bytes share the session and global budgets that
+    /// datagram sends and receive loops wait on; sent ones have their own.
+    /// Each tier wakes only the waiters it can unblock: the session's own, and
+    /// the sends parked on the global budget.
+    fn wake_datagram_waiters(&self) {
+        if self.direction == BudgetDirection::Receive {
+            self.session_metrics.capacity_notify.notify_waiters();
+            self.server_metrics
+                .datagram_capacity_notify
+                .notify_waiters();
+        }
     }
 
     pub fn release(&self, n: u64) {
@@ -245,5 +289,6 @@ impl StreamBudget {
         self.global_counter().fetch_sub(n, Ordering::Release);
         // Wake any recv loop parked waiting for budget headroom.
         self.capacity_notify.notify_waiters();
+        self.wake_datagram_waiters();
     }
 }

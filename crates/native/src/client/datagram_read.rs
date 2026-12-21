@@ -1,13 +1,12 @@
 //! Client datagram receive state, forwarder loop, and post-close accounting settle.
 
 use super::{
-    clamp_client_batch_max, drain_and_refund_queued_datagrams, lock_drain_and_refund,
-    mark_client_closed_and_notify, try_reserve_client_queued_bytes, ClientMetrics,
-    FORWARDER_EXIT_WAIT,
+    ClientMetrics, FORWARDER_EXIT_WAIT, clamp_client_batch_max, drain_and_refund_queued_datagrams,
+    lock_drain_and_refund, mark_client_closed_and_notify, try_reserve_client_queued_bytes,
 };
-use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
-use tokio::sync::{mpsc, oneshot, Mutex as TokioMutex, Notify};
+use std::sync::atomic::{AtomicBool, Ordering};
+use tokio::sync::{Mutex as TokioMutex, Notify, mpsc, oneshot};
 
 pub(super) enum FirstDatagram {
     Item(bytes::Bytes),
@@ -142,30 +141,40 @@ impl Drop for ForwarderDoneGuard {
     }
 }
 
-/// Move received datagrams onto the handle's receive channel, charging their
-/// bytes at enqueue and refunding anything charged but not handed over.
-///
-/// `next_datagram` yields wire payloads until the connection ends. Three
-/// properties make close teardown bounded:
-///
-/// * the receive wait ends on the close as well as on the connection's end,
-///   since the session can end long before its connection does;
-/// * the sticky flag is checked with `Acquire` before each charge, which
-///   shrinks — but does not close — the window in which a charge lands after a
-///   drain, because check → charge → send straddles an `.await`;
-/// * the enqueue is interruptible. A full channel is an ordinary backpressure
-///   state (256 slots x ~1150 B fills long before the per-session byte budget
-///   binds) and closing the QUIC connection neither frees a slot nor drops the
-///   receiver, so an uninterruptible `send().await` would park forever and
-///   deadlock the terminal task's wait against the only task that can free a
-///   slot.
-///
-/// On exit, and only if the session is already closed, the forwarder takes the
-/// receiver mutex and drains once itself. That runs in its own task strictly
-/// after its last possible charge, so it settles the residual case of a
-/// descheduled-but-live forwarder charging after the terminal task's final
-/// drain. Drains are idempotent under the mutex, so this strengthens rather
-/// than replaces the terminal sequence.
+/// Reserve a slot before charging payload bytes. Unlike a server, a client
+/// keeps pulling when its application queue fills (SPEC, datagram overflow).
+/// Return false when the forwarder should stop.
+pub(super) fn offer_received(
+    tx: &mpsc::Sender<bytes::Bytes>,
+    metrics: &ClientMetrics,
+    budget_bytes: u64,
+    bytes: bytes::Bytes,
+    is_closed: impl FnOnce() -> bool,
+) -> bool {
+    let permit = match tx.try_reserve() {
+        Ok(permit) => permit,
+        Err(mpsc::error::TrySendError::Full(_)) => {
+            metrics.datagrams_dropped.fetch_add(1, Ordering::Relaxed);
+            return true;
+        }
+        Err(mpsc::error::TrySendError::Closed(_)) => return false,
+    };
+    let sz = bytes.len() as u64;
+    if !try_reserve_client_queued_bytes(metrics, budget_bytes, sz) {
+        metrics.datagrams_dropped.fetch_add(1, Ordering::Relaxed);
+        return true;
+    }
+    if is_closed() {
+        metrics.queued_bytes.fetch_sub(sz, Ordering::Relaxed);
+        return false;
+    }
+    // A close after the check can race this handoff. The forwarder's own
+    // final drain covers even a handoff after both terminal drains.
+    permit.send(bytes);
+    metrics.datagrams_in.fetch_add(1, Ordering::Relaxed);
+    true
+}
+
 pub(super) async fn run_client_datagram_forwarder<S, F>(
     mut next_datagram: S,
     tx: mpsc::Sender<bytes::Bytes>,
@@ -178,7 +187,13 @@ pub(super) async fn run_client_datagram_forwarder<S, F>(
     S: FnMut() -> F,
     F: std::future::Future<Output = Option<bytes::Bytes>>,
 {
+    let mut burst = 0;
     loop {
+        // Bound time on a continuously ready source, even on pure drops.
+        if burst == 64 {
+            tokio::task::yield_now().await;
+            burst = 0;
+        }
         let close_wake = lifecycle_notify.notified();
         tokio::pin!(close_wake);
         close_wake.as_mut().enable();
@@ -199,33 +214,12 @@ pub(super) async fn run_client_datagram_forwarder<S, F>(
         if closed.load(Ordering::Acquire) {
             break;
         }
-        let sz = bytes.len() as u64;
-        if !try_reserve_client_queued_bytes(&metrics, budget_bytes, sz) {
-            metrics.datagrams_dropped.fetch_add(1, Ordering::Relaxed);
-            continue;
-        }
-
-        let notified = lifecycle_notify.notified();
-        tokio::pin!(notified);
-        notified.as_mut().enable();
-        if closed.load(Ordering::Acquire) {
-            metrics.queued_bytes.fetch_sub(sz, Ordering::Relaxed);
+        burst += 1;
+        if !offer_received(&tx, &metrics, budget_bytes, bytes, || {
+            closed.load(Ordering::Acquire)
+        }) {
             break;
         }
-        let handed_over = tokio::select! {
-            biased;
-            // `Sender::send` is cancel-safe: a cancelled send delivers
-            // nothing, so refunding here cannot double-count.
-            _ = notified => false,
-            result = tx.send(bytes) => result.is_ok(),
-        };
-        if !handed_over {
-            metrics.queued_bytes.fetch_sub(sz, Ordering::Relaxed);
-            break;
-        }
-        // Counted only once the datagram is actually in the reader's queue, so
-        // a handover cancelled by a close is not reported as received.
-        metrics.datagrams_in.fetch_add(1, Ordering::Relaxed);
     }
 
     // Release the last sender before contending for the receiver mutex. On an
@@ -248,13 +242,9 @@ pub(super) async fn run_client_datagram_forwarder<S, F>(
 /// Settle every receive-side byte after a session ends, in the one order that
 /// leaves no charge outstanding.
 ///
-/// 1. Store the sticky flag and fire the lifecycle notify, so parked readers
-///    return EOF and a send-parked forwarder unparks.
-/// 2. Drain immediately. This is the primary deadlock breaker: it frees
-///    channel capacity for a forwarder parked on a full channel. It must come
-///    before the wait — a `Notified` created after `notify_waiters()` has
-///    already fired receives no permit, so the notify alone is not a
-///    guaranteed unpark path.
+/// 1. Store the sticky flag and wake parked readers and the wire receive.
+/// 2. Drain immediately to return all charges visible before notification
+///    of the application. An in-progress offer may still race this drain.
 /// 3. `after_first_drain` runs here rather than after the wait, so the
 ///    JS-visible close callback keeps its current latency even when the
 ///    forwarder has panicked and the wait must time out.
@@ -284,7 +274,7 @@ pub(super) async fn settle_client_receive_accounting_after_close(
         .await
         .is_err()
     {
-        eprintln!(
+        crate::runtime_events::report_stderr!(
             "webtransport-native: client receive forwarder did not signal exit within {:?}; \
              draining anyway",
             FORWARDER_EXIT_WAIT

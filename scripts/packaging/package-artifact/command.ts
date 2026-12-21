@@ -1,5 +1,5 @@
 import { spawn } from "node:child_process";
-import { mkdtempSync, openSync, rmSync } from "node:fs";
+import { mkdtempSync, openSync } from "node:fs";
 import { rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -24,6 +24,12 @@ export async function runPackageCommand(
 	args: string[],
 	options: {
 		cwd?: string;
+		onLifecycle?: (event: string, elapsedMs: number) => void;
+		/** Internal test seam for capture failure and deadline controls. */
+		captureIO?: {
+			read: typeof readCapturedText;
+			remove: (path: string) => Promise<void>;
+		};
 		echoOutput?: boolean;
 		killGraceMs?: number;
 		label?: string;
@@ -54,6 +60,14 @@ export async function runPackageCommand(
 	const platform = options.platform ?? process.platform;
 	const label = options.label ?? `${command} ${args.join(" ")}`;
 
+	const started = performance.now();
+	const mark = (event: string) => {
+		try {
+			options.onLifecycle?.(event, performance.now() - started);
+		} catch {
+			/* diagnostic only */
+		}
+	};
 	return await new Promise<string>((resolve, reject) => {
 		const captureDir = mkdtempSync(
 			path.join(tmpdir(), "webtransport-command-capture-"),
@@ -75,16 +89,46 @@ export async function runPackageCommand(
 		} catch (error) {
 			closeQuietly(stdoutFd);
 			closeQuietly(stderrFd);
-			rmSync(captureDir, { recursive: true, force: true });
 			const detail = error instanceof Error ? error.message : String(error);
-			reject(new Error(`${label} failed to start: ${detail}`));
+			const primary = `${label} failed to start: ${detail}`;
+			void (async () => {
+				let timer: ReturnType<typeof setTimeout> | undefined;
+				try {
+					await Promise.race([
+						Promise.resolve().then(() =>
+							rm(captureDir, { recursive: true, force: true }),
+						),
+						new Promise<never>((_, fail) => {
+							timer = setTimeout(
+								() => fail(new Error("capture removal timed out")),
+								killGraceMs + treeKillTimeoutMs,
+							);
+						}),
+					]);
+					reject(new Error(primary));
+				} catch (cleanupError) {
+					reject(
+						new Error(
+							primary +
+								"; capture removal failed; directory may remain " +
+								captureDir +
+								": " +
+								String(cleanupError),
+						),
+					);
+				} finally {
+					if (timer !== undefined) clearTimeout(timer);
+				}
+			})();
 			return;
 		}
+		mark("spawn-returned");
 		closeQuietly(stdoutFd);
 		closeQuietly(stderrFd);
 
 		let finished = false;
 		let timedOut = false;
+		let cleanupDeadline: number | undefined;
 		let cleanupOutcome: TreeCleanupOutcome = { kind: "completed" };
 		let timeoutHandle: ReturnType<typeof setTimeout> | undefined;
 
@@ -100,53 +144,79 @@ export async function runPackageCommand(
 			if (finished) return;
 			finished = true;
 			cleanup();
+			// Preserve the command outcome before any capture or removal can fail.
+			const primary = timedOut
+				? `${label} timed out after ${timeoutMs}ms${describeCleanupOutcome(cleanupOutcome)}`
+				: error
+					? `${label} failed to start: ${error.message}`
+					: signal
+						? `${label} terminated by signal ${signal}`
+						: (code ?? 0) !== 0
+							? `${label} exited with code ${code}`
+							: "";
+			if (timedOut) child.unref();
 			let stdout = "";
 			let stderr = "";
+			const failures: string[] = [];
+			const deadline =
+				cleanupDeadline ?? performance.now() + killGraceMs + treeKillTimeoutMs;
+			const bounded = async <T>(
+				name: string,
+				operation: () => Promise<T>,
+			): Promise<T> => {
+				let timer: ReturnType<typeof setTimeout> | undefined;
+				try {
+					const remaining = Math.max(0, deadline - performance.now());
+					const timeout = new Promise<never>((_, rejectTimeout) => {
+						timer = setTimeout(
+							() => rejectTimeout(new Error(name + " timed out")),
+							remaining,
+						);
+					});
+					// Promise.race observes a late rejection from the operation.
+					return await Promise.race([
+						Promise.resolve().then(operation),
+						timeout,
+					]);
+				} finally {
+					if (timer !== undefined) clearTimeout(timer);
+				}
+			};
+			const detail = (e: unknown) =>
+				e instanceof Error ? e.message : String(e);
+			const captured = await Promise.allSettled([
+				bounded("stdout capture", () =>
+					(options.captureIO?.read ?? readCapturedText)(stdoutPath),
+				),
+				bounded("stderr capture", () =>
+					(options.captureIO?.read ?? readCapturedText)(stderrPath),
+				),
+			]);
+			if (captured[0].status === "fulfilled") stdout = captured[0].value;
+			else failures.push("stdout capture: " + detail(captured[0].reason));
+			if (captured[1].status === "fulfilled") stderr = captured[1].value;
+			else failures.push("stderr capture: " + detail(captured[1].reason));
+			mark("capture-cleanup-start");
 			try {
-				[stdout, stderr] = await Promise.all([
-					readCapturedText(stdoutPath),
-					readCapturedText(stderrPath),
-				]);
-			} catch (captureError) {
-				const detail =
-					captureError instanceof Error
-						? captureError.message
-						: String(captureError);
-				reject(new Error(`${label} could not read captured output: ${detail}`));
-				return;
-			} finally {
-				await rm(captureDir, { recursive: true, force: true });
-			}
-			if (timedOut) {
-				child.unref();
-				const cleanupDetail = describeCleanupOutcome(cleanupOutcome);
-				reject(
-					new Error(
-						`${label} timed out after ${timeoutMs}ms${cleanupDetail}${formatCapturedOutput(stdout, stderr)}`,
-					),
+				await bounded("capture removal", () =>
+					options.captureIO
+						? options.captureIO.remove(captureDir)
+						: rm(captureDir, { recursive: true, force: true }),
 				);
-				return;
-			}
-			if (error) {
-				reject(
-					new Error(
-						`${label} failed to start: ${error.message}${formatCapturedOutput(stdout, stderr)}`,
-					),
+				mark("capture-cleanup-complete");
+			} catch (e) {
+				failures.push(
+					"capture removal failed; directory may remain " +
+						captureDir +
+						": " +
+						detail(e),
 				);
-				return;
 			}
-			if (signal) {
+			if (primary || failures.length) {
 				reject(
 					new Error(
-						`${label} terminated by signal ${signal}${formatCapturedOutput(stdout, stderr)}`,
-					),
-				);
-				return;
-			}
-			if ((code ?? 0) !== 0) {
-				reject(
-					new Error(
-						`${label} exited with code ${code}${formatCapturedOutput(stdout, stderr)}`,
+						[primary, ...failures].filter(Boolean).join("\n") +
+							formatCapturedOutput(stdout, stderr),
 					),
 				);
 				return;
@@ -156,6 +226,9 @@ export async function runPackageCommand(
 			resolve(stdout);
 		};
 
+		child.once("spawn", () => mark("spawn"));
+		child.once("exit", () => mark("exit"));
+		child.once("close", () => mark("close"));
 		child.once("error", (error) => {
 			if (!timedOut) void finish(error);
 		});
@@ -164,6 +237,8 @@ export async function runPackageCommand(
 		});
 
 		timeoutHandle = setTimeout(() => {
+			mark("deadline");
+			cleanupDeadline = performance.now() + killGraceMs + treeKillTimeoutMs;
 			timedOut = true;
 			void terminateCommandProcessTree(
 				child,
@@ -173,6 +248,7 @@ export async function runPackageCommand(
 				options.windowsTreeKillCommand,
 			)
 				.then((outcome) => {
+					mark("tree-cleanup-complete");
 					cleanupOutcome = outcome;
 				})
 				.catch((error) => {
@@ -195,8 +271,8 @@ export async function runSmokeCommand(
 		echoOnSuccess?: boolean;
 		timeoutMs?: number;
 	},
-): Promise<void> {
-	await runPackageCommand(command, args, {
+): Promise<string> {
+	return runPackageCommand(command, args, {
 		cwd: options.cwd,
 		echoOutput: options.echoOnSuccess !== false,
 		label: options.label,

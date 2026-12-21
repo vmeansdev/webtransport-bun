@@ -100,8 +100,12 @@ export interface NativeSessionHandle {
 	discardUniStreams?: (timeoutMs?: number) => Promise<number | null>;
 	enableBidiDiscard?: () => void;
 	enableUniDiscard?: () => void;
-	createBidiStream(): Promise<NativeBidiStreamHandle | string>;
-	createUniStream(): Promise<NativeSendStreamHandle | string>;
+	createBidiStream(
+		alreadyRefused?: boolean,
+	): Promise<NativeBidiStreamHandle | string>;
+	createUniStream(
+		alreadyRefused?: boolean,
+	): Promise<NativeSendStreamHandle | string>;
 	waitBidiCapacity?: (remainingMs: number) => Promise<void>;
 	waitUniCapacity?: (remainingMs: number) => Promise<void>;
 	acceptBidiStream(): Promise<NativeBidiStreamHandle | null>;
@@ -243,6 +247,14 @@ export interface NativeAddon {
 	/** Event batcher tasks still running, server and client (absent on older
 	 * prebuilt addons). Diagnostic only. */
 	nativeEventBatchersLive?: () => number;
+	/** Open servers a JS environment's teardown would still close (absent on
+	 * older prebuilt addons). Diagnostic only. */
+	nativeUnclosedServers?: () => number;
+	/** A promise settled as server close settles its own (`"resolve"`,
+	 * `"reject"`, `"unsettled"`, `"reject-now"`) or as a session operation
+	 * does (`"value"`, `"value-panics"`); an unknown mode throws (absent on
+	 * older prebuilt addons). Diagnostic only. */
+	nativePromiseProbe?: (mode: string) => Promise<string | undefined>;
 	/** Which payload delivery path this process resolved: exactly
 	 * `"arraybuffer"` or `"buffer-copy"` (absent on older prebuilt addons). */
 	nativePayloadDeliveryMode?: () => string;

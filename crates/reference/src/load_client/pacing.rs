@@ -105,12 +105,13 @@ pub(super) fn session_load_pending(
 /// is `(1/rate, 1)`, tick is `(1/tick_hz, rate/tick_hz)`. Keeping one
 /// implementation means the two arms cannot drift apart in some detail nobody
 /// looked at.
+#[derive(Clone, Copy)]
 pub(super) struct DatagramSchedule {
     pub(super) anchor: Instant,
     pub(super) anchor_ns: u64,
     pub(super) period_ns: u64,
     pub(super) burst: u64,
-    /// Index of the *next* send event, 1-based against the anchor.
+    /// Index of the next event. Zero denotes the phase itself if still ahead.
     pub(super) index: u64,
 }
 
@@ -138,4 +139,81 @@ impl DatagramSchedule {
             0
         }
     }
+}
+
+impl DatagramSchedule {
+    pub(super) fn window_start(&mut self, ready: Instant, direct: bool) -> Instant {
+        // For a staggered timer the anchor already includes the session
+        // phase. If it is still ahead, that instant is the first in-window
+        // event. Adding another period would silently omit one datagram.
+        // Tick grids have a common past anchor. Direct clocks retain their
+        // separate one-period lead and phase-aligned window.
+        if !direct && ready < self.anchor {
+            self.index = 0;
+        } else {
+            self.catch_up(ready);
+        }
+        // Use the next assigned phase so the last release gets a full period.
+        if direct { self.deadline() } else { ready }
+    }
+}
+
+pub(super) fn arrival_grid(
+    arrival: ArrivalProfile,
+    datagrams_per_sec: u64,
+    tick_hz: u64,
+    latency_stamp: bool,
+) -> (u64, u64) {
+    if datagrams_per_sec == 0 {
+        return (1_000_000_000, 0);
+    }
+    match arrival {
+        // A per-datagram timer cannot outrun the OS timer wheel: asking tokio
+        // for a 0.9 ms period on a ~1 ms granularity clock silently halves the
+        // offered rate. So the uniform arm keeps its period at or above
+        // MIN_UNIFORM_PERIOD_NS and sends the smallest whole burst that still
+        // hits the requested rate exactly. Below ~500/s/session that is one
+        // datagram per wake, exactly as before; above it the arm becomes
+        // mildly bursty (at most a handful of datagrams), which is disclosed
+        // rather than hidden — and sessions stay phase-staggered, so aggregate
+        // arrivals remain spread.
+        ArrivalProfile::Uniform => {
+            // The floor applies to latency runs only. Every other caller keeps
+            // the historical one-datagram-per-wake shape, because changing the
+            // arrival process of an existing gate would silently invalidate
+            // comparisons against every stamp already taken with it.
+            let min_period_ns = if latency_stamp {
+                MIN_UNIFORM_PERIOD_NS
+            } else {
+                1
+            };
+            let burst = (datagrams_per_sec * min_period_ns)
+                .div_ceil(1_000_000_000)
+                .max(1);
+            ((burst * 1_000_000_000 / datagrams_per_sec).max(1), burst)
+        }
+        ArrivalProfile::Tick => (
+            (1_000_000_000 / tick_hz.max(1)).max(1),
+            (datagrams_per_sec as f64 / tick_hz.max(1) as f64)
+                .round()
+                .max(1.0) as u64,
+        ),
+    }
+}
+
+/// A select started before cutoff may wake after it. Only a first probe
+/// already due in this window may finish late (including a one-period run).
+pub(super) fn timer_send_allowed(due: Instant, end: Instant, now: Instant, first: bool) -> bool {
+    (first && due <= end) || (due < end && now < end)
+}
+
+// Reader tokens count successful submissions. A truncated timer period must
+// never create an extra token just before the exclusive time cutoff.
+pub(super) fn reader_slot_available(
+    sent: u64,
+    rate: u64,
+    duration: Duration,
+    elapsed: Duration,
+) -> bool {
+    elapsed < duration && sent < rate.saturating_mul(duration.as_secs())
 }

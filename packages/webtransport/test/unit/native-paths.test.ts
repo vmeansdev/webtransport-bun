@@ -1,3 +1,4 @@
+import { withTimeout } from "../helpers/harness.js";
 import {
 	buildNativeAddonLoadErrorMessage,
 	requireNativeAddon,
@@ -296,6 +297,7 @@ test("a rejected native read preserves a reset unless the session ended in fligh
 
 test("an untouched reader opens a native sink and releases the exact shared buffer after exit", async () => {
 	const events: string[] = [];
+	const exit = Promise.withResolvers<boolean>();
 	let buffer: ArrayBufferLike | undefined;
 	const handle = {
 		openReadSink(bytes: Uint8Array, opts: { dataCapacity: number }) {
@@ -313,7 +315,10 @@ test("an untouched reader opens a native sink and releases the exact shared buff
 			events.push("begin");
 		},
 		async sinkWaitExit() {
+			events.push("waiting");
+			const done = await withTimeout(exit.promise, 1000, "producer exit");
 			events.push("exit");
+			return done;
 		},
 		sinkReleaseBuffer() {
 			events.push("release");
@@ -333,10 +338,24 @@ test("an untouched reader opens a native sink and releases the exact shared buff
 			wallAnchorUs: 23,
 		});
 	} finally {
-		await sink.close();
-		stream.destroy();
+		const closing = sink.close();
+		try {
+			await Promise.resolve();
+			expect(events, "wait for producer exit").toEqual([
+				"open",
+				"begin",
+				"waiting",
+			]);
+		} finally {
+			exit.resolve(true);
+			try {
+				await withTimeout(closing, 1500, "native sink close");
+			} finally {
+				stream.destroy();
+			}
+		}
 	}
-	expect(events).toEqual(["open", "begin", "exit", "release"]);
+	expect(events).toEqual(["open", "begin", "waiting", "exit", "release"]);
 });
 
 test("strict unhandled stream errors surface asynchronously only without an application listener", () => {

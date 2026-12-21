@@ -28,13 +28,21 @@ function rejects(change: (report: Report) => void, diagnostic: string) {
 }
 
 describe("fuzz release proof", () => {
-	it("accepts both pinned Bun versions and any ordering of the required records", () => {
+	it("accepts the pinned Bun version in any ordering of the required records", () => {
 		const report = fuzzSmoke();
 		expect(fuzzReportProblems(report)).toEqual([]);
-		command(report, "bun").stdout = "bun test v1.3.14 (abcdef123)";
+		command(report, "bun").stdout = "bun test v1.5.0 (abcdef123)";
 		report.commandResults.reverse();
 		report.corpora.reverse();
 		expect(fuzzReportProblems(report)).toEqual([]);
+	});
+
+	it("rejects decoder evidence from unsupported Bun lines", () => {
+		for (const version of ["1.3.14", "1.4.5", "1.6.0"]) {
+			rejects((report) => {
+				command(report, "bun").stdout = `bun test v${version} (abcdef123)`;
+			}, "Bun decoder properties: output does not show the required completed work");
+		}
 	});
 
 	it("applies the workload proof and run provenance when the claim is imported", () => {
@@ -83,7 +91,7 @@ describe("fuzz release proof", () => {
 			["-print_final_stats=1", "-print_final_stats=0"],
 			["-timeout=10", "-timeout=0"],
 			["-rss_limit_mb=4096", "-rss_limit_mb=0"],
-			["1.95.0", "stable"],
+			["1.100.1", "stable"],
 		] as const) {
 			rejects((r) => {
 				const c = command(r, "h3_frames");
@@ -227,3 +235,44 @@ describe("fuzz release proof", () => {
 		}
 	});
 });
+
+it("accepts the real Bun decoder transcript only with both distinct passing properties", async () => {
+	const { passedBunProperties } = await import(
+		"../../../../scripts/release-evidence/claims/fuzz-output.ts"
+	);
+	const result = Bun.spawnSync(
+		[
+			process.execPath,
+			"test",
+			"packages/webtransport/test/wasm/limits/wasm-limits.test.ts",
+			"--test-name-pattern",
+			"WASM event decoder property harness",
+		],
+		{
+			cwd: PROJECT_ROOT,
+			env: { ...process.env, FORCE_COLOR: "0", NO_COLOR: "1" },
+			timeout: 30000,
+		},
+	);
+	expect(result.exitCode).toBe(0);
+	const actual = result.stderr.toString();
+	const accepts = (log: string) =>
+		passedBunProperties(result.stdout.toString(), log, [Bun.version]);
+	expect(accepts(actual)).toBe(true);
+	const cases = actual.split("\n").filter((line) => line.startsWith("(pass) "));
+	expect(cases.length).toBeGreaterThanOrEqual(2);
+	for (const prefix of ["ignores arbitrary", "preserves host-token"]) {
+		const line = cases.find((s) => s.includes(prefix));
+		const other = cases.find((s) => !s.includes(prefix));
+		if (!line || !other) throw new Error("missing required decoder property");
+		for (const replacement of [
+			"",
+			line.replace("(pass)", "(skip)"),
+			line.replace("(pass)", "(fail)"),
+			other,
+			line.replace(prefix, "unrelated"),
+		]) {
+			expect(accepts(actual.replace(line, replacement))).toBe(false);
+		}
+	}
+}, 35000);

@@ -2,11 +2,28 @@ import { execFileSync } from "node:child_process";
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import ts from "typescript";
+import { executionManifest, generatedEntrypoints } from "./test-execution.ts";
 
 const root = resolve(import.meta.dir, "..");
 const read = (path: string) => readFileSync(resolve(root, path), "utf8");
 const rustTest = /^\s*#\[(?:tokio::)?test(?:\([^\]]*\))?\]/m;
 export function suiteAlias(path: string) {
+	if (path === "tools/interop/installed-browser-wasm.ts") return path;
+	if (path.startsWith("vendor/") && path.endsWith(".rs")) {
+		const src = read(path);
+		if (
+			rustTest.test(src) ||
+			path.includes("/tests/") ||
+			path.endsWith("_tests.rs") ||
+			/#\[cfg\(test\)\][\s\S]*\bassert(?:_eq|_ne|_matches)?!/.test(src)
+		)
+			return path;
+	}
+	if (
+		/\.test\.sh$|(?:^|\/)test-[^/]+\.sh$|\.test\.mjs$/.test(path) ||
+		(path.endsWith(".mjs") && /["']node:test["']/.test(read(path)))
+	)
+		return path;
 	if (path.startsWith("crates/") && path.endsWith(".rs")) {
 		const src = read(path);
 		// Some helpers are in test submodules, others are test-only functions
@@ -80,6 +97,10 @@ export function checkReverse(
 	requirements: Map<string, { suites: string[] }>,
 	bySuite: Map<string, string[]>,
 ) {
+	for (const [id, requirement] of requirements)
+		for (const alias of requirement.suites)
+			if (!bySuite.get(alias)?.includes(id))
+				throw Error(`Missing reverse membership ${alias} for ${id}`);
 	for (const [alias, ids] of bySuite)
 		for (const id of ids) {
 			if (!requirements.get(id)?.suites.includes(alias))
@@ -119,11 +140,16 @@ function registration(expression: ts.Expression): string | undefined {
 
 export function sites(path: string, src = read(path)) {
 	const result: { line: number; kind: string; label: string }[] = [];
-	if (path.endsWith(".ts")) {
+	if (path.endsWith(".ts") || path.endsWith(".mjs")) {
 		const file = ts.createSourceFile(path, src, ts.ScriptTarget.Latest, true);
 		function walk(node: ts.Node) {
 			if (ts.isCallExpression(node)) {
-				const kind = registration(node.expression);
+				const kind =
+					path.endsWith(".mjs") &&
+					ts.isPropertyAccessExpression(node.expression) &&
+					node.expression.expression.getText(file) === "assert"
+						? "assertion"
+						: registration(node.expression);
 				if (kind)
 					result.push({
 						line:
@@ -137,6 +163,19 @@ export function sites(path: string, src = read(path)) {
 			ts.forEachChild(node, walk);
 		}
 		walk(file);
+	} else if (path.endsWith(".sh")) {
+		for (const [i, line] of src.split("\n").entries()) {
+			if (
+				/^\s*(?:test\s|grep\s|reject\s|\[\[)|(?:\|\||&&|;)\s*exit 1\b/.test(
+					line,
+				)
+			)
+				result.push({
+					line: i + 1,
+					kind: "shell-candidate",
+					label: line.trim(),
+				});
+		}
 	} else {
 		let pending = false;
 		for (const [n, line] of src.split("\n").entries()) {
@@ -224,11 +263,13 @@ export function verify() {
 		if (path.endsWith(".ts")) checkRejections(path, read(path));
 	return {
 		...checkRegister(read("docs/TEST_CONTRACTS.md"), suites, paths),
+		execution: executionManifest(suites),
+		generated: generatedEntrypoints(suites),
 		suites,
 	};
 }
 if (import.meta.main) {
-	const { requirements, bySuite, suites } = verify();
+	const { requirements, bySuite, suites, execution, generated } = verify();
 	if (process.argv.includes("--json")) {
 		console.log(
 			JSON.stringify(
@@ -238,6 +279,8 @@ if (import.meta.main) {
 						alias,
 						path,
 						requirements: bySuite.get(alias),
+						execution: execution.get(alias),
+						entrypoints: generated.get(alias),
 						sites: sites(path),
 					})),
 				},

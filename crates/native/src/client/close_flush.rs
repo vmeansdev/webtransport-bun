@@ -3,6 +3,7 @@
 use crate::CLIENT_RUNTIME;
 use napi_derive::napi;
 use once_cell::sync::Lazy;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -17,21 +18,24 @@ use std::time::Duration;
 static CLOSING_CONNECTIONS: Lazy<Mutex<Vec<ClosingConnection>>> =
     Lazy::new(|| Mutex::new(Vec::new()));
 
-/// How long a closing connection is waited for at most. A pooled session's
-/// close leaves its shared connection open, so its entry simply ages out.
+/// How long a closing connection is waited for at most.
 pub(super) const CLOSE_IN_FLIGHT_LIMIT: Duration = Duration::from_millis(3_500);
 
 pub(crate) type ClientEndpoint = wtransport::Endpoint<wtransport::endpoint::endpoint_side::Client>;
 
-/// What tells a closing session's close has been sent.
+/// What tells a closing session's close has been sent. Each connect has its
+/// own connection, pooled or not, so each witness answers for its own
+/// session only.
 enum CloseWitness {
     /// The connect's own endpoint. It counts a connection until the
     /// connection has sent CONNECTION_CLOSE and drained (quinn's documented
     /// signal for "peers were told"), so none open means the close is out.
     Endpoint(Arc<ClientEndpoint>),
-    /// A pooled connection other sessions share. Closing one session leaves
-    /// it open, so only its end for another reason settles the entry early.
-    Shared(wtransport::Connection),
+    /// A pooled connect. Its endpoint also carries other sessions'
+    /// connections, so its count says nothing about this one: the flag is
+    /// set once this session's close capsule is written and acknowledged
+    /// (or its flush gave up), or its connection ended for another reason.
+    SessionEnded(Arc<AtomicBool>),
 }
 
 struct ClosingConnection {
@@ -43,10 +47,7 @@ impl ClosingConnection {
     fn close_sent(&self) -> bool {
         match &self.witness {
             CloseWitness::Endpoint(endpoint) => endpoint.open_connections() == 0,
-            CloseWitness::Shared(conn) => matches!(
-                conn.quic_connection().close_reason(),
-                Some(reason) if !matches!(reason, wtransport::quinn::ConnectionError::LocallyClosed)
-            ),
+            CloseWitness::SessionEnded(ended) => ended.load(Ordering::Acquire),
         }
     }
 }
@@ -63,33 +64,57 @@ pub(super) fn prune_closing_connections() -> usize {
     pending_closes(&mut entries)
 }
 
+type Watch = std::pin::Pin<Box<dyn Future<Output = ()> + Send>>;
+
+/// A closing session's entry and the watch that ends once its close is out or
+/// at `deadline`, whichever is first.
+fn closing_entry(
+    conn: &wtransport::Connection,
+    endpoint: Option<&Arc<ClientEndpoint>>,
+    since: std::time::Instant,
+) -> (ClosingConnection, Watch) {
+    let deadline = tokio::time::Instant::from_std(since + CLOSE_IN_FLIGHT_LIMIT);
+    let (witness, watch): (_, Watch) = match endpoint {
+        Some(endpoint) => {
+            let idle = Arc::clone(endpoint);
+            let watch = async move {
+                let _ = tokio::time::timeout_at(deadline, idle.wait_idle()).await;
+            };
+            (
+                CloseWitness::Endpoint(Arc::clone(endpoint)),
+                Box::pin(watch),
+            )
+        }
+        None => {
+            let ended = Arc::new(AtomicBool::new(false));
+            let (conn, flag) = (conn.clone(), Arc::clone(&ended));
+            let watch = async move {
+                if tokio::time::timeout_at(deadline, conn.session_ended())
+                    .await
+                    .is_ok()
+                {
+                    flag.store(true, Ordering::Release);
+                }
+            };
+            (CloseWitness::SessionEnded(ended), Box::pin(watch))
+        }
+    };
+    (ClosingConnection { since, witness }, watch)
+}
+
 /// Records a closing session and starts the watcher that retires it once the
 /// close is out or [`CLOSE_IN_FLIGHT_LIMIT`] passes, whichever is first.
 pub(super) fn note_closing_connection(
     conn: &wtransport::Connection,
     endpoint: Option<&Arc<ClientEndpoint>>,
 ) {
-    let since = std::time::Instant::now();
-    let witness = match endpoint {
-        Some(endpoint) => CloseWitness::Endpoint(Arc::clone(endpoint)),
-        None => CloseWitness::Shared(conn.clone()),
-    };
-    let idle = match &witness {
-        CloseWitness::Endpoint(endpoint) => Some(Arc::clone(endpoint)),
-        CloseWitness::Shared(_) => None,
-    };
+    let (entry, watch) = closing_entry(conn, endpoint, std::time::Instant::now());
     CLOSING_CONNECTIONS
         .lock()
         .unwrap_or_else(|e| e.into_inner())
-        .push(ClosingConnection { since, witness });
-    let deadline = tokio::time::Instant::from_std(since + CLOSE_IN_FLIGHT_LIMIT);
+        .push(entry);
     CLIENT_RUNTIME.spawn(async move {
-        match idle {
-            Some(endpoint) => {
-                let _ = tokio::time::timeout_at(deadline, endpoint.wait_idle()).await;
-            }
-            None => tokio::time::sleep_until(deadline).await,
-        }
+        watch.await;
         prune_closing_connections();
     });
 }
@@ -118,3 +143,7 @@ pub fn flush_client_closes(timeout_ms: u32) -> u32 {
     );
     u32::try_from(left).unwrap_or(u32::MAX)
 }
+
+#[cfg(test)]
+#[path = "close_flush_tests.rs"]
+mod tests;

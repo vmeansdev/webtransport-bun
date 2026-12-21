@@ -7,17 +7,21 @@ import {
 	unwrapNativeVoid,
 	WebTransportError,
 } from "../../shared/errors.js";
-import type { NativeReadableOwner } from "../recv/native-readable.js";
+import {
+	endSessionWriters,
+	sessionWritable,
+} from "../../shared/session-writable.js";
+import { StreamActivity } from "../../shared/stream-idle.js";
+import type { ErrorCode } from "../../shared/types.js";
 import {
 	openReadSinkOnNativeHandle,
 	type SinkCapableNativeHandle,
 	type StreamSinkHandle as StreamSinkHandleType,
 	type StreamSinkOptions as StreamSinkOptionsType,
 } from "../../sink/sink.js";
-import { StreamActivity } from "../../shared/stream-idle.js";
-import type { ErrorCode } from "../../shared/types.js";
 import type { NativeBidiStreamHandle } from "../addon-types.js";
 import { toWebTransportError } from "../error-helpers.js";
+import type { NativeReadableOwner } from "../recv/native-readable.js";
 import { endsWithSession } from "./stream-common.js";
 
 /** @internal */
@@ -54,9 +58,7 @@ export class ServerBidiResource implements ServerStreamResource {
 	/** The read failure that ended both halves; later writes fail with it.
 	 * A peer reset ends the readable alone. */
 	terminalError: WebTransportError | null = null;
-	/** A read or write failed because the session is ending: the stream ends
-	 * with it (`endWithSession`), whose teardown waits for the close. Torn
-	 * down now, it could put code 0 on the wire ahead of the close. */
+	/** Defer teardown until session close to avoid sending code 0 first. */
 	sessionGone = false;
 	readableDone = false;
 	writableDone = false;
@@ -76,7 +78,8 @@ export class ServerBidiResource implements ServerStreamResource {
 	}
 
 	getWritable(): WritableStream<Uint8Array> {
-		this.writableStream ??= new WritableStream<Uint8Array>(this);
+		const ended = this.sessionEnded;
+		this.writableStream ??= sessionWritable(this, ended, false, this);
 		return this.writableStream;
 	}
 
@@ -115,6 +118,7 @@ export class ServerBidiResource implements ServerStreamResource {
 	endWithSession(wireAfter?: Promise<unknown>): void {
 		if (this.disposed || this.sessionEnded) return;
 		this.sessionEnded = true;
+		endSessionWriters(this);
 		if (this.readOwner.released?.()) {
 			this.sessionGone = true;
 			this.draining = { wireAfter };

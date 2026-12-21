@@ -1,8 +1,8 @@
 //! Accounting for in-flight N-API async operations owned by a server instance.
 //!
-//! Every `Env::spawn_future` call hands JavaScript a promise backed by an
-//! N-API deferred, and the host keeps its event loop referenced until that
-//! promise settles. Tokio tasks are tracked by `spawn_tracked` and aborted on
+//! Every session operation hands JavaScript a promise backed by an N-API
+//! deferred and a threadsafe function (`promise_napi`), and the host keeps
+//! its event loop referenced until that promise settles. Tokio tasks are tracked by `spawn_tracked` and aborted on
 //! close; these futures are not tasks and cannot be aborted, so a single one
 //! that never settles pins the process for as long as it lives — the shape
 //! observed on latency run 32159708926, where the driver sat 55 minutes with
@@ -15,8 +15,8 @@
 use dashmap::DashMap;
 use once_cell::sync::Lazy;
 use std::fmt::Write as _;
-use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering};
 
 /// Coarse grouping of async operations. Coarse on purpose: the point is to
 /// name the stuck lane on the next occurrence, not to build a profiler.
@@ -142,7 +142,7 @@ impl AsyncOpGuard {
 impl Drop for AsyncOpGuard {
     fn drop(&mut self) {
         self.ops.counts[self.index]
-            .fetch_update(Ordering::AcqRel, Ordering::Acquire, |current| {
+            .try_update(Ordering::AcqRel, Ordering::Acquire, |current| {
                 Some(current.saturating_sub(1))
             })
             .ok();
@@ -150,44 +150,5 @@ impl Drop for AsyncOpGuard {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn guard_counts_while_alive_and_releases_on_drop() {
-        let owner = u64::MAX - 101;
-        let ops = owner_ops(owner);
-        assert_eq!(owner_pending(owner), 0);
-        let guard = AsyncOpGuard::new(&ops, AsyncOpKind::Datagram);
-        assert_eq!(owner_pending(owner), 1);
-        assert_eq!(owner_breakdown(owner), "datagram=1");
-        let other = AsyncOpGuard::new(&ops, AsyncOpKind::Stream);
-        assert_eq!(owner_pending(owner), 2);
-        assert_eq!(owner_breakdown(owner), "datagram=1 stream=1");
-        drop(guard);
-        drop(other);
-        assert_eq!(owner_pending(owner), 0);
-        assert_eq!(owner_breakdown(owner), "none");
-        forget_owner(owner);
-        assert!(!OWNERS.contains_key(&owner));
-        assert_eq!(owner_pending(owner), 0);
-    }
-
-    #[test]
-    fn orphan_counter_identity_survives_forget() {
-        let orphan = orphan_ops();
-        forget_owner(ORPHAN_OWNER);
-        assert!(Arc::ptr_eq(&orphan, &orphan_ops()));
-    }
-
-    #[test]
-    fn forget_owner_keeps_blocks_that_still_have_work() {
-        let owner = u64::MAX - 102;
-        let ops = owner_ops(owner);
-        let guard = AsyncOpGuard::new(&ops, AsyncOpKind::Lifecycle);
-        forget_owner(owner);
-        assert_eq!(owner_pending(owner), 1);
-        drop(guard);
-        forget_owner(owner);
-    }
-}
+#[path = "async_ops_tests.rs"]
+mod tests;

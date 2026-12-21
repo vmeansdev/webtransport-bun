@@ -140,8 +140,9 @@ mod tests {
     fn cid(sequence: u64, retire_prior_to: u64) -> NewConnectionId {
         NewConnectionId {
             sequence,
-            id: ConnectionId::new(&[0xAB; 8]),
-            reset_token: ResetToken::from([0xCD; crate::RESET_TOKEN_SIZE]),
+            // Distinct deterministic fixtures, with zero matching initial_cid().
+            id: ConnectionId::new(&(!sequence).to_be_bytes()),
+            reset_token: ResetToken::from(u128::from(sequence).to_be_bytes()),
             retire_prior_to,
         }
     }
@@ -160,9 +161,23 @@ mod tests {
             q.insert(cid(i, 0)).unwrap();
         }
         for i in 1..CidQueue::LEN as u64 {
-            let (_, retire) = q.next().unwrap();
+            let (token, retire) = q.next().unwrap();
             assert_eq!(q.active_seq(), i);
-            assert_eq!(retire.end - retire.start, 1);
+            assert_eq!(
+                retire,
+                i - 1..i,
+                "dense rotation retired the wrong sequence"
+            );
+            assert_eq!(
+                q.active(),
+                cid(i, 0).id,
+                "active ID must match its sequence"
+            );
+            assert_eq!(
+                token,
+                cid(i, 0).reset_token,
+                "rotation returned another reset token"
+            );
         }
         assert!(q.next().is_none());
     }
@@ -174,10 +189,11 @@ mod tests {
             q.insert(cid(i, 0)).unwrap();
         }
         for i in seqs {
-            let (_, retire) = q.next().unwrap();
-            dbg!(&retire);
+            let (token, retire) = q.next().unwrap();
             assert_eq!(q.active_seq(), i);
-            assert_eq!(retire, (q.active_seq().saturating_sub(2))..q.active_seq());
+            assert_eq!(retire, i - 2..i);
+            assert_eq!(q.active(), cid(i, 0).id);
+            assert_eq!(token, cid(i, 0).reset_token);
         }
         assert!(q.next().is_none());
     }
@@ -196,8 +212,11 @@ mod tests {
             q.insert(cid(i, 0)).unwrap();
         }
         for i in (CidQueue::LEN as u64 - 1)..(CidQueue::LEN as u64 + 3) {
-            q.next().unwrap();
+            let (token, retire) = q.next().unwrap();
             assert_eq!(q.active_seq(), i);
+            assert_eq!(retire, i - 1..i);
+            assert_eq!(q.active(), cid(i, 0).id, "wrapped slot has stale ID");
+            assert_eq!(token, cid(i, 0).reset_token, "wrapped slot has stale token");
         }
         assert!(q.next().is_none());
     }
@@ -211,7 +230,14 @@ mod tests {
         }
         assert_eq!(q.active_seq(), 0);
 
-        assert_eq!(q.insert(cid(4, 2)).unwrap().unwrap().0, 0..2);
+        let (retired, token) = q.insert(cid(4, 2)).unwrap().unwrap();
+        assert_eq!(retired, 0..2);
+        assert_eq!(
+            token,
+            cid(2, 0).reset_token,
+            "retirement needs the replacement token"
+        );
+        assert_eq!(q.active(), cid(2, 0).id);
         assert_eq!(q.active_seq(), 2);
         assert_eq!(q.insert(cid(4, 2)), Ok(None));
 
@@ -229,7 +255,10 @@ mod tests {
         // Retiring CID 0 when CID 1 is not known should retire CID 1 as we move to CID 2
         let mut q = CidQueue::new(initial_cid());
         q.insert(cid(2, 0)).unwrap();
-        assert_eq!(q.insert(cid(3, 1)).unwrap().unwrap().0, 0..2,);
+        let (retired, token) = q.insert(cid(3, 1)).unwrap().unwrap();
+        assert_eq!(retired, 0..2);
+        assert_eq!(token, cid(2, 0).reset_token);
+        assert_eq!(q.active(), cid(2, 0).id);
         assert_eq!(q.active_seq(), 2);
     }
 
@@ -242,6 +271,12 @@ mod tests {
             0..CidQueue::LEN as u64,
         );
         assert_eq!(q.active_seq(), 1_000_000);
+        assert_eq!(q.active(), cid(1_000_000, 0).id);
+        assert_eq!(
+            q.insert(cid(999_999, 0)),
+            Err(InsertError::Retired),
+            "late skipped ID must be retired"
+        );
     }
 
     #[test]
@@ -257,8 +292,12 @@ mod tests {
     #[test]
     fn insert_duplicate() {
         let mut q = CidQueue::new(initial_cid());
-        q.insert(cid(0, 0)).unwrap();
-        q.insert(cid(0, 0)).unwrap();
+        assert_eq!(cid(0, 0).id, initial_cid());
+        assert_eq!(q.insert(cid(0, 0)), Ok(None));
+        assert_eq!(q.insert(cid(0, 0)), Ok(None));
+        assert_eq!(q.active(), initial_cid());
+        assert_eq!(q.active_seq(), 0);
+        assert!(q.next().is_none());
     }
 
     #[test]
@@ -270,8 +309,10 @@ mod tests {
             "reinserting active CID succeeds"
         );
         assert!(q.next().is_none(), "active CID isn't requeued");
-        q.insert(cid(1, 0)).unwrap();
-        q.next().unwrap();
+        assert_eq!(q.active(), initial_cid());
+        assert_eq!(q.insert(cid(1, 0)), Ok(None));
+        assert_eq!(q.next(), Some((cid(1, 0).reset_token, 0..1)));
+        assert_eq!(q.active(), cid(1, 0).id);
         assert_eq!(
             q.insert(cid(0, 0)),
             Err(InsertError::Retired),

@@ -4,7 +4,7 @@ import {
 	type ChildProcessByStdio,
 	spawnSync,
 } from "node:child_process";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { PassThrough } from "node:stream";
@@ -26,7 +26,19 @@ function pool(body: string) {
 		return spawnSync(
 			process.execPath,
 			[runner, ".", "--workers", "1", "--timeout-ms", "1500"],
-			{ cwd: dir, encoding: "utf8", timeout: 14000 },
+			{
+				cwd: dir,
+				encoding: "utf8",
+				timeout: 14000,
+				env: {
+					...process.env,
+					GITHUB_ACTIONS: "true",
+					GITHUB_SERVER_URL: "https://github.com",
+					GITHUB_REPOSITORY: "fixture/project",
+					GITHUB_RUN_ID: "12345",
+					GITHUB_SHA: "a".repeat(40),
+				},
+			},
 		);
 	} finally {
 		rmSync(dir, { recursive: true, force: true });
@@ -240,3 +252,80 @@ for (const last of ["stdout", "stderr", "exit"] as const) {
 		});
 	});
 }
+
+test("R5E32 cleanup requires proven absence despite errors and wall clock changes", () => {
+	const probe = resolve(import.meta.dir, "../../../../scripts/process-tree.ts");
+	const result = spawnSync(
+		process.execPath,
+		[
+			"-e",
+			`
+ import {waitForExit} from ${JSON.stringify(probe.replaceAll("\\", "/"))};
+ let code;
+ process.kill=()=>{if(code==="live") return true; throw Object.assign(Error("probe"),{code});};
+ const original=Date.now;
+ let reads=0;
+ Date.now=()=>{reads++;return Math.floor(performance.now())+(reads%2);};
+ const outcomes=[];
+ for(code of ["ESRCH","EPERM","EIO",undefined,"live"]){
+ outcomes.push(await waitForExit(123,0));
+ }
+ code="live";
+ const expired=await waitForExit(123,1);
+ Date.now=original;
+ console.log(JSON.stringify({outcomes,expired,reads}));
+ `,
+		],
+		{ encoding: "utf8", timeout: 5000 },
+	);
+	expect(result.status, result.stderr).toBe(0);
+	const report = JSON.parse(result.stdout);
+	expect(report.outcomes[0], "verified ESRCH").toBe(true);
+	expect(report.outcomes[1], "permission denial is not absence").toBe(false);
+	expect(report.outcomes[2], "failed liveness probe is not absence").toBe(
+		false,
+	);
+	expect(report.outcomes[3], "untyped liveness error is not absence").toBe(
+		false,
+	);
+	expect(report.outcomes[4], "live process remains unresolved").toBe(false);
+	expect(report.expired).toBe(false);
+	expect(report.reads, "bounded cleanup uses monotonic elapsed time").toBe(0);
+});
+
+test("the immediate UDP rebind runs before other pool listeners", () => {
+	const dir = mkdtempSync(join(tmpdir(), "pool-rebind-"));
+	try {
+		const server = join(dir, "packages/webtransport/test/native/server");
+		mkdirSync(server, { recursive: true });
+		// With one worker lexical order puts the competing listener first
+		// unless the runner actually places the rebind in its own phase.
+		writeFileSync(
+			join(dir, "packages/a.test.ts"),
+			`
+			import {test, expect} from "bun:test";
+			test("listener", () => expect(require("node:fs").readFileSync("order","utf8")).toBe("closed"));
+		`,
+		);
+		writeFileSync(
+			join(server, "server-close-socket-release.test.ts"),
+			`
+			import {test} from "bun:test";
+			test("rebind", () => require("node:fs").writeFileSync("order","closed",{flag:"wx"}));
+		`,
+		);
+		const result = spawnSync(
+			process.execPath,
+			[runner, "packages", "--workers", "1"],
+			{
+				cwd: dir,
+				encoding: "utf8",
+				timeout: 14000,
+			},
+		);
+		expect(result.status, result.stdout + result.stderr).toBe(0);
+		expect(result.stdout).toContain("test-parallel: 2 passed");
+	} finally {
+		rmSync(dir, { recursive: true, force: true });
+	}
+}, 16000);

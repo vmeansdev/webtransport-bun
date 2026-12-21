@@ -52,7 +52,10 @@ describe("read group pump (fix A)", () => {
 		const pending = readWithTimeout(r, READ_MS, "pending");
 		await tick();
 		const key = f.feeds[0]?.[1] as number;
-		expect(f.feeds).toEqual([[7, key, 0]]);
+		expect(key, "first feeder key").toBe(1);
+		expect(f.feeds, "forward effective stream batch budget").toEqual([
+			[7, key, __TESTING__.streamBatchConfigForTests().batchBytes],
+		]);
 		// One read's credit, prepared before the feeder starts.
 		expect(g.prepares).toEqual([[key, 1]]);
 		expect(g.parked).toBe(true);
@@ -419,7 +422,8 @@ describe("read group pump (fix A)", () => {
 	it("drains a backlog past the per-crossing cap before it stops (r3 A-B1)", async () => {
 		__TESTING__.setReadGroupMaxEntriesForTests(2);
 		try {
-			const g = fakeGroup();
+			const crossings: number[] = [];
+			const g = fakeGroup((size) => crossings.push(size));
 			const pump = new __TESTING__.ReadGroupPumpForTests(g.group);
 			const streams = Array.from({ length: 5 }, () => {
 				const f = feedable();
@@ -453,6 +457,9 @@ describe("read group pump (fix A)", () => {
 			// pump stops.
 			for (let i = 0; i < 10 && (g.queued > 0 || g.parked); i++) await tick();
 			expect(g.queued).toBe(0);
+			expect(crossings, "five bounded group crossings").toEqual([
+				2, 2, 2, 2, 2,
+			]);
 			expect(g.parked).toBe(false);
 			expect(pump.size).toBe(0);
 		} finally {
@@ -587,7 +594,9 @@ describe("read group knob", () => {
 		expect(parseReadGroupEnabled("1")).toBe(true);
 		expect(parseReadGroupEnabled("invalid")).toBe(true);
 		expect(parseReadGroupEnabled("0")).toBe(false);
-		expect(parseReadGroupEnabled(" 0 ")).toBe(false);
+		expect(parseReadGroupEnabled(" 0 "), "only literal zero disables").toBe(
+			true,
+		);
 	});
 
 	const config = async (env: Record<string, string | undefined>) =>
@@ -612,6 +621,13 @@ describe("read group knob", () => {
 			enabled: false,
 			active: false,
 		});
+	});
+
+	it("keeps the group active for whitespace-padded zero", async () => {
+		expect(
+			await config({ WEBTRANSPORT_STREAM_READ_GROUP: " 0 " }),
+			"padded zero is not opt-out",
+		).toEqual({ enabled: true, active: true });
 	});
 
 	it("stays on for 1", async () => {

@@ -221,7 +221,7 @@ export type SessionMetricsSnapshot = {
 	datagramsDroppedOutgoing?: number;
 	/**
 	 * Native client only, cumulative. Inbound datagrams this session dropped
-	 * before the application read them: over the session's datagram budget,
+	 * when the 256-slot channel filled, over the session's datagram budget,
 	 * or evicted from the QUIC transport's full receive buffer. The same count
 	 * the `WebTransport` facade's `getStats().datagrams.droppedIncoming`
 	 * reports, kept after close (docs/METRICS.md).

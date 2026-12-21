@@ -115,18 +115,12 @@ impl ReadOwnership {
         self.end_direct_read_consumed();
     }
 
-    /// A receive bridge took ownership of the stream. Terminal state wins if
-    /// teardown got there first.
-    pub(crate) fn mark_bridged(&self) {
-        let _ = self
-            .0
-            .fetch_update(Ordering::AcqRel, Ordering::Acquire, |current| {
-                if current == ReadOwnershipState::Consumed as u8 {
-                    None
-                } else {
-                    Some(ReadOwnershipState::Bridged as u8)
-                }
-            });
+    /// Claim the parked stream for a receive bridge, before it leaves the
+    /// slot: legal only from `Deferred`, so a direct read in flight is seen
+    /// as `DirectReadActive` instead of as an empty slot. The rejecting state
+    /// comes back for the caller to map.
+    pub(crate) fn begin_bridge(&self) -> std::result::Result<(), ReadOwnershipState> {
+        self.transition(ReadOwnershipState::Deferred, ReadOwnershipState::Bridged)
     }
 
     /// The readable half is finished for good (dispose, discard, stop).
@@ -202,16 +196,38 @@ mod tests {
     fn consumed_wins_over_bridge_migration() {
         let ownership = ReadOwnership::deferred();
         ownership.mark_consumed();
-        ownership.mark_bridged();
+        assert_eq!(ownership.begin_bridge(), Err(ReadOwnershipState::Consumed));
         assert_eq!(ownership.state(), ReadOwnershipState::Consumed);
     }
 
     #[test]
     fn deferred_migrates_to_bridge() {
         let ownership = ReadOwnership::deferred();
-        ownership.mark_bridged();
+        assert_eq!(ownership.begin_bridge(), Ok(()));
         assert_eq!(ownership.state(), ReadOwnershipState::Bridged);
         assert!(!ownership.begin_direct_read());
+        assert_eq!(ownership.begin_bridge(), Err(ReadOwnershipState::Bridged));
+    }
+
+    #[test]
+    fn bridge_claim_sees_a_direct_read_in_flight() {
+        let ownership = ReadOwnership::deferred();
+        assert!(ownership.begin_direct_read());
+        assert_eq!(
+            ownership.begin_bridge(),
+            Err(ReadOwnershipState::DirectReadActive)
+        );
+        assert_eq!(ownership.state(), ReadOwnershipState::DirectReadActive);
+        ownership.end_direct_read_keep();
+        assert_eq!(ownership.begin_bridge(), Ok(()));
+    }
+
+    #[test]
+    fn bridge_claim_leaves_a_sink_owned_stream_alone() {
+        let ownership = ReadOwnership::deferred();
+        assert!(ownership.try_claim_sink().is_ok());
+        assert_eq!(ownership.begin_bridge(), Err(ReadOwnershipState::Sink));
+        assert_eq!(ownership.state(), ReadOwnershipState::Sink);
     }
 
     #[test]

@@ -4,7 +4,7 @@
  * for a client with no responding WebTransport listener.
  */
 import { describe, expect, test } from "bun:test";
-import { connect, createServer } from "../../src/index.js";
+import { connect, createServer, WebTransportError } from "../../src/index.js";
 import { connectWasm } from "../../src/wasm/api.js";
 import { BunUdpTransport } from "../../src/wasm/transport/bun-udp.js";
 import { withTimeout } from "../helpers/harness.js";
@@ -64,7 +64,10 @@ async function attempt(
 		}
 		return { result: "ok", ms: performance.now() - started };
 	} catch (err) {
-		const code = (err as { code?: string }).code ?? String(err);
+		const code =
+			err instanceof WebTransportError
+				? err.code
+				: `untyped rejection: ${String(err)}`;
 		return { result: code, ms: performance.now() - started };
 	}
 }

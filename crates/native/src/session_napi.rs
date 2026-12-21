@@ -1,11 +1,13 @@
 //! NAPI bindings for SessionHandle. Risk-module coverage floors target `session.rs` logic.
+use crate::client_stream::StreamKind;
 use napi::bindgen_prelude::{Buffer, Uint8Array};
 use napi::{Env, JsObject, Result};
 use napi_derive::napi;
 
+use crate::RUNTIME;
 use crate::async_ops::{AsyncOpGuard, AsyncOpKind};
 use crate::error::{
-    from_reason as wt_from_reason, from_upstream_error as wt_from_upstream_error, WtResult,
+    WtResult, from_reason as wt_from_reason, from_upstream_error as wt_from_upstream_error,
 };
 use crate::panic_guard;
 use crate::session::{
@@ -15,8 +17,7 @@ use crate::session::{
     handle_uni_probe_for_session, read_datagram_batch_for_session, read_datagram_for_session,
     send_datagram_batch_for_session, session_metrics_for_handle, wait_session_stream_capacity,
 };
-use crate::session_registry;
-use crate::RUNTIME;
+use crate::session_registry::{self, OpenAttempt};
 
 #[napi]
 pub struct SessionHandle {
@@ -28,10 +29,10 @@ pub struct SessionHandle {
     /// This session's metrics block, resolved once at construction so the
     /// counters outlive the registry entry. It holds the atomics only.
     pub(super) metrics: Option<std::sync::Arc<session_registry::SessionMetrics>>,
-    /// Whether the session was accepted in 0-RTT and its handshake-confirmed
-    /// flag, resolved once at construction so both outlive the registry
-    /// entry. `None` when no entry existed: no 0-RTT, handshake confirmed.
-    zero_rtt: Option<(bool, std::sync::Arc<std::sync::atomic::AtomicBool>)>,
+    /// The session's 0-RTT state, resolved once at construction so it
+    /// outlives the registry entry. A handle whose id had no entry gets its
+    /// own [`ZeroRtt::Off`](session_registry::ZeroRtt::Off) state.
+    zero_rtt: session_registry::ZeroRttState,
 }
 
 #[napi]
@@ -43,7 +44,9 @@ impl SessionHandle {
             None => crate::async_ops::orphan_ops(),
         };
         let metrics = session_registry::get_session_metrics(&id);
-        let zero_rtt = session_registry::zero_rtt_state(&id);
+        let zero_rtt = session_registry::zero_rtt_state(&id).unwrap_or_else(|| {
+            session_registry::ZeroRttState::new(session_registry::Arrival::Ordinary)
+        });
         Self {
             id: id.into(),
             peer_ip,
@@ -71,7 +74,7 @@ impl SessionHandle {
 
     #[napi(getter, js_name = "has0Rtt")]
     pub fn has_0rtt(&self) -> bool {
-        self.zero_rtt.as_ref().is_some_and(|(is_0rtt, _)| *is_0rtt)
+        self.zero_rtt.get() != session_registry::ZeroRtt::Off
     }
 
     #[napi(getter, js_name = "accepted0Rtt")]
@@ -81,9 +84,7 @@ impl SessionHandle {
 
     #[napi(getter, js_name = "handshakeConfirmed")]
     pub fn handshake_confirmed(&self) -> bool {
-        self.zero_rtt
-            .as_ref()
-            .is_none_or(|(_, confirmed)| confirmed.load(std::sync::atomic::Ordering::Acquire))
+        self.zero_rtt.get() != session_registry::ZeroRtt::Early
     }
 
     #[napi]
@@ -116,7 +117,8 @@ impl SessionHandle {
     #[napi(js_name = "trySendDatagram")]
     pub fn try_send_datagram(&self, data: Buffer) -> Option<String> {
         crate::session::try_send_datagram_for_session(&self.id, data.as_ref())
-            .map(|code| code.to_string())
+            .err()
+            .map(|refusal| refusal.code().to_string())
     }
 
     #[napi(ts_return_type = "Promise<void>")]
@@ -206,10 +208,10 @@ impl SessionHandle {
     }
 
     #[napi(ts_return_type = "Promise<ClientBidiStreamHandle>")]
-    pub fn create_bidi_stream(&self, env: Env) -> Result<JsObject> {
+    pub fn create_bidi_stream(&self, env: Env, already_refused: Option<bool>) -> Result<JsObject> {
         let id = self.id.clone();
         self.spawn_on_runtime(env, AsyncOpKind::Stream, async move {
-            create_bidi_stream_for_session(&id).await
+            create_bidi_stream_for_session(&id, OpenAttempt::from_js(already_refused)).await
         })
     }
 
@@ -217,7 +219,7 @@ impl SessionHandle {
     pub fn wait_bidi_capacity(&self, env: Env, timeout_ms: u32) -> Result<JsObject> {
         let id = self.id.clone();
         self.spawn_on_runtime(env, AsyncOpKind::Stream, async move {
-            wait_session_stream_capacity(id, timeout_ms, "bidi").await
+            wait_session_stream_capacity(id, timeout_ms, StreamKind::Bidi).await
         })
     }
 
@@ -238,10 +240,10 @@ impl SessionHandle {
     }
 
     #[napi(ts_return_type = "Promise<ClientUniSendHandle>")]
-    pub fn create_uni_stream(&self, env: Env) -> Result<JsObject> {
+    pub fn create_uni_stream(&self, env: Env, already_refused: Option<bool>) -> Result<JsObject> {
         let id = self.id.clone();
         self.spawn_on_runtime(env, AsyncOpKind::Stream, async move {
-            create_uni_stream_for_session(&id).await
+            create_uni_stream_for_session(&id, OpenAttempt::from_js(already_refused)).await
         })
     }
 
@@ -249,7 +251,7 @@ impl SessionHandle {
     pub fn wait_uni_capacity(&self, env: Env, timeout_ms: u32) -> Result<JsObject> {
         let id = self.id.clone();
         self.spawn_on_runtime(env, AsyncOpKind::Stream, async move {
-            wait_session_stream_capacity(id, timeout_ms, "uni").await
+            wait_session_stream_capacity(id, timeout_ms, StreamKind::Uni).await
         })
     }
 

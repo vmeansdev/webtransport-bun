@@ -103,6 +103,65 @@ async function settleAndSampleRss(): Promise<number> {
 	return rssMb();
 }
 
+async function cycleBound<T>(
+	promise: Promise<T>,
+	limitMs: number,
+	label: string,
+): Promise<T> {
+	let timer: ReturnType<typeof setTimeout> | undefined;
+	try {
+		return await Promise.race([
+			promise,
+			new Promise<never>((_, reject) => {
+				timer = setTimeout(
+					() => reject(new Error(label + " timed out")),
+					limitMs,
+				);
+			}),
+		]);
+	} finally {
+		if (timer !== undefined) clearTimeout(timer);
+	}
+}
+
+export function checkCyclePayload(
+	cycle: number,
+	kind: "datagram" | "stream",
+	payload: Uint8Array | undefined,
+) {
+	if (payload?.byteLength !== 1 || payload[0] !== cycle)
+		throw Error("cycle " + cycle + " invalid " + kind + " payload");
+}
+
+export async function readCycleStream(
+	cycle: number,
+	readable: ReadableStream<Uint8Array>,
+) {
+	const reader = readable.getReader();
+	try {
+		checkCyclePayload(cycle, "stream", (await reader.read()).value);
+		if (!(await reader.read()).done)
+			throw Error("cycle " + cycle + " expected FIN after payload");
+	} finally {
+		reader.releaseLock();
+	}
+}
+
+export async function verifyCycleTasks(
+	tasks: readonly Promise<void>[],
+	timeoutMs: number,
+) {
+	const results = await cycleBound(
+		Promise.allSettled(tasks),
+		timeoutMs,
+		"cycle receiver tasks",
+	);
+	for (const result of results)
+		if (result.status === "rejected") throw result.reason;
+	if (results.length !== 2)
+		throw Error("expected one stream receiver and one datagram receiver");
+}
+
 async function runCycle(
 	cycle: number,
 	cert: { certPem: string; keyPem: string },
@@ -111,57 +170,73 @@ async function runCycle(
 	let streamsObserved = 0;
 	let datagramsObserved = 0;
 	const serverTasks: Promise<void>[] = [];
+	const observe = (task: Promise<void>) => {
+		serverTasks.push(task);
+		// Attach immediately while the client is running. verifyCycleTasks
+		// later inspects this same promise, including any rejection.
+		void task.catch(() => undefined);
+	};
 
 	const server = createServer({
 		port: 0,
 		tls: { certPem: cert.certPem, keyPem: cert.keyPem },
 		onSession: (session: ServerSession) => {
 			sessionsObserved += 1;
-			serverTasks.push(
+			observe(
 				(async () => {
 					const streams = session.incomingBidirectionalStreams.getReader();
 					try {
 						const { value } = await streams.read();
-						if (!value) return;
+						if (!value) throw Error("cycle " + cycle + " missing stream");
+						await readCycleStream(cycle, value.readable);
 						streamsObserved += 1;
-						const reader = value.readable.getReader();
-						try {
-							await reader.read();
-						} finally {
-							reader.releaseLock();
-						}
 					} finally {
 						streams.releaseLock();
 					}
-				})().catch(() => undefined),
+				})(),
 			);
-			serverTasks.push(
+			observe(
 				(async () => {
-					for await (const _datagram of session.incomingDatagrams()) {
+					for await (const datagram of session.incomingDatagrams()) {
+						checkCyclePayload(cycle, "datagram", datagram);
 						datagramsObserved += 1;
 						break;
 					}
-				})().catch(() => undefined),
+				})(),
 			);
 		},
 	});
 
-	const client = await connect(`https://127.0.0.1:${server.address.port}`, {
-		tls: { insecureSkipVerify: true },
-	});
-	const stream = await client.createBidirectionalStream();
-	stream.write(new Uint8Array([cycle]));
-	stream.end();
-	await client.sendDatagram(new Uint8Array([cycle]));
-	await Bun.sleep(250);
-	client.close();
-	await Promise.race([Promise.allSettled(serverTasks), Bun.sleep(2_000)]);
-	await Promise.race([
-		server.close(),
-		Bun.sleep(CLOSE_TIMEOUT_MS).then(() => {
-			throw new Error(`cycle ${cycle} server.close timed out`);
-		}),
-	]);
+	try {
+		const client = await connect("https://127.0.0.1:" + server.address.port, {
+			tls: { insecureSkipVerify: true },
+		});
+		try {
+			const stream = await cycleBound(
+				client.createBidirectionalStream(),
+				CLOSE_TIMEOUT_MS,
+				"cycle stream open",
+			);
+			stream.write(new Uint8Array([cycle]));
+			stream.end();
+			await cycleBound(
+				client.sendDatagram(new Uint8Array([cycle])),
+				CLOSE_TIMEOUT_MS,
+				"cycle datagram",
+			);
+			await Bun.sleep(250);
+		} finally {
+			client.close();
+		}
+		await verifyCycleTasks(serverTasks, 2000);
+		await cycleBound(client.closed, CLOSE_TIMEOUT_MS, "cycle client.closed");
+	} finally {
+		await cycleBound(
+			server.close(),
+			CLOSE_TIMEOUT_MS,
+			"cycle " + cycle + " server.close",
+		);
+	}
 	serverTasks.length = 0;
 	const applied = releaseNativeMemory();
 	const disabled = process.env.WEBTRANSPORT_DISABLE_ALLOCATOR_RELIEF === "1";
@@ -204,11 +279,11 @@ export async function runCycleRepeat(): Promise<{
 	} finally {
 		cert.cleanup();
 	}
-	const warmupFailures =
-		warmup &&
-		(warmup.sessionsObserved === 0 ||
-			warmup.streamsObserved === 0 ||
-			warmup.datagramsObserved === 0)
+	const warmupFailures = !warmup
+		? ["missing warmup cycle"]
+		: warmup.sessionsObserved !== 1 ||
+				warmup.streamsObserved !== 1 ||
+				warmup.datagramsObserved !== 1
 			? [
 					`warmup cycle did not exercise the stack: sessions=${warmup.sessionsObserved} streams=${warmup.streamsObserved} datagrams=${warmup.datagramsObserved}`,
 				]
@@ -216,9 +291,9 @@ export async function runCycleRepeat(): Promise<{
 	const workloadFailures = cycles
 		.filter(
 			(sample) =>
-				sample.sessionsObserved === 0 ||
-				sample.streamsObserved === 0 ||
-				sample.datagramsObserved === 0,
+				sample.sessionsObserved !== 1 ||
+				sample.streamsObserved !== 1 ||
+				sample.datagramsObserved !== 1,
 		)
 		.map(
 			(sample) =>

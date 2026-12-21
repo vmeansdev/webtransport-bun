@@ -3,8 +3,8 @@
 
 use dashmap::DashMap;
 use once_cell::sync::Lazy;
-use std::sync::atomic::Ordering;
 use std::sync::Arc;
+use std::sync::atomic::Ordering;
 
 use crate::panic_guard;
 use crate::server_metrics::ServerMetrics;
@@ -12,12 +12,15 @@ use tokio::task::{AbortHandle, JoinHandle};
 
 static TRACKED_TASK_IDS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
 static OWNER_ABORTS: Lazy<DashMap<(u64, u64), AbortHandle>> = Lazy::new(DashMap::new);
-#[cfg(any(test, feature = "webtransport_test_seams"))]
-static TEST_STALL_STREAM_EXIT_ONCE: std::sync::atomic::AtomicBool =
-    std::sync::atomic::AtomicBool::new(false);
-#[cfg(any(test, feature = "webtransport_test_seams"))]
-static TEST_STALL_SESSION_EXIT_ONCE: std::sync::atomic::AtomicBool =
-    std::sync::atomic::AtomicBool::new(false);
+
+pub(crate) fn release_empty_shards() {
+    crate::native_memory::release_empty_shards(&OWNER_ABORTS);
+}
+
+/// Owners whose next finished task is held in its exit until it is aborted.
+#[cfg(test)]
+static STALL_NEXT_EXIT: std::sync::Mutex<std::collections::BTreeSet<u64>> =
+    std::sync::Mutex::new(std::collections::BTreeSet::new());
 
 #[derive(Clone, Copy)]
 pub enum TaskKind {
@@ -96,7 +99,8 @@ where
     let wrapped = async move {
         let _guard = guard;
         fut.await;
-        maybe_stall_task_exit(kind).await;
+        #[cfg(test)]
+        stall_exit_if_asked(owner_server_id).await;
     };
     let handle = tokio::task::spawn(wrapped);
     OWNER_ABORTS.insert((owner_server_id, task_id), handle.abort_handle());
@@ -112,29 +116,10 @@ fn spawn_tracked_watcher(
     tokio::task::spawn(async move {
         let result = handle.await;
         OWNER_ABORTS.remove(&(owner_server_id, task_id));
-        if let Err(e) = result {
-            if e.is_panic() {
-                if std::env::var("WEBTRANSPORT_VERBOSE_PANICS").ok().as_deref() == Some("1") {
-                    eprintln!(
-                        "webtransport-native: QUIC task panicked (contained): {:?}",
-                        e
-                    );
-                } else {
-                    eprintln!("webtransport-native: QUIC task panicked (contained)");
-                }
-                match scope {
-                    panic_guard::PanicScope::Session(id) => {
-                        crate::session_registry::abort_session(&id, 0, b"panic teardown");
-                    }
-                    panic_guard::PanicScope::Server(owner) => {
-                        crate::session_registry::close_all_for_owner(owner, 0, b"panic teardown");
-                    }
-                    panic_guard::PanicScope::Conn(conn) => {
-                        conn.close(wtransport::VarInt::from_u32(0), b"panic teardown");
-                    }
-                    panic_guard::PanicScope::LogOnly => {}
-                }
-            }
+        if let Err(e) = result
+            && e.is_panic()
+        {
+            panic_guard::report_contained_panic(scope, &e);
         }
     })
 }
@@ -159,34 +144,16 @@ pub fn server_task_count(server_id: u64) -> usize {
         .count()
 }
 
-#[cfg(any(test, feature = "webtransport_test_seams"))]
-async fn maybe_stall_task_exit(kind: TaskKind) {
-    let (env_key, claimed) = match kind {
-        TaskKind::Session => (
-            "WEBTRANSPORT_TEST_STALL_TRACKED_SESSION_EXIT",
-            &TEST_STALL_SESSION_EXIT_ONCE,
-        ),
-        TaskKind::Stream => (
-            "WEBTRANSPORT_TEST_STALL_TRACKED_STREAM_EXIT",
-            &TEST_STALL_STREAM_EXIT_ONCE,
-        ),
-        TaskKind::Accept => return,
-    };
-    if std::env::var(env_key).ok().as_deref() != Some("1") {
-        return;
+#[cfg(test)]
+async fn stall_exit_if_asked(owner_server_id: u64) {
+    let asked = STALL_NEXT_EXIT
+        .lock()
+        .expect("stall set")
+        .remove(&owner_server_id);
+    if asked {
+        std::future::pending::<()>().await;
     }
-    if claimed
-        .compare_exchange(false, true, Ordering::SeqCst, Ordering::SeqCst)
-        .is_err()
-    {
-        return;
-    }
-    // Park forever until abort; avoid long timers so current-thread tests stay deterministic.
-    std::future::pending::<()>().await;
 }
-
-#[cfg(not(any(test, feature = "webtransport_test_seams")))]
-async fn maybe_stall_task_exit(_kind: TaskKind) {}
 
 struct DropGuard {
     f: Option<Box<dyn FnOnce() + Send>>,

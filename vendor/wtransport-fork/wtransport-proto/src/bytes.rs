@@ -750,9 +750,15 @@ mod tests {
 
     #[test]
     fn read_buffer() {
-        let mut buffer_reader = BufferReader::new(utils::BUFFER_TEST);
-        let value = buffer_reader.get_bytes(utils::BUFFER_TEST.len()).unwrap();
+        let source = utils::BUFFER_TEST.to_vec();
+        let mut buffer_reader = BufferReader::new(&source);
+        let value = buffer_reader.get_bytes(source.len()).unwrap();
         assert_eq!(value, utils::BUFFER_TEST);
+        assert!(
+            std::ptr::eq(value, source.as_slice()),
+            "borrow original bytes"
+        );
+        assert_eq!(buffer_reader.offset(), source.len(), "advance cursor");
     }
 
     #[tokio::test]
@@ -844,12 +850,30 @@ mod tests {
     #[tokio::test]
     async fn none_async() {
         let mut reader = utils::StepReader::new(vec![]);
-        assert!(reader.get_varint().await.is_err());
-        assert!(reader.get_buffer(&mut [0x0]).await.is_err());
+        assert!(
+            matches!(reader.get_varint().await, Err(IoReadError::ImmediateFin)),
+            "empty varint"
+        );
+        assert!(
+            matches!(
+                reader.get_buffer(&mut [0x0]).await,
+                Err(IoReadError::ImmediateFin)
+            ),
+            "empty buffer"
+        );
 
         let mut writer = utils::StepWriter::new(Some(0));
-        assert!(writer.put_varint(VarInt::from_u32(0)).await.is_err());
-        assert!(writer.put_buffer(&[0x0]).await.is_err());
+        assert!(
+            matches!(
+                writer.put_varint(VarInt::from_u32(0)).await,
+                Err(IoWriteError::Stopped)
+            ),
+            "stopped varint"
+        );
+        assert!(
+            matches!(writer.put_buffer(&[0x0]).await, Err(IoWriteError::Stopped)),
+            "stopped buffer"
+        );
     }
 
     #[tokio::test]

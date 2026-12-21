@@ -2,22 +2,6 @@
 
 use super::*;
 
-/// A peer-accepted stream being classified and read.
-pub(super) struct InStream {
-    /// First varint on the stream: H3 stream/frame type. None until decoded.
-    pub(super) kind: Option<u64>,
-    pub(super) is_bidi: bool,
-    /// For WT streams: whether the session-id varint has been consumed.
-    pub(super) sid_read: bool,
-    /// WT session id (CONNECT stream id) once the sid varint is read.
-    pub(super) wt_session_id: Option<u64>,
-    /// WT stream handle once classified as a WebTransport stream.
-    pub(super) handle: Option<u32>,
-    /// Server request/CONNECT stream passed admission (cap + rate limit).
-    pub(super) connect_admitted: bool,
-    pub(super) buf: Vec<u8>,
-}
-
 /// The credit we grant the peer on one session, and whether that peer has
 /// shown it runs session flow control (sent any flow-control capsule on it).
 pub(super) struct RecvRecord {
@@ -30,13 +14,13 @@ pub(super) struct RecvRecord {
 pub(super) fn release_recv_credit(
     recv_flow: &mut HashMap<StreamId, RecvRecord>,
     session_id: u64,
-    bidi: bool,
+    kind: StreamKind,
 ) {
     if let Some(rec) = recv_flow
         .iter_mut()
         .find_map(|(sid, rec)| (u64::from(*sid) == session_id).then_some(rec))
     {
-        rec.flow.note_released(bidi);
+        rec.flow.note_released(kind);
     }
 }
 
@@ -55,7 +39,7 @@ pub(super) const MAX_PENDING_PROTOCOL_BYTES: usize = 64 * 1024;
 
 /// Client secondary CONNECT awaiting a 200 response.
 pub(super) struct PendingClientConnect {
-    pub(super) rx: Vec<u8>,
+    pub(super) rx: FrameBuf,
     pub(super) deadline: Option<Instant>,
 }
 
@@ -64,15 +48,12 @@ pub(super) struct Session {
     /// Protocol bytes waiting for send credit, per QUIC send stream.
     pub(super) pending_out: HashMap<StreamId, PendingOut>,
     pub(super) authority: String,
-    /// A complete SETTINGS frame arrived, even when its payload failed decoding.
-    pub(super) settings_received: bool,
+    /// The peer's SETTINGS, set only when its frame decoded.
     pub(super) peer_settings: Option<h3::PeerSettings>,
     pub(super) control_send_stream: Option<StreamId>,
-    /// Primary CONNECT bidi stream id (client: self-opened; server: first
-    /// accepted). Session id for datagrams/streams is this stream's id.
-    pub(super) connect_stream: Option<StreamId>,
+    pub(super) primary: Primary,
     /// Additional established CONNECT stream ids (multi-session). Together with
-    /// `connect_stream` these are the live WT sessions on this QUIC connection.
+    /// the live primary these are the WT sessions on this QUIC connection.
     pub(super) extra_sessions: HashSet<StreamId>,
     /// CONNECT streams of sessions we closed, whose receive half is stopped
     /// once the peer acknowledges our close capsule and FIN. Sending the
@@ -81,12 +62,6 @@ pub(super) struct Session {
     pub(super) connect_stop_after_fin_ack: HashSet<StreamId>,
     /// Client: secondary CONNECTs awaiting SETTINGS/200 (keyed by stream id).
     pub(super) pending_client_connects: HashMap<StreamId, PendingClientConnect>,
-    /// True when we (client) opened the primary CONNECT stream ourselves.
-    pub(super) connect_self_opened: bool,
-    pub(super) established: bool,
-    /// Set once the *primary* WT session has been closed (graceful CONNECT-stream
-    /// end), so Closed is emitted exactly once for the connection teardown path.
-    pub(super) connect_closed: bool,
     /// Deadline by which the connection must have carried a session. Before
     /// the first session is established it bounds a handshake that would
     /// otherwise hang forever because QUIC keep-alives defeat the idle timeout
@@ -94,8 +69,8 @@ pub(super) struct Session {
     /// period whenever the last session ends and disarmed by the next one
     /// (clean close). Cleared while any session is live.
     pub(super) connect_deadline: Option<Instant>,
-    pub(super) connect_rx: Vec<u8>,
-    pub(super) control_rx: Vec<u8>,
+    pub(super) connect_rx: FrameBuf,
+    pub(super) control_rx: FrameBuf,
     /// Inbound QPACK encoder-stream bytes awaiting instruction parse.
     pub(super) qpack_encoder_rx: Vec<u8>,
     /// Inbound QPACK decoder-stream bytes (peer ACKs / ICI).
@@ -125,7 +100,7 @@ pub(super) struct Session {
     pub(super) recv_flow: HashMap<StreamId, RecvRecord>,
     /// Client secondary CONNECT streams after their 200: undecoded H3 frame
     /// bytes. Unlike the primary/server paths these have no other rx buffer.
-    pub(super) extra_rx: HashMap<StreamId, Vec<u8>>,
+    pub(super) extra_rx: HashMap<StreamId, FrameBuf>,
     /// Self-opened bidi WT streams: id -> handle (inbound is raw WT data).
     pub(super) self_bidi: HashMap<StreamId, u32>,
     /// Inbound datagrams the endpoint dropped per live session (over the
@@ -142,24 +117,18 @@ impl Session {
     /// Pending client CONNECTs count toward `SETTINGS_WT_MAX_SESSIONS` so
     /// callers cannot open unbounded secondary streams while waiting on 200.
     pub(super) fn active_wt_count(&self) -> usize {
-        let primary = if primary_wt_session_live(
-            self.established,
-            self.connect_closed,
-            self.connect_stream.is_some(),
-        ) {
-            1
-        } else {
-            0
-        };
-        primary + self.extra_sessions.len() + self.pending_client_connects.len()
+        usize::from(self.primary.live_stream().is_some())
+            + self.extra_sessions.len()
+            + self.pending_client_connects.len()
     }
 
     pub(super) fn is_wt_connect(&self, id: StreamId) -> bool {
-        self.connect_stream == Some(id) || self.extra_sessions.contains(&id)
+        self.primary.stream() == Some(id) || self.extra_sessions.contains(&id)
     }
 
     pub(super) fn all_connect_streams(&self) -> impl Iterator<Item = StreamId> + '_ {
-        self.connect_stream
+        self.primary
+            .stream()
             .into_iter()
             .chain(self.extra_sessions.iter().copied())
     }
@@ -169,8 +138,9 @@ impl Session {
     /// inbound streams naming the dead session are rejected rather than
     /// demuxed onto it.
     pub(super) fn live_connect_streams(&self) -> impl Iterator<Item = StreamId> + '_ {
-        self.connect_stream
-            .filter(|_| !self.connect_closed)
+        self.primary
+            .stream()
+            .filter(|_| !self.primary.is_closed())
             .into_iter()
             .chain(self.extra_sessions.iter().copied())
     }
@@ -179,11 +149,7 @@ impl Session {
     /// (datagrams, streams, drain): established and not yet closed. A closed
     /// primary or a CONNECT still awaiting its answer does not resolve.
     pub(super) fn resolve_wt_session(&self, session_id: u64) -> Option<StreamId> {
-        self.connect_stream
-            .filter(|_| self.established && !self.connect_closed)
-            .into_iter()
-            .chain(self.extra_sessions.iter().copied())
-            .find(|sid| u64::from(*sid) == session_id)
+        live_wt_session(&self.primary, &self.extra_sessions, session_id)
     }
 
     /// Resolve a session id that may still be closed or aborted: a live
@@ -200,6 +166,20 @@ impl Session {
         self.live_connect_streams()
             .find(|sid| u64::from(*sid) / 4 == qsid)
     }
+}
+
+/// [`Session::resolve_wt_session`] over the two fields it reads, for a caller
+/// that holds another field of the session mutably.
+pub(super) fn live_wt_session(
+    primary: &Primary,
+    extra_sessions: &HashSet<StreamId>,
+    session_id: u64,
+) -> Option<StreamId> {
+    primary
+        .live_stream()
+        .into_iter()
+        .chain(extra_sessions.iter().copied())
+        .find(|sid| u64::from(*sid) == session_id)
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -245,6 +225,8 @@ impl CapacityWaitQueue {
 
 /// Result of trying to read one H3 frame header from a buffer.
 pub(super) enum FrameHdr {
+    /// This type is forbidden here, even if its length has not arrived.
+    Unexpected,
     /// Not enough bytes buffered yet — wait for more.
     Incomplete,
     /// Advertised length exceeds `MAX_H3_FRAME_SIZE`; the connection must close.

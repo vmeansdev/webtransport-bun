@@ -29,7 +29,7 @@ jobs:
           scan-type: fs
           scan-ref: .
           format: table
-          ignore-unfixed: true
+          ignore-unfixed: false
           severity: CRITICAL,HIGH
           exit-code: "1"
 
@@ -50,6 +50,6 @@ jobs:
           format: table
           scanners: vuln
           vuln-type: library
-          ignore-unfixed: true
+          ignore-unfixed: false
           severity: CRITICAL,HIGH
           exit-code: "1"

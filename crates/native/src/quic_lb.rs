@@ -207,7 +207,7 @@ pub fn decode_config_rotation(cid: &[u8]) -> Option<u8> {
 }
 
 mod generator;
-pub use generator::{parse_quic_lb_options, QuicLbCidGenerator};
+pub use generator::{QuicLbCidGenerator, parse_quic_lb_options};
 
 #[cfg(test)]
 #[path = "quic_lb_tests.rs"]

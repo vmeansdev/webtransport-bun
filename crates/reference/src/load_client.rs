@@ -1,37 +1,88 @@
 //! WebTransport load client. Connects to a server and generates datagram + stream load.
 //! Used by tools/load for CI and soak tests.
 
+#![expect(
+    clippy::print_stdout,
+    clippy::print_stderr,
+    reason = "CLI output is the tool's interface; tests/stdout_contract.rs pins which stream each line uses"
+)]
+
 #[path = "load_client/config.rs"]
 mod config;
-mod latency_probe;
+#[path = "load_client/deadline.rs"]
+mod deadline;
+#[path = "load_client/join_diagnostics.rs"]
+mod join_diagnostics;
 #[path = "load_client/pacing.rs"]
 mod pacing;
 #[path = "load_client/probes.rs"]
 mod probes;
+#[path = "load_client/reap.rs"]
+mod reap;
+#[path = "load_client/reconnect.rs"]
+mod reconnect;
 #[path = "load_client/run.rs"]
 mod run;
+#[path = "load_client/schedule_diagnostics.rs"]
+mod schedule_diagnostics;
 #[path = "load_client/session.rs"]
 mod session;
+#[path = "load_client/session_admission.rs"]
+mod session_admission;
+#[path = "load_client/session_load.rs"]
+mod session_load;
+#[path = "load_client/session_receive.rs"]
+mod session_receive;
+#[path = "load_client/socket.rs"]
+mod socket;
 #[path = "load_client/stats.rs"]
 mod stats;
+#[path = "load_client/stream_timer.rs"]
+mod stream_timer;
 #[cfg(test)]
 #[path = "load_client_tests.rs"]
 mod tests;
 
 use config::*;
-use latency_probe::STAMP_BYTES;
 use pacing::*;
 use probes::*;
+use reference::latency_probe::{self, STAMP_BYTES};
 use run::*;
 use session::*;
+#[cfg(test)]
+use session_admission::count_refused_after_accept;
 use stats::*;
 use std::time::Duration;
 
-fn main() -> Result<(), Box<dyn std::error::Error>> {
-    let mut args = std::env::args().skip(1);
+/// The command line, as parsed and checked.
+#[derive(Debug)]
+struct Cli {
+    mode: ClientMode,
+    url: String,
+    sessions: usize,
+    ramp: Duration,
+    duration_secs: u64,
+    datagrams_per_sec: u64,
+    streams_per_sec: u64,
+    max_session_errors: u64,
+    max_datagram_errors: u64,
+    max_stream_errors: u64,
+    reconnect_hold_ms: u64,
+    skip_probes: bool,
+    payload_bytes: usize,
+    arrival: ArrivalProfile,
+    tick_hz: u64,
+    latency_stamp: bool,
+}
+
+/// The stream timer's period is a whole number of nanoseconds.
+const MAX_STREAMS_PER_SEC: u64 = 1_000_000_000;
+
+fn parse_args(mut args: impl Iterator<Item = String>) -> Result<Cli, Box<dyn std::error::Error>> {
     let mut mode = ClientMode::Load;
     let mut url = DEFAULT_URL.to_string();
     let mut sessions = DEFAULT_SESSIONS;
+    let mut ramp = Duration::ZERO;
     let mut duration_secs = DEFAULT_DURATION_SECS;
     let mut datagrams_per_sec = DEFAULT_DATAGRAMS_PER_SEC;
     let mut streams_per_sec = DEFAULT_STREAMS_PER_SEC;
@@ -52,6 +103,13 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             "--sessions" => {
                 sessions = parse_or_default("--sessions", args.next(), DEFAULT_SESSIONS)
             }
+            "--ramp-ms" => {
+                let ms = args.next().ok_or("missing --ramp-ms")?.parse::<u64>()?;
+                if ms > 20_000 {
+                    return Err("--ramp-ms exceeds 20000".into());
+                }
+                ramp = Duration::from_millis(ms);
+            }
             "--duration" => {
                 duration_secs = parse_or_default("--duration", args.next(), DEFAULT_DURATION_SECS)
             }
@@ -64,7 +122,11 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             }
             "--streams-per-sec" => {
                 streams_per_sec =
-                    parse_or_default("--streams-per-sec", args.next(), DEFAULT_STREAMS_PER_SEC)
+                    parse_or_default("--streams-per-sec", args.next(), DEFAULT_STREAMS_PER_SEC);
+                // A faster rate rounds the stream timer's period to zero.
+                if streams_per_sec > MAX_STREAMS_PER_SEC {
+                    return Err(format!("--streams-per-sec exceeds {MAX_STREAMS_PER_SEC}").into());
+                }
             }
             "--max-session-errors" => {
                 max_session_errors = parse_or_default(
@@ -99,7 +161,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             "--arrival" => arrival = parse_arrival_profile(args.next().as_deref()),
             "--tick-hz" => tick_hz = parse_or_default("--tick-hz", args.next(), DEFAULT_TICK_HZ),
             "--latency-stamp" => latency_stamp = true,
-            _ => {}
+            other => return Err(format!("load-client: unknown flag {other}").into()),
         }
     }
 
@@ -112,6 +174,46 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     if arrival == ArrivalProfile::Tick && tick_hz == 0 {
         return Err("--arrival tick needs --tick-hz > 0".into());
     }
+
+    Ok(Cli {
+        mode,
+        url,
+        sessions,
+        ramp,
+        duration_secs,
+        datagrams_per_sec,
+        streams_per_sec,
+        max_session_errors,
+        max_datagram_errors,
+        max_stream_errors,
+        reconnect_hold_ms,
+        skip_probes,
+        payload_bytes,
+        arrival,
+        tick_hz,
+        latency_stamp,
+    })
+}
+
+fn main() -> Result<(), Box<dyn std::error::Error>> {
+    let Cli {
+        mode,
+        url,
+        sessions,
+        ramp,
+        duration_secs,
+        datagrams_per_sec,
+        streams_per_sec,
+        max_session_errors,
+        max_datagram_errors,
+        max_stream_errors,
+        reconnect_hold_ms,
+        skip_probes,
+        payload_bytes,
+        arrival,
+        tick_hz,
+        latency_stamp,
+    } = parse_args(std::env::args().skip(1))?;
 
     println!(
         "load-client: arrival={} tick_hz={} latency_stamp={}",
@@ -143,6 +245,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         mode,
         url: &url,
         num_sessions: sessions,
+        ramp,
         duration: Duration::from_secs(duration_secs),
         datagrams_per_sec,
         streams_per_sec,

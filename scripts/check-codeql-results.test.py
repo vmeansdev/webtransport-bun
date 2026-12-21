@@ -1,5 +1,6 @@
 """Benign SARIF fixtures for the CodeQL severity gate."""
 import copy
+import hashlib
 import io
 import runpy
 import tempfile
@@ -39,8 +40,8 @@ class CodeQLTests(unittest.TestCase):
 
     def review(self):
         item = {"alert": 1, "rule": "js/sample", "path": self.source.name, "region": [1, 5, 1, 10],
-                "score": "7.0", "sourceSha256": CHECKS["source_digest"](self.source),
-                "flowsSha256": CHECKS["flow_digest"](self.run, self.result)}
+                "score": "7.0", "sourceSha256": hashlib.sha256(b"let count = 1;\n").hexdigest(),
+                "flowsSha256": hashlib.sha256(b'[[["sample.js",1,5,1,10]]]').hexdigest()}
         self.policy["findings"].append(item)
 
     def test_scored_results_ignore_display_level_and_host_suppressions(self):

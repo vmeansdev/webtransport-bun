@@ -38,13 +38,19 @@ async function pair(
 		"127.0.0.1:4433",
 		{ ...clientEvents, onEstablished: () => (clientEstablished = true) },
 	);
-	const conn = client.connect("localhost");
-	const deadline = Date.now() + 3000;
-	while (!(serverEstablished && clientEstablished) && Date.now() < deadline) {
-		await Bun.sleep(5);
+	try {
+		const conn = client.connect("localhost");
+		const deadline = Date.now() + 3000;
+		while (!(serverEstablished && clientEstablished) && Date.now() < deadline) {
+			await Bun.sleep(5);
+		}
+		expect(serverEstablished && clientEstablished).toBe(true);
+		return { server, client, conn };
+	} catch (error) {
+		client.close();
+		server.close();
+		throw error;
 	}
-	expect(serverEstablished && clientEstablished).toBe(true);
-	return { server, client, conn };
 }
 
 describe("wasm WebTransport streams (P2)", () => {
@@ -58,16 +64,18 @@ describe("wasm WebTransport streams (P2)", () => {
 				// A peer stream opens paused until the host takes it.
 				onStreamOpened: (_conn, _session, stream) =>
 					serverRef?.streamResume(stream),
-				onStreamData: (_conn, stream, data, isFin) => {
+				onStreamData: (_conn, stream, data, isFin, token) => {
 					if (data.length > 0) serverRef?.streamWrite(stream, data);
+					if (token) serverRef?.releaseHostReservation(token);
 					if (isFin) serverRef?.streamFinish(stream);
 				},
 			},
 			{
 				onStreamOpened: (_conn, _session, stream) =>
 					clientRef?.streamResume(stream),
-				onStreamData: (_conn, _stream, data, isFin) => {
+				onStreamData: (_conn, _stream, data, isFin, token) => {
 					if (data.length > 0) echo.push(data.slice());
+					if (token) clientRef?.releaseHostReservation(token);
 					if (isFin) fin = true;
 				},
 			},
@@ -87,6 +95,12 @@ describe("wasm WebTransport streams (P2)", () => {
 			while (!fin && Date.now() < deadline) await Bun.sleep(5);
 			expect(fin).toBe(true);
 			expect(Buffer.concat(echo)).toEqual(Buffer.from("hello-bidi"));
+			for (const endpoint of [server, client]) {
+				expect(
+					JSON.parse(endpoint.governorSnapshot()),
+					"stream host reservations released",
+				).toMatchObject({ hostTokensActive: 0, queuedBytesGlobal: 0 });
+			}
 		} finally {
 			client.close();
 			server.close();
@@ -101,8 +115,9 @@ describe("wasm WebTransport streams (P2)", () => {
 			{
 				onStreamOpened: (_conn, _session, stream) =>
 					serverRef?.streamResume(stream),
-				onStreamData: (_conn, _stream, data, isFin) => {
+				onStreamData: (_conn, _stream, data, isFin, token) => {
 					if (data.length > 0) chunks.push(data.slice());
+					if (token) serverRef?.releaseHostReservation(token);
 					if (isFin) fin = true;
 				},
 			},
@@ -123,6 +138,12 @@ describe("wasm WebTransport streams (P2)", () => {
 			expect(fin).toBe(true);
 			const joined = Buffer.concat(chunks.map((c) => Buffer.from(c)));
 			expect(joined).toEqual(Buffer.from("uni-msg"));
+			for (const endpoint of [server, client]) {
+				expect(
+					JSON.parse(endpoint.governorSnapshot()),
+					"stream host reservations released",
+				).toMatchObject({ hostTokensActive: 0, queuedBytesGlobal: 0 });
+			}
 		} finally {
 			client.close();
 			server.close();

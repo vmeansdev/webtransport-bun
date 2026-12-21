@@ -192,7 +192,15 @@ async function createdStreamHalves(
 async function createdStreamClose(engine: Engine) {
 	return withRig(engine, {}, async (rig) => {
 		const { server, peer } = await serverCreatedPair(rig);
-		const close = await settledWithin(server.writer.close(), 2000);
+		const close = await withTimeout(
+			server.writer.close().then(
+				() => "fulfilled",
+				() => "rejected",
+			),
+			2000,
+			"server writer close",
+		);
+		expect(close, "server writer close must fulfill").toBe("fulfilled");
 		const peerEnd = await readWithTimeout(peer.reader, WAIT_MS, "peer end");
 		await peer.writer.write(Uint8Array.of(5));
 		const read = await readWithTimeout(server.reader, WAIT_MS, "server read");
@@ -272,7 +280,12 @@ async function openWithoutCredit(
 			kind === "bidi"
 				? from.createBidirectionalStream({ waitUntilAvailable: wait })
 				: from.createUnidirectionalStream({ waitUntilAvailable: wait });
-		let opened = 0;
+		// Keep every owner reachable through refusal. A collected uni stream
+		// can release its slot while the next open is waiting.
+		const held: unknown[] = [];
+		const openedBeforeRefusal = () =>
+			held.length > 0 &&
+			held.every((stream) => typeof stream === "object" && stream !== null);
 		for (;;) {
 			const started = performance.now();
 			const attempt = open();
@@ -286,7 +299,7 @@ async function openWithoutCredit(
 					const ended = await streamOutcome(() =>
 						withTimeout(attempt, WAIT_MS, "open after close"),
 					);
-					return { openedBeforeRefusal: opened > 0, ended };
+					return { openedBeforeRefusal: openedBeforeRefusal(), ended };
 				}
 			}
 			const result = await streamOutcome(() =>
@@ -294,12 +307,17 @@ async function openWithoutCredit(
 			);
 			const ms = performance.now() - started;
 			if ("ok" in result) {
-				opened++;
-				if (opened > MAX_CREDIT_OPENS) return { neverRefused: opened };
+				held.push(result.ok);
+				if (limit === "local")
+					expect(held.length, "local stream cap permits exactly one open").toBe(
+						1,
+					);
+				if (held.length > MAX_CREDIT_OPENS)
+					return { neverRefused: held.length };
 				continue;
 			}
 			return {
-				openedBeforeRefusal: opened > 0,
+				openedBeforeRefusal: openedBeforeRefusal(),
 				refused: result,
 				settled:
 					mode === "no wait"
@@ -405,6 +423,10 @@ async function writerAgainstStalledPeer(engine: Engine) {
 				return "never refused";
 			});
 			const waited = Date.now() - started;
+			expect(
+				written,
+				"writes must make progress before backpressure",
+			).toBeGreaterThan(0);
 			void client;
 			return {
 				refused,
@@ -481,7 +503,7 @@ const cases: StreamOpenCase[] = [
 	},
 	{
 		name: "a server-created bidi stream: writer.close() resolves while the peer's half is open",
-		expected: { close: "settled", peerDone: true, read: [5] },
+		expected: { close: "fulfilled", peerDone: true, read: [5] },
 		run: createdStreamClose,
 	},
 	{

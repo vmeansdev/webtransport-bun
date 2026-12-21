@@ -1,33 +1,21 @@
-//! Client limits, QPACK, congestion control, and QUIC/wtransport config builders.
+//! Client limits, congestion control, and QUIC/wtransport config builders.
 
 use super::client_bind_config;
 use super::tls::{build_client_tls_config, build_root_cert_store};
+use crate::error::{WtCode, WtError};
 use std::sync::Arc;
 
-pub(super) fn parse_client_limits(
-    opts_json: &str,
-) -> std::result::Result<crate::limits::Limits, String> {
-    let parsed: serde_json::Value = serde_json::from_str(opts_json)
-        .map_err(|e| format!("E_INTERNAL: invalid client options JSON: {}", e))?;
-    if let Some(limits) = parsed.get("limits") {
-        let s = serde_json::to_string(limits)
-            .map_err(|e| format!("E_INTERNAL: invalid limits payload: {}", e))?;
-        crate::limits::Limits::from_json(&s)
-    } else {
-        Ok(crate::limits::Limits::default())
-    }
-}
-
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
 pub(crate) enum CongestionControlMode {
     Default,
     Throughput,
     LowLatency,
 }
 
+/// An unknown name is a malformed argument, worded as the facade words it.
 pub(crate) fn parse_congestion_control(
     opts: &serde_json::Value,
-) -> std::result::Result<CongestionControlMode, String> {
+) -> std::result::Result<CongestionControlMode, WtError> {
     match opts
         .get("congestionControl")
         .and_then(|v| v.as_str())
@@ -36,58 +24,13 @@ pub(crate) fn parse_congestion_control(
         "default" => Ok(CongestionControlMode::Default),
         "throughput" => Ok(CongestionControlMode::Throughput),
         "low-latency" => Ok(CongestionControlMode::LowLatency),
-        other => Err(format!(
-            "E_INTERNAL: congestionControl must be \"default\", \"throughput\", or \"low-latency\", got \"{}\"",
-            other
+        other => Err(WtError::new(
+            WtCode::EInvalidArgument,
+            format!(
+                "congestionControl must be \"default\", \"throughput\", or \"low-latency\", got \"{other}\""
+            ),
         )),
     }
-}
-
-/// Hard cap on the advertised QPACK dynamic-table capacity, mirroring the
-/// fork's `MAX_QPACK_TABLE_CAPACITY` (64 KiB). We clamp here too so a bogus
-/// option never reaches the builder.
-pub(crate) const MAX_QPACK_TABLE_CAPACITY: u64 = 65_536;
-
-/// Capacity the `enableDynamicQpack` boolean preset expands to. Deliberately
-/// diverges from the wasm backend's blocked-streams default: native never
-/// advertises blocked_streams > 0 (the fork hardcodes it to 0), so the preset
-/// is capacity-only.
-pub(crate) const QPACK_DYNAMIC_PRESET_CAPACITY: u64 = 4096;
-
-/// Resolve the QPACK dynamic-table capacity to advertise from server/client
-/// options. `qpackMaxTableCapacity` (a number) wins when present — including an
-/// explicit `0` to force static-only — otherwise the `enableDynamicQpack`
-/// boolean expands to the preset. Absent both, the result is `0` (static-only,
-/// unchanged wire behavior). The value is clamped to
-/// [`MAX_QPACK_TABLE_CAPACITY`]. `qpackBlockedStreams` is intentionally not a
-/// settable option: the fork always advertises zero.
-///
-/// The public facade rejects null. At the internal JSON boundary null
-/// means omitted. Any other supplied value must be a nonnegative integer
-/// so a malformed request cannot silently select the dynamic preset.
-pub(crate) fn parse_qpack_max_table_capacity(
-    opts: &serde_json::Value,
-) -> std::result::Result<u64, String> {
-    match opts.get("qpackMaxTableCapacity") {
-        Some(serde_json::Value::Null) | None => {}
-        Some(value) => {
-            let n = value.as_u64().ok_or_else(|| {
-                "E_INVALID_ARGUMENT: qpackMaxTableCapacity must be a non-negative integer"
-                    .to_string()
-            })?;
-            return Ok(n.min(MAX_QPACK_TABLE_CAPACITY));
-        }
-    }
-
-    if opts
-        .get("enableDynamicQpack")
-        .and_then(|v| v.as_bool())
-        .unwrap_or(false)
-    {
-        return Ok(QPACK_DYNAMIC_PRESET_CAPACITY);
-    }
-
-    Ok(0)
 }
 
 /// Default client idle timeout. quinn's default is `None` (never), which leaves
@@ -204,18 +147,50 @@ pub(crate) fn build_client_tls_parts(
     }
 }
 
-#[allow(clippy::too_many_arguments)]
+/// The trust and transport settings a client endpoint is built from.
+#[derive(Clone, Copy)]
+pub(super) struct ClientTransportOptions<'a> {
+    pub(super) insecure_skip_verify: bool,
+    pub(super) ca_pem: Option<&'a str>,
+    pub(super) pinned_hashes: &'a [[u8; 32]],
+    pub(super) congestion_control: CongestionControlMode,
+    pub(super) idle_timeout_ms: u64,
+    pub(super) keep_alive_interval_ms: u64,
+    pub(super) qpack_max_table_capacity: u64,
+    pub(super) limits: &'a crate::limits::Limits,
+}
+
+#[cfg(test)]
+impl<'a> ClientTransportOptions<'a> {
+    /// Accept-any trust with the loopback tests' timeouts.
+    pub(super) fn insecure_loopback(limits: &'a crate::limits::Limits) -> Self {
+        Self {
+            insecure_skip_verify: true,
+            ca_pem: None,
+            pinned_hashes: &[],
+            congestion_control: CongestionControlMode::Default,
+            idle_timeout_ms: 60_000,
+            keep_alive_interval_ms: 10_000,
+            qpack_max_table_capacity: 0,
+            limits,
+        }
+    }
+}
+
 pub(super) fn build_wtransport_client_config(
-    insecure_skip_verify: bool,
-    ca_pem: Option<&str>,
-    pinned_hashes: &[[u8; 32]],
-    congestion_control: CongestionControlMode,
-    idle_timeout_ms: u64,
-    keep_alive_interval_ms: u64,
-    qpack_max_table_capacity: u64,
-    limits: &crate::limits::Limits,
+    options: &ClientTransportOptions<'_>,
     destination: Option<std::net::IpAddr>,
-) -> std::result::Result<wtransport::ClientConfig, Box<dyn std::error::Error + Send + Sync>> {
+) -> std::result::Result<wtransport::ClientConfig, crate::error::WtError> {
+    let ClientTransportOptions {
+        insecure_skip_verify,
+        ca_pem,
+        pinned_hashes,
+        congestion_control,
+        idle_timeout_ms,
+        keep_alive_interval_ms,
+        qpack_max_table_capacity,
+        limits,
+    } = *options;
     let transport_config = build_quic_transport_config(
         congestion_control,
         idle_timeout_ms,
@@ -224,7 +199,7 @@ pub(super) fn build_wtransport_client_config(
     );
 
     let tls_config = build_client_tls_parts(insecure_skip_verify, ca_pem, pinned_hashes)
-        .map_err(std::io::Error::other)?;
+        .map_err(crate::error::WtError::from_wire)?;
     Ok(wtransport::ClientConfig::builder()
         .with_bind_config(client_bind_config(destination))
         .with_custom_tls_and_transport(tls_config, transport_config)
@@ -234,17 +209,10 @@ pub(super) fn build_wtransport_client_config(
 
 /// Insecure client config for Rust loopback coverage tests only.
 #[cfg(test)]
-pub(crate) fn insecure_loopback_client_config(
-) -> std::result::Result<wtransport::ClientConfig, Box<dyn std::error::Error + Send + Sync>> {
+pub(crate) fn insecure_loopback_client_config()
+-> std::result::Result<wtransport::ClientConfig, crate::error::WtError> {
     build_wtransport_client_config(
-        true,
-        None,
-        &[],
-        CongestionControlMode::Default,
-        60_000,
-        10_000,
-        0,
-        &crate::limits::Limits::default(),
+        &ClientTransportOptions::insecure_loopback(&crate::limits::Limits::default()),
         Some("127.0.0.1".parse().expect("loopback")),
     )
 }

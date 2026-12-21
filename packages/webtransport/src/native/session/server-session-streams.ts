@@ -1,4 +1,5 @@
 import {
+	E_LIMIT_EXCEEDED,
 	E_SESSION_CLOSED,
 	unwrapNativeValue,
 	WebTransportError,
@@ -70,13 +71,26 @@ export class ServerSessionStreams {
 	): Promise<unknown> {
 		if (this.isClosed())
 			throw new WebTransportError(E_SESSION_CLOSED as ErrorCode);
-		const open =
-			kind === "bidi"
-				? () => this.nativeHandle.createBidiStream()
-				: () => this.nativeHandle.createUniStream();
+		let alreadyRefused = false;
+		const open = async () => {
+			try {
+				const result =
+					kind === "bidi"
+						? await this.nativeHandle.createBidiStream(alreadyRefused)
+						: await this.nativeHandle.createUniStream(alreadyRefused);
+				return unwrapNativeValue(result);
+			} catch (err) {
+				// Only the bare native cap error charged this counter. A
+				// peer-credit refusal carries detail and is not a local refusal.
+				if (err instanceof Error && err.message === E_LIMIT_EXCEEDED) {
+					alreadyRefused = true;
+				}
+				throw err;
+			}
+		};
 		try {
 			return await openStreamWithWait(
-				this.idle.reportRefusals(() => open().then(unwrapNativeValue)),
+				this.idle.reportRefusals(open),
 				options,
 				this.streamOpenWaitTimeoutMs,
 				this.isClosed,

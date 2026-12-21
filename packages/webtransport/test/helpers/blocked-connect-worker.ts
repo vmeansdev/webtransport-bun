@@ -26,6 +26,9 @@ self.onmessage = async (event: MessageEvent) => {
 	} else {
 		connecting.catch(() => {});
 	}
-	postMessage("blocking");
+	postMessage({
+		blocking: true,
+		held: !!(globalThis as { held?: unknown }).held,
+	});
 	Atomics.wait(new Int32Array(gate), 0, 0, 20_000);
 };

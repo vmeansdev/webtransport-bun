@@ -3,8 +3,8 @@
 use super::send_admission::Turn;
 use super::send_admission_server::GlobalTier;
 use super::send_budget::{SendChunk, SendReservation, Tier};
-use super::state::session_closed_error;
-use super::write_gate::{note_write_timeout, optional, WriteTurn};
+use super::write_error::WriteError;
+use super::write_gate::{WriteTurn, note_write_timeout, optional};
 use super::*;
 use napi::Result;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -55,38 +55,27 @@ fn piece_deadline(b: &StreamBudget) -> Instant {
 async fn admit_pieces(
     target: WriteTarget<'_>,
     turn: &mut WriteTurn<'_>,
-    mut bytes: Vec<u8>,
+    bytes: Vec<u8>,
     first_deadline: Option<Instant>,
-) -> Result<()> {
+) -> std::result::Result<(), WriteError> {
     let budget = target.budget;
     let Some(b) = budget else {
         if target.ended() {
-            return Err(target.ended_error());
+            return Err(target.ended_error().into());
         }
         let chunk = SendChunk::new(bytes, None);
         enqueue_piece(&target, turn, chunk, None).await?;
         turn.admitted();
         return Ok(());
     };
-    let len = bytes.len();
-    let mut offset = 0;
+    // One owned buffer, cut into pieces without copying.
+    let mut bytes = bytes::Bytes::from(bytes);
     let mut next_deadline = first_deadline;
-    while offset < len {
+    while !bytes.is_empty() {
         let deadline = next_deadline.take().unwrap_or_else(|| piece_deadline(b));
         let (reservation, n) =
-            reserve_piece(&target, turn, b, (len - offset) as u64, deadline).await?;
-        if n == 0 {
-            return Err(crate::error::from_reason(
-                "E_LIMIT_EXCEEDED: stream write budget cannot admit a byte",
-            ));
-        }
-        let n = n as usize;
-        // A write admitted whole is moved, not copied.
-        let data = if n == len {
-            std::mem::take(&mut bytes)
-        } else {
-            bytes[offset..offset + n].to_vec()
-        };
+            reserve_piece(&target, turn, b, bytes.len() as u64, deadline).await?;
+        let data = bytes.split_to(n as usize);
         // The chunk owns the reservation: every early return below (the
         // finish re-check, a send failure) drops it and releases the
         // global/session/stream bytes.
@@ -97,15 +86,17 @@ async fn admit_pieces(
         // follows the active write through its gate. An abrupt end cancels
         // even a chunk already waiting to enqueue.
         if target.ended() {
-            return Err(target.ended_error());
+            return Err(target.ended_error().into());
         }
         // On timeout or send failure the chunk drops here, releasing its
         // reservation, and nothing of it is ever written.
         enqueue_piece(&target, turn, chunk, Some(deadline)).await?;
         turn.admitted();
-        // The session may have ended while the chunk went in.
-        super::state::admitted_before_end(budget)?;
-        offset += n;
+        // The session may have ended while the chunk went in: the chunk is
+        // not sent, whatever the queue took.
+        if b.session_metrics.lifecycle.is_closed() {
+            return Err(WriteError::SESSION_CLOSED);
+        }
     }
     Ok(())
 }
@@ -117,26 +108,26 @@ async fn enqueue_piece(
     turn: &mut WriteTurn<'_>,
     chunk: SendChunk,
     deadline: Option<Instant>,
-) -> Result<()> {
+) -> std::result::Result<(), WriteError> {
     let cmd = match target.tx.try_send(StreamCmd::Data(chunk)) {
         Ok(()) => return Ok(()),
         Err(mpsc::error::TrySendError::Full(cmd)) => cmd,
-        Err(mpsc::error::TrySendError::Closed(_)) => return Err(target.ended_error()),
+        Err(mpsc::error::TrySendError::Closed(_)) => return Err(target.ended_error().into()),
     };
     turn.waits();
     let session = target.budget.map(|b| &b.session_metrics.lifecycle);
     let closing = optional(session.map(|s| s.closing()));
     if session.is_some_and(|s| s.is_closed()) {
-        return Err(session_closed_error());
+        return Err(WriteError::SESSION_CLOSED);
     }
     tokio::select! {
         biased;
-        _ = closing => Err(session_closed_error()),
-        _ = target.state.enqueues_cancelled() => Err(target.ended_error()),
-        sent = target.tx.send(cmd) => sent.map_err(|_| target.ended_error()),
+        _ = closing => Err(WriteError::SESSION_CLOSED),
+        _ = target.state.enqueues_cancelled() => Err(target.ended_error().into()),
+        sent = target.tx.send(cmd) => sent.map_err(|_| target.ended_error().into()),
         _ = optional(deadline.map(tokio::time::sleep_until)) => {
             note_write_timeout(target);
-            Err(crate::error::from_reason("E_BACKPRESSURE_TIMEOUT"))
+            Err(WriteError::TIMEOUT)
         }
     }
 }
@@ -152,17 +143,26 @@ async fn reserve_piece(
     b: &StreamBudget,
     remaining: u64,
     deadline: Instant,
-) -> Result<(SendReservation, u64)> {
+) -> std::result::Result<(SendReservation, u64), WriteError> {
     let session = &b.session_metrics.lifecycle;
     if session.is_closed() {
-        return Err(session_closed_error());
+        return Err(WriteError::SESSION_CLOSED);
     }
     if target.ended() {
-        return Err(target.ended_error());
+        return Err(target.ended_error().into());
     }
     let line = &b.session_metrics.stream_send_line;
     let server = &b.server_metrics.stream_send_line;
     let whole = remaining.min(b.max_reservation());
+    // A disabled budget can never make progress. Refuse before joining or
+    // waking either line, including when another stream is already waiting.
+    if whole == 0 {
+        return Err(crate::error::from_code(
+            crate::error::WtCode::ELimitExceeded,
+            "stream write budget cannot admit a byte",
+        )
+        .into());
+    }
     // A fast path refused for any reason joins the line, even when the refusal
     // came from another write's bytes on their way back: the join wakes the
     // first ready place, so no refusal goes unannounced.
@@ -180,7 +180,7 @@ async fn reserve_piece(
     // Bytes the end freed were released after the flag was set; the
     // reservation gives them back as it drops, outside the line's lock.
     if session.is_closed() {
-        return Err(session_closed_error());
+        return Err(WriteError::SESSION_CLOSED);
     }
     Ok(granted)
 }
@@ -196,7 +196,7 @@ async fn park(
     b: &StreamBudget,
     remaining: u64,
     deadline: Instant,
-) -> Result<(SendReservation, u64)> {
+) -> std::result::Result<(SendReservation, u64), WriteError> {
     let session = &b.session_metrics.lifecycle;
     let tier = GlobalTier {
         session: &b.session_metrics,
@@ -215,10 +215,10 @@ async fn park(
         let turn = place.turn().notified();
         tokio::pin!(closing, ended, turn);
         if session.is_closed() {
-            return Err(session_closed_error());
+            return Err(WriteError::SESSION_CLOSED);
         }
         if target.ended() {
-            return Err(target.ended_error());
+            return Err(target.ended_error().into());
         }
         let attempt = place.try_turn(
             || b.shared_send_room(),
@@ -239,7 +239,7 @@ async fn park(
         }
         if expired {
             note_write_timeout(target);
-            return Err(crate::error::from_reason("E_BACKPRESSURE_TIMEOUT"));
+            return Err(WriteError::TIMEOUT);
         }
         write.waits();
         tokio::select! {

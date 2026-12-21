@@ -21,7 +21,7 @@ use std::time::{Duration, Instant};
 use serde_json::json;
 
 use crate::datagram_mirror::MirrorOutcome;
-use crate::session::WOULD_BLOCK;
+use crate::session::SendRefusal::{SessionClosed, WouldBlock};
 
 /// Largest clump the schedule will pace as one unit.
 ///
@@ -81,44 +81,6 @@ const IDLE_EXIT: Duration = Duration::from_secs(5);
 /// a 427 µs cadence would land directly in the inter-clump jitter the residual
 /// 5 % loss was attributed to.
 const SPIN_SLACK: Duration = Duration::from_micros(150);
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) struct PacerConfig {
-    pub(crate) pps: u64,
-    pub(crate) clump: usize,
-    pub(crate) queue_ms: u64,
-}
-
-impl PacerConfig {
-    /// Datagrams the queue may hold before admission starts refusing.
-    ///
-    /// The knob is named in milliseconds but the bound is a **target count**,
-    /// and the conversion uses the *configured* rate. So `queue_ms` is the time
-    /// a full queue represents only while the pacer achieves `pps`: at half the
-    /// achieved rate the same 18 750 targets are 500 ms of work, not 250. Read
-    /// `queue_ms` as "milliseconds at the configured rate", and read the real
-    /// queue latency off the windowed stats as `pendingTargets ÷ achieved pps`
-    /// (`window.clumps × clump ÷ window seconds`).
-    ///
-    /// The bound is not a latency guarantee and cannot become one without
-    /// timestamping admissions, which would put a clock read on the JS thread's
-    /// per-target path to bound something the drain already bounds.
-    fn max_pending(&self) -> u64 {
-        // At least one clump, whatever the arithmetic says: a bound that admits
-        // nothing would turn the knob into a black hole.
-        (self.pps.saturating_mul(self.queue_ms) / 1_000).max(self.clump as u64)
-    }
-
-    fn interval(&self) -> Duration {
-        Duration::from_nanos(
-            (self.clump as u64)
-                .saturating_mul(1_000_000_000)
-                .checked_div(self.pps)
-                .unwrap_or(0)
-                .max(1),
-        )
-    }
-}
 
 /// The process-wide pacer configuration, resolved once: by the first
 /// `createServer({ egressPacer })` ([`install_config`]) or, failing that, from
@@ -190,35 +152,33 @@ mod core;
 #[cfg(test)]
 use config::reconcile;
 pub(crate) use config::{
-    check_config, install_config, option_config, pacer_config, parse_knob, Knob,
+    Knob, PacerConfig, check_config, install_config, option_config, pacer_config, parse_knob,
 };
 mod metrics;
 mod priority;
 mod reports;
 mod worker;
 
-use core::{pacer, wait_until, Job, PacerCore};
+use core::{Job, PacerCore, Worker, pacer, wait_until};
 #[cfg(test)]
 use metrics::Counters;
-#[cfg(test)]
-use metrics::{read_mark, take_mark, MARKS_MAX};
-pub(crate) use metrics::{snapshot, stats_json};
 use metrics::{
     ADMITTED, CLUMPS, DEFERRED_FAILURES, LATE_CLUMPS, LATE_NANOS_MAX, LATE_NANOS_MAX_WINDOW,
-    REFUSED, RESETS, SUBMITS, THREAD_STARTS, THREAD_START_FAILURES,
+    REFUSED, RESETS, SUBMITS, THREAD_START_FAILURES, THREAD_STARTS,
 };
+#[cfg(test)]
+use metrics::{MARKS_MAX, read_mark, take_mark};
+pub(crate) use metrics::{snapshot, stats_json};
+#[cfg(test)]
+use priority::{PriorityRequest, parse_priority};
 use priority::{apply_priority, priority_achieved, priority_json, priority_request};
 #[cfg(test)]
-use priority::{parse_priority, PriorityRequest};
-#[cfg(test)]
 use reports::MIRROR_REPORTS_CAP;
-pub(crate) use reports::{
-    admit_by_bytes, admit_count, admit_per_index, drain_reports, reports_dropped,
-};
-use reports::{record_report, reports as reports_ring, REPORTS_DROPPED};
+use reports::{REPORTS_DROPPED, record_report, reports as reports_ring};
+pub(crate) use reports::{admit_by_bytes, admit_count, drain_reports, reports_dropped};
 pub(crate) use worker::submit;
 #[cfg(test)]
-use worker::{drain_paced, FAIL_SPAWN_FOR_TESTS};
+use worker::{FAIL_SPAWN_FOR_TESTS, drain_paced};
 
 #[cfg(test)]
 #[path = "egress_pacer_tests.rs"]

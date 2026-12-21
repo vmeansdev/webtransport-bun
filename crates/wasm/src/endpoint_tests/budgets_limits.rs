@@ -11,7 +11,7 @@ fn rust_event_bytes_stay_reserved_through_bridge_transfer_and_teardown() {
         max_queued_bytes_per_stream: 4,
         ..WasmLimits::default()
     };
-    let mut endpoint = WtEndpoint::new_with_limits(true, saddr, caddr, limits).unwrap();
+    let mut endpoint = WtEndpoint::new_with_limits(Side::Server, saddr, caddr, limits).unwrap();
 
     endpoint.push_event(WtEvent::Datagram {
         conn: 7,
@@ -53,7 +53,7 @@ fn bridge_transfer_failure_fails_closed_instead_of_encoding_token_zero() {
         max_queued_bytes_per_stream: 2,
         ..WasmLimits::default()
     };
-    let mut endpoint = WtEndpoint::new_with_limits(true, saddr, caddr, limits).unwrap();
+    let mut endpoint = WtEndpoint::new_with_limits(Side::Server, saddr, caddr, limits).unwrap();
     endpoint.governor.set_host_token_ceiling_for_test(1);
     endpoint.push_event(WtEvent::Datagram {
         conn: 1,
@@ -102,11 +102,28 @@ fn bridge_transfer_failure_fails_closed_instead_of_encoding_token_zero() {
 fn event_item_cap_accepts_exact_boundary_and_rejects_limit_plus_one() {
     let caddr: SocketAddr = CADDR.parse().unwrap();
     let saddr: SocketAddr = SADDR.parse().unwrap();
-    let mut endpoint = WtEndpoint::new(true, saddr, caddr).unwrap();
-    endpoint.events = std::iter::repeat_n(WtEvent::Connected { conn: 1 }, 65_536).collect();
-    endpoint.event_reservations = std::iter::repeat_with(|| None).take(65_536).collect();
+    let mut endpoint = WtEndpoint::new(Side::Server, saddr, caddr).unwrap();
+    endpoint.events = std::iter::repeat_n(WtEvent::Connected { conn: 1 }, 65_535).collect();
+    endpoint.event_reservations = std::iter::repeat_with(|| None).take(65_535).collect();
 
     endpoint.push_event(WtEvent::Connected { conn: 2 });
+    assert_eq!(
+        endpoint.events.len(),
+        65_536,
+        "event 65536 must be admitted"
+    );
+    assert_eq!(endpoint.event_reservations.len(), 65_536);
+    assert!(matches!(
+        endpoint.events.back(),
+        Some(WtEvent::Connected { conn: 2 })
+    ));
+    assert_eq!(endpoint.take_last_error(), None);
+
+    endpoint.push_event(WtEvent::Connected { conn: 3 });
+    assert!(
+        matches!(endpoint.events.back(), Some(WtEvent::Connected { conn: 2 })),
+        "overflow must preserve the admitted tail"
+    );
     assert_eq!(endpoint.events.len(), 65_536);
     assert_eq!(endpoint.event_reservations.len(), 65_536);
     assert_eq!(
@@ -119,8 +136,8 @@ fn event_item_cap_accepts_exact_boundary_and_rejects_limit_plus_one() {
 fn error_close_releases_governor_budget_before_connection_lost() {
     let caddr: SocketAddr = CADDR.parse().unwrap();
     let saddr: SocketAddr = SADDR.parse().unwrap();
-    let mut server = WtEndpoint::new(true, saddr, caddr).unwrap();
-    let mut client = WtEndpoint::new(false, caddr, saddr).unwrap();
+    let mut server = WtEndpoint::new(Side::Server, saddr, caddr).unwrap();
+    let mut client = WtEndpoint::new(Side::Client, caddr, saddr).unwrap();
     let conn = client.connect("localhost") as u32;
     let mut established = false;
     for _ in 0..400 {
@@ -137,7 +154,7 @@ fn error_close_releases_governor_budget_before_connection_lost() {
         }
     }
     assert!(established, "session establishes before budget assertions");
-    assert!(client.open_stream(conn, 0, true) > 0);
+    assert!(client.open_stream(conn, 0, StreamKind::Bidi) > 0);
     let h = *client.id_to_handle.get(&conn).unwrap();
     assert!(
         client.session_reservations.contains_key(&h),
@@ -166,8 +183,9 @@ fn reliable_stream_data_larger_than_event_budget_is_backpressured_not_dropped() 
         max_queued_bytes_per_stream: 4 * 1024,
         ..WasmLimits::default()
     };
-    let mut server = WtEndpoint::new_with_limits(true, saddr, caddr, limits.clone()).unwrap();
-    let mut client = WtEndpoint::new_with_limits(false, caddr, saddr, limits).unwrap();
+    let mut server =
+        WtEndpoint::new_with_limits(Side::Server, saddr, caddr, limits.clone()).unwrap();
+    let mut client = WtEndpoint::new_with_limits(Side::Client, caddr, saddr, limits).unwrap();
     let conn = client.connect("localhost") as u32;
     let mut server_established = false;
     let mut client_established = false;
@@ -196,7 +214,7 @@ fn reliable_stream_data_larger_than_event_budget_is_backpressured_not_dropped() 
     }
     assert!(server_established && client_established);
 
-    let stream = client.open_stream(conn, 0, true);
+    let stream = client.open_stream(conn, 0, StreamKind::Bidi);
     assert!(stream >= 0);
     let stream = stream as u32;
     let payload: Vec<u8> = (0..64 * 1024).map(|index| (index % 251) as u8).collect();
@@ -260,7 +278,7 @@ fn full_event_queue_backpressures_reliable_stream_reads_without_losing_bytes() {
             }
         }
         if client_established && client_stream.is_none() {
-            let stream = server.open_stream(server_conn.expect("server conn"), 0, true);
+            let stream = server.open_stream(server_conn.expect("server conn"), 0, StreamKind::Bidi);
             assert!(stream >= 0);
         }
         if client_established && client_stream.is_some() {
@@ -319,9 +337,11 @@ fn releasing_one_host_token_resumes_other_connections_blocked_by_global_capacity
     let a_addr: SocketAddr = "127.0.0.1:1001".parse().unwrap();
     let b_addr: SocketAddr = "127.0.0.1:1002".parse().unwrap();
 
-    let mut server = WtEndpoint::new_with_limits(true, saddr, a_addr, limits.clone()).unwrap();
-    let mut client_a = WtEndpoint::new_with_limits(false, a_addr, saddr, limits.clone()).unwrap();
-    let mut client_b = WtEndpoint::new_with_limits(false, b_addr, saddr, limits).unwrap();
+    let mut server =
+        WtEndpoint::new_with_limits(Side::Server, saddr, a_addr, limits.clone()).unwrap();
+    let mut client_a =
+        WtEndpoint::new_with_limits(Side::Client, a_addr, saddr, limits.clone()).unwrap();
+    let mut client_b = WtEndpoint::new_with_limits(Side::Client, b_addr, saddr, limits).unwrap();
     client_a.connect("localhost");
     client_b.connect("localhost");
 
@@ -389,12 +409,11 @@ fn releasing_one_host_token_resumes_other_connections_blocked_by_global_capacity
             && client_a_established
             && client_b_established
             && !opened
+            && let (Some(conn_a), Some(conn_b)) = (conn_a, conn_b)
         {
-            if let (Some(conn_a), Some(conn_b)) = (conn_a, conn_b) {
-                assert!(server.open_stream(conn_a, 0, true) >= 0);
-                assert!(server.open_stream(conn_b, 0, true) >= 0);
-                opened = true;
-            }
+            assert!(server.open_stream(conn_a, 0, StreamKind::Bidi) >= 0);
+            assert!(server.open_stream(conn_b, 0, StreamKind::Bidi) >= 0);
+            opened = true;
         }
         if stream_a.is_some() && stream_b.is_some() {
             break;
@@ -434,12 +453,11 @@ fn releasing_one_host_token_resumes_other_connections_blocked_by_global_capacity
                     client_b.recv(now, src, &p);
                 }
             }
-            if let Some(encoded) = server.poll_event_encoded() {
-                if let Some((conn, _stream, _fin, data, token)) = decode_stream_data_event(&encoded)
-                {
-                    assert_eq!(data, b"aaaa");
-                    break 'token_a (conn, token);
-                }
+            if let Some(encoded) = server.poll_event_encoded()
+                && let Some((conn, _stream, _fin, data, token)) = decode_stream_data_event(&encoded)
+            {
+                assert_eq!(data, b"aaaa");
+                break 'token_a (conn, token);
             }
             if !moved {
                 let now = Instant::now();
@@ -521,6 +539,11 @@ fn capacity_wait_queue_deduplicates_and_round_robins_50k_waiters() {
 fn clamp_and_charge_helpers_cover_boundary_branches() {
     assert_eq!(clamp_varint_to_u32(0), 0);
     assert_eq!(clamp_varint_to_u32(u32::MAX as u64), u32::MAX);
+    assert_eq!(
+        clamp_varint_to_u32(u64::from(u32::MAX) + 1),
+        u32::MAX,
+        "first overflow must saturate instead of wrapping"
+    );
     assert_eq!(clamp_varint_to_u32(u64::MAX), u32::MAX);
 
     assert_eq!(clamp_wt_max_sessions(0), 1);
@@ -538,7 +561,7 @@ fn clamp_and_charge_helpers_cover_boundary_branches() {
 fn connect_on_server_and_limit_exhaustion_fail_closed() {
     let caddr: SocketAddr = CADDR.parse().unwrap();
     let saddr: SocketAddr = SADDR.parse().unwrap();
-    let mut server = WtEndpoint::new(true, saddr, caddr).unwrap();
+    let mut server = WtEndpoint::new(Side::Server, saddr, caddr).unwrap();
     assert_eq!(server.connect("localhost"), -1);
     assert_eq!(
         server.take_last_error().as_deref(),
@@ -550,13 +573,15 @@ fn connect_on_server_and_limit_exhaustion_fail_closed() {
         max_sessions: 1,
         ..WasmLimits::default()
     };
-    let mut client = WtEndpoint::new_with_limits(false, caddr, saddr, limits).unwrap();
+    let mut client = WtEndpoint::new_with_limits(Side::Client, caddr, saddr, limits).unwrap();
     assert!(client.connect("localhost") >= 0);
     assert_eq!(client.connect("localhost"), -1);
-    assert!(client
-        .take_last_error()
-        .unwrap_or_default()
-        .contains("E_LIMIT_EXCEEDED"));
+    assert!(
+        client
+            .take_last_error()
+            .unwrap_or_default()
+            .contains("E_LIMIT_EXCEEDED")
+    );
 }
 
 // Native answers a CONNECT over the handshake rate with 429 after the QUIC
@@ -573,10 +598,18 @@ fn server_handshake_rate_limit_answers_the_connect_with_429() {
         handshakes_burst: 1,
         ..WasmRateLimits::default()
     };
-    let mut server =
-        WtEndpoint::new_with_limits_and_rate_limits(true, saddr, caddr, limits.clone(), rate)
-            .unwrap();
-    let mut client = WtEndpoint::new_with_limits(false, caddr, saddr, limits).unwrap();
+    let mut server = WtEndpoint::with_options(
+        Side::Server,
+        saddr,
+        caddr,
+        EndpointOptions {
+            limits: limits.clone(),
+            rate_limits: rate,
+            ..EndpointOptions::default()
+        },
+    )
+    .unwrap();
+    let mut client = WtEndpoint::new_with_limits(Side::Client, caddr, saddr, limits).unwrap();
     // Exhaust the handshake burst for the client's address.
     let _ = server
         .rate_limiter
@@ -629,8 +662,8 @@ fn server_handshake_rate_limit_answers_the_connect_with_429() {
 fn server_closes_a_new_peer_when_the_rate_limit_table_is_pinned_full() {
     let caddr: SocketAddr = CADDR.parse().unwrap();
     let saddr: SocketAddr = SADDR.parse().unwrap();
-    let mut server = WtEndpoint::new(true, saddr, caddr).unwrap();
-    let mut client = WtEndpoint::new(false, caddr, saddr).unwrap();
+    let mut server = WtEndpoint::new(Side::Server, saddr, caddr).unwrap();
+    let mut client = WtEndpoint::new(Side::Client, caddr, saddr).unwrap();
     let now = Instant::now();
     let mut pinned = 0u32;
     let full = (0..1_000_000u32).any(|i| {
@@ -676,9 +709,11 @@ fn server_closes_a_new_peer_when_the_rate_limit_table_is_pinned_full() {
     }
     let detail = server_close_detail.expect("the server must report the refusal");
     assert!(detail.starts_with("E_RATE_LIMITED"), "{detail}");
-    assert!(server
-        .take_last_error()
-        .is_some_and(|e| e.starts_with("E_RATE_LIMITED")));
+    assert!(
+        server
+            .take_last_error()
+            .is_some_and(|e| e.starts_with("E_RATE_LIMITED"))
+    );
     assert!(!client_established);
     assert!(
         client_closed,
@@ -699,7 +734,7 @@ fn process_in_stream_rejects_when_handle_space_exhausted() {
     let h = ConnectionHandle(0);
     let connect = StreamId::new(Side::Client, Dir::Bi, 0);
 
-    let mut server2 = WtEndpoint::new(true, saddr, caddr).unwrap();
+    let mut server2 = WtEndpoint::new(Side::Server, saddr, caddr).unwrap();
     server2.handle_to_id.insert(h, 2);
     server2.id_to_handle.insert(2, h);
     server2.next_stream = i32::MAX as u32 + 1;
@@ -708,8 +743,7 @@ fn process_in_stream_rejects_when_handle_space_exhausted() {
         .attach_connection(2, caddr, Instant::now());
     let wt2 = StreamId::new(Side::Client, Dir::Uni, 1);
     let mut sess2 = Session {
-        established: true,
-        connect_stream: Some(connect),
+        primary: Primary::live_accepted(connect),
         ..Session::default()
     };
     sess2.in_streams.insert(
@@ -717,11 +751,8 @@ fn process_in_stream_rejects_when_handle_space_exhausted() {
         InStream {
             kind: None,
             is_bidi: false,
-            sid_read: false,
-            wt_session_id: None,
-            handle: None,
-            connect_admitted: false,
-            buf: Vec::new(),
+            role: InRole::Unrouted,
+            buf: Vec::new().into(),
         },
     );
     server2.sessions.insert(h, sess2);
@@ -744,7 +775,7 @@ fn admit_new_connection_covers_handshake_and_session_limits() {
     let caddr: SocketAddr = CADDR.parse().unwrap();
     let saddr: SocketAddr = SADDR.parse().unwrap();
     let mut server2 = WtEndpoint::new_with_limits(
-        true,
+        Side::Server,
         saddr,
         caddr,
         WasmLimits {
@@ -762,7 +793,7 @@ fn admit_new_connection_covers_handshake_and_session_limits() {
     drop(hold);
 
     let mut server3 = WtEndpoint::new_with_limits(
-        true,
+        Side::Server,
         saddr,
         caddr,
         WasmLimits {
@@ -786,15 +817,17 @@ fn process_in_stream_rate_limits_server_stream_opens() {
     let caddr: SocketAddr = CADDR.parse().unwrap();
     let saddr: SocketAddr = SADDR.parse().unwrap();
     let now = Instant::now();
-    let mut server = WtEndpoint::new_with_limits_and_rate_limits(
-        true,
+    let mut server = WtEndpoint::with_options(
+        Side::Server,
         saddr,
         caddr,
-        WasmLimits::default(),
-        WasmRateLimits {
-            stream_opens_per_sec: 1,
-            stream_opens_burst: 1,
-            ..WasmRateLimits::default()
+        EndpointOptions {
+            rate_limits: WasmRateLimits {
+                stream_opens_per_sec: 1,
+                stream_opens_burst: 1,
+                ..WasmRateLimits::default()
+            },
+            ..EndpointOptions::default()
         },
     )
     .unwrap();
@@ -813,8 +846,7 @@ fn process_in_stream_rate_limits_server_stream_opens() {
         .check_connection(now, 1, RateLimitDimension::StreamOpen)
         .unwrap();
     let mut sess = Session {
-        established: true,
-        connect_stream: Some(connect),
+        primary: Primary::live_accepted(connect),
         ..Session::default()
     };
     sess.in_streams.insert(
@@ -822,11 +854,8 @@ fn process_in_stream_rate_limits_server_stream_opens() {
         InStream {
             kind: None,
             is_bidi: false,
-            sid_read: false,
-            wt_session_id: None,
-            handle: None,
-            connect_admitted: false,
-            buf: Vec::new(),
+            role: InRole::Unrouted,
+            buf: Vec::new().into(),
         },
     );
     server.sessions.insert(h, sess);
@@ -835,10 +864,12 @@ fn process_in_stream_rate_limits_server_stream_opens() {
     crate::varint::encode(u64::from(connect), &mut bytes);
     bytes.extend_from_slice(b"z");
     server.process_in_stream(h, wt, &bytes, false, now);
-    assert!(server
-        .take_last_error()
-        .unwrap_or_default()
-        .contains("E_RATE_LIMITED"));
+    assert!(
+        server
+            .take_last_error()
+            .unwrap_or_default()
+            .contains("E_RATE_LIMITED")
+    );
 }
 
 #[test]
@@ -846,7 +877,7 @@ fn poll_event_encoded_closes_registered_connection_on_token_exhaustion() {
     let caddr: SocketAddr = CADDR.parse().unwrap();
     let saddr: SocketAddr = SADDR.parse().unwrap();
     let mut endpoint = WtEndpoint::new_with_limits(
-        true,
+        Side::Server,
         saddr,
         caddr,
         WasmLimits {

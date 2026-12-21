@@ -2,8 +2,8 @@
 
 use super::send_admission::StreamRoom;
 use super::*;
-use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering};
 
 /// The step in which the write bridge gives back send bytes the transport has
 /// accepted.
@@ -94,7 +94,7 @@ impl StreamBudget {
 /// read of a refusal: see [`StreamBudget::release_send`].
 fn take(counter: &AtomicU64, n: u64, max: u64) -> bool {
     counter
-        .fetch_update(Ordering::SeqCst, Ordering::SeqCst, |c| {
+        .try_update(Ordering::SeqCst, Ordering::SeqCst, |c| {
             c.checked_add(n)
                 .and_then(|next| (next <= max).then_some(next))
         })
@@ -136,13 +136,16 @@ impl Drop for SendReservation {
 /// written it. Dropped unwritten (a failed write, a reset, a drained queue),
 /// it gives back whatever it still holds.
 pub(crate) struct SendChunk {
-    data: Vec<u8>,
+    data: bytes::Bytes,
     reservation: Option<SendReservation>,
 }
 
 impl SendChunk {
-    pub(super) fn new(data: Vec<u8>, reservation: Option<SendReservation>) -> Self {
-        Self { data, reservation }
+    pub(super) fn new(data: impl Into<bytes::Bytes>, reservation: Option<SendReservation>) -> Self {
+        Self {
+            data: data.into(),
+            reservation,
+        }
     }
 
     pub(super) fn as_bytes(&self) -> &[u8] {

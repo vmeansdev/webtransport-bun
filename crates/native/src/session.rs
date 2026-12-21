@@ -1,9 +1,10 @@
 //! Session capacity, datagram, and stream helpers (NAPI-free).
 //! NAPI bindings live in `session_napi.rs`. Coverage floors target this module.
 
+use crate::client_stream::StreamKind;
 use napi::Result;
-use std::sync::atomic::Ordering;
 use std::sync::Arc;
+use std::sync::atomic::Ordering;
 use tokio::sync::Notify;
 use tokio::time::{Duration, Instant};
 
@@ -20,6 +21,7 @@ pub(crate) struct StreamCapacityView {
     pub max_bidi: u64,
     pub max_uni: u64,
     pub notify: Arc<Notify>,
+    pub global_notify: Arc<Notify>,
 }
 
 /// Outcome of asking the JS-facing datagram channel for room.
@@ -48,7 +50,7 @@ pub(crate) fn reserve_datagram_permit<T>(
 /// Pure capacity predicate used by stream-open waiters.
 #[cfg(test)]
 pub(crate) fn stream_kind_has_capacity(
-    kind: &str,
+    kind: StreamKind,
     global_active: u64,
     max_global: u64,
     session_metrics: &SessionMetrics,
@@ -67,7 +69,7 @@ pub(crate) fn stream_kind_has_capacity(
 }
 
 pub(crate) fn stream_kind_view_has_capacity(
-    kind: &str,
+    kind: StreamKind,
     global_active: u64,
     max_global: u64,
     bidi_active: u64,
@@ -77,9 +79,8 @@ pub(crate) fn stream_kind_view_has_capacity(
 ) -> bool {
     let global_ok = global_active < max_global;
     let kind_ok = match kind {
-        "bidi" => bidi_active < max_bidi,
-        "uni" => uni_active < max_uni,
-        _ => false,
+        StreamKind::Bidi => bidi_active < max_bidi,
+        StreamKind::Uni => uni_active < max_uni,
     };
     global_ok && kind_ok
 }
@@ -90,26 +91,24 @@ pub(crate) fn stream_kind_view_has_capacity(
 /// caller's closure type.
 pub(crate) async fn wait_stream_kind_capacity_with_timeout(
     timeout_ms: u32,
-    kind: &'static str,
+    kind: StreamKind,
     load: &mut (dyn FnMut() -> Option<StreamCapacityView> + Send),
 ) -> Result<()> {
     let deadline = Instant::now() + Duration::from_millis(timeout_ms as u64);
+    let closed = || napi::Error::from_reason("E_SESSION_CLOSED");
+    let timed_out = || napi::Error::from_reason("E_BACKPRESSURE_TIMEOUT");
+    // The session and its owning server keep these notifiers for their
+    // lifetime. This first snapshot can already be stale when load returns.
+    let signals = load().ok_or_else(closed)?;
     loop {
-        let Some(view) = load() else {
-            return Err(napi::Error::from_reason("E_SESSION_CLOSED"));
-        };
-        // Register the wakeup BEFORE re-checking capacity so a
-        // `notify_waiters()` fired by a StreamGuard drop between the check
-        // and the await is not lost (tokio Notify stores no permit). Without
-        // this, a stream freed in that window leaves the waiter sleeping the
-        // full timeout and yielding a spurious E_BACKPRESSURE_TIMEOUT.
-        // `enable()` enrolls the future in the waiter list NOW — a pinned
-        // Notified does not register until its first poll, so without this
-        // the window the ordering is meant to close stays open.
-        let notified = view.notify.notified();
-        tokio::pin!(notified);
-        notified.as_mut().enable();
-
+        // Register both before reading the counters. A guard may be dropped
+        // or a provisional reservation rolled back during that read.
+        let local = signals.notify.notified();
+        let global = signals.global_notify.notified();
+        tokio::pin!(local, global);
+        local.as_mut().enable();
+        global.as_mut().enable();
+        let view = load().ok_or_else(closed)?;
         if stream_kind_view_has_capacity(
             kind,
             view.global_active,
@@ -121,14 +120,21 @@ pub(crate) async fn wait_stream_kind_capacity_with_timeout(
         ) {
             return Ok(());
         }
-        let now = Instant::now();
-        if now >= deadline {
-            return Err(napi::Error::from_reason("E_BACKPRESSURE_TIMEOUT"));
+        if Instant::now() >= deadline {
+            return Err(timed_out());
         }
-        let remain = deadline.saturating_duration_since(now);
-        tokio::time::timeout(remain, notified)
-            .await
-            .map_err(|_| napi::Error::from_reason("E_BACKPRESSURE_TIMEOUT"))?;
+        // While locally blocked, only this session can free the necessary
+        // slot or end the wait by closing. Recheck both limits on every wake.
+        let local_blocked = match kind {
+            StreamKind::Bidi => view.bidi_active >= view.max_bidi,
+            StreamKind::Uni => view.uni_active >= view.max_uni,
+        };
+        tokio::select! {
+            biased;
+            _ = tokio::time::sleep_until(deadline) => return Err(timed_out()),
+            _ = local => {},
+            _ = global, if !local_blocked => {},
+        }
     }
 }
 
@@ -200,18 +206,17 @@ pub(crate) use datagrams_recv::{
 #[cfg(test)]
 pub(crate) use datagrams_send::send_datagram_mirror_paced_with;
 pub(crate) use datagrams_send::{
-    send_datagram_mirror_for_owner, send_datagram_mirror_paced_for_owner,
-    try_send_datagram_for_session, try_send_datagram_on_state, WOULD_BLOCK,
-};
-pub(crate) use stream_discard::{
-    discard_bidi_streams_for_session, discard_uni_streams_for_session,
+    SendRefusal, send_datagram_mirror_for_owner, send_datagram_mirror_paced_for_owner,
+    try_send_datagram_for_session, try_send_datagram_on_state,
 };
 #[cfg(test)]
 use stream_discard::{
-    discard_error_is_expected, discard_error_is_terminal, discard_streams_for_session,
-    drain_queued_discard_streams, finish_stream_discard, lock_with_deadline,
-    wait_for_stream_discard, DiscardableStream, StreamDiscardOutcome, StreamDiscardSink,
-    STREAM_DISCARD_QUEUE_IDLE,
+    DiscardableStream, STREAM_DISCARD_QUEUE_IDLE, StreamDiscardOutcome, StreamDiscardSink,
+    discard_streams_for_session, drain_queued_discard_streams, finish_stream_discard,
+    lock_with_deadline, wait_for_stream_discard,
+};
+pub(crate) use stream_discard::{
+    discard_bidi_streams_for_session, discard_uni_streams_for_session,
 };
 pub(crate) use streams::*;
 

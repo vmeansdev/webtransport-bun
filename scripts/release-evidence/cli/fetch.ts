@@ -10,6 +10,7 @@ import {
 	targetCommit,
 	targetRepository,
 } from "./package-target.ts";
+import { checkPublishInput } from "./publish-input.ts";
 import { verifiedRunProducer } from "./run-producer.ts";
 
 // --------------------------------------------------------------------------- fetch
@@ -59,6 +60,11 @@ export function fetchCommand(args: Args): void {
 			throw new Error(
 				`could not download artifact ${artifact} from run ${runId}`,
 			);
+		if (
+			many(args, "--claim").includes("package-artifact") &&
+			(one(args, "--status") ?? "passed") === "passed"
+		)
+			checkPublishInput(into);
 		const selects = many(args, "--select");
 		const inputs =
 			selects.length === 0

@@ -8,17 +8,20 @@ impl WtEndpoint {
             return;
         };
         loop {
-            let (hdr, established, closed, connect_stream) = {
-                let Some(s) = self.sessions.get(&h) else {
-                    return;
-                };
-                (
-                    decode_frame_header(&s.connect_rx),
-                    s.established,
-                    s.connect_closed,
-                    s.connect_stream,
-                )
+            let Some(s) = self.sessions.get_mut(&h) else {
+                return;
             };
+            let established = s.primary.established();
+            let closed = s.primary.is_closed();
+            let connect_stream = s.primary.stream();
+            let phase = if closed {
+                ConnectPhase::Other
+            } else if established {
+                ConnectPhase::Tunnel
+            } else {
+                ConnectPhase::Response
+            };
+            let hdr = decode_connect_header(&s.connect_rx, phase);
             let (header, total, ftype) = match hdr {
                 FrameHdr::Ready {
                     header,
@@ -26,6 +29,14 @@ impl WtEndpoint {
                     ftype,
                 } => (header, total, ftype),
                 FrameHdr::Incomplete => return,
+                FrameHdr::Unexpected => {
+                    self.close_conn_protocol_error(
+                        h,
+                        H3_FRAME_UNEXPECTED,
+                        b"unexpected CONNECT frame",
+                    );
+                    return;
+                }
                 FrameHdr::TooLarge => {
                     self.close_conn_protocol_error(h, H3_EXCESSIVE_LOAD, b"H3 frame too large");
                     return;
@@ -34,13 +45,12 @@ impl WtEndpoint {
             if ftype != h3::frame::HEADERS {
                 // Post-200 DATA frames on the CONNECT stream carry session
                 // capsules (§6).
-                let capsule = self.sessions.get_mut(&h).and_then(|s| {
-                    let payload = (ftype == h3::frame::DATA && s.established && !s.connect_closed)
-                        .then(|| Some((s.connect_stream?, s.connect_rx[header..total].to_vec())))
-                        .flatten();
-                    s.connect_rx.drain(..total);
-                    payload
-                });
+                let capsule = s
+                    .primary
+                    .live_stream()
+                    .filter(|_| ftype == h3::frame::DATA)
+                    .map(|sid| (sid, s.connect_rx[header..total].to_vec()));
+                s.connect_rx.consume(total);
                 if let Some((sid, payload)) = capsule {
                     self.feed_session_capsules(h, sid, &payload);
                 }
@@ -49,24 +59,17 @@ impl WtEndpoint {
             if closed {
                 // Session already failed/closed; ignore further CONNECT frames
                 // (a late 200 must not resurrect a discarded session).
-                if let Some(s) = self.sessions.get_mut(&h) {
-                    s.connect_rx.drain(..total);
-                }
+                s.connect_rx.consume(total);
                 continue;
             }
-            let decode_result = self
-                .sessions
-                .get(&h)
-                .map(|s| h3::decode_field_section(&s.connect_rx[header..total], &s.qpack_decoder));
-            let Some(decode_result) = decode_result else {
-                return;
-            };
+            let decode_result =
+                h3::decode_field_section(&s.connect_rx[header..total], &s.qpack_decoder);
             let Some(headers) = self.finish_connect_header_decode(h, connect_stream, decode_result)
             else {
                 return;
             };
             if let Some(s) = self.sessions.get_mut(&h) {
-                s.connect_rx.drain(..total);
+                s.connect_rx.consume(total);
             }
             // Strictly parse the numeric :status (a malformed value is a bad
             // response, not an interim one).
@@ -79,7 +82,7 @@ impl WtEndpoint {
                 ConnectStatusKind::Success if !established => {
                     let session_id = connect_stream.map(u64::from).unwrap_or(0);
                     if let Some(s) = self.sessions.get_mut(&h) {
-                        s.established = true;
+                        s.primary.establish();
                         s.connect_deadline = None; // handshake done
                     }
                     self.handshake_reservations.remove(&h);
@@ -107,7 +110,7 @@ impl WtEndpoint {
 
     /// Client: a secondary CONNECT stream past its 200 carries only session
     /// capsules (§6). Unlike the primary and server paths this buffer exists
-    /// solely for them, so every non-DATA frame is discarded.
+    /// solely for them. Unknown extension frames are skipped.
     pub(super) fn parse_extra_connect_capsules(
         &mut self,
         h: ConnectionHandle,
@@ -122,7 +125,7 @@ impl WtEndpoint {
                 else {
                     return;
                 };
-                decode_frame_header(buf)
+                decode_connect_header(buf, ConnectPhase::Tunnel)
             };
             let (header, total, ftype) = match hdr {
                 FrameHdr::Ready {
@@ -131,6 +134,14 @@ impl WtEndpoint {
                     ftype,
                 } => (header, total, ftype),
                 FrameHdr::Incomplete => return,
+                FrameHdr::Unexpected => {
+                    self.close_conn_protocol_error(
+                        h,
+                        H3_FRAME_UNEXPECTED,
+                        b"unexpected CONNECT frame",
+                    );
+                    return;
+                }
                 FrameHdr::TooLarge => {
                     self.close_conn_protocol_error(h, H3_EXCESSIVE_LOAD, b"H3 frame too large");
                     return;
@@ -143,7 +154,7 @@ impl WtEndpoint {
             {
                 Some(buf) => {
                     let payload = (ftype == h3::frame::DATA).then(|| buf[header..total].to_vec());
-                    buf.drain(..total);
+                    buf.consume(total);
                     payload
                 }
                 None => return,

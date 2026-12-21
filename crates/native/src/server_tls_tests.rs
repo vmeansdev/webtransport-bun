@@ -1,10 +1,11 @@
 use super::{
+    LiveServerCertResolver, ResolverConfig, SniCertConfig, SniName, UnknownSniPolicy,
     build_default_dev_resolver, build_live_resolver_from_config, build_server_tls_config,
     normalize_server_name, parse_certified_key, parse_private_key, parse_resolver_config,
-    wildcard_lookup_key, LiveServerCertResolver, ResolverConfig, SniCertConfig, UnknownSniPolicy,
+    wildcard_lookup_key,
 };
-use rustls::pki_types::pem::PemObject;
 use rustls::pki_types::CertificateDer;
+use rustls::pki_types::pem::PemObject;
 use std::collections::HashMap;
 use std::sync::Arc;
 
@@ -51,10 +52,16 @@ fn parse_certified_key_rejects_mismatched_cert_and_key() {
         .lines()
         .filter(|line| !line.is_empty())
     {
-        assert!(
-            !err.contains(line),
-            "error disclosed part of the private key"
-        );
+        assert!(!err.contains(line), "error disclosed a private key line");
+        if !line.starts_with("-----") {
+            assert!(
+                !line
+                    .as_bytes()
+                    .windows(12)
+                    .any(|fragment| err.as_bytes().windows(12).any(|window| window == fragment)),
+                "error disclosed a private key fragment"
+            );
+        }
     }
 }
 
@@ -64,7 +71,11 @@ fn parse_certified_key_rejects_malformed_key_material() {
     let err =
         parse_certified_key(EC_CERT_PEM, malformed).expect_err("expected malformed key error");
     assert!(!err.contains("bm90IGEga2V5"), "error leaked key bytes");
-    assert!(!err.is_empty());
+    assert!(!err.contains("not a key"), "error leaked decoded key bytes");
+    assert!(
+        err.starts_with("failed to build certified key:"),
+        "malformed DER must fail during certified key construction"
+    );
 }
 
 #[test]
@@ -75,7 +86,7 @@ fn parse_certified_key_rejects_certificate_used_as_key() {
 
 #[test]
 fn parse_certified_key_rejects_missing_certificates() {
-    let err = parse_certified_key("", "").expect_err("expected parse error");
+    let err = parse_certified_key("", EC_SEC1_KEY_PEM).expect_err("expected parse error");
     assert!(err.contains("certificate PEM contained no certificates"));
 }
 
@@ -90,6 +101,7 @@ fn default_dev_resolver_produces_cert() {
     let resolver = build_default_dev_resolver().expect("resolver");
     let tls_config = build_server_tls_config(resolver).expect("tls config");
     assert_eq!(tls_config.alpn_protocols, vec![b"h3".to_vec()]);
+    assert!(served_leaf(&tls_config, "localhost").is_some());
 }
 
 #[test]
@@ -122,11 +134,10 @@ fn parse_resolver_config_rejects_duplicate_server_name() {
     })
     .expect_err("expected duplicate serverName error");
     assert_eq!(err.code, "E_INVALID_ARGUMENT");
-    assert!(err
-        .detail
-        .contains("duplicate serverName entry after normalization"));
-    assert!(err.detail.contains("\"FOO.test\""));
-    assert!(err.detail.contains("\"foo.test\""));
+    assert_eq!(
+        err.detail,
+        r#"duplicate serverName entry after normalization: "FOO.test" conflicts with "foo.test" as "foo.test""#
+    );
 }
 
 #[test]
@@ -142,11 +153,11 @@ fn tls_snapshot_lists_sorted_names_and_policy() {
     let key_pem = identity.private_key().to_secret_pem();
     let default_cert = parse_certified_key(&cert_pem, &key_pem).expect("default cert");
     let mut certs_by_name = HashMap::new();
-    certs_by_name.insert("z.example".to_string(), Arc::clone(&default_cert));
-    certs_by_name.insert("a.example".to_string(), Arc::clone(&default_cert));
+    certs_by_name.insert(sni("z.example"), Arc::clone(&default_cert));
+    certs_by_name.insert(sni("a.example"), Arc::clone(&default_cert));
     let resolver =
         LiveServerCertResolver::new(default_cert, certs_by_name, UnknownSniPolicy::Default);
-    let snapshot = resolver.tls_snapshot().expect("tls snapshot");
+    let snapshot = resolver.tls_snapshot();
     assert_eq!(
         snapshot.sni_server_names,
         vec!["a.example".to_string(), "z.example".to_string()]
@@ -154,14 +165,22 @@ fn tls_snapshot_lists_sorted_names_and_policy() {
     assert_eq!(snapshot.unknown_sni_policy, UnknownSniPolicy::Default);
 }
 
+fn sni(name: &str) -> SniName {
+    normalize_server_name(name).expect("valid server name")
+}
+
+fn normalized(name: &str) -> Result<String, String> {
+    normalize_server_name(name).map(|name| name.as_str().to_owned())
+}
+
 #[test]
 fn normalize_server_name_accepts_valid_wildcard() {
     assert_eq!(
-        normalize_server_name("*.Example.COM.").expect("normalized wildcard"),
+        normalized("*.Example.COM.").expect("normalized wildcard"),
         "*.example.com"
     );
     assert_eq!(
-        normalize_server_name("*.bücher.example").expect("normalized wildcard idna"),
+        normalized("*.bücher.example").expect("normalized wildcard idna"),
         "*.xn--bcher-kva.example"
     );
 }
@@ -169,7 +188,7 @@ fn normalize_server_name_accepts_valid_wildcard() {
 #[test]
 fn normalize_server_name_applies_idna_to_unicode_hostnames() {
     assert_eq!(
-        normalize_server_name("BÜCHER.example").expect("normalized exact idna"),
+        normalized("BÜCHER.example").expect("normalized exact idna"),
         "xn--bcher-kva.example"
     );
 }
@@ -185,11 +204,15 @@ fn normalize_server_name_rejects_invalid_wildcard_shapes() {
 #[test]
 fn wildcard_lookup_key_is_single_label_only() {
     assert_eq!(
-        wildcard_lookup_key("api.example.com").as_deref(),
+        wildcard_lookup_key("api.example.com")
+            .as_ref()
+            .map(SniName::as_str),
         Some("*.example.com")
     );
     assert_eq!(
-        wildcard_lookup_key("api.dev.example.com").as_deref(),
+        wildcard_lookup_key("api.dev.example.com")
+            .as_ref()
+            .map(SniName::as_str),
         Some("*.dev.example.com")
     );
     assert_eq!(wildcard_lookup_key("example.com"), None);
@@ -252,7 +275,7 @@ fn config_for(names: &[String], policy: UnknownSniPolicy) -> (ResolverConfig, Ve
 fn sni_rules_normalize_rows_match_the_shared_fixture() {
     for row in rules()["normalize"].as_array().expect("rows") {
         let input = row["input"].as_str().expect("input");
-        let got = normalize_server_name(input);
+        let got = normalized(input);
         match (row.get("normalized"), row.get("refusal")) {
             (Some(want), None) => {
                 assert_eq!(got, Ok(want.as_str().unwrap().to_string()), "{input:?}")
@@ -274,7 +297,10 @@ fn sni_rules_batches_match_the_shared_fixture() {
         match (row.get("normalized"), row.get("refusal")) {
             (Some(want), None) => {
                 let (_, certs, _) = got.unwrap_or_else(|e| panic!("{names:?}: {e}"));
-                let mut keys = certs.keys().cloned().collect::<Vec<_>>();
+                let mut keys = certs
+                    .keys()
+                    .map(|name| name.as_str().to_owned())
+                    .collect::<Vec<_>>();
                 keys.sort();
                 assert_eq!(keys, strings(want), "{names:?}");
             }
@@ -292,24 +318,40 @@ fn sni_rules_batches_match_the_shared_fixture() {
 
 #[test]
 fn sni_rules_removals_match_the_shared_fixture() {
-    for row in rules()["removals"].as_array().expect("removals") {
+    // Independent canonical names from SPEC.md. Snapshot contents and the
+    // normalizer under test must never supply the expected state.
+    let fixture = rules();
+    let rows = fixture["removals"].as_array().expect("removals");
+    let cases: [(&str, &[&str], &[&str]); 6] = [
+        (
+            "BÜCHER.example.",
+            &["other.example", "xn--bcher-kva.example"],
+            &["other.example"],
+        ),
+        ("xn--bcher-kva.example", &["xn--bcher-kva.example"], &[]),
+        ("*.EXAMPLE.com", &["*.example.com"], &[]),
+        ("b.example", &["a.example"], &["a.example"]),
+        ("bad name", &["a.example"], &["a.example"]),
+        ("", &["a.example"], &["a.example"]),
+    ];
+    assert_eq!(rows.len(), cases.len());
+    for (row, (probe, before, after)) in rows.iter().zip(cases) {
         let names = strings(&row["configured"]);
         let remove = row["remove"].as_str().expect("remove");
         let (config, _, _) = config_for(&names, UnknownSniPolicy::Reject);
         let resolver = build_live_resolver_from_config(&config).expect("resolver");
-        let mut expected = resolver
-            .tls_snapshot()
-            .expect("before removal")
-            .sni_server_names;
-        let got = resolver.remove_sni_cert(remove);
+        assert_eq!(remove, probe);
+        assert_eq!(
+            resolver.tls_snapshot().sni_server_names,
+            before,
+            "canonical entries before removal of {remove:?}"
+        );
+        let got = normalize_server_name(remove).map(|name| resolver.remove_sni_cert(&name));
         match (row.get("removed"), row.get("refusal")) {
             (Some(want), None) => {
                 let removed = want.as_bool().unwrap();
                 assert_eq!(got, Ok(removed), "{remove:?}");
-                if removed {
-                    let canonical = normalize_server_name(remove).expect("valid removal name");
-                    expected.retain(|name| name != &canonical);
-                }
+                assert_eq!(removed, before.len() != after.len());
             }
             (None, Some(want)) => {
                 assert_eq!(got, Err(want.as_str().unwrap().to_string()), "{remove:?}")
@@ -317,11 +359,8 @@ fn sni_rules_removals_match_the_shared_fixture() {
             _ => panic!("row needs exactly one of removed/refusal: {row}"),
         }
         assert_eq!(
-            resolver
-                .tls_snapshot()
-                .expect("after removal")
-                .sni_server_names,
-            expected,
+            resolver.tls_snapshot().sni_server_names,
+            after,
             "remaining names after removing {remove:?}"
         );
     }
@@ -351,11 +390,16 @@ impl rustls::client::danger::ServerCertVerifier for AcceptAnyCert {
     }
     fn verify_tls13_signature(
         &self,
-        _: &[u8],
-        _: &CertificateDer<'_>,
-        _: &rustls::DigitallySignedStruct,
+        message: &[u8],
+        cert: &CertificateDer<'_>,
+        signature: &rustls::DigitallySignedStruct,
     ) -> Result<rustls::client::danger::HandshakeSignatureValid, rustls::Error> {
-        Ok(rustls::client::danger::HandshakeSignatureValid::assertion())
+        rustls::crypto::verify_tls13_signature(
+            message,
+            cert,
+            signature,
+            &rustls::crypto::ring::default_provider().signature_verification_algorithms,
+        )
     }
     fn supported_verify_schemes(&self) -> Vec<rustls::SignatureScheme> {
         rustls::crypto::ring::default_provider()
@@ -374,38 +418,40 @@ fn served_leaf(config: &rustls::ServerConfig, hello: &str) -> Option<Vec<u8>> {
         .dangerous()
         .with_custom_certificate_verifier(Arc::new(AcceptAnyCert))
         .with_no_client_auth();
-    client_config.alpn_protocols = config.alpn_protocols.clone();
+    client_config.alpn_protocols = vec![b"h3".to_vec()];
     let name = rustls::pki_types::ServerName::try_from(hello.to_string()).expect("hello name");
     let mut client = rustls::ClientConnection::new(Arc::new(client_config), name).expect("client");
     let mut server = rustls::ServerConnection::new(Arc::new(config.clone())).expect("server");
     for _ in 0..16 {
         let mut buf = Vec::new();
-        while client.wants_write() {
-            client.write_tls(&mut buf).expect("client write");
-        }
-        if !buf.is_empty() {
+        if client.wants_write() {
+            assert!(client.write_tls(&mut buf).expect("client write") > 0);
             server.read_tls(&mut buf.as_slice()).expect("server read");
-            if server.process_new_packets().is_err() {
+            if let Err(err) = server.process_new_packets() {
+                assert!(
+                    matches!(&err, rustls::Error::General(reason) if reason == "no server certificate chain resolved"),
+                    "unrelated server TLS failure for {hello}: {err:?}"
+                );
                 return None;
             }
         }
         let mut buf = Vec::new();
-        while server.wants_write() {
-            server.write_tls(&mut buf).expect("server write");
-        }
-        if !buf.is_empty() {
+        if server.wants_write() {
+            assert!(server.write_tls(&mut buf).expect("server write") > 0);
             client.read_tls(&mut buf.as_slice()).expect("client read");
-            if client.process_new_packets().is_err() {
-                return None;
-            }
+            client.process_new_packets().expect("client TLS processing");
         }
-        if !client.is_handshaking() {
-            break;
+        if !client.is_handshaking() && !server.is_handshaking() {
+            assert_eq!(client.alpn_protocol(), Some(b"h3".as_slice()));
+            assert_eq!(server.alpn_protocol(), Some(b"h3".as_slice()));
+            let leaf = client
+                .peer_certificates()
+                .and_then(|certs| certs.first())
+                .expect("completed handshake must include a leaf");
+            return Some(leaf.as_ref().to_vec());
         }
     }
-    client
-        .peer_certificates()
-        .and_then(|certs| certs.first().map(|c| c.as_ref().to_vec()))
+    panic!("TLS handshake did not finish for {hello}");
 }
 
 fn leaf_der(pem: &str) -> Vec<u8> {
@@ -423,12 +469,13 @@ fn sni_rules_handshakes_match_the_shared_fixture() {
         let names = strings(&row["configured"]);
         let policy = match row["policy"].as_str().unwrap() {
             "default" => UnknownSniPolicy::Default,
-            _ => UnknownSniPolicy::Reject,
+            "reject" => UnknownSniPolicy::Reject,
+            other => panic!("bad SNI policy: {other}"),
         };
         let hello = row["hello"].as_str().expect("hello");
         let (config, leaves, default_pem) = config_for(&names, policy);
         let resolver = build_live_resolver_from_config(&config).expect("resolver");
-        let tls = build_server_tls_config(resolver).expect("tls config");
+        let tls = build_server_tls_config(Arc::clone(&resolver)).expect("tls config");
         let got = served_leaf(&tls, hello);
         let want = match &row["serves"] {
             serde_json::Value::Number(n) => Some(leaf_der(&leaves[n.as_u64().unwrap() as usize])),
@@ -437,6 +484,22 @@ fn sni_rules_handshakes_match_the_shared_fixture() {
             other => panic!("bad serves: {other}"),
         };
         assert_eq!(got, want, "{names:?} hello {hello:?}");
+        let metrics = resolver.metrics_snapshot();
+        assert_eq!(
+            metrics.sni_cert_selections,
+            u64::from(row["serves"].is_number()),
+            "SNI selection for {hello}"
+        );
+        assert_eq!(
+            metrics.default_cert_selections,
+            u64::from(row["serves"] == "default"),
+            "default selection for {hello}"
+        );
+        assert_eq!(
+            metrics.unknown_sni_rejected_count,
+            u64::from(row["serves"] == "rejected"),
+            "unknown SNI rejection for {hello}"
+        );
     }
 }
 
@@ -465,6 +528,7 @@ fn unnormalizable_client_name_gets_the_default_cert_under_the_default_policy() {
     let (leaf, metrics, default_leaf) =
         unnormalizable_hello_handshake(&names, UnknownSniPolicy::Default);
     assert_eq!(leaf, Some(default_leaf));
+    assert_eq!(metrics.sni_cert_selections, 0);
     assert_eq!(metrics.default_cert_selections, 1);
     assert_eq!(metrics.unknown_sni_rejected_count, 0);
 }
@@ -475,6 +539,7 @@ fn unnormalizable_client_name_is_rejected_and_counted_under_the_reject_policy() 
     let (leaf, metrics, _) = unnormalizable_hello_handshake(&names, UnknownSniPolicy::Reject);
     assert_eq!(leaf, None);
     assert_eq!(metrics.unknown_sni_rejected_count, 1);
+    assert_eq!(metrics.sni_cert_selections, 0);
     assert_eq!(metrics.default_cert_selections, 0);
 }
 
@@ -483,6 +548,29 @@ fn unnormalizable_client_name_gets_the_default_cert_when_no_sni_entries_exist() 
     let (leaf, metrics, default_leaf) =
         unnormalizable_hello_handshake(&[], UnknownSniPolicy::Reject);
     assert_eq!(leaf, Some(default_leaf));
+    assert_eq!(metrics.sni_cert_selections, 0);
     assert_eq!(metrics.default_cert_selections, 1);
     assert_eq!(metrics.unknown_sni_rejected_count, 0);
+}
+
+/// Each change under the resolver's lock is a whole-value assignment, so what a
+/// panic leaves behind is usable: handshakes and later rotations go on.
+#[test]
+fn a_poisoned_resolver_still_serves_and_rotates() {
+    let (config, _, _) = config_for(&["a.example".to_string()], UnknownSniPolicy::Reject);
+    let resolver = build_live_resolver_from_config(&config).expect("resolver");
+    let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        let _guard = resolver.inner.write();
+        panic!("poison probe");
+    }));
+    assert!(resolver.inner.is_poisoned());
+    let names = |expected: &[&str]| {
+        let snapshot = resolver.tls_snapshot();
+        assert_eq!(snapshot.sni_server_names, expected);
+    };
+    names(&["a.example"]);
+    assert!(resolver.remove_sni_cert(&sni("a.example")));
+    names(&[]);
+    let replacement = resolver.default_cert_for_test();
+    resolver.replace_default(replacement);
 }

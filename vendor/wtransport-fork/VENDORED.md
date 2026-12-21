@@ -12,6 +12,13 @@ compiles this tree, not the pinned rev.
 
 | Commit | Change | Files |
 |---|---|---|
+| Local | Report the failing echo index, endpoint statistics and pump state on the original five-second timeout. | `wtransport/tests/datagram_driver/mod.rs` |
+| Local | Bound connection identifiers at u64::MAX in both server examples to avoid the implicit i32 counter overflow. | `wtransport/examples/{server,full}.rs` |
+| Local | Consume unsupported extension bodies before continuing, reject reserved HTTP/2 types and enforce initial control SETTINGS. Synchronous and async paths retain the 4,096-byte resource limit. | `wtransport-proto/src/{frame,stream,frame/reader,frame/cancellation_tests}.rs` |
+| Local | Store queued CONNECT, H3 and WebTransport streams by pointer so unused Tokio channel slots no longer contain space for the entire stream. Settings and close messages use boxed payloads. Queued QPACK instructions use boxed slices instead of growable buffers. Channel capacities and datagram paths are unchanged. | `wtransport/src/driver/{mod,session_commands,qpack,streams/qpack}.rs` |
+| Local | Serialize ready-only consumer reads with pump publication. Keep the one-slot reservation, FIFO, cancellation and pump error handling. | `wtransport/src/driver/{mod,datagram_handoff}.rs` |
+| Local | `Endpoint<Server>::try_accept()` returns `None` once the endpoint is closed or quinn lost its driver, so a caller can end its accept loop instead of panicking; `accept()` keeps its signature and its `expect`, delegating to it. Not yet on the fork branch (no push in this change) | `wtransport/src/endpoint.rs`, `wtransport/tests/endpoint_try_accept.rs` |
+| Local | `Endpoint::quic_endpoint()` (feature `quinn`) borrows the underlying `quinn::Endpoint`, so a test can close it beneath a running accept loop. Not yet on the fork branch | `wtransport/src/endpoint.rs` |
 | `1e5281d4` | Datagrams are read in a dedicated per-connection driver task (`WTRANSPORT_DATAGRAM_PUMP=0` restores the inline path); `datagram_driver_stats()` | `wtransport/src/driver/mod.rs`, `wtransport/src/lib.rs`, `wtransport/tests/datagram_*` |
 | `7c5ca26a` | A `Cargo.lock` so the vendored crate tests run reproducibly | `Cargo.lock` |
 | `1495034f` | `ConnectionClose::is_connection_refused()`, so a refused dial maps to `E_LIMIT_EXCEEDED` by its QUIC error code | `wtransport/src/error.rs` |
@@ -28,3 +35,12 @@ Re-vendoring a new fork revision means re-applying these changes, or upstreaming
 them to the fork first. The vendored tests need the fork's features:
 `cargo test -p wtransport --features dangerous-configuration,self-signed,quinn`
 from this directory (without them the integration tests compile to nothing).
+
+### Validate incoming GOAWAY before publishing drain state
+
+RFC 9114 §§7.1, 7.2.6 and 5.2 require one complete variable-length
+identifier. Accept nonminimal encodings. Reject malformed payloads with
+H3_FRAME_ERROR, server IDs outside the client bidirectional stream space
+and increasing IDs with H3_ID_ERROR. Client push IDs have no stream-bit
+restriction. Preserve the last valid ID and drain state on rejection.
+The settings-stream tests send raw control frames from both peer roles.

@@ -1,9 +1,10 @@
 //! Free N-API diagnostic, smoke-test, and memory-release exports.
 
 use crate::{
-    client_pool, client_stream, limits, metrics, native_memory, panic_guard, payload_buffer,
-    transport_memory, CLIENT_RUNTIME, RUNTIME,
+    CLIENT_RUNTIME, RUNTIME, client_pool, client_stream, limits, metrics, native_memory,
+    panic_guard, payload_buffer, transport_memory,
 };
+use napi::{Env, JsObject};
 use napi_derive::napi;
 
 /// Returns a greeting string. Use this to verify the native addon loads.
@@ -61,6 +62,61 @@ pub fn native_event_batchers_live() -> u32 {
     crate::live_event_batchers() as u32
 }
 
+/// Open servers a JavaScript environment's teardown would still close: each
+/// one from its create until it is closed or finalized. Diagnostic only.
+#[napi]
+pub fn native_unclosed_servers() -> u32 {
+    crate::server_napi::unclosed_servers() as u32
+}
+
+/// A promise made and settled as `ServerHandle::close` settles its own, so a
+/// test can reach every outcome: `"resolve"` and `"reject"` settle from a
+/// runtime thread, `"unsettled"` drops the settler there unsettled (as a
+/// panicking drain drops it), and `"reject-now"` rejects before this returns
+/// (as close's failed first step does). `"value"` and `"value-panics"` run
+/// as a session operation does, through `spawn_settled` on the N-API
+/// runtime: the first resolves to a string made on the JS thread, the second
+/// unwinds and drops its settler unsettled. Diagnostic only.
+#[napi(ts_return_type = "Promise<string | undefined>")]
+pub fn native_promise_probe(env: Env, mode: String) -> napi::Result<JsObject> {
+    use crate::promise_napi::SpawnSettled;
+    const UNSETTLED: &str = "E_INTERNAL: promise probe ended unsettled";
+    match mode.as_str() {
+        "value" => {
+            return env.spawn_settled(UNSETTLED, async { Ok("probe value".to_string()) });
+        }
+        "value-panics" => return env.spawn_settled(UNSETTLED, async { unwind() }),
+        _ => {}
+    }
+    if !matches!(
+        mode.as_str(),
+        "resolve" | "reject" | "unsettled" | "reject-now"
+    ) {
+        return Err(napi::Error::new(
+            napi::Status::InvalidArg,
+            format!("TypeError: unknown promise probe mode {mode:?}"),
+        ));
+    }
+    let (promise, settle) = crate::promise_napi::promise::<()>(&env, UNSETTLED)?;
+    let rejected = || {
+        Err(napi::Error::from_reason(
+            "E_INTERNAL: promise probe rejected",
+        ))
+    };
+    match mode.as_str() {
+        "resolve" => drop(RUNTIME.spawn(async move { settle.settle(Ok(())) })),
+        "reject" => drop(RUNTIME.spawn(async move { settle.settle(rejected()) })),
+        "unsettled" => drop(RUNTIME.spawn(async move { drop(settle) })),
+        _ => settle.settle(rejected()),
+    }
+    Ok(promise)
+}
+
+/// Ends the probe's task as a panic does, without the panic hook's report.
+fn unwind() -> napi::Result<String> {
+    std::panic::resume_unwind(Box::new(()))
+}
+
 /// Which delivery path payloads actually took this process: `"arraybuffer"`
 /// (default) or `"buffer-copy"` (the `WEBTRANSPORT_PAYLOAD_DELIVERY` escape
 /// hatch). Read-only — it reports the already-resolved decision and neither
@@ -82,9 +138,9 @@ pub fn native_transport_windows(
     let limits = limits::Limits::from_json(&limits_json).map_err(napi::Error::from_reason)?;
     let policy = transport_memory::TransportMemoryPolicy::from_limits(&limits);
     Ok(metrics::TransportWindowsSnapshot {
-        stream_receive_window: policy.stream_receive_window as f64,
-        receive_window: policy.receive_window as f64,
-        send_window: policy.send_window as f64,
+        stream_receive_window: policy.stream_receive_window.get() as f64,
+        receive_window: policy.receive_window.get() as f64,
+        send_window: policy.send_window.get() as f64,
         datagram_channel_capacity: policy.datagram_channel_capacity as f64,
     })
 }
@@ -130,23 +186,26 @@ pub fn native_await_probe_snapshot() -> std::collections::HashMap<String, i64> {
 
 /// Force-return freed native allocator memory to the OS.
 ///
-/// Collect on the calling thread, then dispatch one collection task to each
-/// dedicated runtime. Each task collects on the worker that executes it.
+/// Collect on the calling thread, then request collection on distinct workers
+/// of each dedicated runtime. Coverage is best-effort.
 /// Each wait is bounded to 500 ms. The result reports the calling thread's
 /// collection. Runtime sampling and operators can request this after load.
 #[napi]
 pub fn release_native_memory() -> bool {
     panic_guard::catch_panic(|| {
-        let relief = native_memory::release_drained_residency(true);
-        for rt in [&*RUNTIME, &*CLIENT_RUNTIME] {
-            let (tx, rx) = std::sync::mpsc::sync_channel::<()>(1);
-            rt.spawn(async move {
-                native_memory::release_drained_residency(true);
-                let _ = tx.send(());
-            });
-            let _ = rx.recv_timeout(std::time::Duration::from_millis(500));
+        let relief = native_memory::release_requested_memory();
+        if relief.applied() {
+            for rt in [&*RUNTIME, &*CLIENT_RUNTIME] {
+                let completed = native_memory::collect_workers(rt);
+                if completed < native_memory::collection_target(rt) {
+                    crate::runtime_events::report_stderr!(
+                        "webtransport-native: allocator relief reached {completed}/{} workers",
+                        native_memory::collection_target(rt)
+                    );
+                }
+            }
         }
-        Ok(relief.applied)
+        Ok(relief.applied())
     })
     .unwrap_or(false)
 }

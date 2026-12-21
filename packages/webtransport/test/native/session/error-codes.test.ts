@@ -89,20 +89,24 @@ describe("P0.2 stable error codes", () => {
 	it("E_RATE_LIMITED: handshake rate limit rejects with E_RATE_LIMITED", async () => {
 		await withHarness(async (h) => {
 			const logs: Array<{ level: string; msg: string }> = [];
+			let accepted = 0;
 			const server = h.track(
 				createServer({
 					port: 0,
 					tls: { certPem: "", keyPem: "" },
 					debug: true,
 					rateLimits: {
-						handshakesPerSec: 2,
+						// A token takes 20 s to refill, beyond the entire test deadline.
+						handshakesPerSec: 0.05,
 						handshakesBurst: 1,
 						handshakesBurstPerPrefix: 1,
 					},
 					log: (event) => {
 						logs.push({ level: event.level, msg: event.msg });
 					},
-					onSession: () => {},
+					onSession: () => {
+						accepted++;
+					},
 				}),
 			);
 			await Bun.sleep(1500);
@@ -113,29 +117,61 @@ describe("P0.2 stable error codes", () => {
 					4000,
 				),
 			);
-			await Bun.sleep(10);
-			let err: unknown = null;
-			for (let i = 0; i < 4; i++) {
-				try {
-					const c = h.track(
-						await connect(`https://127.0.0.1:${server.address.port}`, {
-							tls: { insecureSkipVerify: true },
-						}),
-					);
-					c.close();
-				} catch (e) {
-					if (e instanceof WebTransportError && e.code === E_RATE_LIMITED) {
-						err = e;
-						break;
-					}
-					err = e;
-				}
-				await Bun.sleep(20);
-			}
+			await waitFor(
+				() => accepted,
+				(count) => count === 1,
+				2000,
+				10,
+				"first admission",
+			);
+			const baseline = server.metricsSnapshot();
+			expect(baseline.sessionsActive).toBe(1);
+			const refused = async () => {
+				const error = await withTimeout(
+					connect(`https://127.0.0.1:${server.address.port}`, {
+						tls: { insecureSkipVerify: true },
+					}).then(
+						(c) => {
+							h.track(c);
+							return null;
+						},
+						(reason: unknown) => reason,
+					),
+					3000,
+					"handshake refusal",
+				);
+				expect(error, "dial must be refused with a typed error").toBeInstanceOf(
+					WebTransportError,
+				);
+				expect(error, "handshake refusal code").toMatchObject({
+					code: E_RATE_LIMITED,
+				});
+			};
+			await refused();
+			expect(server.metricsSnapshot().sessionsActive).toBe(1);
+			expect(
+				server.metricsSnapshot().rateLimitedCount - baseline.rateLimitedCount,
+			).toBe(1);
+			// The first refusal can also arise from per-IP or prefix occupancy.
+			// Release the original session so only the depleted token bucket binds.
 			c1.close();
-
-			expect(err).toBeInstanceOf(WebTransportError);
-			expect(err).toMatchObject({ code: E_RATE_LIMITED });
+			await withTimeout(c1.closed, 3000, "client releases IP slot");
+			await waitFor(
+				() => server.metricsSnapshot().sessionsActive,
+				(n) => n === 0,
+				3000,
+				10,
+				"free IP and prefix slots",
+			);
+			await refused();
+			const after = server.metricsSnapshot();
+			expect(after.sessionsActive).toBe(0);
+			expect(
+				after.rateLimitedCount - baseline.rateLimitedCount,
+				"two separately counted handshake refusals",
+			).toBe(2);
+			expect(after.limitExceededCount).toBe(baseline.limitExceededCount);
+			expect(accepted, "refused connections never reach onSession").toBe(1);
 			const acceptedLogs = logs.filter((entry) =>
 				entry.msg.includes("session accepted"),
 			);
@@ -183,13 +219,9 @@ describe("P0.2 stable error codes", () => {
 				}),
 			);
 			const stream = await client.createBidirectionalStream();
-			let err: unknown;
-			const errPromise = new Promise<void>((r) => {
-				stream.on("error", (e: any) => {
-					err = e;
-					r();
-				});
-			});
+			const event = new Promise<unknown>((resolve) =>
+				stream.once("error", resolve),
+			);
 			stream.write(Buffer.from("hello"));
 			await waitFor(
 				() => stopSendingCalled,
@@ -200,30 +232,36 @@ describe("P0.2 stable error codes", () => {
 			);
 			await Bun.sleep(300);
 
-			const writeWithCallback = (): Promise<void> =>
-				new Promise((resolve, reject) => {
-					stream.write(Buffer.from("x"), (e: any) => {
-						if (e) {
-							err = e;
-							reject(e);
-						} else resolve();
-					});
-				});
-			for (let i = 0; i < 20; i++) {
-				try {
-					await writeWithCallback();
-				} catch {
-					break;
-				}
-				await Bun.sleep(50);
-			}
-			if (!err) await Promise.race([errPromise, Bun.sleep(500)]);
-			expect(err).toBeInstanceOf(WebTransportError);
-			expect(err).toMatchObject({
+			const callback = new Promise<unknown>((resolve) => {
+				stream.write(Buffer.from("x"), (error) => resolve(error));
+			});
+			const expected = {
 				code: E_STOP_SENDING,
 				source: "stream",
 				streamErrorCode: 0,
-			});
+			};
+			const callbackError = await withTimeout(
+				callback,
+				3000,
+				"write callback after STOP_SENDING",
+			);
+			expect(
+				callbackError,
+				"first write must fail independently of the error event",
+			).toBeInstanceOf(WebTransportError);
+			expect(
+				callbackError,
+				"first write carries peer STOP_SENDING",
+			).toMatchObject(expected);
+			const eventError = await withTimeout(
+				event,
+				3000,
+				"error event after STOP_SENDING",
+			);
+			expect(eventError).toBeInstanceOf(WebTransportError);
+			expect(eventError, "error event carries peer STOP_SENDING").toMatchObject(
+				expected,
+			);
 		});
 	}, 15000);
 

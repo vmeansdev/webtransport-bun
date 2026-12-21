@@ -6,7 +6,7 @@ use crate::stream_fault::StreamFault;
 use napi::Result;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
-use tokio::sync::{mpsc, oneshot, Notify};
+use tokio::sync::{Notify, mpsc, oneshot};
 
 pub(super) struct SendAbort {
     pub(super) code: AtomicU64,
@@ -68,6 +68,8 @@ pub(super) async fn abortable<F: std::future::Future>(
 /// Failure slot plus abort signal for one stream's write half.
 pub struct WriteState {
     runtime: BridgeRuntime,
+    #[cfg(test)]
+    pub(super) fixture_runtime: Option<tokio::runtime::Handle>,
     /// Reset, dispose, or a peer fault cancels enqueues already waiting on
     /// the bridge. A graceful FIN waits for those writes.
     enqueue_cancelled: AtomicBool,
@@ -85,6 +87,8 @@ impl WriteState {
     pub(super) fn new(runtime: BridgeRuntime) -> Arc<Self> {
         Arc::new(Self {
             runtime,
+            #[cfg(test)]
+            fixture_runtime: None,
             enqueue_cancelled: AtomicBool::new(false),
             fault: Mutex::new(None),
             abort: SendAbort::new(),
@@ -106,10 +110,10 @@ impl WriteState {
 
     /// The first failure sticks.
     pub(super) fn record_fault(&self, fault: StreamFault) {
-        if let Ok(mut guard) = self.fault.lock() {
-            if guard.is_none() {
-                *guard = Some(fault);
-            }
+        if let Ok(mut guard) = self.fault.lock()
+            && guard.is_none()
+        {
+            *guard = Some(fault);
         }
         self.cancel_enqueues();
     }
@@ -132,7 +136,14 @@ impl WriteState {
     pub(super) fn send_finish(&self, tx: &mpsc::Sender<StreamCmd>) {
         if let Err(mpsc::error::TrySendError::Full(cmd)) = tx.try_send(StreamCmd::Finish) {
             let tx = tx.clone();
-            self.runtime.get().spawn(async move {
+            #[cfg(test)]
+            let runtime = self
+                .fixture_runtime
+                .as_ref()
+                .unwrap_or_else(|| self.runtime.get().handle());
+            #[cfg(not(test))]
+            let runtime = self.runtime.get().handle();
+            runtime.spawn(async move {
                 let _ = tx.send(cmd).await;
             });
         }
@@ -190,15 +201,6 @@ pub(super) fn session_closed_error() -> napi::Error {
     StreamFault::Code(crate::stream_fault::E_SESSION_CLOSED).into_napi()
 }
 
-/// Fails a write whose chunk went into the queue after its session ended: the
-/// chunk is not sent, whatever the queue took.
-pub(super) fn admitted_before_end(budget: Option<&StreamBudget>) -> Result<()> {
-    match budget {
-        Some(b) if b.session_metrics.lifecycle.is_closed() => Err(session_closed_error()),
-        _ => Ok(()),
-    }
-}
-
 /// The point by which one admission step (reservation or enqueue) must finish.
 pub(super) fn admission_deadline(budget: Option<&StreamBudget>) -> Option<tokio::time::Instant> {
     budget.map(|b| {
@@ -236,5 +238,5 @@ pub(super) type ReadErrorSlot = Arc<Mutex<Option<StreamFault>>>;
 pub(super) type ReadBridgeParts = (
     mpsc::Receiver<StreamChunk>,
     oneshot::Sender<u32>,
-    Option<ReadErrorSlot>,
+    ReadErrorSlot,
 );

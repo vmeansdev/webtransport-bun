@@ -1,7 +1,9 @@
 import { describe, expect, test } from "bun:test";
-import type { WasmStream } from "../../../src/wasm/session/stream.js";
+import { WebTransportError } from "../../../src/shared/errors.js";
 import { connectWasm, createWasmServer } from "../../../src/wasm/api.js";
+import type { WasmStream } from "../../../src/wasm/session/stream.js";
 import { InMemoryRelay } from "../../../src/wasm/transport/wasm-relay.js";
+import { withTimeout } from "../../helpers/harness.js";
 import {
 	loadWasmModule,
 	wasmAvailable,
@@ -12,8 +14,8 @@ const wasm = wasmAvailable
 	: (null as unknown as Awaited<ReturnType<typeof loadWasmModule>>);
 
 async function waitFor(check: () => boolean, ms = 3000): Promise<void> {
-	const deadline = Date.now() + ms;
-	while (!check() && Date.now() < deadline) await Bun.sleep(5);
+	const deadline = performance.now() + ms;
+	while (!check() && performance.now() < deadline) await Bun.sleep(5);
 	expect(check()).toBe(true);
 }
 
@@ -48,24 +50,75 @@ describe("wasm raw stream ops on a half the stream does not have", () => {
 				"127.0.0.1:4433",
 			);
 			try {
-				await session.ready;
+				await withTimeout(session.ready, 3000, "missing half ready");
 				const uni = session.createUnidirectionalStream();
 				expect(uni.write(Uint8Array.of(1))).toBe(1);
 				uni.stop(0);
 				expect(uni.write(Uint8Array.of(2))).toBe(1);
 				await waitFor(() => incoming.length === 1);
 				const peerUni = incoming[0] as WasmStream;
-				peerUni.finish();
+				const received: number[] = [];
+				let ended = false;
+				peerUni.onData((data, fin) => {
+					received.push(...data);
+					if (fin) ended = true;
+				});
+				await expect(
+					withTimeout(
+						peerUni.writeAll(Uint8Array.of(9)),
+						3000,
+						"receive-only writeAll",
+					),
+					"receive-only writeAll has no peer code",
+				).rejects.toMatchObject({
+					code: "E_STREAM_RESET",
+					source: "stream",
+					streamErrorCode: null,
+				});
+				const finish = withTimeout(
+					peerUni.finish(),
+					3000,
+					"receive-only finish",
+				);
+				await expect(
+					finish,
+					"receive-only finish rejects",
+				).rejects.toBeInstanceOf(WebTransportError);
+				await expect(
+					finish,
+					"receive-only finish has no peer code",
+				).rejects.toMatchObject({
+					code: "E_STREAM_RESET",
+					source: "stream",
+					streamErrorCode: null,
+				});
 				peerUni.reset(3);
 				expect(peerUni.write(Uint8Array.of(9))).toBe(-1);
+				expect(
+					server.endpoint.takeStreamWriteError(),
+					"missing send half diagnostic",
+				).toBe("E_INVALID_ARGUMENT: stream has no send half");
+				expect(
+					server.endpoint.takeStreamWriteError(),
+					"write diagnostic consumed once",
+				).toBe("");
+				expect(uni.write(Uint8Array.of(3))).toBe(1);
+				await withTimeout(uni.finish(), 3000, "valid send half FIN");
+				await waitFor(() => ended);
+				expect(received, "valid uni half delivers through FIN").toEqual([
+					1, 2, 3,
+				]);
 
 				const bidi = session.createBidirectionalStream();
 				bidi.onData((data) => echoed.push(new TextDecoder().decode(data)));
 				expect(bidi.write(new TextEncoder().encode("alive"))).toBe(5);
 				await waitFor(() => echoed.join("") === "alive");
 			} finally {
-				manager.close();
-				server.close();
+				await withTimeout(
+					Promise.all([manager.close(), server.close()]),
+					3000,
+					"missing half cleanup",
+				);
 			}
 		},
 	);

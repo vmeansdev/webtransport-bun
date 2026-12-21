@@ -46,7 +46,10 @@ describe("pacer stats forwards", () => {
 		const forwards = pacerStatsForwards({});
 
 		expect(forwards.__pacerStatsSnapshot).toBeUndefined();
-		expect(Object.hasOwn(forwards, "__pacerStatsJson")).toBe(false);
+		expect(
+			forwards.__pacerStatsJson,
+			"missing accessor must be unreadable",
+		).toBeUndefined();
 		expect(Object.hasOwn(forwards, "__pacerStatsJson")).toBe(false);
 		expect(Object.hasOwn(forwards, "__pacerStatsSnapshot")).toBe(false);
 	});

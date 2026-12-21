@@ -25,7 +25,10 @@ show exactly one.
 
 | Commit | Change | Files |
 |---|---|---|
+| local, pending qualification | Respect the 62-bit ceiling when decoding a truncated packet number per RFC 9000 Appendix A.3. Cover previous windows, ties and high packet numbers in `packet::tests::pn_expand_independent_windows`. | `src/packet.rs` |
 | this import | `Cargo.toml` gains an empty `[workspace]` table so the crate builds and tests on its own instead of being claimed by an enclosing workspace. `Cargo.toml.orig` and `.cargo_vcs_info.json` are not copied; `Cargo.toml`, `Cargo.lock`, `src/` and both licences are byte-for-byte the published files. The crate publishes no README. | `Cargo.toml` |
+| local, pending qualification | Size explicit expected-item Bloom logs by each expiration filter’s half of the byte budget. Preserve the shipped default of 58 hashes and the explicit hash-count constructor. See `size_by_period_without_changing_the_default`. |
+| local, pending qualification | Keep short packet headers inline in queued connection events. Allocate extended headers after validating declared lengths. Check payload and token lengths before narrowing on 32-bit targets. Preserve CID, header protection position, packet space and coalesced bytes. See `packet::routed_header_tests`. Recheck handshake cost and release memory before promotion. |
 | fork `f8265342` | `ConnectionStats::datagrams_dropped: u64` (the struct is `#[non_exhaustive]`, so adding a field breaks no caller). `DatagramState::received` increments it once per buffered datagram it evicts ("dropping stale datagram") to make room for a newer one; `datagram_recv_buffer_overflow` asserts it. Nothing else changes: the eviction itself, its order and the `debug!` log stay as upstream has them. | `src/connection/{datagrams,mod,stats}.rs`, `src/tests/mod.rs` |
 | local, not yet on the fork | `poll_transmit` exempts a closing connection's packet (ACK and CONNECTION_CLOSE only) from congestion control and pacing, as RFC 9002 section 7 says. Upstream applied both whenever stream data or control frames were still queued, so a connection closed with its congestion window full never sent the close: a wasm endpoint frees the connection at shutdown, and its peer waited for the idle timeout. `close_is_not_blocked_by_congestion_control` covers it. **This commit must be added to the fork branch** (`git format-patch` it from this repository with `--relative=vendor/quinn-proto-fork`), so the tree is again "published crate + fork commits". | `src/connection/mod.rs`, `src/tests/mod.rs` |
 | local, not yet on the fork | `ConnectionStats::datagrams_dropped_outgoing: u64`: `Datagrams::send` with `drop` set counts each queued datagram `make_space_for` discards, oldest first, to fit a newer one in the full send buffer (upstream logs it at `trace!` only). `make_space_for` returns the count; the eviction itself is unchanged. `datagram_send_buffer_overflow_is_counted` covers it. **Add this commit to the fork branch** as for the row above. | `src/connection/{datagrams,stats}.rs`, `src/tests/mod.rs` |
@@ -77,3 +80,65 @@ delivery, duplicate-reset handling and the required credit-sharing behavior.
 Verify both engines, the standalone suite and fairness before removing this
 directory and all four workspace patches and refreshing their lockfiles.
 Monitor advisories manually while Cargo resolves this path package.
+
+Local memory change: recycled receive state stays in the connection pool until
+a stream actually needs it. Extending peer credit no longer assigns an assembler
+to an unused ID. Preserve the sequential reset and reuse test on fork updates.
+
+Unused remote credit is an implicit suffix per direction. Accessing a valid
+remote ID materializes the prefix through that ID, including skipped streams.
+Absent halves below the frontier remain closed. Preserve this distinction in
+both direct stream accessors and frame processing, including control frames.
+
+Keep the packet padding debug assertion in `src/packet.rs` with a static
+message. The original message formatted the minimum length using the header
+key interface. The size check stays intact and diagnostics no longer format
+any value derived through that interface.
+
+### BBR delivery-rate filter
+
+The local fork corrects the estimator in
+[src/congestion/bbr/bw_estimation.rs](src/congestion/bbr/bw_estimation.rs).
+Quinn 0.11.19 fed it only strictly higher samples from senders with data
+available. A peak could then persist for the lifetime of a slower path.
+The controller follows the packet-round model in
+[draft-cardwell-iccrg-bbr-congestion-control-00 §4.1.1.5](https://datatracker.ietf.org/doc/html/draft-cardwell-iccrg-bbr-congestion-control-00#section-4.1.1.5).
+Every valid non-application-limited sample advances the filter. An
+application-limited sample must match or exceed the estimate. A missing
+measurement interval cannot supply a rate. Keep the existing ten-round
+window and its inclusive age boundary. A peak remains at distance ten
+and expires at eleven when eligible lower samples continue.
+
+This differs from the later two-ProbeBW-cycle estimate in
+[draft-ietf-ccwg-bbr-03](https://datatracker.ietf.org/doc/html/draft-ietf-ccwg-bbr-03).
+On rebase, retain the controller tests for expiry, slower and faster
+application-limited samples, equal-rate refresh and the estimator test
+for simultaneous acknowledgements. This local change affects the
+explicit BBR selection. Cubic remains the default.
+
+### Additional local tests
+
+The fork tests use distinct connection IDs and reset tokens, check exact
+retirement ranges, vary ACK frequency limits independently, and compare
+CUBIC loss reduction against an independent value. Bloom tests verify
+membership across rotation and split allocation. The doc comment now
+reflects the existing budget. These changes leave those algorithms intact.
+
+The assembler tests check byte contents and offsets through partial reads
+and overlapping frames. Fixtures distinguish out-of-order arrival from
+unordered delivery and require consistent retransmitted bytes.
+
+Datagram tests separate payload costs from metadata and count evictions.
+Close packet tests inspect the encoded padding, token, ACK ranges and reason.
+
+### Local MTU discovery fix
+
+The fork treats an explicit `MtuDiscoveryConfig::minimum_change(0)` as
+one-byte resolution. With zero, the upstream binary search could repeatedly
+send the same successful probe without reducing the search interval. One
+byte is the smallest positive increment of a UDP payload. At a one- or
+two-byte step, loss of a probe near the lower bound could also cause the
+search to probe the already confirmed size. The fork considers only the
+remaining larger candidate if it meets the requested step. The shipped
+20-byte default is unchanged. Keep the adjacent-size, loss and cooldown controls when
+rebasing. The WebTransport bindings do not set this option.

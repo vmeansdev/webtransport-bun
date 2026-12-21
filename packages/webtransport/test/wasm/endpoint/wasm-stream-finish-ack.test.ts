@@ -122,13 +122,27 @@ describe.skipIf(!wasmAvailable)(
 						const active = () => writer.metricsSnapshot().streamsActive;
 						expect(active()).toBe(1);
 						net.setDrop(true);
+						const rawFinish = manager.endpoint.streamFinish.bind(
+							manager.endpoint,
+						);
+						const submitted: number[] = [];
+						manager.endpoint.streamFinish = (id: number) => {
+							submitted.push(id);
+							rawFinish(id);
+						};
 						const finished = stream.finish();
 						expect(stream.finish()).toBe(finished);
+						expect(submitted, "one FIN submission per stream").toEqual([
+							stream.handle,
+						]);
 						expect(await outcome(finished, PENDING_MS)).toBe("pending");
 						expect(active()).toBe(1);
 						net.setDrop(false);
-						expect(await outcome(finished)).toBe("resolved");
-						if (!bidi) expect(trackedStreamCount(manager)).toBe(0);
+						await withTimeout(finished, WAIT_MS, "peer FIN acknowledgement");
+						expect(
+							trackedStreamCount(manager),
+							"ack preserves independent bidi receiver",
+						).toBe(bidi ? 1 : 0);
 					} finally {
 						close();
 					}

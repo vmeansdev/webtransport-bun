@@ -1,8 +1,8 @@
 use super::*;
-use crate::g6_sharding::{placement_slot, OpeningRecord, OPENING};
-use crate::latency_probe::{monotonic_ns, write_stamp_v3, CLASS_RAID_JOIN};
-use std::sync::atomic::Ordering;
+use crate::g6_sharding::{OPENING, OpeningRecord, placement_slot};
+use crate::latency_probe::{CLASS_RAID_JOIN, monotonic_ns, write_stamp_v3};
 use std::sync::Arc;
+use std::sync::atomic::Ordering;
 use std::time::Instant;
 use tokio::sync::watch;
 

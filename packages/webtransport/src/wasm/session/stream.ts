@@ -1,5 +1,6 @@
 import { toUint8Array } from "../../shared/buffer-source.js";
 import { checkStreamErrorCode } from "../../shared/errors.js";
+import { endSessionWriters } from "../../shared/session-writable.js";
 import { StreamActivity } from "../../shared/stream-idle.js";
 import type { WasmTransportManager } from "../manager/manager.js";
 import {
@@ -231,13 +232,12 @@ export class WasmStream {
 		this._maybeRelease();
 	}
 	/**
-	 * @internal Called when the stream's session (or its connection) ends.
-	 * Ends a still-live recv half with E_SESSION_CLOSED, as native does (a
-	 * cleanly-FINed stream is already settled), makes later writes fail the
-	 * same way, then releases.
+	 * @internal Error live writers and unfinished receive halves when the
+	 * session ends. A completed FIN remains settled.
 	 */
 	_closeFromConnection(): void {
 		this.sessionEnded = true;
+		endSessionWriters(this);
 		this.send.sessionEnded();
 		this.mgr._releaseStream(this.handle);
 		this._dropRetained();

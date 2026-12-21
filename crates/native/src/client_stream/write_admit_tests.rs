@@ -3,10 +3,10 @@
 //! the command queue until the test drops them, which gives their bytes back.
 
 use super::send_budget::SendChunk;
-use super::write_admit::{admit_write, WriteTarget};
+use super::write_admit::{WriteTarget, admit_write};
 use super::*;
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::time::Duration;
 use tokio::sync::{mpsc, oneshot};
 use tokio::task::JoinHandle;
@@ -63,6 +63,15 @@ impl Session {
 
     pub(super) fn line_len(&self) -> usize {
         self.session.stream_send_line.len()
+    }
+
+    // Reserving and releasing update the two counters in separate steps.
+    // Retry a transient mismatch while polling. Keep the strict comparison
+    // below for settled operations, where any mismatch is a leak.
+    fn matching_queued(&self) -> Option<u64> {
+        let session = self.session.queued_bytes_send.load(Ordering::SeqCst);
+        let global = self.server.queued_bytes_global_send.load(Ordering::SeqCst);
+        (session == global).then_some(session)
     }
 
     pub(super) fn queued(&self) -> u64 {
@@ -165,7 +174,7 @@ async fn an_unparked_lone_writer_gets_whole_pieces() {
     let budget = s.budget(1 << 20, 256 * KIB, LONG_MS).for_send();
     let (tx, mut rx) = mpsc::channel(STREAM_CHANNEL_CAPACITY);
     let finished = AtomicBool::new(false);
-    let state = WriteState::new(BridgeRuntime::Server);
+    let state = WriteState::new(BridgeRuntime::Server { owner: 0 });
     let target = || WriteTarget {
         tx: &tx,
         budget: Some(&budget),
@@ -240,8 +249,12 @@ async fn a_contended_place_takes_one_step_and_rejoins_the_back_r4() {
         writes.push(s.park(half, 128 * KIB).await);
     }
     drop(holder.chunk());
-    s.wait_until("the freed room went in", |s| s.queued() == 64 * KIB)
-        .await;
+    s.wait_until("the freed room went in", |s| {
+        s.matching_queued() == Some(64 * KIB)
+            && !halves[0].rx.is_empty()
+            && !halves[1].rx.is_empty()
+    })
+    .await;
     s.session.lifecycle.close();
     for write in writes {
         assert_eq!(settled(write).await.unwrap_err(), "E_SESSION_CLOSED");
@@ -304,11 +317,10 @@ async fn a_full_command_queue_under_a_large_stream_cap_still_fails_at_the_deadli
     }
     let started = tokio::time::Instant::now();
     let outcome = settled(half.write(STEP)).await;
-    assert!(
-        outcome
-            .as_ref()
-            .is_err_and(|e| e.starts_with("E_BACKPRESSURE_TIMEOUT")),
-        "{outcome:?}"
+    assert_eq!(
+        outcome,
+        Err("E_BACKPRESSURE_TIMEOUT".to_string()),
+        "expected exact write timeout"
     );
     assert!(started.elapsed() >= Duration::from_millis(290));
     assert_eq!(s.queued(), STREAM_CHANNEL_CAPACITY as u64 * STEP);
@@ -333,7 +345,7 @@ async fn a_first_write_on_an_accepted_bidi_stream_joins_the_sessions_line() {
     let (_read_tx, read_rx) = mpsc::channel::<StreamChunk>(STREAM_CHANNEL_CAPACITY);
     let (stop_tx, _stop_rx) = oneshot::channel::<u32>();
     let bidi = Arc::new(ClientBidiStreamHandle::new(read_rx, write_tx, stop_tx));
-    *bidi.deferred_budget.lock().unwrap() = Some(DeferredStreamBudgetConfig::new(
+    *bidi.budget.lock().unwrap() = BudgetSlot::Deferred(DeferredStreamBudgetConfig::new(
         Arc::clone(&s.server),
         Arc::clone(&s.session),
         1 << 40,
@@ -393,8 +405,12 @@ async fn a_waiting_write_settles_when(end: End) -> std::result::Result<(), Strin
         .await
         .expect("uni");
     let budget = s.budget(SESSION, 256 * KIB, LONG_MS);
-    let (tx, state) =
-        spawn_uni_send_bridge_on(BridgeRuntime::Server, send, None, Some(budget.clone()));
+    let (tx, state) = spawn_uni_send_bridge_on(
+        BridgeRuntime::Server { owner: 0 },
+        send,
+        None,
+        Some(budget.clone()),
+    );
     let real = Half {
         handle: Arc::new(ClientUniSendHandle::new_with_budget_and_slot(
             tx,
@@ -417,7 +433,8 @@ async fn a_waiting_write_settles_when(end: End) -> std::result::Result<(), Strin
         .expect("accept");
     if matches!(end, End::WriteError) {
         s.wait_until("the transport took part of the chunk", |s| {
-            (1..64 * KIB).contains(&s.queued())
+            s.matching_queued()
+                .is_some_and(|q| (1..64 * KIB).contains(&q))
         })
         .await;
         tokio::time::sleep(Duration::from_millis(100)).await;
@@ -428,8 +445,10 @@ async fn a_waiting_write_settles_when(end: End) -> std::result::Result<(), Strin
             .await
             .expect("read in time")
             .expect("read");
-        s.wait_until("the first write's bytes came back", |s| s.queued() == 0)
-            .await;
+        s.wait_until("the first write's bytes came back", |s| {
+            s.matching_queued() == Some(0)
+        })
+        .await;
     }
     let mut holder = s.half(s.budget(SESSION, 256 * KIB, LONG_MS));
     settled(holder.write(SESSION - s.queued()))
@@ -444,7 +463,12 @@ async fn a_waiting_write_settles_when(end: End) -> std::result::Result<(), Strin
     match end {
         End::PeerStop | End::WriteError => peer
             .quic_stream_mut()
-            .stop(9u32.into())
+            .stop(
+                wtransport::quinn::VarInt::from_u64(
+                    wtransport::proto::application_error::remap(9).into_inner(),
+                )
+                .unwrap(),
+            )
             .expect("stop sending"),
         End::ConnectionLost => lb.server.close(0u32.into(), b""),
         End::Reset => real.handle.reset(5).expect("reset"),
@@ -456,8 +480,14 @@ async fn a_waiting_write_settles_when(end: End) -> std::result::Result<(), Strin
     );
     s.wait_until("its place is gone", |s| s.line_len() <= 1)
         .await;
-    s.session.lifecycle.close();
-    let _ = settled(ahead_write).await;
+    if matches!(end, End::WriteError) {
+        // A stopped partial write returns at least the 32 KiB the sibling needs.
+        settled(ahead_write).await.expect("unblocked sibling write");
+        s.session.lifecycle.close();
+    } else {
+        s.session.lifecycle.close();
+        assert_eq!(settled(ahead_write).await.unwrap_err(), "E_SESSION_CLOSED");
+    }
     drop(holder.chunk());
     outcome
 }
@@ -468,18 +498,16 @@ async fn a_waiting_write_settles_when(end: End) -> std::result::Result<(), Strin
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_waiting_write_settles_when_its_bridge_ends_or_it_is_reset() {
     let outcome = a_waiting_write_settles_when(End::PeerStop).await;
-    assert!(
-        outcome
-            .as_ref()
-            .is_err_and(|e| e.starts_with("E_STOP_SENDING")),
-        "peer stop: {outcome:?}"
+    assert_eq!(
+        outcome,
+        Err("E_STOP_SENDING: stream stopped by peer (code 9)".to_string()),
+        "peer stop must preserve the application code"
     );
     let outcome = a_waiting_write_settles_when(End::WriteError).await;
-    assert!(
-        outcome
-            .as_ref()
-            .is_err_and(|e| e.starts_with("E_STOP_SENDING")),
-        "write error: {outcome:?}"
+    assert_eq!(
+        outcome,
+        Err("E_STOP_SENDING: stream stopped by peer (code 9)".to_string()),
+        "write error must preserve the application code"
     );
     let outcome = a_waiting_write_settles_when(End::ConnectionLost).await;
     assert_eq!(
@@ -511,13 +539,13 @@ async fn a_waiting_write_settles_on_local(end: LocalEnd, bidi: bool) {
     let ahead = s.half(s.budget(SESSION, 256 * KIB, LONG_MS));
     let ahead_write = s.park(&ahead, STEP).await;
 
-    let (tx, _rx) = mpsc::channel::<StreamCmd>(STREAM_CHANNEL_CAPACITY);
+    let (tx, mut rx) = mpsc::channel::<StreamCmd>(STREAM_CHANNEL_CAPACITY);
     let ended: Box<dyn Fn() -> Write + Send>;
     let waiting = if bidi {
         let (_read_tx, read_rx) = mpsc::channel::<StreamChunk>(STREAM_CHANNEL_CAPACITY);
         let (stop_tx, _stop_rx) = oneshot::channel::<u32>();
         let handle = Arc::new(ClientBidiStreamHandle::new(read_rx, tx, stop_tx));
-        *handle.deferred_budget.lock().unwrap() = Some(DeferredStreamBudgetConfig::new(
+        *handle.budget.lock().unwrap() = BudgetSlot::Deferred(DeferredStreamBudgetConfig::new(
             Arc::clone(&s.server),
             Arc::clone(&s.session),
             1 << 40,
@@ -578,9 +606,28 @@ async fn a_waiting_write_settles_on_local(end: LocalEnd, bidi: bool) {
     );
     assert!(at.elapsed() < Duration::from_secs(1), "{end:?} bidi={bidi}");
     assert_eq!(s.line_len(), 1, "its place is gone");
-    ending.abort();
+    if matches!(end, LocalEnd::FinishWait) {
+        match tokio::time::timeout(BOUND, rx.recv())
+            .await
+            .expect("FIN reply requested")
+        {
+            Some(StreamCmd::FinishWithAck(done)) => {
+                done.send(Ok(())).expect("finish receiver alive")
+            }
+            _ => panic!("finishWait must request acknowledgement"),
+        }
+    }
+    settled(ending)
+        .await
+        .expect("local stream termination must succeed");
+    if matches!(end, LocalEnd::Finish) {
+        assert!(matches!(
+            tokio::time::timeout(BOUND, rx.recv()).await,
+            Ok(Some(StreamCmd::Finish))
+        ));
+    }
     s.session.lifecycle.close();
-    let _ = settled(ahead_write).await;
+    assert_eq!(settled(ahead_write).await.unwrap_err(), "E_SESSION_CLOSED");
     drop(holder.chunk());
 }
 
@@ -613,8 +660,15 @@ struct Gated {
 
 impl Gated {
     fn new(s: &Session, budget: StreamBudget) -> Self {
+        Self::with_state(
+            s,
+            budget,
+            WriteState::new(BridgeRuntime::Server { owner: 0 }),
+        )
+    }
+
+    fn with_state(s: &Session, budget: StreamBudget, state: Arc<WriteState>) -> Self {
         let (tx, rx) = mpsc::channel(STREAM_CHANNEL_CAPACITY);
-        let state = WriteState::new(BridgeRuntime::Server);
         let handle = Arc::new(ClientUniSendHandle::new_with_budget_and_slot(
             tx,
             Some(budget),
@@ -646,11 +700,17 @@ impl Gated {
     }
 }
 
-/// Wait until the gate has a waiter behind its holder: the waiter's write
-/// method has been entered and nothing of it is queued.
-async fn gate_waiter(write: &Write) {
-    tokio::time::sleep(Duration::from_millis(30)).await;
-    assert!(!write.is_finished(), "the second write waits for the gate");
+/// Wait for both counters to observe the writer actually blocking.
+async fn waiting_write(s: &Session, write: &Write, waits: u64) {
+    s.wait_until("write must register its wait", |s| {
+        s.session.stream_write_wait_count.load(Ordering::SeqCst) == waits
+            && s.server.stream_write_wait_count.load(Ordering::SeqCst) == waits
+    })
+    .await;
+    assert!(
+        !write.is_finished(),
+        "the observed write must remain pending"
+    );
 }
 
 /// G3: two writes on one stream, each larger than the session's room, go in
@@ -660,7 +720,8 @@ async fn two_concurrent_writes_on_one_stream_are_admitted_whole_in_order_g3() {
     let s = Session::new();
     let mut g = Gated::new(&s, s.budget(STEP, 256 * KIB, LONG_MS));
     let first = g.write(4 * STEP, 1);
-    tokio::time::sleep(Duration::from_millis(5)).await;
+    s.wait_until("the first writer holds the gate", |s| s.line_len() == 1)
+        .await;
     let second = g.write(4 * STEP, 2);
     let mut got = Vec::new();
     let deadline = tokio::time::Instant::now() + BOUND;
@@ -698,7 +759,8 @@ async fn a_gate_waiter_fails_at_its_own_deadline() {
                 .map_err(|e| e.reason)
         })
     };
-    tokio::time::sleep(Duration::from_millis(5)).await;
+    s.wait_until("the first writer holds the gate", |s| s.line_len() == 1)
+        .await;
     let started = tokio::time::Instant::now();
     let waiter = {
         let handle = Arc::clone(&handle);
@@ -706,11 +768,10 @@ async fn a_gate_waiter_fails_at_its_own_deadline() {
     };
     let drained = drain(rx, Duration::from_millis(100));
     let outcome = settled(waiter).await;
-    assert!(
-        outcome
-            .as_ref()
-            .is_err_and(|e| e.starts_with("E_BACKPRESSURE_TIMEOUT")),
-        "{outcome:?}"
+    assert_eq!(
+        outcome,
+        Err("E_BACKPRESSURE_TIMEOUT".to_string()),
+        "expected exact write timeout"
     );
     let waited = started.elapsed();
     assert!(
@@ -769,10 +830,14 @@ async fn a_failed_timed_out_or_dropped_write_leaves_the_gate_free() {
             .await;
         if dropped {
             first.abort();
-            let _ = first.await;
+            let cancelled = tokio::time::timeout(BOUND, first)
+                .await
+                .expect("aborted write must join")
+                .expect_err("write must be cancelled");
+            assert!(cancelled.is_cancelled(), "aborted writer panicked");
         } else {
             let outcome = settled(first).await;
-            assert!(outcome.is_err_and(|e| e.starts_with("E_BACKPRESSURE_TIMEOUT")));
+            assert!(outcome.is_err_and(|e| e == "E_BACKPRESSURE_TIMEOUT"));
         }
         assert_eq!(s.line_len(), 0);
         drop(holder.chunk());
@@ -794,23 +859,27 @@ async fn a_write_that_leaves_a_prefix_resets_the_half_before_the_next_waiter() {
         let mut g = Gated::new(&s, s.budget(STEP, 256 * KIB, 300));
         let first = g.write(3 * STEP, 1);
         s.wait_until("one step went in and the rest waits", |s| {
-            s.queued() == STEP && s.line_len() == 1
+            s.matching_queued() == Some(STEP) && s.line_len() == 1
         })
         .await;
         let waiter = g.write(10, 2);
-        gate_waiter(&waiter).await;
+        waiting_write(&s, &waiter, 2).await;
         let expected = if dropped {
             first.abort();
-            let _ = first.await;
+            let cancelled = tokio::time::timeout(BOUND, first)
+                .await
+                .expect("aborted write must join")
+                .expect_err("write must be cancelled");
+            assert!(cancelled.is_cancelled(), "aborted writer panicked");
             "E_STREAM_RESET"
         } else {
             let outcome = settled(first).await;
-            assert!(outcome.is_err_and(|e| e.starts_with("E_BACKPRESSURE_TIMEOUT")));
+            assert!(outcome.is_err_and(|e| e == "E_BACKPRESSURE_TIMEOUT"));
             "E_BACKPRESSURE_TIMEOUT"
         };
         let outcome = settled(waiter).await;
         assert!(
-            outcome.as_ref().is_err_and(|e| e.starts_with(expected)),
+            outcome.as_ref().is_err_and(|e| e == expected),
             "dropped={dropped}: {outcome:?}"
         );
         assert_eq!(g.state.abort.code(), Some(0), "reset with the local code");
@@ -893,13 +962,15 @@ async fn session_close_settles_every_waiting_write_and_frees_everything() {
         .map(|_| Gated::new(&s, s.budget(STEP, 256 * KIB, LONG_MS)))
         .collect();
     let mut writes = Vec::new();
-    for g in &streams {
-        writes.push(g.write(2 * STEP, 1));
-        tokio::time::sleep(Duration::from_millis(5)).await;
-        writes.push(g.write(10, 2));
+    for (index, g) in streams.iter().enumerate() {
+        let first = g.write(2 * STEP, 1);
+        waiting_write(&s, &first, 2 * index as u64 + 1).await;
+        let second = g.write(10, 2);
+        waiting_write(&s, &second, 2 * index as u64 + 2).await;
+        writes.extend([first, second]);
     }
     s.wait_until("the first holder admitted, the rest wait", |s| {
-        s.queued() == STEP && s.line_len() == 4
+        s.matching_queued() == Some(STEP) && s.line_len() == 4
     })
     .await;
     s.session.lifecycle.close();
@@ -1078,7 +1149,7 @@ async fn finish_cannot_queue_a_fin_after_the_writer_it_woke_has_reset() {
     let (_read_tx, read_rx) = mpsc::channel(1);
     let (stop_tx, _stop_rx) = oneshot::channel();
     let handle = Arc::new(ClientBidiStreamHandle::new(read_rx, tx, stop_tx));
-    *handle.budget.lock().unwrap() = Some(s.budget(STEP, 256 * KIB, LONG_MS));
+    *handle.budget.lock().unwrap() = BudgetSlot::Installed(s.budget(STEP, 256 * KIB, LONG_MS));
     let writer = Arc::clone(&handle);
     let (done, outcome) = std::sync::mpsc::channel();
     tokio::spawn(async move {
@@ -1113,7 +1184,7 @@ async fn finish_racing_a_writes_last_piece_gives_the_whole_write_then_one_fin() 
     let mut g = Gated::new(&s, s.budget(1 << 30, 1 << 30, LONG_MS));
     g.fill_queue().await;
     let write = g.write(10, 1);
-    gate_waiter(&write).await;
+    waiting_write(&s, &write, 1).await;
     g.handle.finish().expect("finish");
     g.drop_fillers(STREAM_CHANNEL_CAPACITY);
     settled(write).await.expect("the write completes");
@@ -1129,11 +1200,14 @@ async fn finish_wait_waits_for_the_write_in_flight() {
     let mut g = Gated::new(&s, s.budget(1 << 30, 1 << 30, LONG_MS));
     g.fill_queue().await;
     let write = g.write(10, 1);
-    gate_waiter(&write).await;
+    waiting_write(&s, &write, 1).await;
     let handle = Arc::clone(&g.handle);
-    let finishing =
-        tokio::spawn(async move { handle.finish_wait_inner().await.map_err(|e| e.reason) });
-    gate_waiter(&finishing).await;
+    let mut finishing = Box::pin(async move { handle.finish_wait_inner().await });
+    assert!(
+        poll_once(finishing.as_mut()).is_none(),
+        "finish must wait for the in-flight write"
+    );
+    let finishing = tokio::spawn(async move { finishing.await.map_err(|e| e.reason) });
     g.drop_fillers(STREAM_CHANNEL_CAPACITY);
     settled(write).await.expect("the write completes");
     s.wait_until("the FIN is queued", |_| g.rx.len() >= 2).await;
@@ -1151,7 +1225,7 @@ async fn finish_wait_behind_a_truncated_write_reports_the_reset() {
     let mut g = Gated::new(&s, s.budget(STEP, 256 * KIB, 300));
     let write = g.write(3 * STEP, 1);
     s.wait_until("a step went in and the rest waits", |s| {
-        s.queued() == STEP && s.line_len() == 1
+        s.matching_queued() == Some(STEP) && s.line_len() == 1
     })
     .await;
     let handle = Arc::clone(&g.handle);
@@ -1185,10 +1259,17 @@ async fn finish_between_a_holders_exit_and_the_next_waiters_poll(leaves: WaiterL
     } else {
         LONG_MS
     };
-    let mut g = Gated::new(&s, s.budget(1 << 30, 1 << 30, timeout));
+    // A full channel defers FIN. Give the fixture's Tokio runtime ownership
+    // of that task so its workers are joined when this test ends. The addon
+    // normally uses a process-lifetime runtime, which survives libtest exit.
+    let mut state = WriteState::new(BridgeRuntime::Server { owner: 0 });
+    Arc::get_mut(&mut state)
+        .expect("unique before construction")
+        .fixture_runtime = Some(tokio::runtime::Handle::current());
+    let mut g = Gated::with_state(&s, s.budget(1 << 30, 1 << 30, timeout), state);
     g.fill_queue().await;
     let holder = g.write(10, 1);
-    gate_waiter(&holder).await;
+    waiting_write(&s, &holder, 1).await;
     let handle = Arc::clone(&g.handle);
     let mut waiter: Pinned<'_> = Box::pin(async move { handle.write_bytes(vec![2; 10]).await });
     assert!(poll_once(waiter.as_mut()).is_none(), "queued on the gate");
@@ -1251,7 +1332,10 @@ async fn a1_finish_while_the_next_writer_is_mid_write_resets_instead_of_fin() {
     assert!(poll_once(waiter.as_mut()).is_none(), "queued on the gate");
     drop(outside.chunk());
     settled(holder).await.expect("the holder completes");
-    let ready = drive(&mut waiter, || s.queued() == STEP + 10 && s.line_len() == 1).await;
+    let ready = drive(&mut waiter, || {
+        s.matching_queued() == Some(STEP + 10) && s.line_len() == 1
+    })
+    .await;
     assert!(
         ready.is_none(),
         "the waiter admitted a step and waits for more"
@@ -1283,7 +1367,10 @@ async fn a_writers_exit_racing_finish_queues_exactly_one_fin() {
             handle.finish().expect("finish");
         });
         let outcome = settled(write).await;
-        finisher.await.expect("finisher");
+        tokio::time::timeout(BOUND, finisher)
+            .await
+            .expect("finisher deadline")
+            .expect("finisher");
         s.wait_until("the FIN is queued", |_| {
             g.rx.len() >= if outcome.is_ok() { 2 } else { 1 }
         })
@@ -1322,7 +1409,7 @@ impl Session {
 fn timed_out(outcome: &std::result::Result<(), String>) -> bool {
     outcome
         .as_ref()
-        .is_err_and(|e| e.starts_with("E_BACKPRESSURE_TIMEOUT"))
+        .is_err_and(|e| e == "E_BACKPRESSURE_TIMEOUT")
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -1378,7 +1465,7 @@ async fn a_write_waiting_for_the_gate_and_then_for_bytes_counts_one_wait() {
     s.wait_until("the first write waits for room", |s| s.line_len() == 1)
         .await;
     let second = write(2);
-    gate_waiter(&second).await;
+    waiting_write(&s, &second, 2).await;
     assert_eq!(s.write_counts(), (2, 0), "both wait, each counted at once");
     let drained = drain(rx, Duration::from_millis(5));
     settled(first).await.expect("first");
@@ -1414,12 +1501,12 @@ async fn a_write_reporting_an_earlier_writes_timeout_counts_no_timeout() {
     let g = Gated::new(&s, s.budget(STEP, 256 * KIB, 300));
     let first = g.write(3 * STEP, 1);
     s.wait_until("one step went in and the rest waits", |s| {
-        s.queued() == STEP && s.line_len() == 1
+        s.matching_queued() == Some(STEP) && s.line_len() == 1
     })
     .await;
     tokio::time::sleep(Duration::from_millis(100)).await;
     let waiter = g.write(10, 2);
-    gate_waiter(&waiter).await;
+    waiting_write(&s, &waiter, 2).await;
     assert!(timed_out(&settled(first).await));
     let outcome = settled(waiter).await;
     assert!(timed_out(&outcome), "{outcome:?}");
@@ -1455,7 +1542,11 @@ async fn a_write_timing_out_at_the_gate_counts_a_wait_and_a_timeout() {
     settled(long).await.expect("the long write completes");
     assert_eq!(s.write_counts(), (2, 1));
     drop(handle);
-    let _ = tokio::time::timeout(BOUND, drained).await;
+    let sizes = tokio::time::timeout(BOUND, drained)
+        .await
+        .expect("drain completes after releasing the handle")
+        .expect("drain task succeeded");
+    assert_eq!(sizes, vec![STEP; 8], "only the progressing writer enqueues");
 }
 
 /// A full command queue makes a write wait like a full budget does, and its
@@ -1471,4 +1562,178 @@ async fn a_write_waiting_for_a_full_command_queue_counts_a_wait_and_its_timeout(
     let outcome = settled(half.write(10)).await;
     assert!(timed_out(&outcome), "{outcome:?}");
     assert_eq!(s.write_counts(), (1, 1));
+}
+
+#[test]
+fn polling_send_counters_requires_both_observations_to_agree() {
+    let s = Session::new();
+    assert_eq!(s.matching_queued(), Some(0));
+    s.session.queued_bytes_send.store(STEP, Ordering::SeqCst);
+    assert_eq!(s.matching_queued(), None, "unfinished global reservation");
+    s.server
+        .queued_bytes_global_send
+        .store(STEP, Ordering::SeqCst);
+    assert_eq!(s.matching_queued(), Some(STEP));
+    s.session.queued_bytes_send.store(0, Ordering::SeqCst);
+    assert_eq!(s.matching_queued(), None, "unfinished global release");
+    s.server.queued_bytes_global_send.store(0, Ordering::SeqCst);
+    assert_eq!(s.matching_queued(), Some(0));
+}
+
+#[tokio::test(start_paused = true)]
+async fn a1_finish_between_holder_and_waiter_the_waiter_past_its_deadline_safety() {
+    let s = Session::new();
+    let mut state = WriteState::new(BridgeRuntime::Server { owner: 0 });
+    Arc::get_mut(&mut state).unwrap().fixture_runtime = Some(tokio::runtime::Handle::current());
+    let (tx, mut rx) = mpsc::channel(1);
+    let handle = ClientUniSendHandle::new_with_budget_and_slot(
+        tx,
+        Some(s.budget(1024, 1024, 50)),
+        Some(Arc::clone(&state)),
+    );
+    handle.write_bytes(vec![0]).await.unwrap();
+    let mut holder = Box::pin(handle.write_bytes(vec![1; 10]));
+    assert!(poll_once(holder.as_mut()).is_none());
+    let mut waiter = Box::pin(handle.write_bytes(vec![2; 10]));
+    assert!(poll_once(waiter.as_mut()).is_none());
+    assert_eq!(s.write_counts(), (2, 0));
+    assert!(matches!(rx.try_recv(), Ok(StreamCmd::Data(c)) if c.as_bytes() == [0]));
+    poll_once(holder.as_mut()).expect("holder exits").unwrap();
+    drop(holder);
+    tokio::time::advance(Duration::from_millis(100)).await;
+    handle.finish().unwrap();
+    // The biased gate select observes finish before the already elapsed timer.
+    assert_eq!(
+        poll_once(waiter.as_mut())
+            .expect("ended")
+            .unwrap_err()
+            .reason,
+        "E_STREAM_RESET"
+    );
+    drop(waiter);
+    drop(handle);
+    assert!(matches!(rx.try_recv(), Ok(StreamCmd::Data(c)) if c.as_bytes() == [1; 10]));
+    assert!(matches!(
+        tokio::time::timeout(BOUND, rx.recv()).await.unwrap(),
+        Some(StreamCmd::Finish)
+    ));
+    assert!(
+        tokio::time::timeout(BOUND, rx.recv())
+            .await
+            .unwrap()
+            .is_none()
+    );
+    assert_eq!(state.abort.code(), None);
+    assert!(state.gate.is_free());
+    assert_eq!(s.queued(), 0);
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_gate_waiter_fails_at_its_own_deadline_safety() {
+    let s = Session::new();
+    let Gated {
+        handle,
+        mut rx,
+        state,
+    } = Gated::new(&s, s.budget(STEP, 256 * KIB, 300));
+    let mut holder = Box::pin(handle.write_bytes(vec![1; 8 * STEP as usize]));
+    assert!(poll_once(holder.as_mut()).is_none());
+    assert_eq!(s.line_len(), 1);
+    let mut waiter = Box::pin(handle.write_bytes(vec![2; 10]));
+    for _ in 0..2 {
+        assert!(poll_once(waiter.as_mut()).is_none());
+        tokio::time::advance(Duration::from_millis(100)).await;
+        assert!(
+            matches!(rx.try_recv(), Ok(StreamCmd::Data(c)) if c.as_bytes().len() == STEP as usize && c.as_bytes().iter().all(|&byte| byte == 1))
+        );
+        assert!(poll_once(holder.as_mut()).is_none());
+    }
+    assert!(poll_once(waiter.as_mut()).is_none());
+    assert_eq!(s.write_counts(), (2, 0));
+    tokio::time::advance(Duration::from_millis(101)).await;
+    assert_eq!(
+        tokio::time::timeout(BOUND, waiter)
+            .await
+            .unwrap()
+            .unwrap_err()
+            .reason,
+        "E_BACKPRESSURE_TIMEOUT"
+    );
+    assert!(!state.gate.is_free());
+    for piece in 3..=8 {
+        assert!(
+            matches!(rx.try_recv(), Ok(StreamCmd::Data(c)) if c.as_bytes().len() == STEP as usize && c.as_bytes().iter().all(|&byte| byte == 1))
+        );
+        if piece < 7 {
+            assert!(poll_once(holder.as_mut()).is_none());
+        } else if piece == 7 {
+            poll_once(holder.as_mut()).expect("last piece").unwrap();
+        }
+    }
+    drop(holder);
+    drop(handle);
+    assert!(matches!(
+        rx.try_recv(),
+        Err(mpsc::error::TryRecvError::Disconnected)
+    ));
+    assert_eq!(s.write_counts(), (2, 1));
+    assert_eq!(state.abort.code(), None);
+    assert!(state.gate.is_free());
+    assert_eq!((s.queued(), s.line_len()), (0, 0));
+}
+
+#[tokio::test(start_paused = true)]
+async fn writes_racing_for_one_gate_never_interleave_or_stall_safety() {
+    let s = Session::new();
+    let Gated {
+        handle,
+        mut rx,
+        state,
+    } = Gated::new(&s, s.budget(STEP, 256 * KIB, 2000));
+    let size = (STEP + 100) as usize;
+    for order in [[1, 2, 3, 4], [4, 3, 2, 1]] {
+        let mut writes = Vec::new();
+        for fill in order {
+            let writer = Arc::clone(&handle);
+            let mut write = Box::pin(async move {
+                writer
+                    .write_bytes(vec![fill; size])
+                    .await
+                    .map_err(|e| e.reason)
+            });
+            assert!(poll_once(write.as_mut()).is_none());
+            writes.push(tokio::spawn(write));
+        }
+        assert!(!state.gate.is_free());
+        assert_eq!(s.line_len(), 1);
+        assert_eq!(rx.len(), 1);
+        let mut bytes = Vec::new();
+        while bytes.len() < 4 * size {
+            let Some(StreamCmd::Data(chunk)) =
+                tokio::time::timeout(BOUND, rx.recv()).await.unwrap()
+            else {
+                panic!("expected data");
+            };
+            assert!(!chunk.as_bytes().is_empty());
+            bytes.extend_from_slice(chunk.as_bytes());
+        }
+        for write in writes {
+            settled(write).await.unwrap();
+        }
+        assert_eq!(bytes.len(), 4 * size);
+        let mut ids = Vec::new();
+        for write in bytes.chunks_exact(size) {
+            assert!(write.iter().all(|&b| b == write[0]));
+            ids.push(write[0]);
+        }
+        ids.sort_unstable();
+        assert_eq!(ids, [1, 2, 3, 4]);
+        assert!(state.gate.is_free());
+        assert_eq!((s.queued(), s.line_len()), (0, 0));
+    }
+    drop(handle);
+    assert!(matches!(
+        rx.try_recv(),
+        Err(mpsc::error::TryRecvError::Disconnected)
+    ));
 }

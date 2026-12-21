@@ -15,7 +15,10 @@ const parse = __TESTING__.parseStreamBatchBytesForTests;
 
 // Control arms pin the knob off explicitly: inheriting an ambient value would
 // silently turn a control into a second batched arm.
-const KNOB_OFF = { WEBTRANSPORT_STREAM_BATCH_BYTES: undefined };
+const KNOB_OFF = {
+	WEBTRANSPORT_STREAM_BATCH_BYTES: undefined,
+	WEBTRANSPORT_STREAM_BATCH_DIAGNOSTICS: undefined,
+};
 
 describe("stream batch knob resolution", () => {
 	it("is off unless a positive decimal integer asks for it", () => {
@@ -50,7 +53,9 @@ describe("stream batch knob resolution", () => {
 			),
 		);
 		expect(res.batchBytes).toBe(0);
-		expect(res.diagnosticsEnabled).toBe(false);
+		expect(res.diagnosticsEnabled, "unconfigured diagnostics default").toBe(
+			false,
+		);
 	});
 });
 
@@ -97,6 +102,7 @@ describe("the receive-side crossing", () => {
 		expect(res.cfg.batchBytes).toBe(0);
 		expect(res.calls).toEqual([["read"], ["legacy-read"]]);
 		expect(res.first).toEqual([1, 2, 3]);
+		expect(res.fallback, "legacy-only direct payload").toEqual([9]);
 	});
 
 	it("uses readBatch with the resolved budget when the knob is on", async () => {
@@ -107,6 +113,7 @@ describe("the receive-side crossing", () => {
 		);
 		expect(res.cfg.batchBytes).toBe(65536);
 		expect(res.calls).toEqual([["readBatch", 65536], ["legacy-read"]]);
+		expect(res.fallback, "legacy-only batched arm payload").toEqual([9]);
 		expect(res.first).toEqual([7, 7, 7, 7, 7, 7, 7, 7, 7, 7]);
 	});
 
@@ -120,7 +127,9 @@ describe("the receive-side crossing", () => {
 
 	it("counts nothing while diagnostics are disabled", async () => {
 		const res = childResult(await runChild(crossingBody, KNOB_OFF));
-		expect(res.cfg.diagnosticsEnabled).toBe(false);
+		expect(res.cfg.diagnosticsEnabled, "inactive diagnostics in control").toBe(
+			false,
+		);
 		expect(res.diag.dataCrossings).toBe(0);
 		expect(res.diag.terminalCrossings).toBe(0);
 		expect(res.diag.bytes).toBe(0);
@@ -144,7 +153,12 @@ describe("the receive-side crossing", () => {
 		expect(res.diag.bytes).toBe(11);
 		expect(res.diag.maxBatchBytes).toBe(10);
 		expect(res.diag.meanBytesPerCrossing).toBeCloseTo(5.5, 10);
+		expect(res.diag.elapsedMs).toBeGreaterThan(0);
 		expect(res.diag.crossingsPerSecond).toBeGreaterThan(0);
+		expect(
+			(res.diag.crossingsPerSecond * res.diag.elapsedMs) / 1000,
+			"four timed crossings",
+		).toBeCloseTo(4, 10);
 	});
 
 	it("measures the unbatched control arm with the same counter", async () => {

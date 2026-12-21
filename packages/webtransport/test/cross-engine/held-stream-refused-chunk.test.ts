@@ -20,7 +20,8 @@ import {
 	WAIT_MS,
 } from "../helpers/session-end-writers.js";
 import { readBytes } from "../helpers/engine-parity-rig.js";
-import { readWithTimeout, withTimeout } from "../helpers/harness.js";
+import { WebTransportError } from "../../src/index.js";
+import { readWithTimeout, withTimeout, waitFor } from "../helpers/harness.js";
 import { wasmAvailable } from "../helpers/wasm-availability.js";
 
 const ENGINES: Engine[] = ["native", "wasm"];
@@ -84,11 +85,11 @@ describe.skipIf(!wasmAvailable)("a held stream that refused a chunk", () => {
 								false,
 							);
 							const wt = peer.wt;
-							await withTimeout(
-								(async () => {
-									while (rig.sessions.length < 1) await Bun.sleep(5);
-								})(),
+							await waitFor(
+								() => rig.sessions.length,
+								(n) => n === 1,
 								WAIT_MS,
+								5,
 								"server session",
 							);
 							const session = rig.sessions[0];
@@ -99,6 +100,9 @@ describe.skipIf(!wasmAvailable)("a held stream that refused a chunk", () => {
 									? owner.createBidirectionalStream()
 									: owner.createUnidirectionalStream();
 							const stream = await withTimeout(create, WAIT_MS, "create");
+							if (typeof stream !== "object" || stream === null)
+								throw new Error("missing stream wrapper");
+							const held = new WeakSet([stream]);
 							const writer = writableOf(stream).getWriter();
 							writer.closed.catch(() => {});
 							await withTimeout(
@@ -114,6 +118,14 @@ describe.skipIf(!wasmAvailable)("a held stream that refused a chunk", () => {
 								writer.write("oops" as unknown as Uint8Array),
 								WAIT_MS,
 							);
+							expect(
+								refused,
+								"invalid chunk must reject with TypeError",
+							).toBeInstanceOf(TypeError);
+							expect(
+								await settle(writer.closed, WAIT_MS),
+								"writer must surface the original refusal",
+							).toBe(refused);
 							await collectGarbage();
 							// One read across every check below; each check bounds its own wait.
 							const next = readWithTimeout(
@@ -125,21 +137,40 @@ describe.skipIf(!wasmAvailable)("a held stream that refused a chunk", () => {
 							const afterGc = await settle(next, PENDING_MS);
 							const counted = await abandoned(opener, wt, session);
 							if (opener === "server") {
-								expect(session.metricsSnapshot().streamsActive).toBe(1);
+								expect(
+									session.metricsSnapshot().streamsActive,
+									"held slot stays active",
+								).toBe(1);
 							}
 
-							const abort = await settle(writer.abort(9), WAIT_MS);
+							const abort = await withTimeout(
+								writer.abort(9),
+								WAIT_MS,
+								"abort",
+							);
+							expect(
+								abort,
+								"abort of an errored writer resolves undefined",
+							).toBeUndefined();
 							const afterAbort = await settle(next, PENDING_MS);
 
 							peer.close();
 							const afterClose = await settle(next, WAIT_MS);
+							expect(
+								afterClose,
+								"peer must see a typed session error",
+							).toBeInstanceOf(WebTransportError);
+							expect(afterClose).toMatchObject({
+								source: "session",
+								streamErrorCode: null,
+							});
 
 							expect({
 								first,
 								refused: (refused as Loose)?.name,
 								afterGc: readOutcome(afterGc),
 								abandoned: counted,
-								abort: readOutcome(abort),
+								abort,
 								afterAbort: readOutcome(afterAbort),
 								afterClose: readOutcome(afterClose),
 							}).toEqual({
@@ -149,17 +180,25 @@ describe.skipIf(!wasmAvailable)("a held stream that refused a chunk", () => {
 								// Both portable server adapters omit native-only counters.
 								abandoned:
 									opener === "client" && client === "native" ? 0 : undefined,
-								abort: "done or data",
+								abort: undefined,
 								afterAbort: "pending",
 								afterClose: "E_SESSION_CLOSED",
 							});
 							expect(stream).toBeDefined();
+							expect(held.has(stream), "retain the original wrapper").toBe(
+								true,
+							);
 						} finally {
+							const failures: unknown[] = [];
 							for (const fn of cleanups.reverse()) {
 								try {
 									await withTimeout(Promise.resolve(fn()), WAIT_MS, "cleanup");
-								} catch {}
+								} catch (error) {
+									failures.push(error);
+								}
 							}
+							if (failures.length)
+								throw new AggregateError(failures, "cleanup failed");
 						}
 					}, 30_000);
 });

@@ -10,8 +10,13 @@ import {
 	type WebTransportSendStream,
 } from "../../shared/facade-streams.js";
 import type { SendPolicy, SendScheduler } from "../../shared/send-scheduler.js";
+import { sessionWritable } from "../../shared/session-writable.js";
 import type { ErrorCode } from "../../shared/types.js";
 import { toWebTransportError } from "../error-helpers.js";
+import {
+	type SessionEndable,
+	WT_ENDED_WITH_SESSION,
+} from "../streams/stream-common.js";
 import {
 	type Resettable,
 	type SendAbortable,
@@ -72,58 +77,66 @@ export function nodeWritableToWebWritable(
 	const progress = { bytesWritten: 0 };
 	adoptNodeStreamErrors(w);
 	const resettable = w as unknown as Partial<Resettable>;
-	const writable = new WritableStream<Uint8Array>({
-		async write(chunk) {
-			const bytes = toUint8Array(chunk);
-			const length = bytes.byteLength;
-			const run = () =>
-				new Promise<void>((resolve, reject) => {
-					w.write(Buffer.from(bytes), (err: Error | null | undefined) =>
-						err ? reject(writeFailureCause(w, err)) : resolve(),
-					);
-				});
-			try {
-				if (scheduler) {
-					await scheduler.enqueue(policy, run);
-				} else {
-					await run();
-				}
-			} catch (err) {
-				throw toWebTransportError(err, strictW3CErrors);
-			}
-			progress.bytesWritten += length;
-			onWriteBytes?.(length);
-		},
-		close() {
-			// Node never calls back an `end()` on a destroyed stream.
-			if (w.destroyed) {
-				const cause =
-					(w as unknown as Partial<WriteErrorSource>)[WT_WRITE_ERROR]?.call(
-						w,
-					) ?? new WebTransportError(E_STREAM_RESET as ErrorCode);
-				return Promise.reject(toWebTransportError(cause, strictW3CErrors));
-			}
-			return new Promise<void>((resolve, reject) => {
-				w.end((err: Error | null | undefined) => {
-					if (err) {
-						reject(
-							toWebTransportError(writeFailureCause(w, err), strictW3CErrors),
+	const writable = sessionWritable(
+		w,
+		(w as unknown as Partial<SessionEndable>)[WT_ENDED_WITH_SESSION]?.() ??
+			false,
+		strictW3CErrors,
+		{
+			async write(chunk) {
+				const bytes = toUint8Array(chunk);
+				const length = bytes.byteLength;
+				const run = () =>
+					new Promise<void>((resolve, reject) => {
+						w.write(Buffer.from(bytes), (err: Error | null | undefined) =>
+							err ? reject(writeFailureCause(w, err)) : resolve(),
 						);
-						return;
+					});
+				try {
+					if (scheduler) {
+						await scheduler.enqueue(policy, run);
+					} else {
+						await run();
 					}
-					resolve();
+				} catch (err) {
+					throw toWebTransportError(err, strictW3CErrors);
+				}
+				progress.bytesWritten += length;
+				onWriteBytes?.(length);
+			},
+			close() {
+				// Node never calls back an `end()` on a destroyed stream.
+				if (w.destroyed) {
+					const cause =
+						(w as unknown as Partial<WriteErrorSource>)[WT_WRITE_ERROR]?.call(
+							w,
+						) ?? new WebTransportError(E_STREAM_RESET as ErrorCode);
+					return Promise.reject(toWebTransportError(cause, strictW3CErrors));
+				}
+				return new Promise<void>((resolve, reject) => {
+					w.end((err: Error | null | undefined) => {
+						if (err) {
+							reject(
+								toWebTransportError(writeFailureCause(w, err), strictW3CErrors),
+							);
+							return;
+						}
+						resolve();
+					});
 				});
-			});
+			},
+			abort(reason) {
+				const { code, error } = teardownStreamErrorCode(reason);
+				// A bidi stream's writable resets its sending half alone (W3C).
+				const abortSend = (w as unknown as Partial<SendAbortable>)[
+					WT_ABORT_SEND
+				];
+				const fn = abortSend ?? resettable[WT_RESET];
+				if (typeof fn === "function") fn.call(w, code);
+				if (error) throw error;
+			},
 		},
-		abort(reason) {
-			const { code, error } = teardownStreamErrorCode(reason);
-			// A bidi stream's writable resets its sending half alone (W3C).
-			const abortSend = (w as unknown as Partial<SendAbortable>)[WT_ABORT_SEND];
-			const fn = abortSend ?? resettable[WT_RESET];
-			if (typeof fn === "function") fn.call(w, code);
-			if (error) throw error;
-		},
-	});
+	);
 	nodeWritables.set(writable, w);
 	return exposeSendStream(writable, policy, progress, scheduler);
 }

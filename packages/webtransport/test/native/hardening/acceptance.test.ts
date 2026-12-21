@@ -335,6 +335,16 @@ describe("acceptance (Task gates)", () => {
 			for (const kind of ["handshake", "datagram_enqueue", "stream_open"]) {
 				const metric = `webtransport_${kind}_latency_seconds`;
 				expect(lines).toContain(`${metric}_count 1`);
+				const buckets = lines.filter((line) =>
+					line.startsWith(`${metric}_bucket{`),
+				);
+				expect(buckets).toHaveLength(23);
+				for (const le of ["0.000001", "0.0005", "0.01", "0.02", "0.3"]) {
+					const prefix = `${metric}_bucket{le="${le}"} `;
+					expect(
+						buckets.filter((line) => line.startsWith(prefix)),
+					).toHaveLength(1);
+				}
 				expect(
 					lines.some(
 						(line) =>

@@ -1,4 +1,4 @@
-use super::{ca_pem_fingerprint, EndpointShape, PoolKey};
+use super::{EndpointShape, PoolKey, ca_pem_fingerprint};
 use crate::limits::Limits;
 use std::collections::hash_map::DefaultHasher;
 use std::hash::{Hash, Hasher};
@@ -21,7 +21,7 @@ fn key_with(ca_pem: Option<&str>, pinned: bool, insecure: bool, shape: EndpointS
         has_pinned_hashes: pinned,
         ca_pem_fingerprint: ca_pem_fingerprint(ca_pem),
         require_unreliable: false,
-        congestion: "default".to_string(),
+        congestion: crate::client::CongestionControlMode::Default,
         shape,
     }
 }
@@ -38,6 +38,13 @@ fn hash_of(key: &PoolKey) -> u64 {
 
 #[test]
 fn pool_key_keeps_trust_domains_separate() {
+    assert_eq!(
+        ca_pem_fingerprint(Some("ca-a")),
+        Some([
+            213, 249, 184, 142, 30, 39, 207, 250, 238, 22, 159, 32, 60, 245, 83, 113, 79, 173, 239,
+            49, 106, 123, 54, 99, 27, 110, 51, 157, 146, 252, 189, 138
+        ])
+    );
     assert_eq!(
         key(Some("ca-a"), false, false),
         key(Some("ca-a"), false, false)
@@ -130,16 +137,25 @@ fn pool_key_separates_every_endpoint_shaping_option() {
 fn pool_key_shares_equivalent_effective_settings() {
     let d = Limits::default();
     // Explicitly passing the default for a window equals leaving it unset.
-    let explicit = Limits {
-        stream_receive_window: Some(d.max_queued_bytes_per_stream),
-        receive_window: Some(d.max_queued_bytes_per_session),
-        send_window: Some(d.max_queued_bytes_per_session),
-        ..d.clone()
-    };
     let a = key_with(None, false, false, shape(30_000, 10_000, 0, &d));
-    let b = key_with(None, false, false, shape(30_000, 10_000, 0, &explicit));
-    assert_eq!(a, b);
-    assert_eq!(hash_of(&a), hash_of(&b));
+    for explicit in [
+        Limits {
+            stream_receive_window: Some(d.max_queued_bytes_per_stream),
+            ..d.clone()
+        },
+        Limits {
+            receive_window: Some(d.max_queued_bytes_per_session),
+            ..d.clone()
+        },
+        Limits {
+            send_window: Some(d.max_queued_bytes_per_session),
+            ..d.clone()
+        },
+    ] {
+        let b = key_with(None, false, false, shape(30_000, 10_000, 0, &explicit));
+        assert_eq!(a, b);
+        assert_eq!(hash_of(&a), hash_of(&b));
+    }
 
     // Stream caps that quinn clamps to the same value share an endpoint.
     let over = Limits {
@@ -169,10 +185,51 @@ fn pool_key_shares_equivalent_effective_settings() {
 
 #[tokio::test]
 async fn pool_admission_respects_both_caps_and_evicts_only_the_failed_identity() {
-    use super::{now_ms, pool_metrics_snapshot, ClientPoolManager, PoolEntry};
+    // Pool metrics are process-global. Run this exact test alone in a child.
+    const CHILD: &str = "WT_POOL_METRICS_TEST_CHILD";
+    if std::env::var_os(CHILD).is_none() {
+        let capture_path =
+            std::env::temp_dir().join(format!("wt-pool-test-{}.log", std::process::id()));
+        let capture = std::fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&capture_path)
+            .unwrap();
+        let mut child = std::process::Command::new(std::env::current_exe().unwrap())
+            .args(["--exact", "client_pool::tests::pool_admission_respects_both_caps_and_evicts_only_the_failed_identity", "--test-threads=1"])
+            .env(CHILD, "1")
+            .stdout(std::process::Stdio::from(capture.try_clone().unwrap()))
+            .stderr(std::process::Stdio::from(capture))
+            .spawn().unwrap();
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
+        loop {
+            if let Some(status) = child.try_wait().unwrap() {
+                let output = std::fs::read_to_string(&capture_path).unwrap();
+                std::fs::remove_file(&capture_path).unwrap();
+                let diagnostic = output
+                    .lines()
+                    .filter(|line| !line.starts_with("test ") && !line.starts_with("running "))
+                    .collect::<Vec<_>>()
+                    .join("\n");
+                assert!(
+                    status.success(),
+                    "isolated pool test failed: {status}\n{diagnostic}"
+                );
+                return;
+            }
+            if std::time::Instant::now() >= deadline {
+                child.kill().unwrap();
+                child.wait().unwrap();
+                std::fs::remove_file(&capture_path).unwrap();
+                panic!("isolated pool test timed out");
+            }
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+    }
+    use super::{ClientPoolManager, PoolEntry, now_ms, pool_metrics_snapshot};
     use std::sync::{
-        atomic::{AtomicU64, Ordering},
         Arc,
+        atomic::{AtomicU64, Ordering},
     };
     let pool = Arc::new(ClientPoolManager::new());
     let make_endpoint = || {
@@ -229,16 +286,26 @@ async fn pool_admission_respects_both_caps_and_evicts_only_the_failed_identity()
         .await
         .err()
         .unwrap();
-    assert!(!failure.to_string().contains("E_LIMIT_EXCEEDED"));
+    assert!(
+        failure.code == crate::error::WtCode::EInternal
+            && failure.detail.starts_with("codeless: invalid URL: "),
+        "pooled hit must fail URL parsing: {failure}"
+    );
     let hit = pool_metrics_snapshot();
     assert_eq!(hit.hits, before.hits + 1);
     assert_eq!(hit.misses, before.misses);
     assert_eq!(occupied.active_refs.load(Ordering::SeqCst), 499);
     assert!(!pool.entries.lock().unwrap().contains_key(&known));
-    assert!(pool
+    let miss_failure = pool
         .acquire_connect(known.clone(), "invalid", 500, || Ok(make_endpoint()))
         .await
-        .is_err());
+        .err()
+        .expect("invalid URL must fail after creating endpoint");
+    assert!(
+        miss_failure.code == crate::error::WtCode::EInternal
+            && miss_failure.detail.starts_with("codeless: invalid URL: "),
+        "pooled miss must fail URL parsing: {miss_failure}"
+    );
     let miss = pool_metrics_snapshot();
     assert_eq!(miss.hits, hit.hits);
     assert_eq!(miss.misses, hit.misses + 1);
@@ -252,10 +319,47 @@ async fn pool_admission_respects_both_caps_and_evicts_only_the_failed_identity()
         .lock()
         .unwrap()
         .insert(known.clone(), replacement.clone());
+    let old_refs = occupied.active_refs.load(Ordering::SeqCst);
     pool.release_failed_entry(&known, &occupied);
+    assert_eq!(occupied.active_refs.load(Ordering::SeqCst), old_refs - 1);
     assert!(Arc::ptr_eq(
         &pool.entries.lock().unwrap()[&known],
         &replacement
     ));
     assert_eq!(replacement.active_refs.load(Ordering::SeqCst), 1);
+}
+
+/// A connect that is dropped or panics while it waits must give its reference
+/// back, or the entry counts as busy for ever.
+#[tokio::test]
+async fn a_pooled_connect_that_is_dropped_releases_its_reference() {
+    use std::sync::{Arc, atomic::Ordering};
+    let pool = Arc::new(super::ClientPoolManager::new());
+    let key = key(None, false, true);
+    // Bound and silent, so the handshake cannot finish.
+    let silent = std::net::UdpSocket::bind("127.0.0.1:0").unwrap();
+    let url = format!("https://{}/", silent.local_addr().unwrap());
+    let connect = pool.acquire_connect(key.clone(), &url, 60_000, || {
+        let config = crate::client::insecure_loopback_client_config()?;
+        wtransport::Endpoint::client(config)
+            .map_err(|e| crate::error::WtError::foreign(e.to_string()))
+    });
+    let wait = std::time::Duration::from_millis(50);
+    assert!(tokio::time::timeout(wait, connect).await.is_err());
+    let entries = pool.entries.lock().unwrap();
+    let refs = entries[&key].active_refs.load(Ordering::SeqCst);
+    assert_eq!(refs, 0, "the dropped connect released its reference");
+}
+
+#[tokio::test]
+async fn a_poisoned_pool_still_connects() {
+    let pool = std::sync::Arc::new(super::ClientPoolManager::new());
+    crate::panic_guard::poison(&pool.entries);
+    let refused = pool
+        .acquire_connect(key(None, false, true), "https://127.0.0.1:1/", 50, || {
+            Err(crate::error::WtError::foreign("endpoint probe".to_string()))
+        })
+        .await;
+    let error = refused.err().expect("the probe endpoint fails").to_string();
+    assert_eq!(error, "E_INTERNAL: codeless: endpoint probe");
 }

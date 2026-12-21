@@ -3,7 +3,7 @@ import type { Duplex, Writable } from "node:stream";
 import {
 	createServer,
 	E_BACKPRESSURE_TIMEOUT,
-	type WebTransportError,
+	WebTransportError,
 } from "../../../src/index.js";
 import {
 	type GeneratedCert,
@@ -78,7 +78,10 @@ describe("write deadline and reset under backpressure", () => {
 	it("a small-write stall fails at the deadline, reset frees the stream, siblings keep working", async () => {
 		if (!cert) throw new Error("certificate generation failed");
 		type Outcome = {
-			code: unknown;
+			failure: unknown;
+			accepted: number;
+			waits: number;
+			timeouts: number;
 			elapsedMs: number;
 			destroyed: boolean;
 			siblingWritten: boolean;
@@ -105,10 +108,15 @@ describe("write deadline and reset under backpressure", () => {
 					stalled.on("error", () => {});
 					const closedP = closed(stalled);
 					const chunk = new Uint8Array(512);
+					let accepted = 0;
 					let started = performance.now();
 					let failure: Error | null | undefined = null;
 					// The peer never reads. Small writes fill the QUIC window, then
 					// the 256-command queue, before the 256 KiB byte budget binds.
+					expect(
+						chunk.length,
+						"exercise command queue with 512-byte writes",
+					).toBe(512);
 					const stopAt = Date.now() + 20_000;
 					while (!failure && Date.now() < stopAt) {
 						started = performance.now();
@@ -117,6 +125,7 @@ describe("write deadline and reset under backpressure", () => {
 							"write callback",
 							BACKPRESSURE_MS + WAIT_MS,
 						);
+						if (!failure) accepted += chunk.length;
 					}
 					const elapsedMs = performance.now() - started;
 					await within(closedP, "server stalled stream close");
@@ -134,7 +143,10 @@ describe("write deadline and reset under backpressure", () => {
 					sibling.resume();
 					sibling.end();
 					resolveOutcome({
-						code: (failure as WebTransportError | null)?.code,
+						failure,
+						accepted,
+						waits: session.metricsSnapshot().streamWriteWaitCount,
+						timeouts: session.metricsSnapshot().streamWriteTimeoutCount,
 						elapsedMs,
 						destroyed: stalled.destroyed,
 						siblingWritten: !siblingWrite,
@@ -150,13 +162,32 @@ describe("write deadline and reset under backpressure", () => {
 			const incoming = wt.incomingBidirectionalStreams.getReader();
 			const first = await readWithTimeout(incoming, WAIT_MS, "client accept 1");
 			if (first.done) throw new Error("no first stream");
-			// first.value is never read from
+			// Do not consume the first stream until the write times out.
 
 			const result = await within(outcome, "server outcome", 40_000);
-			expect(result.code).toBe(E_BACKPRESSURE_TIMEOUT);
+			expect(
+				result.failure,
+				"write failure must be WebTransportError",
+			).toBeInstanceOf(WebTransportError);
+			expect(result.failure).toMatchObject({ code: E_BACKPRESSURE_TIMEOUT });
+			expect(result.accepted).toBeGreaterThan(0);
+			expect(result.waits).toBeGreaterThanOrEqual(1);
+			expect(result.timeouts, "exactly one session stream write timeout").toBe(
+				1,
+			);
+			const serverMetrics = server.metricsSnapshot();
+			expect(serverMetrics.streamWriteWaitCount).toBe(result.waits);
+			expect(
+				serverMetrics.streamWriteTimeoutCount,
+				"same timeout reaches the server counter",
+			).toBe(1);
 			expect(result.destroyed).toBe(true);
 			// the write failed at its deadline, with generous scheduling slack
-			expect(result.elapsedMs).toBeGreaterThanOrEqual(450);
+			// Tolerate one millisecond of timer granularity at the lower edge.
+			expect(
+				result.elapsedMs,
+				"deadline must not permit early timeout",
+			).toBeGreaterThanOrEqual(BACKPRESSURE_MS - 1);
 			expect(result.elapsedMs).toBeLessThan(BACKPRESSURE_MS + 1500);
 
 			await settles(
@@ -174,15 +205,61 @@ describe("write deadline and reset under backpressure", () => {
 			const got = await readWithTimeout(reader, WAIT_MS, "sibling read");
 			expect(Array.from(got.value ?? [])).toEqual([42]);
 			expect(result.siblingWritten).toBe(true);
+			const fin = await readWithTimeout(reader, WAIT_MS, "sibling FIN");
+			expect(
+				fin.done,
+				"sibling must complete at FIN without trailing data",
+			).toBe(true);
 
 			// the client side of the reset stream settles instead of hanging
+			const stalled = first.value.readable.getReader();
+			let bytes = 0;
+			const reset = await within(
+				(async () => {
+					while (bytes <= result.accepted) {
+						const next = await readWithTimeout(
+							stalled,
+							WAIT_MS,
+							"stalled peer reset",
+						);
+						if (
+							next.done ||
+							!next.value.byteLength ||
+							next.value.some((byte) => byte !== 0)
+						)
+							return null;
+						bytes += next.value.byteLength;
+					}
+					return null;
+				})().catch((error) => error),
+				"remote stream reset",
+			);
+			stalled.releaseLock();
+			expect(reset, "peer must observe a reset").toBeInstanceOf(
+				WebTransportError,
+			);
+			expect(reset).toMatchObject({
+				code: "E_STREAM_RESET",
+				source: "stream",
+				streamErrorCode: 0,
+			});
 			const writer = first.value.writable.getWriter();
 			await within(
-				writer.close().catch(() => undefined),
+				writer.close().catch((error) => {
+					expect(error).toBeInstanceOf(WebTransportError);
+					expect(error).toMatchObject({
+						code: "E_STOP_SENDING",
+						source: "stream",
+						streamErrorCode: 0,
+					});
+				}),
 				"client writable.close() on the reset stream",
 			);
 			reader.releaseLock();
-			await second.value.writable.close().catch(() => {});
+			await expect(
+				within(second.value.writable.close(), "sibling close"),
+				"sibling close must succeed",
+			).resolves.toBeUndefined();
 			// On a timeout, report what the server still holds.
 			await settles(
 				() => server.metricsSnapshot().streamsActive === 0,

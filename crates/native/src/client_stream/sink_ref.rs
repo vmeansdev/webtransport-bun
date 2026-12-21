@@ -26,9 +26,8 @@ pub(super) type SinkBufferRef = Arc<Mutex<Option<CountedRef>>>;
 pub(super) static SINK_BUFFER_REFS_LIVE: AtomicUsize = AtomicUsize::new(0);
 
 /// Live sink-buffer references in this process. Unconditionally compiled like
-/// the other `*_for_tests` / snapshot seams in this crate (the
-/// `webtransport_test_seams` feature is not enabled by any build the TS suites
-/// load); the cost is one atomic.
+/// the other `*_for_tests` / snapshot seams in this crate, since the TS suites
+/// load the release build; the cost is one atomic.
 #[napi]
 pub fn sink_buffer_refs_live_for_tests() -> u32 {
     SINK_BUFFER_REFS_LIVE.load(Ordering::Acquire) as u32
@@ -79,4 +78,22 @@ pub(super) fn fire_sink_stop(slot: &Mutex<Option<Arc<ActiveSink>>>) {
     if let Some(sink) = sink_of(slot) {
         sink.stop.fire();
     }
+}
+
+/// N-API reports a SharedArrayBuffer as not an ArrayBuffer (V8 and
+/// JavaScriptCore alike), so `true` means the view's buffer can be detached.
+#[expect(
+    unsafe_code,
+    reason = "napi-rs has no safe ArrayBuffer kind query; one napi_is_arraybuffer call on this scope's handles"
+)]
+pub(super) fn is_detachable(env: Env, buffer: &napi::JsArrayBuffer) -> Result<bool> {
+    use napi::NapiRaw;
+    // SAFETY: the handle is live for this call's scope on the JS thread.
+    let value = unsafe { buffer.raw() };
+    let mut detachable = false;
+    // SAFETY: `env` and `value` belong to the same live call scope.
+    napi::check_status!(unsafe {
+        napi::sys::napi_is_arraybuffer(env.raw(), value, &mut detachable)
+    })?;
+    Ok(detachable)
 }

@@ -1,10 +1,16 @@
 //! Background write-bridge tasks for bidi and uni send streams.
 
-use super::send_budget::{SendChunk, SEND_STEP_BYTES};
+use super::bridge_end::Abandoned;
+use super::send_budget::{SEND_STEP_BYTES, SendChunk};
 use super::*;
-use crate::stream_fault::StreamFault;
-use std::sync::Arc;
+use crate::panic_guard::{panic_owner, panic_point};
+use crate::stream_fault::{StreamFault, wire_code};
 use tokio::sync::mpsc;
+
+mod spawn;
+
+pub(super) use spawn::spawn_bidi_write_bridge_on;
+pub(crate) use spawn::{spawn_uni_send_bridge, spawn_uni_send_bridge_on};
 
 pub(super) async fn finish_send_stream(
     send_stream: &mut wtransport::SendStream,
@@ -38,12 +44,43 @@ async fn wait_for_command(
     let idle = abortable(abort, next).await?;
     // Reset can fire after select polls the latch but before recv observes
     // disposal of the last sender. Never turn that reset into an implicit FIN.
-    if matches!(idle, Idle::Command(None)) {
-        if let Some(code) = abort.code() {
-            return Err(code);
-        }
+    if matches!(idle, Idle::Command(None))
+        && let Some(code) = abort.code()
+    {
+        return Err(code);
     }
     Ok(idle)
+}
+
+/// What one write bridge owns. A bridge that ends by panicking would otherwise
+/// look like a clean end: quinn finishes a dropped stream, so the peer would
+/// take truncated data for all of it.
+struct WriteBridge {
+    send_stream: wtransport::SendStream,
+    write_rx: mpsc::Receiver<StreamCmd>,
+    state: WriteErrorSlot,
+    /// The command being carried out.
+    current: Option<StreamCmd>,
+    ended: bool,
+}
+
+impl Drop for WriteBridge {
+    /// The fault is recorded and the queue closed before the current command
+    /// gives its bytes back, so a writer those bytes wake reports the fault.
+    fn drop(&mut self) {
+        if self.ended {
+            return;
+        }
+        let how = Abandoned::now();
+        let fault = how.fault();
+        self.state.record_fault(fault);
+        self.write_rx.close();
+        let _ = self.send_stream.reset(0);
+        if let Some(StreamCmd::FinishWithAck(done_tx)) = self.current.take() {
+            let _ = done_tx.send(Err(fault));
+        }
+        how.report("write", panic_owner(&*self.state));
+    }
 }
 
 /// Drive one stream's write half until it finishes, fails or is reset.
@@ -66,11 +103,31 @@ async fn wait_for_command(
 /// the half is then over (the next write fails with the peer's code), so it
 /// answers with RESET_STREAM carrying that code and exits, which gives back
 /// the slot share the bridge holds without waiting for another write.
-pub(super) async fn run_write_bridge(
-    mut send_stream: wtransport::SendStream,
-    mut write_rx: mpsc::Receiver<StreamCmd>,
+///
+/// The bridge is built here, before the returned future is spawned, so its
+/// drop guard also covers a task aborted before its first poll.
+pub(super) fn run_write_bridge(
+    send_stream: wtransport::SendStream,
+    write_rx: mpsc::Receiver<StreamCmd>,
     state: WriteErrorSlot,
-) {
+) -> impl std::future::Future<Output = ()> {
+    drive_write_bridge(WriteBridge {
+        send_stream,
+        write_rx,
+        state,
+        current: None,
+        ended: false,
+    })
+}
+
+async fn drive_write_bridge(mut bridge: WriteBridge) {
+    let WriteBridge {
+        send_stream,
+        write_rx,
+        state,
+        current,
+        ended,
+    } = &mut bridge;
     let stopped = send_stream.quic_stream().stopped();
     tokio::pin!(stopped);
     let mut watch_stop = true;
@@ -102,7 +159,7 @@ pub(super) async fn run_write_bridge(
                     return Ok(());
                 }
                 Idle::Stopped(Ok(Some(raw))) => {
-                    state.record_fault(StreamFault::peer_stopped(raw.into_inner()));
+                    state.record_fault(StreamFault::peer_stopped(wire_code(raw)));
                     let _ = send_stream.quic_stream_mut().reset(stop_answer_code(raw));
                     return Ok(());
                 }
@@ -121,11 +178,12 @@ pub(super) async fn run_write_bridge(
                     continue;
                 }
             };
+            let cmd = current.insert(cmd);
+            panic_point(panic_owner(&**state), "write command");
             match cmd {
-                StreamCmd::Data(mut chunk) => {
+                StreamCmd::Data(chunk) => {
                     let written =
-                        abortable(&state.abort, write_releasing(&mut send_stream, &mut chunk))
-                            .await;
+                        abortable(&state.abort, write_releasing(send_stream, chunk, state)).await;
                     // On failure close the queue while the chunk still holds
                     // what the transport has not taken: releasing it wakes
                     // writers parked on the budget, and an open queue would
@@ -133,7 +191,7 @@ pub(super) async fn run_write_bridge(
                     // drop it unsent. The fault is recorded first, so a woken
                     // writer reports it.
                     match written {
-                        Ok(Ok(())) => {}
+                        Ok(Ok(())) => *current = None,
                         Ok(Err(e)) => {
                             if matches!(e, wtransport::error::StreamWriteError::NotConnected) {
                                 connection_lost = true;
@@ -151,24 +209,27 @@ pub(super) async fn run_write_bridge(
                 }
                 StreamCmd::Finish => {
                     if let Err(fault) =
-                        abortable(&state.abort, finish_send_stream(&mut send_stream)).await?
+                        abortable(&state.abort, finish_send_stream(send_stream)).await?
                     {
                         state.record_fault(fault);
                     }
                     return Ok(());
                 }
-                StreamCmd::FinishWithAck(done_tx) => {
-                    let ret = abortable(&state.abort, finish_send_stream(&mut send_stream)).await?;
+                StreamCmd::FinishWithAck(_) => {
+                    let ret = abortable(&state.abort, finish_send_stream(send_stream)).await?;
                     if let Err(fault) = ret {
                         state.record_fault(fault);
                     }
-                    let _ = done_tx.send(ret);
+                    if let Some(StreamCmd::FinishWithAck(done_tx)) = current.take() {
+                        let _ = done_tx.send(ret);
+                    }
                     return Ok(());
                 }
             }
         }
     }
     .await;
+    *current = None;
     if let Err(code) = outcome {
         let _ = send_stream.reset(code);
     }
@@ -180,6 +241,7 @@ pub(super) async fn run_write_bridge(
             chunk.end_session();
         }
     }
+    *ended = true;
 }
 
 /// Write the whole chunk, giving its bytes back as the transport accepts
@@ -190,6 +252,7 @@ pub(super) async fn run_write_bridge(
 async fn write_releasing(
     send_stream: &mut wtransport::SendStream,
     chunk: &mut SendChunk,
+    state: &WriteState,
 ) -> std::result::Result<(), wtransport::error::StreamWriteError> {
     let len = chunk.as_bytes().len();
     let mut offset = 0;
@@ -202,48 +265,9 @@ async fn write_releasing(
             chunk.release_part(accepted);
             accepted = 0;
         }
+        panic_point(panic_owner(state), "mid-write");
     }
     Ok(())
-}
-
-pub(super) fn spawn_bidi_write_bridge_on(
-    rt: &tokio::runtime::Runtime,
-    send_stream: wtransport::SendStream,
-    slot: SendSlot,
-    write_rx: mpsc::Receiver<StreamCmd>,
-    state: WriteErrorSlot,
-) {
-    rt.spawn(async move {
-        run_write_bridge(send_stream, write_rx, state).await;
-        release_send_slot(&slot);
-    });
-}
-
-pub(crate) fn spawn_uni_send_bridge(
-    send_stream: wtransport::SendStream,
-    guard: Option<StreamGuard>,
-    budget: Option<StreamBudget>,
-) -> (mpsc::Sender<StreamCmd>, Option<WriteErrorSlot>) {
-    spawn_uni_send_bridge_on(BridgeRuntime::Server, send_stream, guard, budget)
-}
-
-pub(crate) fn spawn_uni_send_bridge_on(
-    runtime: BridgeRuntime,
-    send_stream: wtransport::SendStream,
-    guard: Option<StreamGuard>,
-    budget: Option<StreamBudget>,
-) -> (mpsc::Sender<StreamCmd>, Option<WriteErrorSlot>) {
-    let (write_tx, write_rx) = mpsc::channel::<StreamCmd>(STREAM_CHANNEL_CAPACITY);
-    let state = WriteState::new(runtime);
-    let bridge_state = Arc::clone(&state);
-    runtime.get().spawn(async move {
-        let _guard = guard;
-        // Each StreamCmd::Data carries its own reservation via SendChunk.
-        drop(budget);
-        run_write_bridge(send_stream, write_rx, bridge_state).await;
-    });
-
-    (write_tx, Some(state))
 }
 
 #[cfg(test)]

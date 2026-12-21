@@ -1,8 +1,10 @@
 //! Per-client-session metrics and channel request type aliases.
 
-use crate::client_stream::{ClientBidiStreamHandle, ClientUniRecvHandle, ClientUniSendHandle};
-use std::sync::atomic::{AtomicU64, Ordering};
+use crate::client_stream::{
+    ClientBidiStreamHandle, ClientUniRecvHandle, ClientUniSendHandle, StreamKind,
+};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering};
 use tokio::sync::oneshot;
 
 /// Per-client-session atomic metrics.
@@ -19,8 +21,8 @@ pub struct ClientMetrics {
     pub streams_uni_active: AtomicU64,
     /// Bytes charged to the datagram budget.
     pub queued_bytes: AtomicU64,
-    /// Inbound datagrams dropped because they did not fit the datagram
-    /// budget; `getStats().datagrams.droppedIncoming` adds the transport's.
+    /// Inbound datagrams dropped because they exceeded the channel or byte limit.
+    /// `getStats().datagrams.droppedIncoming` adds the transport's.
     pub datagrams_dropped: AtomicU64,
     /// The counters this session's stream budgets charge.
     pub(crate) stream_budget: Arc<crate::session_registry::SessionMetrics>,
@@ -86,14 +88,13 @@ impl ClientMetrics {
     /// Counts a new stream against the session caps, or refuses it. Opens and
     /// accepts run on separate tasks, so the check and the increment are one
     /// compare-and-swap: two racing streams can never both take the last slot.
-    pub(crate) fn try_admit_stream(&self, bidi: bool, cap: u64) -> bool {
-        let counter = if bidi {
-            &self.streams_bidi_active
-        } else {
-            &self.streams_uni_active
+    pub(crate) fn try_admit_stream(&self, kind: StreamKind, cap: u64) -> bool {
+        let counter = match kind {
+            StreamKind::Bidi => &self.streams_bidi_active,
+            StreamKind::Uni => &self.streams_uni_active,
         };
         let admitted = counter
-            .fetch_update(Ordering::AcqRel, Ordering::Acquire, |n| {
+            .try_update(Ordering::AcqRel, Ordering::Acquire, |n| {
                 (n < cap).then_some(n + 1)
             })
             .is_ok();
@@ -118,7 +119,11 @@ pub struct ClientSessionClosed {
 }
 
 /// Request to open a bidi stream. Response sent via oneshot.
-pub(super) type OpenBiReq = oneshot::Sender<std::result::Result<ClientBidiStreamHandle, String>>;
-pub(super) type OpenUniReq = oneshot::Sender<std::result::Result<ClientUniSendHandle, String>>;
-pub(super) type AcceptBiReq = oneshot::Sender<std::result::Result<ClientBidiStreamHandle, String>>;
-pub(super) type AcceptUniReq = oneshot::Sender<std::result::Result<ClientUniRecvHandle, String>>;
+pub(super) type OpenBiReq =
+    oneshot::Sender<std::result::Result<ClientBidiStreamHandle, crate::error::WtError>>;
+pub(super) type OpenUniReq =
+    oneshot::Sender<std::result::Result<ClientUniSendHandle, crate::error::WtError>>;
+pub(super) type AcceptBiReq =
+    oneshot::Sender<std::result::Result<ClientBidiStreamHandle, crate::error::AcceptRefusal>>;
+pub(super) type AcceptUniReq =
+    oneshot::Sender<std::result::Result<ClientUniRecvHandle, crate::error::AcceptRefusal>>;

@@ -32,9 +32,11 @@ pub(super) fn session_drives_workload(index: usize, active_workload_sessions: us
 /// a target or a non-default DCID length means nothing without the shard
 /// count, an explicit-membership realm must not carry a passive tail (that
 /// tail is what used to send RAID_JOIN), and an anchored storm needs a cohort.
+/// A sharded run's storm must be anchored: the legacy storm reconnects
+/// without moving the session's shard attribution.
 pub(super) fn validate_arms_options(o: &Options) -> Result<(), Box<dyn std::error::Error>> {
-    match o.dcid_plan() {
-        Some(plan) => plan.validate()?,
+    match o.dcid_plan()? {
+        Some(_) => {}
         None => {
             if o.target_slot.is_some() || o.dcid_len != REGISTERED_DCID_LEN {
                 return Err(
@@ -55,6 +57,12 @@ pub(super) fn validate_arms_options(o: &Options) -> Result<(), Box<dyn std::erro
     }
     if o.storm_anchored && o.storm_cohort == 0 {
         return Err("mmo-client: --storm-timeline anchored requires --storm-cohort > 0".into());
+    }
+    if o.shard_count.is_some() && o.storm_cohort > 0 && !o.storm_anchored {
+        return Err(
+            "mmo-client: --shard-count with --storm-cohort requires --storm-timeline anchored"
+                .into(),
+        );
     }
     Ok(())
 }

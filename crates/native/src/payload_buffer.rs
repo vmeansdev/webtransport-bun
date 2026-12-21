@@ -22,12 +22,13 @@
 //! than the pressure is worth.
 
 use std::ffi::c_void;
+use std::mem::MaybeUninit;
 use std::ptr;
 use std::sync::OnceLock;
 
-use napi::bindgen_prelude::{ToNapiValue, TypeName};
 use napi::ValueType;
-use napi::{sys, Result};
+use napi::bindgen_prelude::{ToNapiValue, TypeName};
+use napi::{Result, sys};
 
 /// How ordinary (engine-owned) payloads reach JavaScript.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -190,19 +191,27 @@ impl TypeName for PayloadBuffer {
 /// Report `delta` bytes to the engine. Accounting is advisory: a failure must
 /// not fail the payload delivery, but the +/- pair still has to balance, so
 /// both directions ignore errors identically.
+///
+/// # Safety
+/// `env` must be live and on its own JS thread.
+#[expect(
+    unsafe_code,
+    reason = "napi_adjust_external_memory has no safe binding; one documented call"
+)]
 unsafe fn adjust_external_memory(env: sys::napi_env, delta: i64) {
     let mut adjusted = 0i64;
+    // SAFETY: live `env` by contract; the out-pointer is local.
     let _ = unsafe { sys::napi_adjust_external_memory(env, delta, &mut adjusted) };
 }
 
 mod accounting;
 mod napi_transfer;
+#[cfg(test)]
+use accounting::{ExternalAccountingGuard, ExternalMemoryAdjuster};
 pub(crate) use accounting::{
     empty_payload_value, engine_owned_arraybuffer, engine_owned_buffer,
     external_payload_to_napi_value,
 };
-#[cfg(test)]
-use accounting::{ExternalAccountingGuard, ExternalMemoryAdjuster};
 
 #[cfg(test)]
 #[path = "payload_buffer_tests.rs"]

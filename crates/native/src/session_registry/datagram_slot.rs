@@ -11,7 +11,6 @@ use super::*;
 pub struct DatagramReservation {
     session_metrics: Arc<SessionMetrics>,
     server_metrics: Arc<ServerMetrics>,
-    datagram_capacity_notify: Arc<Notify>,
     reserved: u64,
 }
 
@@ -19,13 +18,11 @@ impl DatagramReservation {
     pub fn new(
         session_metrics: Arc<SessionMetrics>,
         server_metrics: Arc<ServerMetrics>,
-        datagram_capacity_notify: Arc<Notify>,
         reserved: u64,
     ) -> Self {
         Self {
             session_metrics,
             server_metrics,
-            datagram_capacity_notify,
             reserved,
         }
     }
@@ -85,11 +82,8 @@ pub(super) fn retains_transport_buffer(payload_len: usize) -> bool {
 impl Drop for DatagramReservation {
     fn drop(&mut self) {
         if self.reserved > 0 {
-            self.server_metrics.release_datagram_capacity(
-                &self.session_metrics.queued_bytes,
-                &self.datagram_capacity_notify,
-                self.reserved,
-            );
+            self.server_metrics
+                .release_datagram_capacity(&self.session_metrics, self.reserved);
         }
     }
 }
@@ -110,16 +104,9 @@ impl DatagramSlot {
         data: Vec<u8>,
         session_metrics: Arc<SessionMetrics>,
         server_metrics: Arc<ServerMetrics>,
-        datagram_capacity_notify: Arc<Notify>,
         reserved: u64,
     ) -> Self {
-        DatagramReservation::new(
-            session_metrics,
-            server_metrics,
-            datagram_capacity_notify,
-            reserved,
-        )
-        .into_slot(data)
+        DatagramReservation::new(session_metrics, server_metrics, reserved).into_slot(data)
     }
 
     /// Move the payload out. The reservation is still released when the slot is

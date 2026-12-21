@@ -49,17 +49,17 @@ jobs:
           persist-credentials: false
       - uses: dtolnay/rust-toolchain@4cda84d5c5c54efe2404f9d843567869ab1699d4 # stable action resolved 2026-07-21
         with:
-          toolchain: 1.95.0
+          toolchain: 1.100.1
           targets: wasm32-unknown-unknown
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
         with:
-          bun-version: "1.4.5"
+          bun-version: "1.5.0"
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4 resolved 2026-07-22
         with:
           node-version: "22.23.1"
       
       - name: Install wasm C toolchain
-        run: sudo apt-get update && sudo apt-get install -y clang lld llvm xvfb
+        run: bash scripts/install-wasm-ubuntu.sh xvfb
       - name: Install wasm-bindgen-cli
         run: cargo install wasm-bindgen-cli --version 0.2.121 --locked
       
@@ -82,7 +82,7 @@ jobs:
         run: |
           cd tools/interop
           bun install --frozen-lockfile
-          timeout 10m bun run playwright install chromium chrome-beta
+          bash ../../scripts/install-iwa-browsers.sh
 
       - name: Build native addon for Chromium interop
         run: bun run build:native

@@ -32,29 +32,10 @@ import {
 	wasmRingFlags,
 } from "./sink-ring-writer.js";
 
-/** The slice of a WasmStream the sink producer drives. */
-export interface WasmSinkStream {
-	onData(
-		cb: (
-			data: Uint8Array,
-			fin: boolean,
-			reservation?: { release(): void },
-		) => void,
-		options?: { retainReservation?: boolean; wrapped?: boolean },
-	): void;
-	onReset(cb: (code: number) => void): void;
-	/** The stream's session ended under a live recv half. */
-	onSessionEnded(cb: () => void): void;
-	pause(): void;
-	resume(): void;
-	stop(code: number): void;
-}
+import { wasmSinkExit } from "./wasm-sink-exit.js";
+import type { CapturedWasmChunk, WasmSinkStream } from "./wasm-sink-stream.js";
 
-export interface CapturedWasmChunk {
-	data: Uint8Array;
-	fin: boolean;
-	reservation?: { release(): void };
-}
+export type { CapturedWasmChunk, WasmSinkStream } from "./wasm-sink-stream.js";
 
 const DEFAULT_BACKPRESSURE_TIMEOUT_MS = 5000;
 const TEXT_ENCODER = new TextEncoder();
@@ -125,8 +106,19 @@ export function openWasmReadSink(
 	let records = 0;
 	let offset = 0n;
 	const backlog: CapturedWasmChunk[] = [...captured];
-	let draining = false;
+	const exit = wasmSinkExit(writer, i32);
 	let idleWatch: { heartbeat: number; since: number } | null = null;
+
+	// A broken reservation must not prevent release of the remaining backlog
+	// or replace a terminal already selected by close, reset or a wire fault.
+	const release = (reservation: CapturedWasmChunk["reservation"]): boolean => {
+		try {
+			reservation?.release();
+			return true;
+		} catch {
+			return false;
+		}
+	};
 
 	const finish = (
 		kind: number,
@@ -138,33 +130,38 @@ export function openWasmReadSink(
 		if (ended) return;
 		ended = true;
 		taskState = state;
-		for (const item of backlog) item.reservation?.release();
+		for (const item of backlog) release(item.reservation);
 		backlog.length = 0;
-		const payload =
-			kind === REC_ERROR ? TEXT_ENCODER.encode(code) : new Uint8Array(0);
-		writer.pushTerminal(kind, clockNowNs(wall), offset, payload, aux);
-		writer.setExited();
-		if (stopWire) {
-			try {
-				stream.stop(0);
-			} catch {
-				// Session teardown may already have closed the stream.
-			}
-		}
+		exit.terminal(
+			() => {
+				const payload =
+					kind === REC_ERROR ? TEXT_ENCODER.encode(code) : new Uint8Array(0);
+				return writer.pushTerminal(
+					kind,
+					clockNowNs(wall),
+					offset,
+					payload,
+					aux,
+				);
+			},
+			stopWire ? () => stream.stop(0) : undefined,
+		);
 	};
 
 	/** Push one record, absorbing block-mode fullness via waitAsync on HEAD. */
 	const pushRecord = async (
 		kind: number,
 		timestampNs: bigint,
-		streamOffset: bigint,
 		payload: Uint8Array,
 	): Promise<boolean> => {
 		let stallStarted: number | null = null;
 		let heartbeatSeen = writer.consumerHeartbeat();
 		for (;;) {
 			if (ended) return false;
-			const outcome = writer.push(kind, timestampNs, streamOffset, payload);
+			const outcome = writer.push(kind, timestampNs, offset, payload);
+			// An immediate close or peer reset can run before the awaiting
+			// processChunk resumes. Publish the wire offset with the record.
+			if (outcome !== "wouldblock") offset += BigInt(payload.length);
 			if (outcome === "written") {
 				records += 1;
 				return true;
@@ -201,8 +198,7 @@ export function openWasmReadSink(
 						return;
 					}
 					for (const frame of frames) {
-						const ok = await pushRecord(REC_MESSAGE, timestamp, offset, frame);
-						offset += BigInt(frame.length);
+						const ok = await pushRecord(REC_MESSAGE, timestamp, frame);
 						if (!ok) return;
 					}
 				} else {
@@ -211,8 +207,7 @@ export function openWasmReadSink(
 					// through the same block/drop policy.
 					for (let at = 0; at < item.data.length; at += maxRecordPayload) {
 						const piece = item.data.subarray(at, at + maxRecordPayload);
-						const ok = await pushRecord(REC_DATA, timestamp, offset, piece);
-						offset += BigInt(piece.length);
+						const ok = await pushRecord(REC_DATA, timestamp, piece);
 						if (!ok) return;
 					}
 				}
@@ -230,15 +225,15 @@ export function openWasmReadSink(
 					}
 				}
 			}
-			if (item.fin) finish(REC_EOF, "", 0, "eof", false);
 		} finally {
-			item.reservation?.release();
+			if (!release(item.reservation))
+				finish(REC_ERROR, "E_INTERNAL", 0, "error", true);
 		}
+		if (item.fin) finish(REC_EOF, "", 0, "eof", false);
 	};
 
 	const drain = async (): Promise<void> => {
-		if (draining) return;
-		draining = true;
+		if (!exit.beginDrain()) return;
 		try {
 			while (backlog.length > 0 && !ended) {
 				const item = backlog.shift();
@@ -252,7 +247,7 @@ export function openWasmReadSink(
 			)?.[1];
 			finish(REC_ERROR, code ?? "E_SINK_INTERNAL", 0, "error", true);
 		} finally {
-			draining = false;
+			exit.endDrain();
 		}
 		if (!ended) stream.resume();
 	};
@@ -260,7 +255,7 @@ export function openWasmReadSink(
 	stream.onData(
 		(data, fin, reservation) => {
 			if (ended) {
-				reservation?.release();
+				release(reservation);
 				return;
 			}
 			backlog.push({ data, fin, reservation });
@@ -292,8 +287,9 @@ export function openWasmReadSink(
 				state: taskState,
 			};
 		},
-		async close(): Promise<void> {
+		close(): Promise<void> {
 			if (!ended) finish(REC_ERROR, "E_SINK_CLOSED", 0, "closed", true);
+			return exit.wait();
 		},
 	};
 }

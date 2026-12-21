@@ -2,50 +2,229 @@ name: Focused mutations
 
 on:
   pull_request:
+  workflow_dispatch:
 
 permissions: {}
 
 concurrency:
-  group: mutations-${{ github.event.pull_request.number }}
+  group: mutations-${{ github.event.pull_request.number || github.ref }}
   cancel-in-progress: true
 
 jobs:
   probes:
-    if: github.event.pull_request.head.repo.full_name == github.repository
+    if: github.event_name == 'workflow_dispatch' || github.event.pull_request.head.repo.full_name == github.repository
     permissions:
       contents: read
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-24.04, windows-latest]
+        include:
+          - { os: ubuntu-24.04, shard: core }
+          - { os: windows-latest, shard: core }
+          - { os: ubuntu-24.04, shard: harness }
+          - { os: ubuntu-24.04, shard: harness-b }
+          - { os: ubuntu-24.04, shard: neighbors }
+          - { os: ubuntu-24.04, shard: rust-fixtures }
+          - { os: ubuntu-24.04, shard: rust-wasm }
+          - { os: ubuntu-24.04, shard: rust-wasm-b }
+          - { os: ubuntu-24.04, shard: rust-admission }
+          - { os: ubuntu-24.04, shard: rust-tls }
+          - { os: ubuntu-24.04, shard: rust-tls-b }
+          - { os: ubuntu-24.04, shard: rust-budget }
+          - { os: ubuntu-24.04, shard: rust-writes-a }
+          - { os: ubuntu-24.04, shard: rust-writes-b }
+          - { os: ubuntu-24.04, shard: rust-cadence-a }
+          - { os: ubuntu-24.04, shard: rust-cadence-b }
+          - { os: ubuntu-24.04, shard: rust-owner-a }
+          - { os: ubuntu-24.04, shard: rust-owner-b }
+          - { os: ubuntu-24.04, shard: rust-owner-c }
+          - { os: ubuntu-24.04, shard: rust-owner-d }
+          - { os: ubuntu-24.04, shard: rust-pool }
+          - { os: ubuntu-24.04, shard: rust-mtu-a }
+          - { os: ubuntu-24.04, shard: rust-mtu-b }
+          - { os: ubuntu-24.04, shard: rust-discard }
+          - { os: ubuntu-24.04, shard: rust-lifecycle }
+          - { os: ubuntu-24.04, shard: rust-route }
+          - { os: ubuntu-24.04, shard: rust-batch }
+          - { os: ubuntu-24.04, shard: rust-load }
+          - { os: ubuntu-24.04, shard: rust-early }
+          - { os: ubuntu-24.04, shard: rust-handles }
+          - { os: ubuntu-24.04, shard: rust-reexec }
+          - { os: ubuntu-24.04, shard: rust-tunnel }
+          - { os: ubuntu-24.04, shard: rust-sink }
+          - { os: ubuntu-24.04, shard: rust-ingress }
+          - { os: ubuntu-24.04, shard: rust-quinn-data }
+          - { os: ubuntu-24.04, shard: rust-ancillary }
+          - { os: ubuntu-24.04, shard: rust-handoff }
+          - { os: ubuntu-24.04, shard: rust-mailbox }
+          - { os: ubuntu-24.04, shard: rust-drain }
+          - { os: ubuntu-24.04, shard: rust-goaway }
+          - { os: ubuntu-24.04, shard: rust-layout }
+          - { os: ubuntu-24.04, shard: rust-bytes }
+          - { os: ubuntu-24.04, shard: rust-token-log }
+          - { os: ubuntu-24.04, shard: rust-load-open }
+          - { os: ubuntu-24.04, shard: rust-packet-0 }
+          - { os: ubuntu-24.04, shard: rust-packet-1 }
+          - { os: ubuntu-24.04, shard: rust-packet-2 }
+          - { os: ubuntu-24.04, shard: rust-packet-3 }
+          - { os: ubuntu-24.04, shard: rust-packet-4 }
+          - { os: ubuntu-24.04, shard: rust-ack-cache }
+          - { os: ubuntu-24.04, shard: rust-qpack }
+          - { os: ubuntu-24.04, shard: rust-qpack-wire }
+          - { os: ubuntu-24.04, shard: rust-pn }
+          - { os: ubuntu-24.04, shard: rust-successor }
+          - { os: ubuntu-24.04, shard: rust-peer-0 }
+          - { os: ubuntu-24.04, shard: rust-peer-1 }
+          - { os: ubuntu-24.04, shard: rust-peer-2 }
+          - { os: ubuntu-24.04, shard: rust-peer-3 }
+          - { os: ubuntu-24.04, shard: rust-peer-4 }
+          - { os: ubuntu-24.04, shard: rust-peer-5 }
+          - { os: ubuntu-24.04, shard: rust-peer-6 }
+          - { os: ubuntu-24.04, shard: rust-peer-7 }
+          - { os: ubuntu-24.04, shard: rust-snapshot }
+          - { os: ubuntu-24.04, shard: rust-snapshot-b }
+          - { os: ubuntu-24.04, shard: rust-ack-0 }
+          - { os: ubuntu-24.04, shard: rust-ack-1 }
+          - { os: ubuntu-24.04, shard: rust-ack-2 }
+          - { os: ubuntu-24.04, shard: rust-ack-3 }
+          - { os: ubuntu-24.04, shard: rust-ack-4 }
+          - { os: ubuntu-24.04, shard: rust-ack-5 }
+          - { os: ubuntu-24.04, shard: rust-ack-6 }
+          - { os: ubuntu-24.04, shard: rust-totals }
+          - { os: ubuntu-24.04, shard: rust-line }
+          - { os: ubuntu-24.04, shard: rust-line-b }
+          - { os: ubuntu-24.04, shard: rust-tickets }
+          - { os: ubuntu-24.04, shard: rust-ticket-wake }
+          - { os: ubuntu-24.04, shard: rust-nanos }
+          - { os: ubuntu-24.04, shard: rust-carry }
+          - { os: ubuntu-24.04, shard: rust-frames }
+          - { os: ubuntu-24.04, shard: rust-pacer }
+          - { os: ubuntu-24.04, shard: rust-session }
+          - { os: ubuntu-24.04, shard: rust-bridge }
+          - { os: ubuntu-24.04, shard: rust-child }
+          - { os: ubuntu-24.04, shard: rust-wire }
+          - { os: ubuntu-24.04, shard: rust-wire-b }
+          - { os: ubuntu-24.04, shard: rust-close }
+          - { os: ubuntu-24.04, shard: rust-order }
+          - { os: ubuntu-24.04, shard: rust-overlap }
+          - { os: ubuntu-24.04, shard: rust-wait }
+          - { os: ubuntu-24.04, shard: rust-wait-b }
+          - { os: ubuntu-24.04, shard: rust-fork }
+          - { os: ubuntu-24.04, shard: rust-quinn }
+          - { os: ubuntu-24.04, shard: evidence }
+          - { os: ubuntu-24.04, shard: evidence-b }
+          - { os: ubuntu-24.04, shard: upload }
+          - { os: ubuntu-24.04, shard: residency }
+          - { os: ubuntu-24.04, shard: repo-policy }
+          - { os: ubuntu-24.04, shard: rust-codec-1 }
+          - { os: ubuntu-24.04, shard: rust-codec-2 }
+          - { os: ubuntu-24.04, shard: rust-codec-3 }
+          - { os: ubuntu-24.04, shard: rust-codec-4 }
+          - { os: ubuntu-24.04, shard: rust-codec-5 }
+          - { os: ubuntu-24.04, shard: rust-guide-0 }
+          - { os: ubuntu-24.04, shard: rust-guide-1 }
+          - { os: ubuntu-24.04, shard: rust-guide-2 }
+          - { os: ubuntu-24.04, shard: rust-guide-3 }
+          - { os: ubuntu-24.04, shard: rust-guide-4 }
+          - { os: ubuntu-24.04, shard: rust-guide-5 }
+          - { os: ubuntu-24.04, shard: rust-guide-6 }
+          - { os: ubuntu-24.04, shard: rust-guide-7 }
+          - { os: ubuntu-24.04, shard: rust-guide-8 }
+          - { os: ubuntu-24.04, shard: rust-guide-9 }
+          - { os: ubuntu-24.04, shard: rust-guide-10 }
+          - { os: ubuntu-24.04, shard: rust-guide-11 }
+          - { os: ubuntu-24.04, shard: rust-guide-12 }
+          - { os: ubuntu-24.04, shard: rust-guide-wasm }
+          - { os: ubuntu-24.04, shard: rust-guide-ref }
+          - { os: ubuntu-24.04, shard: rust-guide-13 }
+          - { os: ubuntu-24.04, shard: rust-guide-14 }
+          - { os: ubuntu-24.04, shard: rust-guide-15 }
+          - { os: ubuntu-24.04, shard: rust-guide-16 }
+          - { os: ubuntu-24.04, shard: rust-guide-17 }
+          - { os: ubuntu-24.04, shard: rust-guide-18 }
+          - { os: ubuntu-24.04, shard: rust-guide-19 }
+          - { os: ubuntu-24.04, shard: rust-guide-20 }
+          - { os: ubuntu-24.04, shard: rust-guide-21 }
+          - { os: ubuntu-24.04, shard: rust-guide-22 }
+          - { os: ubuntu-24.04, shard: rust-guide-23 }
+          - { os: ubuntu-24.04, shard: rust-guide-24 }
+          - { os: ubuntu-24.04, shard: rust-guide-25 }
+          - { os: ubuntu-24.04, shard: rust-guide-26 }
+          - { os: ubuntu-24.04, shard: rust-guide-27 }
+          - { os: ubuntu-24.04, shard: rust-guide-28 }
+          - { os: ubuntu-24.04, shard: rust-guide-29 }
+          - { os: ubuntu-24.04, shard: rust-guide-30 }
+          - { os: ubuntu-24.04, shard: rust-guide-31 }
+          - { os: ubuntu-24.04, shard: rust-guide-32 }
+          - { os: ubuntu-24.04, shard: rust-guide-33 }
+          - { os: ubuntu-24.04, shard: rust-guide-wasm-b }
+          - { os: ubuntu-24.04, shard: rust-guide-wasm-c }
+          - { os: ubuntu-24.04, shard: rust-guide-wasm-d }
+          - { os: ubuntu-24.04, shard: rust-guide-ref-b }
+          - { os: ubuntu-24.04, shard: rust-guide-ref-c }
+          - { os: ubuntu-24.04, shard: rust-guide-ref-d }
+          - { os: ubuntu-24.04, shard: rust-guide-ref-e }
+          - { os: ubuntu-24.04, shard: rust-native-1 }
+          - { os: ubuntu-24.04, shard: rust-native-2 }
+          - { os: ubuntu-24.04, shard: rust-native-3 }
+          - { os: ubuntu-24.04, shard: rust-native-4 }
+          - { os: ubuntu-24.04, shard: rust-lint-policy }
+          - { os: ubuntu-24.04, shard: wasm-fixtures }
+          - { os: ubuntu-24.04, shard: engine-pairs }
+          - { os: ubuntu-24.04, shard: engine-pairs-b }
     runs-on: ${{ matrix.os }}
-    timeout-minutes: ${{ github.event_name == 'pull_request' && 10 || 45 }}
+    timeout-minutes: 10
     env:
       CARGO_TERM_COLOR: never
       PYTHONUTF8: '1'
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
-          ref: ${{ github.event.pull_request.head.sha }}
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
           persist-credentials: false
       - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065
         with:
           python-version: '3.12.10'
+      - run: python -m pip install -r scripts/mutations/requirements.txt
+      # A partially installed runner toolchain can leave bin/cargo-clippy
+      # behind during rustup recovery. Install into an empty job-local home.
+      - name: Isolate Linux Rust toolchains from the runner image
+        if: runner.os == 'Linux'
+        run: echo "RUSTUP_HOME=$(mktemp -d "$RUNNER_TEMP/rustup.XXXXXXXX")" >> "$GITHUB_ENV"
       - uses: dtolnay/rust-toolchain@4cda84d5c5c54efe2404f9d843567869ab1699d4
         with:
-          toolchain: 1.95.0
+          toolchain: 1.100.1
+          components: rustfmt, clippy
       - if: runner.os == 'Linux'
         uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6
         with:
-          bun-version: "1.4.5"
+          bun-version: "1.5.0"
       - if: runner.os == 'Linux'
         run: bun install --frozen-lockfile
+      - if: matrix.shard == 'wasm-fixtures' || matrix.shard == 'engine-pairs' || matrix.shard == 'engine-pairs-b'
+        run: |
+          rustup target add wasm32-unknown-unknown
+          bash scripts/install-wasm-ubuntu.sh
+          cargo install wasm-bindgen-cli --version 0.2.121 --locked
+      - if: runner.os == 'Linux' && (matrix.shard == 'core' || matrix.shard == 'repo-policy')
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: "24.17.0"
+      - name: Check offline npm startup before timed package probes
+        if: matrix.shard == 'repo-policy'
+        run: |
+          set -eu
+          cd "$(mktemp -d "$RUNNER_TEMP/npm-preflight.XXXXXXXX")"
+          printf '%s\n' '{"private":true}' > package.json
+          node --version
+          timeout 5s npm install --offline --ignore-scripts --no-audit --no-fund --no-package-lock --no-update-notifier --no-progress --timing
+          echo "WEBTRANSPORT_FIXTURE_LIFECYCLE=1" >> "$GITHUB_ENV"
       - name: Run supported probes against the PR head
-        run: python -B scripts/mutations/run.py --output mutation-results
+        run: python -B scripts/mutations/run.py --shard ${{ matrix.shard }} --output mutation-results
       - if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
-          name: probes-${{ runner.os }}
+          name: probes-${{ runner.os }}-${{ matrix.shard }}-attempt-${{ github.run_attempt }}
           path: mutation-results/
           if-no-files-found: error
           retention-days: 7
@@ -60,11 +239,13 @@ jobs:
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
-          ref: ${{ github.event.pull_request.head.sha }}
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
           persist-credentials: false
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
         with:
           pattern: probes-*
-          path: evidence
+          path: attempts
+      - name: Stage latest attempt per shard
+        run: python3 -B scripts/mutations/select_attempts.py
       - name: Check both ledgers against the checked-out revision
-        run: python3 -B scripts/mutations/aggregate.py --revision "$(git rev-parse HEAD)" evidence/probes-Linux evidence/probes-Windows
+        run: python3 -B scripts/mutations/aggregate.py --revision "$(git rev-parse HEAD)" evidence/probes-Linux-core evidence/probes-Windows-core evidence/probes-Linux-harness evidence/probes-Linux-harness-b evidence/probes-Linux-neighbors evidence/probes-Linux-wasm-fixtures evidence/probes-Linux-engine-pairs evidence/probes-Linux-engine-pairs-b evidence/probes-Linux-rust-fixtures evidence/probes-Linux-rust-wasm evidence/probes-Linux-rust-wasm-b evidence/probes-Linux-rust-admission evidence/probes-Linux-rust-tls evidence/probes-Linux-rust-tls-b evidence/probes-Linux-rust-budget evidence/probes-Linux-rust-writes-a evidence/probes-Linux-rust-writes-b evidence/probes-Linux-rust-cadence-a evidence/probes-Linux-rust-cadence-b evidence/probes-Linux-rust-owner-a evidence/probes-Linux-rust-owner-b evidence/probes-Linux-rust-owner-c evidence/probes-Linux-rust-owner-d evidence/probes-Linux-rust-pool evidence/probes-Linux-rust-mtu-a evidence/probes-Linux-rust-mtu-b evidence/probes-Linux-rust-discard evidence/probes-Linux-rust-lifecycle evidence/probes-Linux-rust-route evidence/probes-Linux-rust-batch evidence/probes-Linux-rust-load evidence/probes-Linux-rust-early evidence/probes-Linux-rust-handles evidence/probes-Linux-rust-reexec evidence/probes-Linux-rust-tunnel evidence/probes-Linux-rust-sink evidence/probes-Linux-rust-ingress evidence/probes-Linux-rust-quinn-data evidence/probes-Linux-rust-ancillary evidence/probes-Linux-rust-handoff evidence/probes-Linux-rust-mailbox evidence/probes-Linux-rust-drain evidence/probes-Linux-rust-goaway evidence/probes-Linux-rust-layout evidence/probes-Linux-rust-bytes evidence/probes-Linux-rust-token-log evidence/probes-Linux-rust-load-open evidence/probes-Linux-rust-packet-0 evidence/probes-Linux-rust-packet-1 evidence/probes-Linux-rust-packet-2 evidence/probes-Linux-rust-packet-3 evidence/probes-Linux-rust-packet-4 evidence/probes-Linux-rust-ack-cache evidence/probes-Linux-rust-qpack evidence/probes-Linux-rust-qpack-wire evidence/probes-Linux-rust-pn evidence/probes-Linux-rust-successor evidence/probes-Linux-rust-peer-0 evidence/probes-Linux-rust-peer-1 evidence/probes-Linux-rust-peer-2 evidence/probes-Linux-rust-peer-3 evidence/probes-Linux-rust-peer-4 evidence/probes-Linux-rust-peer-5 evidence/probes-Linux-rust-peer-6 evidence/probes-Linux-rust-peer-7 evidence/probes-Linux-rust-snapshot evidence/probes-Linux-rust-snapshot-b evidence/probes-Linux-rust-ack-0 evidence/probes-Linux-rust-ack-1 evidence/probes-Linux-rust-ack-2 evidence/probes-Linux-rust-ack-3 evidence/probes-Linux-rust-ack-4 evidence/probes-Linux-rust-ack-5 evidence/probes-Linux-rust-ack-6 evidence/probes-Linux-rust-totals evidence/probes-Linux-rust-line evidence/probes-Linux-rust-line-b evidence/probes-Linux-rust-tickets evidence/probes-Linux-rust-ticket-wake evidence/probes-Linux-rust-nanos evidence/probes-Linux-rust-carry evidence/probes-Linux-rust-frames evidence/probes-Linux-rust-pacer evidence/probes-Linux-rust-session evidence/probes-Linux-rust-bridge evidence/probes-Linux-rust-child evidence/probes-Linux-rust-wire evidence/probes-Linux-rust-wire-b evidence/probes-Linux-rust-close evidence/probes-Linux-rust-order evidence/probes-Linux-rust-overlap evidence/probes-Linux-rust-wait evidence/probes-Linux-rust-wait-b evidence/probes-Linux-rust-fork evidence/probes-Linux-rust-quinn evidence/probes-Linux-evidence evidence/probes-Linux-evidence-b evidence/probes-Linux-upload evidence/probes-Linux-residency evidence/probes-Linux-repo-policy evidence/probes-Linux-rust-codec-1 evidence/probes-Linux-rust-codec-2 evidence/probes-Linux-rust-codec-3 evidence/probes-Linux-rust-codec-4 evidence/probes-Linux-rust-codec-5 evidence/probes-Linux-rust-guide-0 evidence/probes-Linux-rust-guide-1 evidence/probes-Linux-rust-guide-2 evidence/probes-Linux-rust-guide-3 evidence/probes-Linux-rust-guide-4 evidence/probes-Linux-rust-guide-5 evidence/probes-Linux-rust-guide-6 evidence/probes-Linux-rust-guide-7 evidence/probes-Linux-rust-guide-8 evidence/probes-Linux-rust-guide-9 evidence/probes-Linux-rust-guide-10 evidence/probes-Linux-rust-guide-11 evidence/probes-Linux-rust-guide-12 evidence/probes-Linux-rust-guide-wasm evidence/probes-Linux-rust-guide-ref evidence/probes-Linux-rust-guide-13 evidence/probes-Linux-rust-guide-14 evidence/probes-Linux-rust-guide-15 evidence/probes-Linux-rust-guide-16 evidence/probes-Linux-rust-guide-17 evidence/probes-Linux-rust-guide-18 evidence/probes-Linux-rust-guide-19 evidence/probes-Linux-rust-guide-20 evidence/probes-Linux-rust-guide-21 evidence/probes-Linux-rust-guide-22 evidence/probes-Linux-rust-guide-23 evidence/probes-Linux-rust-guide-24 evidence/probes-Linux-rust-guide-25 evidence/probes-Linux-rust-guide-26 evidence/probes-Linux-rust-guide-27 evidence/probes-Linux-rust-guide-28 evidence/probes-Linux-rust-guide-29 evidence/probes-Linux-rust-guide-30 evidence/probes-Linux-rust-guide-31 evidence/probes-Linux-rust-guide-32 evidence/probes-Linux-rust-guide-33 evidence/probes-Linux-rust-guide-wasm-b evidence/probes-Linux-rust-guide-wasm-c evidence/probes-Linux-rust-guide-wasm-d evidence/probes-Linux-rust-guide-ref-b evidence/probes-Linux-rust-guide-ref-c evidence/probes-Linux-rust-guide-ref-d evidence/probes-Linux-rust-guide-ref-e evidence/probes-Linux-rust-native-1 evidence/probes-Linux-rust-native-2 evidence/probes-Linux-rust-native-3 evidence/probes-Linux-rust-native-4 evidence/probes-Linux-rust-lint-policy

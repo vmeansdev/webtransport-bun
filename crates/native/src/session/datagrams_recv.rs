@@ -86,35 +86,109 @@ pub(crate) async fn read_datagram_batch_for_session(
     id: &str,
     max: u32,
 ) -> Result<Option<Vec<bytes::Bytes>>> {
-    let Some((dgram_rx, lifecycle_closed, lifecycle_notify)) =
-        session_registry::get_datagram_read_state(id)
+    let Some(session_registry::DatagramReadState {
+        rx: dgram_rx,
+        closed: lifecycle_closed,
+        closed_notify: lifecycle_notify,
+    }) = session_registry::get_datagram_read_state(id)
     else {
         return Ok(None);
     };
     Ok(read_datagram_batch_from_state(&dgram_rx, &lifecycle_closed, &lifecycle_notify, max).await)
 }
 
+/// The one-datagram lane: the batch read with `max = 1`, without the batch's
+/// allocation on every datagram.
 pub(crate) async fn read_datagram_for_session(id: &str) -> Result<Option<bytes::Bytes>> {
-    Ok(read_datagram_batch_for_session(id, 1)
-        .await?
-        .and_then(|batch| batch.into_iter().next()))
+    let Some(session_registry::DatagramReadState {
+        rx: dgram_rx,
+        closed: lifecycle_closed,
+        closed_notify: lifecycle_notify,
+    }) = session_registry::get_datagram_read_state(id)
+    else {
+        return Ok(None);
+    };
+    let mut rx = dgram_rx.lock().await;
+    Ok(
+        recv_datagram_slot(&mut rx, &lifecycle_closed, &lifecycle_notify)
+            .await
+            .map(session_registry::DatagramSlot::take),
+    )
+}
+
+// timeout_at polls its work before its timer. Do not let a ready queue
+// consume late arrivals while the runtime is catching up. Keep the timer
+// outside this guard so it still schedules a wake when there is no input.
+async fn before_deadline<T>(deadline: Instant, receive: impl std::future::Future<Output = T>) -> T {
+    let mut receive = std::pin::pin!(receive);
+    std::future::poll_fn(|cx| {
+        if Instant::now() >= deadline {
+            std::task::Poll::Pending
+        } else {
+            receive.as_mut().poll(cx)
+        }
+    })
+    .await
+}
+
+// Zero means one nonblocking poll. Freeze the available count so a
+// concurrent producer cannot keep the zero-timeout operation running.
+fn discard_ready(
+    rx: &tokio::sync::Mutex<tokio::sync::mpsc::Receiver<session_registry::DatagramSlot>>,
+    closed: &std::sync::atomic::AtomicBool,
+    max: usize,
+) -> Option<u64> {
+    let Ok(mut rx) = rx.try_lock() else {
+        return Some(0);
+    };
+    let mut count = 0;
+    for _ in 0..rx.len().min(max).max(1) {
+        if closed.load(Ordering::Acquire) {
+            return (count > 0).then_some(count);
+        }
+        match rx.try_recv() {
+            Ok(slot) => {
+                slot.discard();
+                count += 1;
+            }
+            Err(tokio::sync::mpsc::error::TryRecvError::Disconnected) => {
+                return (count > 0).then_some(count);
+            }
+            Err(tokio::sync::mpsc::error::TryRecvError::Empty) => break,
+        }
+    }
+    Some(count)
 }
 
 pub(crate) async fn discard_datagram_for_session(
     id: &str,
     timeout: Option<Duration>,
 ) -> Result<Option<bool>> {
-    let Some((dgram_rx, lifecycle_closed, lifecycle_notify)) =
-        session_registry::get_datagram_read_state(id)
+    let Some(session_registry::DatagramReadState {
+        rx: dgram_rx,
+        closed: lifecycle_closed,
+        closed_notify: lifecycle_notify,
+    }) = session_registry::get_datagram_read_state(id)
     else {
         return Ok(None);
     };
-    let mut rx = dgram_rx.lock().await;
-    let next = match timeout {
-        Some(limit) => {
-            match tokio::time::timeout(
-                limit,
-                recv_datagram_slot(&mut rx, &lifecycle_closed, &lifecycle_notify),
+    // A parked payload reader may already own the queue. The caller's
+    // timeout covers acquisition and receive together.
+    if timeout == Some(Duration::ZERO) {
+        return Ok(discard_ready(&dgram_rx, &lifecycle_closed, 1).map(|count| count != 0));
+    }
+    let deadline = timeout.map(|limit| Instant::now() + limit);
+    let Some(mut rx) = stream_discard::lock_with_deadline(&dgram_rx, deadline).await else {
+        return Ok(Some(false));
+    };
+    let next = match deadline {
+        Some(deadline) => {
+            match tokio::time::timeout_at(
+                deadline,
+                before_deadline(
+                    deadline,
+                    recv_datagram_slot(&mut rx, &lifecycle_closed, &lifecycle_notify),
+                ),
             )
             .await
             {
@@ -151,20 +225,31 @@ pub(crate) async fn discard_datagrams_for_session(
     id: &str,
     timeout: Option<Duration>,
 ) -> Result<Option<u64>> {
-    let Some((dgram_rx, lifecycle_closed, lifecycle_notify)) =
-        session_registry::get_datagram_read_state(id)
+    let Some(session_registry::DatagramReadState {
+        rx: dgram_rx,
+        closed: lifecycle_closed,
+        closed_notify: lifecycle_notify,
+    }) = session_registry::get_datagram_read_state(id)
     else {
         return Ok(None);
     };
-    let mut rx = dgram_rx.lock().await;
-    let deadline = timeout.map(|limit| tokio::time::Instant::now() + limit);
+    if timeout == Some(Duration::ZERO) {
+        return Ok(discard_ready(&dgram_rx, &lifecycle_closed, usize::MAX));
+    }
+    let deadline = timeout.map(|limit| Instant::now() + limit);
+    let Some(mut rx) = stream_discard::lock_with_deadline(&dgram_rx, deadline).await else {
+        return Ok(Some(0));
+    };
     let mut discarded = 0u64;
     loop {
         let next = match deadline {
             Some(deadline) => {
                 match tokio::time::timeout_at(
                     deadline,
-                    recv_datagram_slot(&mut rx, &lifecycle_closed, &lifecycle_notify),
+                    before_deadline(
+                        deadline,
+                        recv_datagram_slot(&mut rx, &lifecycle_closed, &lifecycle_notify),
+                    ),
                 )
                 .await
                 {
@@ -184,7 +269,7 @@ pub(crate) async fn discard_datagrams_for_session(
                     None
                 } else {
                     Some(discarded)
-                })
+                });
             }
         }
     }

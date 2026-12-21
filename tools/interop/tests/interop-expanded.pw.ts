@@ -13,6 +13,13 @@ import {
 } from "../browser-helpers.js";
 import { getCertHashBase64 } from "../cert-hash.js";
 import { isDatagramStats } from "../datagram-stats.js";
+import {
+	closeReconnect,
+	cycleReclaimed,
+	type Reclamation,
+	reclaimed,
+	reconnectCycles,
+} from "../reconnect.js";
 
 test.describe("P3.3 interop expansion", () => {
 	test.beforeEach(async ({ page }) => {
@@ -54,54 +61,78 @@ test.describe("P3.3 interop expansion", () => {
 	test("reconnect storm: rapid connect/close cycles complete without hang", async ({
 		page,
 	}) => {
+		test.setTimeout(60_000);
+		const reasons = Array.from({ length: 8 }, () => crypto.randomUUID());
+		await page.addInitScript({
+			content: `globalThis.__wtCloseReconnect = ${closeReconnect.toString()};`,
+		});
 		await page.goto(resolveInteropHealthUrl());
 		const h = getCertHashBase64();
 		const interopOrigin = resolveInteropOrigin();
 
-		const result = await page.evaluate(
-			async ({ hash, url }) => {
-				const withTimeout = (
-					globalThis as typeof globalThis & {
-						__wtWithTimeout?: <T>(
-							promise: PromiseLike<T>,
-							timeoutMs: number,
-							label: string,
-						) => Promise<T>;
-					}
-				).__wtWithTimeout;
-				if (!withTimeout)
-					throw new Error("missing __wtWithTimeout init script");
-				const opts = hash
-					? {
-							serverCertificateHashes: [
-								{
-									algorithm: "sha-256" as const,
-									value: Uint8Array.from(atob(hash), (c) => c.charCodeAt(0)),
-								},
-							],
+		const connectAndClose = (reason: string) =>
+			page.evaluate(
+				async ({ hash, url, reason }) => {
+					const withTimeout = (
+						globalThis as typeof globalThis & {
+							__wtWithTimeout?: <T>(
+								promise: PromiseLike<T>,
+								timeoutMs: number,
+								label: string,
+							) => Promise<T>;
 						}
-					: {};
-				let ok = 0;
-				let err = 0;
-				for (let i = 0; i < 8; i++) {
-					try {
-						const wt = new WebTransport(url, opts);
-						await withTimeout(wt.ready, 5_000, `reconnect ${i + 1} ready`);
-						await wt.close();
-						ok++;
-					} catch {
-						err++;
-					}
-				}
-				return { ok, err };
-			},
-			{
-				hash: h,
-				url: interopOrigin,
-			},
-		);
+					).__wtWithTimeout;
+					if (!withTimeout)
+						throw new Error("missing __wtWithTimeout init script");
+					const opts = hash
+						? {
+								serverCertificateHashes: [
+									{
+										algorithm: "sha-256" as const,
+										value: Uint8Array.from(atob(hash), (c) => c.charCodeAt(0)),
+									},
+								],
+							}
+						: {};
+					const wt = new WebTransport(url, opts);
+					await withTimeout(wt.ready, 5_000, "reconnect ready");
+					await globalThis.__wtCloseReconnect(wt, reason, 5_000, withTimeout);
+				},
+				{ hash: h, url: interopOrigin, reason },
+			);
+		// The close acknowledgement can precede server-side cleanup. On this
+		// shared server, require both the matching event and drained gauges.
+		async function waitForRelease(check: (snapshot: Reclamation) => boolean) {
+			const deadline = createMonotonicDeadline(15_000);
+			await expect
+				.poll(
+					async () => {
+						const response = await fetchWithTimeout(
+							resolveInteropHealthUrl("/close-events"),
+							{ cache: "no-store" },
+							2_000,
+							"reconnect server events",
+							deadline,
+						);
+						if (!response.ok) throw new Error("reconnect events unavailable");
+						const snapshot = (await promiseWithTimeout(
+							response.json(),
+							2_000,
+							"reconnect server evidence",
+							deadline,
+						)) as Reclamation;
+						return check(snapshot);
+					},
+					{ timeout: 15_000 },
+				)
+				.toBe(true);
+		}
 
-		expect(result).toEqual({ ok: 8, err: 0 });
+		const result = await reconnectCycles(reasons, connectAndClose, (reason) =>
+			waitForRelease((snapshot) => cycleReclaimed(snapshot, reason)),
+		);
+		expect(result).toBe(8);
+		await waitForRelease((snapshot) => reclaimed(snapshot, reasons));
 	});
 
 	test("mixed stream/datagram concurrency: bidi + uni + datagrams in parallel", async ({
@@ -143,21 +174,6 @@ test.describe("P3.3 interop expansion", () => {
 				const wt = new WebTransport(url, opts);
 				await withTimeout(wt.ready, 5_000, "mixed interop ready");
 
-				const readEcho = async (
-					reader: ReadableStreamDefaultReader<Uint8Array>,
-				) => {
-					let text = "";
-					const decoder = new TextDecoder();
-					for (;;) {
-						const chunk = await readWithTimeout<Uint8Array>(
-							reader,
-							5000,
-							"interop echo through FIN",
-						);
-						if (chunk.done) return text + decoder.decode();
-						text += decoder.decode(chunk.value, { stream: true });
-					}
-				};
 				const [bidiRes, uniRes, dgramRes] = await Promise.all([
 					(async () => {
 						const s = await wt.createBidirectionalStream();
@@ -165,7 +181,7 @@ test.describe("P3.3 interop expansion", () => {
 						const r = s.readable.getReader();
 						await w.write(new TextEncoder().encode("bidi"));
 						await w.close();
-						return readEcho(r);
+						return globalThis.__wtReadEchoBytes(r, 4);
 					})(),
 					(async () => {
 						const out = await wt.createUnidirectionalStream();
@@ -179,7 +195,7 @@ test.describe("P3.3 interop expansion", () => {
 							"interop expanded incoming uni handle read",
 						);
 						if (!stream) return null;
-						return readEcho(stream.getReader());
+						return globalThis.__wtReadEchoBytes(stream.getReader(), 3);
 					})(),
 					(async () => {
 						const w = wt.datagrams.writable.getWriter();
@@ -191,7 +207,7 @@ test.describe("P3.3 interop expansion", () => {
 							5000,
 							"interop expanded datagram read",
 						);
-						return value ? new TextDecoder().decode(value) : null;
+						return value ? Array.from(value) : null;
 					})(),
 				]);
 
@@ -204,9 +220,9 @@ test.describe("P3.3 interop expansion", () => {
 			},
 		);
 
-		expect(result.bidiRes).toBe("bidi");
-		expect(result.uniRes).toBe("uni");
-		expect(result.dgramRes).toBe("dgram");
+		expect(result.bidiRes).toEqual([...new TextEncoder().encode("bidi")]);
+		expect(result.uniRes).toEqual([...new TextEncoder().encode("uni")]);
+		expect(result.dgramRes).toEqual([...new TextEncoder().encode("dgram")]);
 	});
 
 	test("close with code and reason propagates to client", async ({ page }) => {
@@ -408,7 +424,7 @@ test.describe("P3.3 interop expansion", () => {
 					);
 					await withTimeout(send.close(), 5000, "post-abort FIN");
 					return await withTimeout(
-						new Response(live.readable).text(),
+						globalThis.__wtReadEchoBytes(live.readable.getReader(), 10),
 						5000,
 						"post-abort echo",
 					);
@@ -419,7 +435,7 @@ test.describe("P3.3 interop expansion", () => {
 			{ hash: h, url: interopOrigin },
 		);
 
-		expect(result).toBe("still open");
+		expect(result).toEqual([...new TextEncoder().encode("still open")]);
 	});
 
 	test("stream reset code round-trips through the WT_APPLICATION_ERROR remap", async ({

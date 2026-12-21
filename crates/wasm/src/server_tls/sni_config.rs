@@ -25,6 +25,40 @@ pub fn normalize_sni_name(server_name: &str) -> Result<String, String> {
     normalize_ascii_domain(trimmed)
 }
 
+/// A server name in normalized form. Only [`SniName::parse`] makes one, so
+/// the resolver's map and every edit to it hold names normalized exactly once.
+#[derive(Clone, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub struct SniName(String);
+
+impl SniName {
+    /// Normalizes as [`normalize_sni_name`]; the error is the same detail.
+    pub fn parse(server_name: &str) -> Result<Self, String> {
+        normalize_sni_name(server_name).map(Self)
+    }
+
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
+}
+
+impl std::borrow::Borrow<str> for SniName {
+    fn borrow(&self) -> &str {
+        &self.0
+    }
+}
+
+impl std::fmt::Display for SniName {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+
+impl PartialEq<&str> for SniName {
+    fn eq(&self, other: &&str) -> bool {
+        self.0 == *other
+    }
+}
+
 fn normalize_ascii_domain(server_name: &str) -> Result<String, String> {
     let invalid = || format!("invalid serverName: {server_name}");
     let ascii = Uts46::new()
@@ -86,7 +120,7 @@ pub(super) fn wildcard_lookup_key(server_name: &str) -> Option<String> {
 /// "wins".
 #[derive(Default)]
 pub struct SniNameBatch {
-    originals_by_normalized: HashMap<String, String>,
+    originals_by_normalized: HashMap<SniName, String>,
 }
 
 impl SniNameBatch {
@@ -95,8 +129,8 @@ impl SniNameBatch {
     }
 
     /// Returns the normalized name, or an `E_INVALID_ARGUMENT: ...` error.
-    pub fn admit(&mut self, server_name: &str) -> Result<String, String> {
-        let normalized = normalize_sni_name(server_name)
+    pub fn admit(&mut self, server_name: &str) -> Result<SniName, String> {
+        let normalized = SniName::parse(server_name)
             .map_err(|detail| format!("E_INVALID_ARGUMENT: {detail}"))?;
         if let Some(existing) = self.originals_by_normalized.get(&normalized) {
             return Err(format!(

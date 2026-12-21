@@ -221,6 +221,29 @@ mod tests {
     }
 
     #[test]
+    fn server_eviction_tracks_store_and_partial_take() {
+        let cache = TokenMemoryCache::new(2, 2);
+        let token = |n: u8| Bytes::from(vec![n]);
+        cache.insert("a", token(1));
+        cache.insert("b", token(2));
+        cache.insert("a", token(3));
+        cache.insert("c", token(4));
+        assert_eq!(cache.take("b"), None, "refreshing a must evict b");
+        assert_eq!(
+            cache.take("a"),
+            Some(token(1)),
+            "oldest token survives refresh"
+        );
+        cache.insert("d", token(5));
+        assert_eq!(cache.take("c"), None, "partial take must refresh a");
+        assert_eq!(cache.take("a"), Some(token(3)), "second token retained");
+        assert_eq!(cache.take("d"), Some(token(5)), "new server retained");
+        let state = cache.0.lock().unwrap();
+        assert!(state.lookup.is_empty(), "no dangling server lookup");
+        assert_eq!(state.lru.len(), 0, "no occupied slab slots after drain");
+    }
+
+    #[test]
     fn zero_max_server_names() {
         // test that this edge case doesn't panic
         let cache = TokenMemoryCache::new(0, 2);

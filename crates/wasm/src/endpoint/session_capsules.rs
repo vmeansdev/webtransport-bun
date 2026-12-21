@@ -21,7 +21,7 @@ impl WtEndpoint {
                 .get_mut(&h)
                 .and_then(|s| s.capsules.get_mut(&sid))
             {
-                Some(asm) => asm.next(),
+                Some(asm) => asm.next_capsule(),
                 None => return,
             };
             match popped {
@@ -142,14 +142,17 @@ impl WtEndpoint {
         s.flow
             .insert(sid, crate::flow_control::SendFlow::new(initial));
         if local_max_sessions > 1 {
-            use crate::capsule::{flow_capsule_data_frame, FlowCapsule};
+            use crate::capsule::{FlowCapsule, flow_capsule_data_frame};
             let flow = crate::flow_control::RecvFlow::new(
                 limits.max_streams_per_session_bidi as u64,
                 limits.max_streams_per_session_uni as u64,
             );
             let grants = [
-                (FlowCapsule::MaxStreamsBidi, flow.advertised(true)),
-                (FlowCapsule::MaxStreamsUni, flow.advertised(false)),
+                (
+                    FlowCapsule::MaxStreamsBidi,
+                    flow.advertised(StreamKind::Bidi),
+                ),
+                (FlowCapsule::MaxStreamsUni, flow.advertised(StreamKind::Uni)),
                 (FlowCapsule::MaxData, GRANT_MAX_DATA),
             ];
             s.recv_flow.insert(
@@ -181,9 +184,9 @@ impl WtEndpoint {
         };
         let live = match self.sessions.get_mut(&h) {
             Some(s) => {
-                let removed = if s.connect_stream == Some(sid) {
-                    let was_live = s.established && !s.connect_closed;
-                    s.connect_closed = true;
+                let removed = if s.primary.stream() == Some(sid) {
+                    let was_live = s.primary.live_stream().is_some();
+                    s.primary.close();
                     was_live
                 } else {
                     s.extra_sessions.remove(&sid)
@@ -239,10 +242,10 @@ impl WtEndpoint {
         let Some(s) = self.sessions.get_mut(&h) else {
             return;
         };
-        if s.connect_closed {
+        if s.primary.is_closed() {
             return;
         }
-        s.connect_closed = true;
+        s.primary.close();
         s.extra_sessions.clear();
         if self.locally_closed.insert(h) {
             self.push_event(WtEvent::ConnectionClosed {

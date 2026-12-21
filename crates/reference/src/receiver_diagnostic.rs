@@ -41,6 +41,13 @@ fn valid_token(value: &str) -> bool {
             .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
 }
 
+// Exception (T1/T2, proposal-p4 4.55): `Config` accumulates flags one at a
+// time (`set_fd`, `set_token`), so two `Option`s are its pre-validation shape.
+// The pair is checked at parse and again at open, in `Channel::open` and in
+// `Protocol::ready` on purpose: they guard a file descriptor handed across a
+// process boundary by the supervisor, each layer can be entered on its own,
+// and the checks run once per run. Expires if the diagnostic gains a second
+// consumer or moves into the shipped addon.
 #[derive(Clone, Default)]
 pub(crate) struct Config {
     fd: Option<i32>,
@@ -76,12 +83,19 @@ impl Config {
 
 // Framing/state is independent of the socket transport for exact byte tests.
 #[cfg(any(target_os = "linux", test))]
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum State {
+    NotReady,
+    /// READY was sent; this many PHASE frames have followed it.
+    Phases(usize),
+    Ended,
+}
+
+#[cfg(any(target_os = "linux", test))]
 struct Protocol {
     token: String,
-    ready: bool,
-    ended: bool,
+    state: State,
     storm: bool,
-    phase: usize,
     last_ns: u64,
     frames: usize,
     bytes: usize,
@@ -92,10 +106,8 @@ impl Protocol {
     fn new(token: String, storm: bool) -> Self {
         Self {
             token,
-            ready: false,
-            ended: false,
+            state: State::NotReady,
             storm,
-            phase: 0,
             last_ns: 0,
             frames: 0,
             bytes: 0,
@@ -115,7 +127,7 @@ impl Protocol {
     }
 
     fn ready(&mut self, addresses: &[SocketAddr], pid: u32, ns: u64) -> io::Result<Vec<u8>> {
-        if self.ready
+        if self.state != State::NotReady
             || !valid_token(&self.token)
             || pid == 0
             || ns == 0
@@ -136,7 +148,7 @@ impl Protocol {
             frame.push_str(&format!("{index}\t{address}\n"));
         }
         let result = self.bounded(frame, MAX_READY)?;
-        self.ready = true;
+        self.state = State::Phases(0);
         self.last_ns = ns;
         Ok(result)
     }
@@ -158,9 +170,10 @@ impl Protocol {
     }
 
     fn phase(&mut self, name: &str, before: u64, after: u64) -> io::Result<Vec<u8>> {
-        if !self.ready
-            || self.ended
-            || self.phases().get(self.phase) != Some(&name)
+        let State::Phases(sent) = self.state else {
+            return Err(invalid("phase order/clock regression"));
+        };
+        if self.phases().get(sent) != Some(&name)
             || before == 0
             || before < self.last_ns
             || after < before
@@ -171,29 +184,28 @@ impl Protocol {
             format!(
                 "G6RD1\tPHASE\t{}\t{}\t{name}\t{before}\t{after}\n",
                 self.token,
-                self.phase + 1
+                sent + 1
             ),
             512,
         )?;
-        self.phase += 1;
+        self.state = State::Phases(sent + 1);
         self.last_ns = after;
         Ok(result)
     }
 
     fn end(&mut self, ns: u64) -> io::Result<Vec<u8>> {
-        if !self.ready
-            || self.ended
-            || self.phase != self.phases().len()
-            || ns == 0
-            || ns < self.last_ns
-        {
+        if self.state != State::Phases(self.phases().len()) || ns == 0 || ns < self.last_ns {
             return Err(invalid("premature/duplicate END or clock regression"));
         }
         let result = self.bounded(
-            format!("G6RD1\tEND\t{}\t{}\t{ns}\n", self.token, self.phase + 1),
+            format!(
+                "G6RD1\tEND\t{}\t{}\t{ns}\n",
+                self.token,
+                self.phases().len() + 1
+            ),
             512,
         )?;
-        self.ended = true;
+        self.state = State::Ended;
         Ok(result)
     }
 }
@@ -228,6 +240,13 @@ impl Diagnostic {
         }
     }
 
+    #[cfg_attr(
+        not(target_os = "linux"),
+        expect(
+            clippy::unused_async,
+            reason = "one signature for both platforms; only the Linux channel awaits its ACK"
+        )
+    )]
     pub(crate) async fn start(&mut self, addresses: &[SocketAddr]) -> io::Result<()> {
         #[cfg(target_os = "linux")]
         if let Some(channel) = self.channel.as_mut() {

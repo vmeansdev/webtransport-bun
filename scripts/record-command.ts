@@ -1,4 +1,8 @@
 #!/usr/bin/env bun
+import { createHash } from "node:crypto";
+import { mkdirSync, writeFileSync } from "node:fs";
+import { arch, platform } from "node:os";
+import { join } from "node:path";
 /**
  * Run a CI gate command and write a release-evidence command record for it
  * (docs/release-evidence.schema.json `commandRecord`). The record is uploaded
@@ -13,11 +17,7 @@
  * wrapped CI step fails exactly when the command does (the record of a failed
  * run is still written, with its real exit code).
  */
-import { spawnSync } from "node:child_process";
-import { createHash } from "node:crypto";
-import { mkdirSync, writeFileSync } from "node:fs";
-import { arch, platform } from "node:os";
-import { join } from "node:path";
+import { headCommit } from "./record-identity.ts";
 
 function usage(): never {
 	console.error(
@@ -43,18 +43,6 @@ if (!/^[A-Za-z0-9._-]{1,80}$/.test(name)) {
 	process.exit(2);
 }
 
-function headCommit(): string {
-	const fromEnv = process.env.GITHUB_SHA;
-	if (fromEnv && /^[0-9a-f]{40}$/.test(fromEnv)) return fromEnv;
-	const result = spawnSync("git", ["rev-parse", "HEAD"], { encoding: "utf8" });
-	const sha = result.stdout?.trim() ?? "";
-	if (!/^[0-9a-f]{40}$/.test(sha)) {
-		console.error("record-command: cannot determine the commit");
-		process.exit(2);
-	}
-	return sha;
-}
-
 const commit = headCommit();
 const startedAt = new Date().toISOString();
 // The command's output goes straight to the job log (inherited stdio): piping
@@ -63,7 +51,13 @@ const proc = Bun.spawn(command, {
 	stdin: "inherit",
 	stdout: "inherit",
 	stderr: "inherit",
-	env: process.env,
+	env: {
+		...process.env,
+		WEBTRANSPORT_PACKAGE_MATRIX_NODE:
+			/^package-consumers-(?:Linux|Windows|macOS)-node(\d+\.\d+\.\d+)$/.exec(
+				name,
+			)?.[1],
+	},
 });
 const exitCode = await proc.exited;
 const finishedAt = new Date().toISOString();

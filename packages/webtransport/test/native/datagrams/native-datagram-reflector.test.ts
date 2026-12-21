@@ -246,18 +246,31 @@ describe("native datagram reflector", () => {
 	});
 
 	it("strips every internal counter from the public snapshot and keeps it on the internal one", async () => {
-		await withSession(async ({ server, publicServer, client, toClient }) => {
+		await withSession(async (fixture) => {
+			const { server, publicServer, client, toClient, fromClient } = fixture;
 			// A reflected datagram, so even the observation-gated histogram
 			// (`datagramReflectHold`) is present on the internal snapshot.
 			server.setDatagramReflector(G6_RULE);
 			await client.sendDatagram(actionStamp(5n, 1n));
 			await next(toClient, "reflected ack for the strip check");
-			const internal = server.metricsSnapshot() as Record<string, unknown>;
+			// The sender can deliver the ACK before the receive loop records hold.
+			// A later unmatched payload must pass through that same loop.
+			await client.sendDatagram(new Uint8Array([9, 9, 9]));
+			const marker = await next(fromClient, "post-reflection marker");
+			expect(Array.from(marker)).toEqual([9, 9, 9]);
+			const snapshot = server.metricsSnapshot();
+			expect(snapshot.datagramReflectHold?.count).toBe(1);
+			const internal = snapshot as Record<string, unknown>;
+			expect(snapshot.sessionHighWater).toBe(1);
+			expect(snapshot.sessionReservations).toBe(1);
+			expect(snapshot.sessionCapRefusals).toBe(0);
 			const internalNames = Object.keys(internal).filter((key) =>
-				/^(datagramReflect|udpSendBatch|datagramPumps|quic)/.test(key),
+				/^(datagramReflect|udpSendBatch|datagramPumps|quic|sessionHighWater$|sessionReservations$|sessionCapRefusals$)/.test(
+					key,
+				),
 			);
 			expect(internalNames.sort()).toEqual([...INTERNAL_METRIC_KEYS].sort());
-			expect(new Set(internalNames).size).toBe(14 + 8 + 2 + 7);
+			expect(new Set(internalNames).size).toBe(14 + 10 + 2 + 7 + 3);
 			const missing = INTERNAL_METRIC_KEYS.filter((key) => !(key in internal));
 			expect(missing).toEqual([]);
 			const publicSnapshot = publicServer.metricsSnapshot();

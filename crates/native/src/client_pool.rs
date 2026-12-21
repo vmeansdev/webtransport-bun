@@ -22,7 +22,7 @@ pub struct PoolKey {
     pub has_pinned_hashes: bool,
     pub ca_pem_fingerprint: Option<[u8; 32]>,
     pub require_unreliable: bool,
-    pub congestion: String,
+    pub(crate) congestion: crate::client::CongestionControlMode,
     pub shape: EndpointShape,
 }
 
@@ -65,9 +65,9 @@ impl EndpointShape {
                 keep_alive_interval_ms,
             ),
             qpack_max_table_capacity,
-            stream_receive_window: memory.stream_receive_window,
-            receive_window: memory.receive_window,
-            send_window: memory.send_window,
+            stream_receive_window: memory.stream_receive_window.get(),
+            receive_window: memory.receive_window.get(),
+            send_window: memory.send_window.get(),
             datagram_receive_buffer: memory.datagram_receive_buffer_size,
             datagram_send_buffer: memory.datagram_send_buffer_size,
             max_bidi_streams: crate::limits::quinn_stream_cap(limits.max_streams_per_session_bidi),
@@ -91,11 +91,15 @@ pub(super) struct PoolEntry {
 pub struct PoolReleaseGuard {
     pub(super) entry: Arc<PoolEntry>,
     pub(super) _pool: Arc<ClientPoolManager>,
-    pub(super) _key: PoolKey,
+    /// Cleared when a failed connect gave the reference back itself.
+    pub(super) armed: bool,
 }
 
 impl Drop for PoolReleaseGuard {
     fn drop(&mut self) {
+        if !self.armed {
+            return;
+        }
         self.entry.active_refs.fetch_sub(1, Ordering::Relaxed);
         self.entry.last_used_ms.store(now_ms(), Ordering::Relaxed);
     }

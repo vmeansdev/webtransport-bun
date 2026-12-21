@@ -121,13 +121,13 @@ jobs:
           env -u ACTUAL_HEAD bash scripts/validate-soak-inputs.sh
       - uses: dtolnay/rust-toolchain@4cda84d5c5c54efe2404f9d843567869ab1699d4 # stable action resolved 2026-07-21
         with:
-          toolchain: 1.95.0
+          toolchain: 1.100.1
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4 resolved 2026-07-22
         with:
           node-version: "22.23.1"
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
         with:
-          bun-version: "1.4.5"
+          bun-version: "1.5.0"
       - name: Install deps
         run: bun install --frozen-lockfile
       - name: Select supported C/C++ compiler
@@ -278,9 +278,9 @@ jobs:
           mkdir -p "$PREVIOUS_DIR"
           gh api "repos/${GITHUB_REPOSITORY}/actions/artifacts/${ARTIFACT_ID}/zip" > "$PREVIOUS_DIR/artifact.zip"
           unzip -q "$PREVIOUS_DIR/artifact.zip" -d "$PREVIOUS_DIR"
-          PREVIOUS_JSON="$(find "$PREVIOUS_DIR" -type f -name 'soak-artifacts-seg-*.json' -print -quit)"
-          if [ -z "$PREVIOUS_JSON" ]; then
-            echo "::error::Artifact $ARTIFACT_NAME did not contain a segment JSON"
+          PREVIOUS_JSON="$(find "$PREVIOUS_DIR" -type f -name 'soak-artifacts-seg-*.json' -print)"
+          if [[ ! -f "$PREVIOUS_JSON" || "$PREVIOUS_JSON" == *$'\n'* ]]; then
+            echo "::error::Artifact $ARTIFACT_NAME must contain exactly one segment JSON"
             exit 1
           fi
           TOKEN_DIGEST="$(printf '%s' "$CONTINUITY_TOKEN" | sha256sum | cut -d' ' -f1)"
@@ -288,11 +288,16 @@ jobs:
             --arg commit "$CANDIDATE_COMMIT" \
             --arg seed "$CAMPAIGN_SEED" \
             --arg token "$TOKEN_DIGEST" \
+            --argjson hours "$DURATION_HOURS" \
             --argjson index "$PREVIOUS_INDEX" \
             --argjson count "$SEGMENT_COUNT" \
-            '.status == "pass" and .candidateCommit == $commit and .actualCommit == $commit and .seed == $seed and .continuityTokenDigest == $token and .segmentIndex == $index and .segmentCount == $count' \
+            '.status == "pass" and .candidateCommit == $commit and .actualCommit == $commit and .seed == $seed and .continuityTokenDigest == $token and .segmentIndex == $index and .segmentCount == $count and .durationSeconds * $count == $hours * 3600' \
             "$PREVIOUS_JSON" >/dev/null
-          PREVIOUS_FINAL_HASH="$(jq -er '.finalStateHash' "$PREVIOUS_JSON")"
+          PREVIOUS_FINAL_HASH="$(bun tools/load/soak-addon.ts verify-segment "$PREVIOUS_JSON")"
+          if ! [[ "$PREVIOUS_FINAL_HASH" =~ ^[0-9a-f]{64}$ ]]; then
+            echo "::error::Invalid predecessor verifier output"
+            exit 1
+          fi
           echo "PREVIOUS_FINAL_HASH=$PREVIOUS_FINAL_HASH" >> "$GITHUB_ENV"
       - name: Soak (${{ github.event.inputs.duration_hours || '1' }}h)
         id: soak
@@ -391,9 +396,9 @@ jobs:
       - name: Validate segment evidence contract
         run: |
           set -euo pipefail
-          SEGMENT_JSON="$(find "$GITHUB_WORKSPACE/tools/load" -maxdepth 1 -type f -name 'soak-artifacts-seg-*.json' -print -quit)"
-          if [ -z "$SEGMENT_JSON" ]; then
-            echo "::error::Soak run did not emit a segment JSON artifact"
+          SEGMENT_JSON="$(find "$GITHUB_WORKSPACE/tools/load" -maxdepth 1 -type f -name 'soak-artifacts-seg-*.json' -print)"
+          if [[ ! -f "$SEGMENT_JSON" || "$SEGMENT_JSON" == *$'\n'* ]]; then
+            echo "::error::Soak run must emit exactly one segment JSON artifact"
             exit 1
           fi
           jq -e '
@@ -420,6 +425,7 @@ jobs:
             .finalMetrics.heapUsedMb >= 0 and
             .finalMetrics.sockets >= 0
           ' "$SEGMENT_JSON" >/dev/null
+          bun tools/load/soak-addon.ts verify-segment "$SEGMENT_JSON" >/dev/null
       - name: Upload current segment artifact
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4 resolved 2026-07-22
@@ -454,9 +460,9 @@ jobs:
             mkdir -p "$DESTINATION"
             gh api "repos/${GITHUB_REPOSITORY}/actions/artifacts/${ARTIFACT_ID}/zip" > "$DESTINATION/artifact.zip"
             unzip -q "$DESTINATION/artifact.zip" -d "$DESTINATION"
-            SEGMENT_JSON="$(find "$DESTINATION" -type f -name 'soak-artifacts-seg-*.json' -print -quit)"
-            if [ -z "$SEGMENT_JSON" ]; then
-              echo "::error::Artifact $ARTIFACT_NAME did not contain a segment JSON"
+            SEGMENT_JSON="$(find "$DESTINATION" -type f -name 'soak-artifacts-seg-*.json' -print)"
+            if [[ ! -f "$SEGMENT_JSON" || "$SEGMENT_JSON" == *$'\n'* ]]; then
+              echo "::error::Artifact $ARTIFACT_NAME must contain exactly one segment JSON"
               exit 1
             fi
             cp "$SEGMENT_JSON" "$AGGREGATE_INPUT_DIR/soak-segment-$(printf '%02d' "$INDEX").json"

@@ -3,6 +3,7 @@ import { createHash } from "node:crypto";
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { resolve } from "node:path";
+import { Duplex } from "node:stream";
 import {
 	type ApprovedBaselines,
 	type BenchmarkRun,
@@ -18,6 +19,7 @@ import {
 	validateApprovedBaselineContext,
 	validateBenchmarkRuns,
 } from "./bench-lib.ts";
+import { echoRound } from "./stream-throughput.ts";
 
 const ROOT = resolve(import.meta.dir, "../..");
 const TEMP_ROOTS: string[] = [];
@@ -161,11 +163,11 @@ describe("Task 14 benchmark evidence", () => {
 			commit,
 			machine: "darwin/arm64/local/runner-a",
 			bunVersion: "1.3.14",
-			rustcVersion: "rustc 1.95.0",
+			rustcVersion: "rustc 1.100.1",
 		};
 		expect(validateApprovedBaselineContext(baseline, current)).toEqual([]);
 		expect(toolchainHash(current.bunVersion, current.rustcVersion)).toBe(
-			createHash("sha256").update("1.3.14\nrustc 1.95.0").digest("hex"),
+			createHash("sha256").update("1.3.14\nrustc 1.100.1").digest("hex"),
 		);
 
 		expect(
@@ -227,7 +229,7 @@ describe("Task 14 benchmark evidence", () => {
 				commit: "a".repeat(40),
 				machine: "darwin/arm64/local/runner-a",
 				bunVersion: "1.3.14",
-				rustcVersion: "rustc 1.95.0",
+				rustcVersion: "rustc 1.100.1",
 				dirtyWorkingTree: true,
 				explicitMachineBinding: true,
 				ciBoundRun: false,
@@ -241,7 +243,7 @@ describe("Task 14 benchmark evidence", () => {
 				commit: "a".repeat(40),
 				machine: "darwin/arm64/local/runner-a",
 				bunVersion: "1.3.14",
-				rustcVersion: "rustc 1.95.0",
+				rustcVersion: "rustc 1.100.1",
 				dirtyWorkingTree: false,
 				explicitMachineBinding: false,
 				ciBoundRun: false,
@@ -481,7 +483,7 @@ function approvedBaseline(
 	overrides: Partial<ApprovedBaselines> = {},
 ): ApprovedBaselines {
 	const bunVersion = overrides.bunVersion ?? "1.3.14";
-	const rustcVersion = overrides.rustcVersion ?? "rustc 1.95.0";
+	const rustcVersion = overrides.rustcVersion ?? "rustc 1.100.1";
 	const commit = overrides.commit ?? "a".repeat(40);
 	const artifactPath =
 		overrides.artifactPath ?? ".release-evidence/bench/capture.json";
@@ -536,3 +538,23 @@ describe("Task 14 scale proof contract", () => {
 		expect(source).not.toContain('tls: { certPem: "", keyPem: "" }');
 	});
 });
+
+test("stream benchmark receives a fast echo before the write callback", async () => {
+	const readers: number[] = [];
+	const stream = new Duplex({
+		read() {},
+		write(chunk, _encoding, done) {
+			readers.push(this.listenerCount("data"));
+			this.push(chunk);
+			setImmediate(done);
+		},
+	});
+	try {
+		for (let i = 0; i < 2; i++) await echoRound(stream, Buffer.from("echo"));
+		expect(readers).toEqual([1, 1]);
+		expect(stream.listenerCount("data")).toBe(0);
+		expect(stream.listenerCount("error")).toBe(0);
+	} finally {
+		stream.destroy();
+	}
+}, 2000);

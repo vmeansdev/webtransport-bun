@@ -12,6 +12,9 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { RegisteredClaim } from "../../../../scripts/release-claims.ts";
 import { cargoFuzzTargets } from "../../../../tools/fuzz/targets.ts";
+// Independent, reviewed snapshots of the pinned Playwright --list identities.
+// Never regenerate the test oracle from the release validator's registry.
+import browserFixtures from "./release-evidence-browser-cases.json";
 
 export const PROJECT_ROOT = join(import.meta.dir, "..", "..", "..", "..");
 export const CLI = join(PROJECT_ROOT, "scripts", "release-evidence.ts");
@@ -447,7 +450,7 @@ export function commandRecord(commit: string, name: string, command: string[]) {
 		kind: "command",
 		name,
 		commit,
-		platform: { os: "darwin", arch: "arm64", runtime: "bun" },
+		platform: { os: "linux", arch: "x64", runtime: "bun" },
 		toolchain: { name: "bun", version: "1.3.14" },
 		command,
 		exitCode: 0,
@@ -459,12 +462,12 @@ export function commandRecord(commit: string, name: string, command: string[]) {
 
 export function nativeGates(commit: string) {
 	return {
-		"commands/cargo-test.json": commandRecord(commit, "cargo-test", [
-			"cargo",
-			"test",
-			"--workspace",
-		]),
-		"commands/bun-test.json": commandRecord(commit, "bun-test", [
+		"commands/cargo-test-Linux.json": commandRecord(
+			commit,
+			"cargo-test-Linux",
+			["cargo", "test", "--workspace"],
+		),
+		"commands/bun-test-Linux.json": commandRecord(commit, "bun-test-Linux", [
 			"bun",
 			"scripts/test-parallel.ts",
 			"packages",
@@ -477,7 +480,11 @@ export function nativeGates(commit: string) {
 			commit,
 			generatedAt: "2026-10-29T10:06:00.000Z",
 			recordCount: 2,
-			records: [],
+			records: ["cargo-test-Linux", "bun-test-Linux"].map((name) => ({
+				name,
+				path: `commands/${name}.json`,
+				artifactSha256: createHash("sha256").update(name).digest("hex"),
+			})),
 		},
 	};
 }
@@ -534,7 +541,7 @@ export function iwaEvidencePair(commit: string) {
 
 /** Test-only report for the fake GitHub Actions run and proof mutations. */
 export function fuzzSmoke() {
-	const cargo = ["rustup", "run", "1.95.0", "cargo"];
+	const cargo = ["rustup", "run", "1.100.1", "cargo"];
 	const crashRoot = ".release-evidence/fuzz/crashes";
 	const result = (
 		command: string[],
@@ -561,8 +568,8 @@ export function fuzzSmoke() {
 		createdAt: "2026-10-29T10:00:00.000Z",
 		fixedDurationSecs: 30,
 		toolchain: {
-			rust: "1.95.0",
-			cargo: "cargo 1.95.0 (f2d3ce0bd 2026-03-21)",
+			rust: "1.100.1",
+			cargo: "cargo 1.100.1 (f2d3ce0bd 2026-03-21)",
 			cargoFuzz: "cargo-fuzz 0.13.1",
 			llvmSymbolizer: "[redacted-host-path]",
 		},
@@ -627,10 +634,10 @@ export function fuzzSmoke() {
 					"--test-name-pattern",
 					"WASM event decoder property harness",
 				],
-				"bun test v1.4.5 (a7733435c)",
+				"bun test v1.5.0 (a7733435c)",
 				[
-					"(pass) wasm resource governor (Task 6 RED) > WASM event decoder property harness ignores arbitrary and malformed payloads without throwing [2.16ms]",
-					"(pass) wasm resource governor (Task 6 RED) > WASM event decoder property harness preserves host-token release on dropped malformed events [0.09ms]",
+					"(pass) wasm resource governor (WASM limits) > WASM event decoder property harness ignores arbitrary and malformed payloads without throwing [2.16ms]",
+					"(pass) wasm resource governor (WASM limits) > WASM event decoder property harness preserves host-token release on unhandled datagrams and null events [0.09ms]",
 					" 2 pass",
 					" 6 filtered out",
 					" 0 fail",
@@ -646,11 +653,13 @@ export function fuzzSmoke() {
 }
 
 /** Shape of a real Playwright 1.58 JSON report (sanitized). */
-export function playwrightReport() {
-	const location = { file: "interop.pw.ts", line: 12, column: 3 };
+export function playwrightReport(id = "chromium-native-interop") {
+	const lane = browserFixtures[id as keyof typeof browserFixtures];
+	if (!lane) throw new Error("unknown browser lane");
+
 	return {
 		config: {
-			configFile: "<repo>/tools/interop/playwright.config.ts",
+			configFile: `<repo>/tools/interop/${lane.config}`,
 			rootDir: "<repo>/tools/interop/tests",
 			forbidOnly: false,
 			fullyParallel: false,
@@ -668,8 +677,8 @@ export function playwrightReport() {
 					repeatEach: 1,
 					retries: 0,
 					metadata: { actualWorkers: 1 },
-					id: "",
-					name: "",
+					id: lane.project,
+					name: lane.project,
 					testDir: "<repo>/tools/interop/tests",
 					testIgnore: [],
 					testMatch: ["**/*.@(spec|test).?(c|m)[jt]s?(x)"],
@@ -693,12 +702,13 @@ export function playwrightReport() {
 			version: "1.58.2",
 			workers: 1,
 			webServer: {
-				command: "bun run addon-server.ts",
+				command: lane.command,
+				name: "interop-webserver",
 				cwd: "<repo>/tools/interop",
 				url: "http://127.0.0.1:4434",
 				env: {
 					WEBTRANSPORT_INTEROP_HOST: "127.0.0.1",
-					WT_IDLE_TIMEOUT_MS: "60000",
+					WT_IDLE_TIMEOUT_MS: "5000",
 				},
 				reuseExistingServer: false,
 				timeout: 30000,
@@ -717,9 +727,9 @@ export function playwrightReport() {
 						file: "interop.pw.ts",
 						line: 5,
 						column: 6,
-						specs: [
-							{
-								title: "close … propagates to client",
+						specs: lane.cases.map(
+							({ file, title, id, line, column }, index) => ({
+								title,
 								ok: true,
 								tags: [],
 								tests: [
@@ -727,8 +737,8 @@ export function playwrightReport() {
 										timeout: 30000,
 										annotations: [],
 										expectedStatus: "passed",
-										projectId: "",
-										projectName: "",
+										projectId: lane.project,
+										projectName: lane.project,
 										results: [
 											{
 												workerIndex: 0,
@@ -739,7 +749,9 @@ export function playwrightReport() {
 												stdout: [{ text: "datagram echo ok (64 bytes)\n" }],
 												stderr: [],
 												retry: 0,
-												startTime: "2026-10-30T10:54:50.679Z",
+												startTime: new Date(
+													Date.parse("2026-10-30T10:54:50.679Z") + index * 500,
+												).toISOString(),
 												annotations: [],
 												attachments: [],
 											},
@@ -747,12 +759,12 @@ export function playwrightReport() {
 										status: "expected",
 									},
 								],
-								id: "4bb17c2992a2b9ccc470-b943d8b34dac2aaa2236",
-								file: "interop.pw.ts",
-								line: location.line,
-								column: location.column,
-							},
-						],
+								id,
+								file,
+								line,
+								column,
+							}),
+						),
 					},
 				],
 			},
@@ -760,8 +772,8 @@ export function playwrightReport() {
 		errors: [],
 		stats: {
 			startTime: "2026-10-30T10:54:49.978Z",
-			duration: 727.4,
-			expected: 1,
+			duration: 1500 + lane.cases.length * 500,
+			expected: lane.cases.length,
 			skipped: 0,
 			unexpected: 0,
 			flaky: 0,

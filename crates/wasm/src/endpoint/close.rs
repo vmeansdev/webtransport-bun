@@ -71,7 +71,12 @@ impl WtEndpoint {
     /// on the close path, where the connection is about to be dropped).
     pub(super) fn flush_conn_transmits(&mut self, h: ConnectionHandle, now: Instant) {
         if let Some(conn) = self.conns.get_mut(&h) {
-            drain_conn_transmits(conn, now, &mut self.endpoint_tx);
+            drain_conn_transmits(
+                conn,
+                now,
+                &mut self.transmit_scratch,
+                &mut owned_into(&mut self.endpoint_tx),
+            );
         }
     }
 
@@ -95,14 +100,15 @@ impl WtEndpoint {
         detail: String,
     ) {
         let known = self.handle_to_id.contains_key(&h) || self.conns.contains_key(&h);
-        if known && self.locally_closed.insert(h) {
-            if let Some(&id) = self.handle_to_id.get(&h) {
-                self.push_event(WtEvent::ConnectionClosed {
-                    conn: id,
-                    code,
-                    detail,
-                });
-            }
+        if known
+            && self.locally_closed.insert(h)
+            && let Some(&id) = self.handle_to_id.get(&h)
+        {
+            self.push_event(WtEvent::ConnectionClosed {
+                conn: id,
+                code,
+                detail,
+            });
         }
         if let Some(c) = self.conns.get_mut(&h) {
             c.close(

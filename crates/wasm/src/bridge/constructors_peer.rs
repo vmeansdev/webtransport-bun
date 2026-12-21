@@ -11,7 +11,7 @@ pub fn wt_new_server_with_options(config_json: &str) -> String {
     let parsed: serde_json::Value = match serde_json::from_str(config_json) {
         Ok(value) => value,
         Err(err) => {
-            return serde_json::json!({ "error": format!("config json: {err}") }).to_string()
+            return serde_json::json!({ "error": format!("config json: {err}") }).to_string();
         }
     };
     let peer_addr = match parsed.get("peerAddr").and_then(|v| v.as_str()) {
@@ -43,47 +43,39 @@ pub fn wt_new_server_with_options(config_json: &str) -> String {
         Ok(rate_limits) => rate_limits,
         Err(err) => return serde_json::json!({ "error": err }).to_string(),
     };
-    let enable_0rtt = parse_enable_0rtt(&parsed);
-    let share_tickets = parse_share_process_0rtt_ticket_store(&parsed);
+    let zero_rtt = match parse_zero_rtt(&parsed) {
+        Ok(mode) => mode,
+        Err(err) => return serde_json::json!({ "error": err }).to_string(),
+    };
     let congestion = match parse_congestion_control(&parsed) {
         Ok(v) => v,
         Err(err) => return serde_json::json!({ "error": err }).to_string(),
     };
+    let options = EndpointOptions {
+        limits,
+        rate_limits,
+        zero_rtt,
+        congestion_control: congestion,
+    };
     let cert_pem = parsed.get("certPem").and_then(|v| v.as_str());
     let key_pem = parsed.get("keyPem").and_then(|v| v.as_str());
-    let created = match (cert_pem, key_pem) {
-        (Some(cert), Some(key)) => {
-            WtEndpoint::new_with_pem_cert_with_limits_rate_limits_0rtt_ticket_share_and_cc(
-                peer,
-                cert,
-                key,
-                limits,
-                rate_limits,
-                enable_0rtt,
-                share_tickets,
-                congestion,
-            )
-        }
-        (None, None) => {
-            WtEndpoint::new_with_generated_cert_with_limits_rate_limits_0rtt_ticket_share_and_cc(
+    let created =
+        match (cert_pem, key_pem) {
+            (Some(cert), Some(key)) => {
+                WtEndpoint::new_with_pem_cert_with_options(peer, cert, key, options)
+            }
+            (None, None) => WtEndpoint::new_with_generated_cert_with_options(
                 peer,
                 common_name,
                 validity_days,
                 not_before_unix,
-                limits,
-                rate_limits,
-                enable_0rtt,
-                share_tickets,
-                congestion,
-            )
-        }
-        _ => {
-            return serde_json::json!({
+                options,
+            ),
+            _ => return serde_json::json!({
                 "error": "E_INVALID_ARGUMENT: certPem and keyPem must both be set or both omitted"
             })
-            .to_string()
-        }
-    };
+            .to_string(),
+        };
     match created {
         Ok((mut ep, hash)) => {
             apply_optional_wt_max_sessions(&mut ep, &parsed);
@@ -129,7 +121,7 @@ pub fn wt_new_client_with_options(config_json: &str) -> String {
     let parsed: serde_json::Value = match serde_json::from_str(config_json) {
         Ok(value) => value,
         Err(err) => {
-            return serde_json::json!({ "error": format!("config json: {err}") }).to_string()
+            return serde_json::json!({ "error": format!("config json: {err}") }).to_string();
         }
     };
     let peer_addr = match parsed.get("peerAddr").and_then(|v| v.as_str()) {
@@ -152,21 +144,21 @@ pub fn wt_new_client_with_options(config_json: &str) -> String {
         Ok(rate_limits) => rate_limits,
         Err(err) => return serde_json::json!({ "error": err }).to_string(),
     };
-    let enable_0rtt = parse_enable_0rtt(&parsed);
-    let share_tickets = parse_share_process_0rtt_ticket_store(&parsed);
+    let zero_rtt = match parse_zero_rtt(&parsed) {
+        Ok(mode) => mode,
+        Err(err) => return serde_json::json!({ "error": err }).to_string(),
+    };
     let congestion = match parse_congestion_control(&parsed) {
         Ok(v) => v,
         Err(err) => return serde_json::json!({ "error": err }).to_string(),
     };
-    match WtEndpoint::new_client_with_trust(
-        peer,
-        trust,
+    let options = EndpointOptions {
         limits,
         rate_limits,
-        enable_0rtt,
-        share_tickets,
-        congestion,
-    ) {
+        zero_rtt,
+        congestion_control: congestion,
+    };
+    match WtEndpoint::new_client_with_trust(peer, trust, options) {
         Ok(mut ep) => {
             apply_optional_wt_max_sessions(&mut ep, &parsed);
             ep.set_qpack_settings(parse_qpack_settings(&parsed));

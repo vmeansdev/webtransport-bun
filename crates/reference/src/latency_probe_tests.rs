@@ -18,6 +18,12 @@ fn stamp_round_trips_past_u32() {
         1_234_567_899_999,
         8_589_934_593,
     );
+    let mut expected = [0u8; 36];
+    expected[..4].copy_from_slice(&[0x54, 0x4c, 2, 0]);
+    expected[4..12].copy_from_slice(&1_234_567_890_123u64.to_le_bytes());
+    expected[12..20].copy_from_slice(&1_234_567_899_999u64.to_le_bytes());
+    expected[20..28].copy_from_slice(&8_589_934_593u64.to_le_bytes());
+    assert_eq!(buf[..36], expected, "v2 wire offsets and widths");
     assert_eq!(
         read_stamp(&buf),
         Some(Stamp {
@@ -50,8 +56,7 @@ fn stamp_rejects_foreign_payloads() {
 fn stamp_carries_the_servers_echo_instant() {
     let mut buf = [0u8; STAMP_BYTES];
     write_stamp(&mut buf, 10, 20, 30);
-    buf[OFFSET_ECHO_ACTUAL..OFFSET_ECHO_ACTUAL + 8]
-        .copy_from_slice(&9_876_543_210u64.to_le_bytes());
+    buf[28..36].copy_from_slice(&9_876_543_210u64.to_le_bytes());
     assert_eq!(
         read_stamp(&buf).map(|s| s.echo_actual_ns),
         Some(9_876_543_210)
@@ -62,12 +67,12 @@ fn stamp_carries_the_servers_echo_instant() {
 /// and simply reports no echo instant rather than one measured from zero.
 #[test]
 fn version_one_stamps_still_decode_without_an_echo_instant() {
-    let mut buf = [0u8; STAMP_BYTES_V1];
-    buf[0..2].copy_from_slice(&STAMP_MAGIC.to_le_bytes());
+    let mut buf = [0u8; 28];
+    buf[0..2].copy_from_slice(&[0x54, 0x4c]);
     buf[2..4].copy_from_slice(&1u16.to_le_bytes());
-    buf[OFFSET_INTENDED..OFFSET_INTENDED + 8].copy_from_slice(&11u64.to_le_bytes());
-    buf[OFFSET_ACTUAL..OFFSET_ACTUAL + 8].copy_from_slice(&22u64.to_le_bytes());
-    buf[OFFSET_SEQUENCE..OFFSET_SEQUENCE + 8].copy_from_slice(&33u64.to_le_bytes());
+    buf[4..12].copy_from_slice(&11u64.to_le_bytes());
+    buf[12..20].copy_from_slice(&22u64.to_le_bytes());
+    buf[20..28].copy_from_slice(&33u64.to_le_bytes());
     assert_eq!(
         read_stamp(&buf),
         Some(Stamp {
@@ -90,19 +95,19 @@ fn version_three_carries_hold_and_class() {
     write_stamp_v3(&mut buf, 10, 20, 30, CLASS_ACTION);
     let decoded = read_stamp(&buf).expect("v3 stamp decodes");
     assert_eq!(decoded.version, 3);
-    assert_eq!(decoded.class, CLASS_ACTION);
+    assert_eq!(decoded.class, 1);
     assert_eq!(decoded.hold_ns, 0);
     assert_eq!(decoded.actual_ns, 20);
 
     // The server's half: dwell and class written over the same buffer.
-    buf[OFFSET_HOLD..OFFSET_HOLD + 8].copy_from_slice(&4_200_000u64.to_le_bytes());
-    buf[OFFSET_CLASS] = CLASS_ACK;
+    buf[36..44].copy_from_slice(&4_200_000u64.to_le_bytes());
+    buf[44] = 2;
     let reflected = read_stamp(&buf).expect("reflected stamp decodes");
     assert_eq!(reflected.hold_ns, 4_200_000);
-    assert_eq!(reflected.class, CLASS_ACK);
+    assert_eq!(reflected.class, 2);
 
-    let mut short = [0u8; STAMP_BYTES_V3 - 1];
-    short[0..2].copy_from_slice(&STAMP_MAGIC.to_le_bytes());
+    let mut short = [0u8; 47];
+    short[0..2].copy_from_slice(&[0x54, 0x4c]);
     short[2..4].copy_from_slice(&3u16.to_le_bytes());
     assert_eq!(read_stamp(&short), None);
 }
@@ -115,15 +120,15 @@ fn version_two_still_decodes_as_move() {
     write_stamp(&mut buf, 1, 2, 3);
     let decoded = read_stamp(&buf).expect("v2 decodes");
     assert_eq!(decoded.version, 2);
-    assert_eq!(decoded.class, CLASS_MOVE);
+    assert_eq!(decoded.class, 0);
     assert_eq!(decoded.hold_ns, 0);
 }
 
 /// A version-2 header that claims more than the frame carries is not ours.
 #[test]
 fn truncated_version_two_stamps_are_rejected() {
-    let mut buf = [0u8; STAMP_BYTES - 1];
-    buf[0..2].copy_from_slice(&STAMP_MAGIC.to_le_bytes());
+    let mut buf = [0u8; 35];
+    buf[0..2].copy_from_slice(&[0x54, 0x4c]);
     buf[2..4].copy_from_slice(&2u16.to_le_bytes());
     assert_eq!(read_stamp(&buf), None);
 }
@@ -139,6 +144,30 @@ fn bucket_layout_matches_the_typescript_side() {
     assert_eq!(bucket_index(257), 257);
     assert_eq!(bucket_index(512), 512);
     assert_eq!(bucket_index(u64::MAX), BUCKETS - 1);
+    // Walk the registered boundaries in order, independently of the
+    // implementation's leading-zero calculation. Include both edges of
+    // each bin so a one-nanosecond shift cannot keep the same verdict.
+    let mut lower = 0u64;
+    let mut width = 1u64;
+    for index in 0..9984 {
+        if index >= 512 && index % 256 == 0 {
+            width *= 2;
+        }
+        let upper = lower + width - 1;
+        assert_eq!(
+            bucket_index(lower),
+            index,
+            "lower histogram edge at {lower}"
+        );
+        assert_eq!(
+            bucket_index(upper),
+            index,
+            "upper histogram edge at {upper}"
+        );
+        lower = upper + 1;
+    }
+    assert_eq!(lower, 1 << 46);
+    assert_eq!(bucket_index(lower), 9983);
     // 0.4% is the resolution the pre-registered 0.2 ms A/B band needs at a
     // tens-of-milliseconds p99.
     for ns in [1_000u64, 15_625_000, 33_300_000, 1_000_000_000] {
@@ -147,6 +176,9 @@ fn bucket_layout_matches_the_typescript_side() {
         let scale = 1u64 << (octave - SUB_BITS);
         assert!(scale as f64 / ns as f64 <= 0.004, "bucket too wide at {ns}");
         assert!(idx < BUCKETS);
+        let start = 1u64 << octave;
+        let expected = 256 * (octave as usize - 7) + ((ns - start) * 256 / start) as usize;
+        assert_eq!(idx, expected, "registered histogram subdivision at {ns}");
     }
     // Strictly non-decreasing across a wide sweep.
     let mut previous = 0usize;
@@ -182,8 +214,8 @@ fn json_is_sparse_and_stamps_its_bucketing() {
 fn json_count_comes_from_the_buckets_it_emitted() {
     let h = AtomicHistogram::new();
     h.record(1_000);
-    // Stand-in for the window inside `record` where `total` has been bumped
-    // and the bucket has not.
+    // Model a stale bucket snapshot followed by a newer total read.
+    // The writer actually increments the bucket before the total.
     h.total.fetch_add(7, Ordering::Relaxed);
     let json: serde_json::Value = serde_json::from_str(&h.to_json()).unwrap();
     assert_eq!(json["buckets"], serde_json::json!([[756, 1]]));
@@ -195,9 +227,14 @@ fn json_count_comes_from_the_buckets_it_emitted() {
 fn histogram_counts_negatives_apart() {
     let h = AtomicHistogram::new();
     h.record_signed(-1);
+    h.record_signed(i64::MIN);
     h.record_signed(1_000);
     let json: serde_json::Value = serde_json::from_str(&h.to_json()).unwrap();
-    assert_eq!(json["negative"], 1);
+    assert_eq!(
+        json["negative"], 2,
+        "negative readings counted independently"
+    );
+    assert_eq!(json["recordedTotal"], 1);
     assert_eq!(json["count"], 1);
     assert_eq!(json["buckets"], serde_json::json!([[756, 1]]));
 }

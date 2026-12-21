@@ -205,3 +205,16 @@ NICs), its scenario is superseded by the paced-broadcast PASS, and a dedicated
 bare-metal rerun is parked. These gates are capacity evidence for the
 documentation; they are not `release-status.json` claims and do not change the
 coupled GA model above.
+
+## Rust exception review schedule
+
+Review the error typing and codec exceptions in native client_stream/idle_send,
+client/config, client/qpack, zero_rtt/shared_cache and WASM varint by
+**2027-03-31** or at the next relevant pass, whichever comes first.
+When environment knobs move to module initialization, revisit egress_pacer/priority,
+native_memory and server_accept. Revisit server_spawn when Rust callers branch
+on the cause, and both session_registry/ops entries when an rlib or another
+Rust consumer appears. Review mmo_client/session at the next instrument revision,
+WASM governor/budget at its documented trigger and endpoint/events at the
+timer-heap revision. These 14 triggers are independent of the CodeQL review
+expiry in `.github/codeql/reviewed-findings.json`.

@@ -9,14 +9,15 @@ use std::task::{ready, Context, Poll};
 /// call. Dropping a pending read preserves all consumed header and body bytes.
 /// Use a new reader when replacing the underlying stream. A completed frame or
 /// terminal error clears the state; resuming a stream after an error is not
-/// supported. Unknown frame IDs retain [`Frame::read_async`]'s behavior: only
-/// the type varint is consumed before returning [`ParseError::UnknownFrame`].
+/// supported. [`ParseError::UnknownFrame`] is nonterminal and returned only
+/// after consuming the complete unsupported frame.
 ///
 /// Payload storage is allocated only after checking the 4096-byte parse limit.
 /// No bytes beyond the current frame are read.
 #[derive(Debug, Default)]
 pub struct FrameReader {
-    kind: Option<FrameKind>,
+    // Outer None awaits a type. Some(None) awaits an unsupported frame body.
+    kind: Option<Option<FrameKind>>,
     varint: [u8; VarInt::MAX_SIZE],
     varint_offset: usize,
     varint_size: usize,
@@ -61,7 +62,9 @@ impl FrameReader {
                     self.payload_offset += count;
                 }
                 return Poll::Ready(Ok(Frame::new(
-                    self.kind.expect("payload follows a frame kind"),
+                    self.kind
+                        .flatten()
+                        .ok_or(IoReadError::Parse(ParseError::UnknownFrame))?,
                     Cow::Owned(self.payload.take().expect("payload is present")),
                     None,
                 )));
@@ -70,12 +73,9 @@ impl FrameReader {
             let value = ready!(self.poll_varint(reader, cx))?;
             match self.kind {
                 None => {
-                    self.kind = Some(
-                        FrameKind::parse(value)
-                            .ok_or(IoReadError::Parse(ParseError::UnknownFrame))?,
-                    );
+                    self.kind = Some(FrameKind::read_kind(value).map_err(IoReadError::Parse)?);
                 }
-                Some(FrameKind::WebTransport) => {
+                Some(Some(FrameKind::WebTransport)) => {
                     let session =
                         SessionId::try_from_varint(value).map_err(|InvalidSessionId| {
                             IoReadError::Parse(ParseError::InvalidSessionId)

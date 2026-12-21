@@ -165,8 +165,7 @@ impl CapsuleAssembler {
     /// * `Err(_)` on a protocol violation, including more than
     ///   [`MAX_CAPSULES_PER_PUSH`] capsules in one push (reset the CONNECT
     ///   stream).
-    #[allow(clippy::should_implement_trait)]
-    pub fn next(&mut self) -> Result<Option<Capsule>, CapsuleError> {
+    pub fn next_capsule(&mut self) -> Result<Option<Capsule>, CapsuleError> {
         loop {
             match parse_capsule(&self.buf[self.start..]) {
                 CapsuleParse::Parsed { capsule, consumed } => {

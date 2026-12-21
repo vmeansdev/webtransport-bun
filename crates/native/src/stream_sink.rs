@@ -113,6 +113,13 @@ pub enum PushOutcome {
     /// Drop-newest mode only: the record was counted into the gap instead of
     /// written.
     Dropped,
+    /// The payload is larger than any record this ring can hold. Nothing was
+    /// written or counted; open-time caps keep the sink task from producing
+    /// one, so reaching it is an internal fault.
+    Oversized {
+        len: usize,
+        cap: usize,
+    },
 }
 
 fn align8(len: usize) -> usize {
@@ -204,14 +211,15 @@ mod ring_push;
 mod source;
 mod task;
 
-pub use framing::{Deframer, FramingConfig};
+pub use framing::{Deframer, FrameFault, FramingConfig, ValidFraming};
 pub use options::{
-    resolve_sink_options, NativeStreamSinkOptions, ResolvedSinkOptions, StreamSinkFramingOptions,
-    StreamSinkOpenInfo, StreamSinkStatsSnapshot,
+    NativeStreamSinkOptions, ResolvedSinkOptions, StreamSinkFramingOptions, StreamSinkOpenInfo,
+    StreamSinkStatsSnapshot, resolve_sink_options,
 };
 pub use ring::SinkRing;
+pub(crate) use ring::ring_base;
 pub use source::{SinkSource, SinkStop, SinkTaskConfig, SinkWireError};
-pub use task::{run_sink_task, SinkExitGuard};
+pub use task::{SinkExitGuard, run_sink_task};
 
 #[cfg(test)]
 #[path = "stream_sink_tests.rs"]

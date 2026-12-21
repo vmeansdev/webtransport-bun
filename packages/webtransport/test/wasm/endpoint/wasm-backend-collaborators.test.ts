@@ -1,4 +1,5 @@
 import { describe, expect, test } from "bun:test";
+import { withTimeout } from "../../helpers/harness.js";
 import { childResult, runChild } from "../../helpers/child.js";
 import { ManagerLogger } from "../../../src/wasm/manager/manager-logger.js";
 import {
@@ -133,10 +134,13 @@ function logSink() {
 describe("wasm manager TLS helpers", () => {
 	test("a TLS update on a build without wt_update_tls is refused with E_UNSUPPORTED_ARGUMENT", async () => {
 		const log = logSink();
-		const error = await updateManagerTls(fakeEndpoint({}), {}, log.emit).catch(
-			(e: unknown) => e,
-		);
-		expect((error as { code?: string }).code).toBe("E_UNSUPPORTED_ARGUMENT");
+		await expect(
+			withTimeout(
+				updateManagerTls(fakeEndpoint({}), {}, log.emit),
+				1000,
+				"unsupported TLS update",
+			),
+		).rejects.toMatchObject({ code: "E_UNSUPPORTED_ARGUMENT" });
 		expect(log.logged).toEqual([]);
 	});
 
@@ -149,10 +153,16 @@ describe("wasm manager TLS helpers", () => {
 			const endpoint = fakeEndpoint({
 				updateTls: () => JSON.stringify({ error: refusal }),
 			});
-			const error = await updateManagerTls(endpoint, {}, log.emit).catch(
-				(e: unknown) => e,
+			const [result] = await withTimeout(
+				Promise.allSettled([updateManagerTls(endpoint, {}, log.emit)]),
+				1000,
+				"TLS update refusal",
 			);
-			expect((error as { code?: string }).code).toBe(code);
+			expect(result.status, "refusal rejects").toBe("rejected");
+			expect(result).toMatchObject({
+				status: "rejected",
+				reason: { code, message: refusal },
+			});
 			expect(log.logged).toEqual([
 				{ type: "tls_update_failed", fields: { error: refusal } },
 			]);
@@ -216,7 +226,8 @@ describe("wasm manager TLS helpers", () => {
 		expect(log.logged).toEqual([
 			{ type: "ticket_hydrate_failed", fields: { authority: "localhost:443" } },
 		]);
-		expect(reported).toEqual([failure]);
+		expect(reported).toHaveLength(1);
+		expect(reported[0], "same retrieval failure").toBe(failure);
 	});
 
 	test("endpoint teardown runs every step even when a step and the error reporter both throw", async () => {
@@ -344,10 +355,10 @@ test("one retry pass preserves FIFO and the remaining session-byte charge", asyn
 		recordBackpressureTimeout: () => {},
 	});
 	let capacity = 1;
-	const attempts: number[] = [];
+	const attempts: number[][] = [];
 	const sender = {
 		_trySendDatagram: (bytes: Uint8Array) => {
-			attempts.push(bytes.length);
+			attempts.push(Array.from(bytes));
 			if (capacity < bytes.length) return false;
 			capacity -= bytes.length;
 			return true;
@@ -360,17 +371,31 @@ test("one retry pass preserves FIFO and the remaining session-byte charge", asyn
 		queue.wake();
 		queue.wake();
 		await Promise.resolve();
-		expect(attempts).toEqual([1, 2]);
+		expect(attempts, "complete queued bytes").toEqual([[1], [2, 3]]);
 		expect(queue.has(sender)).toBe(true);
 		const excess = queue.await(sender, Uint8Array.of(4, 5));
 		await expect(excess).rejects.toMatchObject({ code: "E_QUEUE_FULL" });
 		capacity = 2;
 		queue.wake();
-		expect(await results).toEqual([
+		expect(await withTimeout(results, 2000, "retry settlement")).toEqual([
 			{ status: "fulfilled", value: undefined },
 			{ status: "fulfilled", value: undefined },
 		]);
-		expect(attempts).toEqual([1, 2, 2]);
+		expect(attempts).toEqual([[1], [2, 3], [2, 3]]);
+		expect(queue.has(sender)).toBe(false);
+		capacity = 3;
+		const refill = queue.await(sender, Uint8Array.of(7, 8, 9));
+		queue.wake();
+		const [refilled] = await withTimeout(
+			Promise.allSettled([refill]),
+			2000,
+			"refill after drain",
+		);
+		expect(refilled, "full capacity after drain").toEqual({
+			status: "fulfilled",
+			value: undefined,
+		});
+		expect(attempts).toEqual([[1], [2, 3], [2, 3], [7, 8, 9]]);
 		expect(queue.has(sender)).toBe(false);
 	} finally {
 		queue.reject();
@@ -378,8 +403,12 @@ test("one retry pass preserves FIFO and the remaining session-byte charge", asyn
 });
 
 test("relay falls back to a timer macrotask when setImmediate is absent", async () => {
-	const relay = new URL("../../../src/wasm/transport/wasm-relay.ts", import.meta.url);
-	const child = await runChild(`
+	const relay = new URL(
+		"../../../src/wasm/transport/wasm-relay.ts",
+		import.meta.url,
+	);
+	const child = await runChild(
+		`
 		Reflect.deleteProperty(globalThis, "setImmediate");
 		const { InMemoryRelay } = await import(${JSON.stringify(relay.href)});
 		const { a, b } = new InMemoryRelay();
@@ -391,6 +420,9 @@ test("relay falls back to a timer macrotask when setImmediate is absent", async 
 		await Promise.resolve();
 		const early = received.length;
 		setTimeout(() => report({early, received}), 10);
-	`, {}, 3000);
+	`,
+		{},
+		3000,
+	);
 	expect(childResult(child)).toEqual({ early: 0, received: [37] });
 });

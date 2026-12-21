@@ -56,11 +56,18 @@ describe("admission refusals reach the client as E_LIMIT_EXCEEDED", () => {
 			expect(sessions.length + failures.length).toBe(40);
 			// A wave of 40 simultaneous dials against a cap of 1 always
 			// overflows; every overflowing dial must carry the admission code.
+			expect(
+				sessions.length,
+				"a free handshake slot must make progress",
+			).toBeGreaterThan(0);
 			expect(failures.length).toBeGreaterThan(0);
 			expect(failures.map(codeOf)).toEqual(
 				failures.map(() => E_LIMIT_EXCEEDED),
 			);
-			expect(server.metricsSnapshot().limitExceededCount).toBeGreaterThan(0);
+			expect(
+				server.metricsSnapshot().limitExceededCount,
+				"count each handshake refusal",
+			).toBe(failures.length);
 		} finally {
 			cleaningUp = true;
 			for (const s of sessions) s.close();

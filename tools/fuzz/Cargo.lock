@@ -1062,6 +1062,7 @@ name = "webtransport-release-fuzz"
 version = "0.0.0"
 dependencies = [
  "libfuzzer-sys",
+ "quinn-proto",
  "web-time",
  "webtransport-wasm",
  "x509-parser",

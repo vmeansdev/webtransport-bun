@@ -22,12 +22,16 @@ fn close_is_exclusive_with_admission_and_preserves_owned_releases() {
     let cut = component.try_exclusive().unwrap();
     assert!(component.quiescent());
     cut.seal();
-    assert!(component
-        .start_at(IntervalKind::ReflectQueueWait, 2_000)
-        .is_none());
-    assert!(component
-        .reserve(GaugeKind::ReflectReservedSlots, 1)
-        .is_none());
+    assert!(
+        component
+            .start_at(IntervalKind::ReflectQueueWait, 2_000)
+            .is_none()
+    );
+    assert!(
+        component
+            .reserve(GaugeKind::ReflectReservedSlots, 1)
+            .is_none()
+    );
     assert!(component.quiescent());
     assert_eq!(component.snapshot().errors, 2);
 }
@@ -45,9 +49,11 @@ fn late_component_reports_creation_phase_without_fabricated_earlier_cuts() {
     let snap = component.snapshot();
     assert_eq!(snap.cuts.len(), 1);
     assert_eq!(snap.cuts[0].phase, "drain");
-    assert!(component
-        .start_at(IntervalKind::ReflectSendCall, 1)
-        .is_some());
+    assert!(
+        component
+            .start_at(IntervalKind::ReflectSendCall, 1)
+            .is_some()
+    );
 }
 
 #[test]
@@ -61,7 +67,7 @@ fn registry_close_is_atomic_across_components_and_terminal_clock_is_stable() {
     };
     let outstanding = second.reserve(GaugeKind::ReflectReservedSlots, 1).unwrap();
     assert!(registry.close().is_err());
-    assert!(!registry.closed);
+    assert!(!registry.closed());
     let first_still_open = first.start_at(IntervalKind::UdpQueueWait, 10).unwrap();
     first_still_open.finish_at(20);
     drop(outstanding);
@@ -249,9 +255,11 @@ fn concurrent_updates_and_phase_cuts_preserve_count_and_high_water() {
     let snapshot = gauge.snapshot();
     assert_eq!(snapshot.current, 0);
     assert!(snapshot.phase_high_water.iter().all(|&value| value <= 4));
-    assert!(snapshot.phase_high_water[1..]
-        .iter()
-        .all(|&value| value > 0));
+    assert!(
+        snapshot.phase_high_water[1..]
+            .iter()
+            .all(|&value| value > 0)
+    );
 }
 
 #[test]
@@ -303,4 +311,35 @@ fn finalized_registry_refuses_registration_even_below_capacity() {
         control(Some(name)).expect("phase transition");
     }
     assert!(register("reflector").is_none());
+}
+
+#[test]
+fn poisoned_diagnostic_locks_are_recovered_instead_of_panicking() {
+    if std::env::var_os("WT_TEST_DIAGNOSTIC_CHILD").is_none() {
+        crate::lib_tests::diagnostic_child(true);
+        return;
+    }
+    let component = register("reflector").expect("first registration");
+    let held = Arc::clone(&component);
+    let cuts = std::thread::spawn(move || {
+        let _cuts = held.cuts.lock().unwrap();
+        panic!("poison the diagnostic cuts");
+    });
+    assert!(cuts.join().is_err());
+    let registry_lock = std::thread::spawn(|| {
+        let _registry = registry().lock().unwrap();
+        panic!("poison the diagnostic registry");
+    });
+    assert!(registry_lock.join().is_err());
+    assert!(component.cuts.is_poisoned() && registry().is_poisoned());
+
+    assert!(register("reflector").is_some(), "register after poison");
+    let cut: serde_json::Value =
+        serde_json::from_str(&control(Some("connect")).expect("a phase cut after poison")).unwrap();
+    assert_eq!(cut["phase"], "connect");
+    assert_eq!(cut["components"].as_array().unwrap().len(), 2);
+    assert_eq!(cut["components"][0]["cuts"][0]["phase"], "connect");
+    let read: serde_json::Value =
+        serde_json::from_str(&control(None).expect("a snapshot after poison")).unwrap();
+    assert_eq!(read["phase"], "connect");
 }

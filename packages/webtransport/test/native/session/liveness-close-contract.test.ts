@@ -22,7 +22,7 @@ import {
 } from "../../../src/native/server/server-close.js";
 import type { CloseInfo } from "../../../src/shared/types.js";
 import { generateCertForNames } from "../../helpers/certs.js";
-import { runChild, childResult } from "../../helpers/child.js";
+import { childResult, runChild } from "../../helpers/child.js";
 import { forEachWithTimeout } from "../../helpers/harness.js";
 
 function within<T>(p: Promise<T>, ms: number, what: string): Promise<T> {
@@ -49,6 +49,8 @@ function childClientScript(): string {
 	return `
 import { connect } from ${JSON.stringify(PUBLIC_MODULE)};
 
+// Fail closed if the supervising server unexpectedly disappears.
+setTimeout(() => process.exit(91), 30_000);
 const port = Number(process.env.LIVENESS_PORT);
 const payload = new Uint8Array(1150);
 for (let i = 0; i < 8; i++) {
@@ -97,14 +99,18 @@ const client = Bun.spawn([process.execPath, ${JSON.stringify(clientScript)}], {
 
 // Let a real backlog build, then take the peer away without a close frame.
 await Bun.sleep(2500);
-client.kill(9);
-await client.exited;
+const beforeKill = server.metricsSnapshot();
+const peerStillRunning = client.exitCode === null && client.signalCode === null;
+if (peerStillRunning) client.kill(9);
+await childWait.withTimeout(client.exited, 5000, "vanished peer exit");
 
 await server.close();
 const snap = server.metricsSnapshot();
 cert.cleanup();
 console.log("__RESULT__" + JSON.stringify({
 	received,
+	peerStillRunning,
+	liveBeforeKill: beforeKill.sessionsActive,
 	nativeAsyncOpsPending: snap.nativeAsyncOpsPending ?? null,
 	nativeSessionRegistryEntries: snap.nativeSessionRegistryEntries ?? null,
 	sessionsClosedByReap: snap.sessionsClosedByReap ?? null,
@@ -129,11 +135,21 @@ describe("server close terminal contract", () => {
 			);
 			const result = childResult(child) as {
 				received: number;
+				peerStillRunning: boolean;
+				liveBeforeKill: number;
 				nativeAsyncOpsPending: number | null;
 				nativeSessionRegistryEntries: number | null;
 				sessionsClosedByReap: number | null;
 			};
 			expect(result.received).toBeGreaterThan(0);
+			expect(result.peerStillRunning, "live peer before forced shutdown").toBe(
+				true,
+			);
+			expect(result.liveBeforeKill).toBeGreaterThan(0);
+			expect(
+				result.sessionsClosedByReap,
+				"shutdown reaps vanished peer",
+			).toBeGreaterThan(0);
 			// close() resolved, so by contract nothing this server owned is
 			// still unsettled — the exit above is the same statement observed
 			// from outside.
@@ -294,6 +310,7 @@ describe("createServerCloseContract", () => {
 		const order: string[] = [];
 		let pending = 1;
 		let releaseDrain!: () => void;
+		const registered = Promise.withResolvers<void>();
 		const close = createServerCloseContract({
 			closeNative: async () => {
 				await Bun.sleep(10);
@@ -305,6 +322,7 @@ describe("createServerCloseContract", () => {
 			pendingOnSessionCallbacks: () => pending,
 			awaitOnSessionDrain: () =>
 				new Promise<void>((resolve) => {
+					registered.resolve();
 					releaseDrain = () => {
 						pending = 0;
 						order.push("drained");
@@ -317,7 +335,8 @@ describe("createServerCloseContract", () => {
 		const closing = close().then(() => {
 			settled = true;
 		});
-		await Bun.sleep(40);
+		await within(registered.promise, 2000, "callback drain registration");
+		await Bun.sleep(0);
 		expect(settled).toBe(false);
 		releaseDrain();
 		await closing;

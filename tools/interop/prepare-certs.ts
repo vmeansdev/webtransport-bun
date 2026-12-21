@@ -1,7 +1,11 @@
 #!/usr/bin/env bun
 
 import { execFileSync } from "node:child_process";
-import { createPrivateKey, X509Certificate } from "node:crypto";
+import {
+	createPrivateKey,
+	generateKeyPairSync,
+	X509Certificate,
+} from "node:crypto";
 import {
 	existsSync,
 	lstatSync,
@@ -116,7 +120,24 @@ function verifyGeneratedMaterial(
 	const validFrom = Date.parse(certificate.validFrom);
 	if (!Number.isFinite(validFrom) || validFrom > nowMs)
 		throw new Error("certificate is not yet valid");
-	if (!certificate.checkPrivateKey(createPrivateKey(readFileSync(keyPath))))
+	// Inspect original fixture bytes before crypto APIs can normalize them.
+	// LibreSSL can omit a leading zero of the RFC 5915 P-256 scalar.
+	// Require our generator's PKCS#8 envelope, including OCTET STRING (32)
+	// and the explicit uncompressed public point. User TLS is independent.
+	const pem = readFileSync(keyPath, "utf8");
+	const body =
+		/^-----BEGIN PRIVATE KEY-----\s+([A-Za-z0-9+/=\s]+)-----END PRIVATE KEY-----\s*$/.exec(
+			pem,
+		);
+	const der = Buffer.from(body?.[1] ?? "", "base64");
+	if (
+		der.length !== 138 ||
+		der.subarray(0, 36).toString("hex") !==
+			"308187020100301306072a8648ce3d020106082a8648ce3d030107046d306b0201010420" ||
+		der.subarray(68, 74).toString("hex") !== "a14403420004"
+	)
+		throw new Error("noncanonical interop P-256 key");
+	if (!certificate.checkPrivateKey(createPrivateKey(pem)))
 		throw new Error("certificate and private key do not match");
 	const keySummary = runOpenSSL([
 		"pkey",
@@ -309,17 +330,14 @@ export async function ensureInteropCerts(): Promise<void> {
 		const tempCertPath = join(tempDir, "cert.pem");
 
 		try {
-			runOpenSSL([
-				"genpkey",
-				"-algorithm",
-				"EC",
-				"-pkeyopt",
-				"ec_paramgen_curve:P-256",
-				"-pkeyopt",
-				"ec_param_enc:named_curve",
-				"-out",
+			const { privateKey } = generateKeyPairSync("ec", {
+				namedCurve: "prime256v1",
+			});
+			writeFileSync(
 				tempKeyPath,
-			]);
+				privateKey.export({ format: "pem", type: "pkcs8" }),
+				{ mode: 0o600, flag: "wx" },
+			);
 			runOpenSSL([
 				"req",
 				"-new",

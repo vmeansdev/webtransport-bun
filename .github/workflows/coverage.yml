@@ -1,6 +1,12 @@
 name: coverage
 on:
   workflow_dispatch:
+    inputs:
+      observe_scale:
+        description: "Attach the bounded procfs observer to the scale campaign (paired off/on runs)"
+        required: false
+        type: boolean
+        default: false
   push:
     branches: [main, development]
     tags: ["**"]
@@ -21,9 +27,9 @@ jobs:
     env:
       WEBTRANSPORT_SUPPRESS_INSECURE_SKIP_VERIFY_WARN: "1"
       # cargo-llvm-cov --branch emits -Z coverage-options=branch, which the
-      # pinned stable 1.95.0 rejects unless bootstrap is set. This is the same
+      # pinned stable 1.100.1 rejects unless bootstrap is set. This is the same
       # escape hatch cargo-llvm-cov applies internally; it keeps the pinned
-      # 1.95.0 compiler (no nightly), only unlocking the branch flag.
+      # 1.100.1 compiler (no nightly), only unlocking the branch flag.
       RUSTC_BOOTSTRAP: "1"
       # ring compiles C for wasm32; use LLVM's clang/llvm-ar (not the macOS
       # brew paths build-wasm.sh defaults to). Mirrors the green wasm job.
@@ -33,14 +39,20 @@ jobs:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
       - uses: dtolnay/rust-toolchain@4cda84d5c5c54efe2404f9d843567869ab1699d4 # stable action resolved 2026-07-21
         with:
-          toolchain: 1.95.0
+          toolchain: 1.100.1
           components: llvm-tools-preview
           targets: wasm32-unknown-unknown
       - name: Cache cargo downloads, installed tools and build output
         # cargo-llvm-cov and wasm-bindgen-cli are compiled from source on
-        # every run otherwise. Caching target/ and crates/wasm/target speeds up
-        # the release native/wasm builds; cargo-llvm-cov uses target/llvm-cov-target
-        # separately so coverage instrumentation stays clean.
+        # every run otherwise. Cache only the uninstrumented build dirs that
+        # mirror the native layout: target/debug, target/release and
+        # crates/wasm/target/debug + crates/wasm/target/release. The whole
+        # crates/wasm/target tree must never be cached: it can carry a
+        # llvm-cov-target instrumented by an older compiler back into the
+        # next run, a suspected source of unusable standalone coverage that
+        # the guard step below refuses outright. The cache key is rotated to
+        # v2 and its fallback restore option is removed so old whole-target
+        # archives are never restored into this layout.
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: |
@@ -52,28 +64,42 @@ jobs:
             ~/.cargo/.crates2.json
             target/release
             target/debug
-            crates/wasm/target
-          key: cargo-coverage-${{ runner.os }}-${{ hashFiles('**/Cargo.lock', 'rust-toolchain.toml', '.github/release-toolchain.json') }}
-          restore-keys: |
-            cargo-coverage-${{ runner.os }}-
+            crates/wasm/target/release
+            crates/wasm/target/debug
+          key: cargo-coverage-${{ runner.os }}-v2-${{ hashFiles('**/Cargo.lock', 'rust-toolchain.toml', '.github/release-toolchain.json') }}
+      - name: Verify uninstrumented cargo target directories
+        # Runs after cache restore and before any coverage command. Refuses
+        # CARGO_LLVM_COV_TARGET_DIR/CARGO_TARGET_DIR redirection, symlinked
+        # cargo target paths, any target_directory drift per cargo metadata
+        # --locked, and a preexisting llvm-cov-target (even dangling) from a
+        # restored cache. It never deletes evidence: a refusal keeps the exact
+        # restored bytes for inspection. The self-test first proves the guard
+        # against clean, contaminated, symlinked and redirected layouts.
+        run: |
+          python3 scripts/coverage-target-guard.py --self-test
+          python3 scripts/coverage-target-guard.py
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
         with:
-          bun-version: "1.4.5"
+          bun-version: "1.5.0"
       - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5.6.0
         with:
           python-version: "3.12.10"
       - name: Install wasm C toolchain
-        run: sudo apt-get update && sudo apt-get install -y clang lld llvm
+        run: bash scripts/install-wasm-ubuntu.sh
       - name: Install coverage tooling
+        shell: bash
         run: |
-          if ! cargo llvm-cov --version 2>/dev/null | grep -q '0\.8\.7'; then
+          if ! cargo llvm-cov --version 2>/dev/null | tr -d '\r' | grep -Eq '(^| )0\.8\.7$'; then
             cargo install cargo-llvm-cov --version 0.8.7 --locked
           fi
+          cargo llvm-cov --version | tr -d '\r' | grep -Eq '(^| )0\.8\.7$'
       - name: Install wasm-bindgen-cli (pinned to crate version)
+        shell: bash
         run: |
-          if ! wasm-bindgen --version 2>/dev/null | grep -q '0\.2\.121'; then
+          if ! wasm-bindgen --version 2>/dev/null | tr -d '\r' | grep -Eq '(^| )0\.2\.121$'; then
             cargo install wasm-bindgen-cli --version 0.2.121 --locked
           fi
+          wasm-bindgen --version | tr -d '\r' | grep -Eq '(^| )0\.2\.121$'
       - name: Install deps
         run: bun install --frozen-lockfile
       # The Bun coverage step runs the full packages/ suite, which loads the
@@ -94,8 +120,13 @@ jobs:
         run: cargo llvm-cov --workspace --branch --json --output-path coverage/native-coverage.json
       - name: WASM coverage
         run: cargo llvm-cov --manifest-path crates/wasm/Cargo.toml --branch --json --output-path coverage/wasm-coverage.json
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4 resolved 2026-07-22
+        with:
+          node-version: "24.17.0"
       - name: Bun coverage
         timeout-minutes: 10
+        env:
+          WEBTRANSPORT_FIXTURE_LIFECYCLE: "1"
         run: |
           # One process per test file in a pool; the wasm suite shares one
           # process because Bun's LCOV has no per-function records, so the
@@ -142,6 +173,7 @@ jobs:
               "crates/wasm/src/governor/budget.rs": (90.0, 90.0, 80.0),
               "crates/wasm/src/governor/budget_streams.rs": (90.0, 90.0, 80.0),
               "crates/wasm/src/governor/budget_tokens.rs": (90.0, 90.0, 80.0),
+              "crates/wasm/src/governor/limits.rs": (90.0, 90.0, 80.0),
               "crates/wasm/src/governor/rate_bucket.rs": (90.0, 90.0, 80.0),
               "crates/wasm/src/governor/rate_limiter.rs": (90.0, 90.0, 80.0),
               "crates/wasm/src/governor/rate_limiter_ops.rs": (90.0, 90.0, 80.0),
@@ -166,9 +198,11 @@ jobs:
               "crates/wasm/src/endpoint/datagrams.rs": (90.0, 90.0, 80.0),
               "crates/wasm/src/endpoint/drive.rs": (90.0, 90.0, 80.0),
               "crates/wasm/src/endpoint/events.rs": (90.0, 90.0, 80.0),
+              "crates/wasm/src/endpoint/in_stream.rs": (90.0, 90.0, 80.0),
               "crates/wasm/src/endpoint/ingress.rs": (90.0, 90.0, 80.0),
               "crates/wasm/src/endpoint/inspection.rs": (90.0, 90.0, 80.0),
               "crates/wasm/src/endpoint/predicates.rs": (90.0, 90.0, 80.0),
+              "crates/wasm/src/endpoint/primary.rs": (90.0, 90.0, 80.0),
               "crates/wasm/src/endpoint/protocol_io.rs": (90.0, 90.0, 80.0),
               "crates/wasm/src/endpoint/qpack.rs": (90.0, 90.0, 80.0),
               "crates/wasm/src/endpoint/session_capsules.rs": (90.0, 90.0, 80.0),
@@ -367,9 +401,127 @@ jobs:
       - name: Validate Bun LCOV as release evidence
         run: bun scripts/release-evidence.ts scan --schema lcov --input coverage/bun/lcov.info
       - name: Upload coverage artifacts
+        if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4 resolved 2026-07-22
         with:
           name: coverage-artifacts
           path: coverage/
           if-no-files-found: error
           retention-days: 90
+
+  # Temporary diagnostic (ACT100): dispatch-only replay of the release
+  # distributed-scale campaign on codex/ga-browser with the join diagnostics
+  # switch step-local. Diagnostic evidence only — it uploads named diagnostic
+  # copies, never attaches a release claim, and it gates off every other
+  # event, ref, input and branch.
+  scale-activation-diagnostics:
+    name: Scale activation diagnostics (temporary ga-browser dispatch)
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/codex/ga-browser'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    env:
+      WEBTRANSPORT_SUPPRESS_INSECURE_SKIP_VERIFY_WARN: "1"
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@4cda84d5c5c54efe2404f9d843567869ab1699d4 # stable action resolved 2026-07-21
+        with:
+          toolchain: 1.100.1
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version: "1.5.0"
+      # build:native resolves @napi-rs/cli from node_modules, so deps first.
+      - name: Install deps
+        run: bun install --frozen-lockfile
+      - name: Build native addon
+        run: bun run build:native
+      - name: Record source, binary and compiler identity
+        run: |
+          mkdir -p activation-diagnostics
+          {
+            echo "revision=${GITHUB_SHA}"
+            echo "runner=$(uname -srm)"
+            rustup show active-toolchain
+            rustc --version
+            cargo --version
+            bun --version
+            echo "source=$(find crates packages/webtransport/src tools/load -type f \( -name '*.rs' -o -name '*.ts' \) -print0 | sort -z | xargs -0 sha256sum | sha256sum)"
+            sha256sum tools/load/distributed-scale.ts crates/native/webtransport-native.linux-x64-gnu.node
+          } > activation-diagnostics/identity.txt
+      # Temporary diagnostic: bounded host aggregates bracket the campaign.
+      # Host-wide kernel samples only; the files stay in the diagnostic dir
+      # and are never promoted into release evidence.
+      - name: Capture host counter baseline
+        continue-on-error: true
+        run: |
+          mkdir -p activation-diagnostics
+          timeout 30 python3 tools/load/host-counters.py activation-diagnostics/host-counters-before.json
+      - name: Distributed scale campaign (activation diagnostics)
+        env:
+          LOAD_JOIN_DIAGNOSTICS: "1"
+          OBSERVE_SCALE: ${{ inputs.observe_scale }}
+        # Temporary guarded observer: paired off/on dispatch runs execute the
+        # identical foreground campaign. The observer is timeout-bounded and
+        # stops cooperatively via a file the EXIT trap touches, so no signal
+        # ever targets a recycled pid; campaign status is preserved explicitly.
+        run: |
+          campaign_status=0
+          if [ "$OBSERVE_SCALE" = "true" ]; then
+            mkdir -p activation-diagnostics
+            observer_stop=activation-diagnostics/procfs-observer.stop
+            trap 'touch "$observer_stop"' EXIT
+            timeout --kill-after=1s 149s python3 tools/load/procfs-observer.py --out activation-diagnostics/procfs-observer.jsonl --parent-pid $$ --stop-file "$observer_stop" > activation-diagnostics/procfs-observer.log 2>&1 &
+            observer_pid=$!
+          fi
+          bun tools/load/distributed-scale.ts || campaign_status=$?
+          if [ "$OBSERVE_SCALE" = "true" ]; then
+            touch "$observer_stop"
+            for _ in 1 2 3 4 5 6 7 8; do
+              kill -0 "$observer_pid" 2>/dev/null || break
+              sleep 0.5
+            done
+          fi
+          exit "$campaign_status"
+      # The campaign exit stays the primary failure; this always() step only
+      # records what the campaign produced and requires the campaign binary and
+      # report to exist. The report is copied out of the hidden evidence dir
+      # because upload-artifact can ignore dot-prefixed paths.
+      - name: Record campaign binary and evidence copies
+        if: always()
+        run: |
+          mkdir -p activation-diagnostics
+          sha256sum target/release/load-client > activation-diagnostics/campaign-binary.txt
+          cp .release-evidence/load/distributed-scale-artifact.json activation-diagnostics/distributed-scale-artifact.json
+      - name: Capture host counter totals
+        if: always()
+        continue-on-error: true
+        run: |
+          mkdir -p activation-diagnostics
+          timeout 30 python3 tools/load/host-counters.py --baseline activation-diagnostics/host-counters-before.json activation-diagnostics/host-counters-totals.json
+      - name: Upload scale activation diagnostics
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4 resolved 2026-07-22
+        with:
+          name: scale-activation-diagnostics
+          path: |
+            activation-diagnostics/identity.txt
+            activation-diagnostics/campaign-binary.txt
+            activation-diagnostics/host-counters-before.json
+            activation-diagnostics/host-counters-totals.json
+            activation-diagnostics/distributed-scale-artifact.json
+            activation-diagnostics/procfs-observer.jsonl
+          if-no-files-found: error
+          retention-days: 90
+      # Mandatory paired-arm self-tests: both observe_scale arms re-verify the
+      # observer and host-counter parsers deterministically offline, bounded,
+      # after the campaign artifact upload, without touching campaign exit.
+      - name: Verify diagnostic observer self-tests
+        if: always()
+        timeout-minutes: 5
+        run: |
+          timeout 60 python3 tools/load/host-counters.py --self-test
+          timeout 240 python3 tools/load/procfs-observer-selftest.py

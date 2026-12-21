@@ -11,52 +11,62 @@ use super::*;
 pub(crate) fn submit(
     cfg: &PacerConfig,
     owner_server_id: u64,
-    targets: &[String],
-    payload: &[u8],
+    targets: Vec<String>,
+    payload: Vec<u8>,
 ) -> MirrorOutcome {
     SUBMITS.fetch_add(1, Ordering::Relaxed);
-    let in_cap = crate::datagram_mirror::split_at_cap(targets.len());
+    let offered = targets.len();
+    let in_cap = crate::datagram_mirror::split_at_cap(offered);
     let pacer = pacer();
 
-    let (decisions, admitted, orphans) = {
+    let (admitted, orphans) = {
         let mut queue = match pacer.queue.lock() {
             Ok(queue) => queue,
             // A poisoned pacer must not take the broadcast down: refuse
             // everything and let the caller fall back per target.
-            Err(_) => return crate::datagram_mirror::fan_out(targets.len(), |_| Some(WOULD_BLOCK)),
+            // Exception (E3): permanent by design. Poison is never cleared, so
+            // a pacer that panicked under its lock never paces again in this
+            // process (see ExitGuard). Rev2 3.9 kept the refusal: a panic in
+            // `submit` itself poisons the lock while a worker may still be
+            // running, and clearing it then could start a second cursor.
+            // Expires if the pacer gains a supervised restart.
+            Err(_) => return crate::datagram_mirror::fan_out(offered, |_| Err(WouldBlock)),
         };
-        let by_count = admit_count(queue.pending_targets, in_cap, cfg.max_pending());
+        let by_count = if queue.worker == Worker::Recovering {
+            0
+        } else {
+            admit_count(queue.pending_targets, in_cap, cfg.max_pending())
+        };
         let (room, job_bytes) = admit_by_bytes(
             queue.pending_bytes,
             payload.len(),
             &targets[..by_count],
             QUEUED_BYTES_MAX,
         );
-        let decisions = admit_per_index(0, in_cap, room as u64);
-        let accepted: Vec<String> = decisions
-            .iter()
-            .enumerate()
-            .filter(|(_, admit)| **admit)
-            .map(|(index, _)| targets[index].clone())
-            .collect();
-        let admitted = accepted.len();
+        // Admission is always a prefix, so the count is the whole decision.
+        let mut admitted = room;
+        let mut orphans = Vec::new();
         if admitted > 0 {
+            let mut accepted = targets;
+            if accepted.len() > admitted {
+                // The refused tail's slots are not charged, so they must not
+                // stay allocated for the life of the job.
+                accepted.truncate(admitted);
+                accepted.shrink_to_fit();
+            }
             queue.pending_targets += admitted as u64;
             queue.pending_bytes += job_bytes;
             queue.jobs.push_back(Job {
                 owner_server_id,
                 targets: accepted,
-                payload: Arc::new(payload.to_vec()),
+                payload: Arc::new(payload),
                 bytes: job_bytes,
             });
         }
-        let mut decisions = decisions;
-        let mut admitted = admitted;
-        let mut orphans = Vec::new();
-        if !queue.thread_running && admitted > 0 {
+        if queue.worker == Worker::Stopped && admitted > 0 {
             match spawn_pacer_thread(*cfg) {
                 Ok(()) => {
-                    queue.thread_running = true;
+                    queue.worker = Worker::Running;
                     THREAD_STARTS.fetch_add(1, Ordering::Relaxed);
                 }
                 // No worker means nothing would ever deliver or report what
@@ -74,30 +84,28 @@ pub(crate) fn submit(
                     orphans.extend(queue.jobs.drain(..));
                     queue.pending_targets = 0;
                     queue.pending_bytes = 0;
-                    decisions.iter_mut().for_each(|d| *d = false);
                     admitted = 0;
                 }
             }
         }
-        (decisions, admitted, orphans)
+        (admitted, orphans)
     };
     pacer.wake.notify_one();
     for job in orphans {
         for target in &job.targets {
-            record_report(job.owner_server_id, target, WOULD_BLOCK);
+            record_report(job.owner_server_id, target, WouldBlock);
         }
     }
 
     ADMITTED.fetch_add(admitted as u64, Ordering::Relaxed);
     REFUSED.fetch_add((in_cap - admitted) as u64, Ordering::Relaxed);
     // `fan_out` only asks about in-cap indices and records the over-cap tail
-    // as TooManyTargets itself; the lookup is still bounds-checked so a raw
-    // caller past the cap can never reach a panic across N-API.
-    crate::datagram_mirror::fan_out(targets.len(), |index| {
-        if decisions.get(index).copied().unwrap_or(false) {
-            None
+    // as TooManyTargets itself; `admitted` never exceeds the cap.
+    crate::datagram_mirror::fan_out(offered, |index| {
+        if index < admitted {
+            Ok(())
         } else {
-            Some(WOULD_BLOCK)
+            Err(WouldBlock)
         }
     })
 }
@@ -119,34 +127,8 @@ fn spawn_pacer_thread(cfg: PacerConfig) -> std::io::Result<()> {
         .map(|_| ())
 }
 
-/// Clears `thread_running` if the pacer thread leaves any way other than the
-/// idle exit — a panic in a send, or a poisoned lock.
-///
-/// Without it `thread_running` stays `true` for a thread that is gone, no
-/// submission ever respawns one, and the queue wedges permanently with every
-/// subsequent target refused. The idle exit clears the flag itself, under the
-/// lock and in the same critical section that observed the queue empty, and
-/// sets `clean` so this guard leaves it alone: clearing it a second time from
-/// outside that section is what would let a second pacer thread start while the
-/// first still holds a schedule, and two cursors is two paces.
-struct ExitGuard {
-    clean: bool,
-}
-
-impl Drop for ExitGuard {
-    fn drop(&mut self) {
-        if self.clean {
-            return;
-        }
-        // A poisoned queue is exactly the case this exists for, so the poison is
-        // stepped over rather than propagated.
-        let mut queue = match pacer().queue.lock() {
-            Ok(queue) => queue,
-            Err(poisoned) => poisoned.into_inner(),
-        };
-        queue.thread_running = false;
-    }
-}
+mod exit;
+use exit::ExitGuard;
 
 // A submission can acquire the queue after the timeout elapsed but
 // before the waiting worker reacquires the lock.
@@ -154,12 +136,37 @@ fn should_retire(timeout: bool, queue: &super::core::Queue) -> bool {
     timeout && queue.jobs.is_empty()
 }
 
+#[derive(Debug, PartialEq, Eq)]
+enum WorkerExit {
+    Idle,
+    Poisoned,
+}
+
+fn idle_wait(deadline: Instant, now: Instant, queue: &super::core::Queue) -> Option<Duration> {
+    let remaining = deadline.saturating_duration_since(now);
+    (!should_retire(remaining.is_zero(), queue)).then_some(remaining)
+}
+
 /// The pacer thread: pop a job, split it into clumps, and give each clump one
 /// departure time.
-fn run(cfg: PacerConfig) {
+fn run(cfg: PacerConfig) -> WorkerExit {
+    run_with(cfg, |job, id| {
+        let Some(state) =
+            crate::session_registry::get_datagram_send_state_for_owner(id, job.owner_server_id)
+        else {
+            record_report(job.owner_server_id, id, SessionClosed);
+            return;
+        };
+        if let Err(refusal) = crate::session::try_send_datagram_on_state(&state, &job.payload) {
+            record_report(job.owner_server_id, id, refusal);
+        }
+    })
+}
+
+fn run_with(cfg: PacerConfig, mut send: impl FnMut(&Job, &str)) -> WorkerExit {
     let pacer = pacer();
     let mut core = PacerCore::new(&cfg);
-    let mut guard = ExitGuard { clean: false };
+    let mut guard = ExitGuard::default();
     // Every respawn starts at the runtime's default priority, so the request is
     // re-applied here rather than once per process.
     let achieved = apply_priority(priority_request());
@@ -170,43 +177,35 @@ fn run(cfg: PacerConfig) {
         let job = {
             let mut queue = match pacer.queue.lock() {
                 Ok(queue) => queue,
-                Err(_) => return,
+                Err(_) => return WorkerExit::Poisoned,
             };
+            // Only a new idle period gets a new deadline. A platform timeout
+            // or notification is a reason to check the clock, not to retire.
+            let deadline = Instant::now() + IDLE_EXIT;
             loop {
-                if let Some(job) = queue.jobs.pop_front() {
-                    break Some(job);
-                }
-                let (next, timeout) = match pacer.wake.wait_timeout(queue, IDLE_EXIT) {
-                    Ok((next, timeout)) => (next, timeout.timed_out()),
-                    Err(_) => return,
-                };
-                queue = next;
-                if should_retire(timeout, &queue) {
-                    // Exit rather than hold a thread for a server that has
-                    // stopped broadcasting; the next submission respawns.
-                    queue.thread_running = false;
+                let Some(remaining) = idle_wait(deadline, Instant::now(), &queue) else {
+                    queue.worker = Worker::Stopped;
                     guard.clean = true;
-                    break None;
+                    return WorkerExit::Idle;
+                };
+                if let Some(job) = queue.jobs.pop_front() {
+                    break job;
                 }
+                queue = match pacer.wake.wait_timeout(queue, remaining) {
+                    Ok((next, _)) => next,
+                    Err(_) => return WorkerExit::Poisoned,
+                };
             }
         };
-        let Some(job) = job else { return };
+        guard.completed = 0;
+        let job = guard.active.insert(job);
         drain_paced(
             &cfg,
             &mut core,
             &job.targets,
             |id| {
-                let Some(state) = crate::session_registry::get_datagram_send_state_for_owner(
-                    id,
-                    job.owner_server_id,
-                ) else {
-                    record_report(job.owner_server_id, id, "E_SESSION_CLOSED");
-                    return;
-                };
-                if let Some(code) = crate::session::try_send_datagram_on_state(&state, &job.payload)
-                {
-                    record_report(job.owner_server_id, id, code);
-                }
+                send(job, id);
+                guard.completed += 1;
             },
             // Released clump by clump, not job by job: the bound is "how much
             // scheduled work is outstanding", and a 10 000-target job that has
@@ -220,9 +219,11 @@ fn run(cfg: PacerConfig) {
                 }
             },
         );
+        let bytes = job.bytes;
+        guard.active = None;
         // The job's bytes are released whole, once nothing of it is queued.
         if let Ok(mut queue) = pacer.queue.lock() {
-            queue.pending_bytes = queue.pending_bytes.saturating_sub(job.bytes);
+            queue.pending_bytes = queue.pending_bytes.saturating_sub(bytes);
         }
     }
 }
@@ -243,7 +244,7 @@ pub(super) fn drain_paced<F, G>(
     F: FnMut(&str),
     G: FnMut(usize),
 {
-    for clump in targets.chunks(cfg.clump) {
+    for clump in targets.chunks(cfg.clump()) {
         let txtime = core.next_txtime(Instant::now());
         wait_until(txtime);
         record_clump(txtime);

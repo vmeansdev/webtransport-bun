@@ -57,9 +57,9 @@ fn cid_len_is_first_octet_plus_both_fields() {
 #[test]
 fn generated_cids_carry_the_configured_rotation_and_server_id() {
     let cfg = config();
-    let mut gen = QuicLbCidGenerator::new(cfg.clone());
+    let mut generator = QuicLbCidGenerator::new(cfg.clone());
     for _ in 0..64 {
-        let cid = gen.generate_cid();
+        let cid = generator.generate_cid();
         let bytes: &[u8] = &cid;
         assert_eq!(bytes.len(), 11);
         assert_eq!(bytes[0] >> 5, 3);
@@ -72,12 +72,12 @@ fn generated_cids_carry_the_configured_rotation_and_server_id() {
 #[test]
 fn nonces_differ_across_many_generations() {
     let cfg = config();
-    let mut gen = QuicLbCidGenerator::new(cfg.clone());
+    let mut generator = QuicLbCidGenerator::new(cfg.clone());
     let mut seen = HashSet::new();
     let mut low_bits = HashSet::new();
     let mut nonces = HashSet::new();
     for _ in 0..1000 {
-        let cid = gen.generate_cid();
+        let cid = generator.generate_cid();
         let bytes: &[u8] = &cid;
         nonces.insert(bytes[3..].to_vec());
         low_bits.insert(bytes[0] & 0b0001_1111);
@@ -98,25 +98,28 @@ fn nonces_differ_across_many_generations() {
 
 #[test]
 fn validate_accepts_own_cids() {
-    let mut gen = QuicLbCidGenerator::new(config());
+    let mut generator = QuicLbCidGenerator::new(config());
     for _ in 0..64 {
-        let cid = gen.generate_cid();
-        assert!(gen.validate(&cid).is_ok());
+        let cid = generator.generate_cid();
+        assert!(generator.validate(&cid).is_ok());
     }
 }
 
 #[test]
 fn validate_rejects_wrong_length_rotation_and_foreign_server_id() {
-    let gen = QuicLbCidGenerator::new(config());
+    let generator = QuicLbCidGenerator::new(config());
 
     let short = ConnectionId::new(&[0b0110_0000, 0xAB, 0xCD, 0, 0, 0, 0]);
-    assert!(gen.validate(&short).is_err(), "wrong length must be junk");
+    assert!(
+        generator.validate(&short).is_err(),
+        "wrong length must be junk"
+    );
 
     let mut peer =
         QuicLbCidGenerator::new(QuicLbConfig::new(vec![0xAB, 0xCD], 8, 4).expect("other rotation"));
     let rotated = peer.generate_cid();
     assert!(
-        gen.validate(&rotated).is_err(),
+        generator.validate(&rotated).is_err(),
         "another configuration's CIDs must be junk"
     );
 
@@ -124,7 +127,7 @@ fn validate_rejects_wrong_length_rotation_and_foreign_server_id() {
         QuicLbCidGenerator::new(QuicLbConfig::new(vec![0x01, 0x02], 8, 3).expect("other id"));
     let elsewhere = foreign.generate_cid();
     assert!(
-        gen.validate(&elsewhere).is_err(),
+        generator.validate(&elsewhere).is_err(),
         "a sibling instance's CIDs must be junk here"
     );
     assert!(
@@ -136,8 +139,8 @@ fn validate_rejects_wrong_length_rotation_and_foreign_server_id() {
 #[test]
 fn decode_helper_roundtrips_and_refuses_short_input() {
     let cfg = QuicLbConfig::new(vec![9, 8, 7], 4, 2).expect("config");
-    let mut gen = QuicLbCidGenerator::new(cfg);
-    let cid = gen.generate_cid();
+    let mut generator = QuicLbCidGenerator::new(cfg);
+    let cid = generator.generate_cid();
     let bytes: &[u8] = &cid;
     assert_eq!(decode_server_id(bytes, 3), Some(&[9, 8, 7][..]));
     assert_eq!(decode_config_rotation(bytes), Some(2));

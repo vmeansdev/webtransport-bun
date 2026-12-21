@@ -5,10 +5,14 @@ use super::*;
 pub(crate) struct BatchedUdpSocket {
     pub(super) inner: Arc<dyn AsyncUdpSocket>,
     pub(super) direct_socket: std::net::UdpSocket,
-    pub(super) tx: SyncSender<QueuedTransmit>,
+    /// Taken only by Drop, so the flusher sees its queue close at once.
+    pub(super) tx: Option<SyncSender<QueuedTransmit>>,
     pub(super) backpressure: Arc<Backpressure>,
     pub(super) budget: Arc<OutputBudget>,
     pub(super) flusher: Option<std::thread::JoinHandle<()>>,
+    /// Last field, so it drops after every descriptor this socket holds; the
+    /// flusher thread holds a clone that drops after its own socket handle.
+    pub(super) release: Arc<()>,
 }
 
 impl std::fmt::Debug for BatchedUdpSocket {
@@ -46,9 +50,14 @@ impl BatchedUdpSocket {
             ..Backpressure::default()
         });
         let flusher_backpressure = Arc::clone(&backpressure);
+        let release = Arc::new(());
+        let flusher_release = Arc::clone(&release);
         let flusher = std::thread::Builder::new()
             .name("wt-udp-send-batch".to_string())
             .spawn(move || {
+                // Declared first, so it drops after `flusher_socket`, which
+                // the loop consumes.
+                let _release = flusher_release;
                 let outcome = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
                     #[cfg(test)]
                     if PANIC_ON_START.swap(false, Ordering::SeqCst) {
@@ -63,10 +72,11 @@ impl BatchedUdpSocket {
         Ok(Self {
             inner,
             direct_socket,
-            tx,
+            tx: Some(tx),
             backpressure,
             budget: OutputBudget::new(batch),
             flusher: Some(flusher),
+            release,
         })
     }
 }
@@ -79,6 +89,9 @@ impl Drop for BatchedUdpSocket {
             io::ErrorKind::ConnectionAborted,
             "UDP batch socket closed",
         ));
+        // A flusher waiting for its next transmit wakes on the closed queue
+        // rather than at its next control poll, up to 100 ms later.
+        drop(self.tx.take());
         if let Some(flusher) = self.flusher.take() {
             // Waking a cancelled task can release its last socket reference on
             // this very flusher. It is already cancelled and will return from
@@ -117,7 +130,10 @@ impl AsyncUdpSocket for BatchedUdpSocket {
                 let mut queued =
                     QueuedTransmit::new(transmit, self.backpressure.diagnostics.as_ref());
                 queued._capacity = Some(credit);
-                match self.tx.try_send(queued) {
+                let Some(tx) = &self.tx else {
+                    return RingEnqueue::Disconnected;
+                };
+                match tx.try_send(queued) {
                     Ok(()) => RingEnqueue::Accepted,
                     Err(TrySendError::Full(queued)) => {
                         queued.rejected();
@@ -138,10 +154,10 @@ impl AsyncUdpSocket for BatchedUdpSocket {
                 self.backpressure.block(seen);
             },
         );
-        if let Err(error) = &result {
-            if error.kind() != io::ErrorKind::WouldBlock {
-                self.backpressure.fail(StoredError::capture(error).to_io());
-            }
+        if let Err(error) = &result
+            && error.kind() != io::ErrorKind::WouldBlock
+        {
+            self.backpressure.fail(StoredError::capture(error).to_io());
         }
         // A flusher failure racing an enqueue is sticky: even if the ring took
         // the allocation, this call must not hide the terminal disposition.

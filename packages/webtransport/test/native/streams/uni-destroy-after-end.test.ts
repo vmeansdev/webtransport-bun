@@ -11,6 +11,7 @@ import type { Writable } from "node:stream";
 import {
 	connect,
 	createServer,
+	WebTransportError,
 	type ServerSession,
 } from "../../../src/index.js";
 import {
@@ -38,15 +39,31 @@ afterAll(() => cert?.cleanup());
 async function verifyOutcome(readable: ReadableStream<Uint8Array>, prefix = 0) {
 	const reader = readable.getReader();
 	const chunks: Uint8Array[] = [];
+	let total = 0;
 	try {
 		for (;;) {
 			const { done, value } = await readWithTimeout(reader, WAIT_MS, "read");
 			if (done) break;
+			total += value.byteLength;
+			if (
+				!value.byteLength ||
+				total > SIZE + prefix ||
+				value.some((byte) => byte !== 7)
+			)
+				throw new Error("corrupt uni prefix");
 			chunks.push(value);
 		}
 	} catch (err) {
 		// In particular, a stalled read or session failure is not a reset.
-		expect(err).toMatchObject({ code: "E_STREAM_RESET", streamErrorCode: 0 });
+		const failure = err;
+		expect(failure, "typed stream reset required").toBeInstanceOf(
+			WebTransportError,
+		);
+		expect(failure).toMatchObject({
+			code: "E_STREAM_RESET",
+			streamErrorCode: 0,
+			source: "stream",
+		});
 		return;
 	} finally {
 		reader.releaseLock();
@@ -57,7 +74,30 @@ async function verifyOutcome(readable: ReadableStream<Uint8Array>, prefix = 0) {
 }
 
 describe("native uni end(data) then destroy()", () => {
+	it("distinguishes clean FIN from a zero reset on a known prefix", async () => {
+		await verifyOutcome(
+			new ReadableStream<Uint8Array>({
+				start(controller) {
+					controller.enqueue(new Uint8Array(SIZE).fill(7));
+					controller.close();
+				},
+			}),
+		);
+		await verifyOutcome(
+			new ReadableStream<Uint8Array>({
+				start(controller) {
+					controller.error(
+						new WebTransportError("E_STREAM_RESET", "reset", {
+							source: "stream",
+							streamErrorCode: 0,
+						}),
+					);
+				},
+			}),
+		);
+	});
 	it("never reads as a clean end of truncated data", async () => {
+		expect(SIZE, "64 KiB must be offered").toBe(65536);
 		if (!cert) throw new Error("certificate generation failed");
 		const accepted = Promise.withResolvers<ServerSession>();
 		const server = createServer({
@@ -89,14 +129,22 @@ describe("native uni end(data) then destroy()", () => {
 			if (first.done) throw new Error("session ended before control");
 			control.end(Buffer.alloc(SIZE, 7));
 			control.destroy();
+			expect(
+				control.destroyed,
+				"destruction of visible control must occur",
+			).toBe(true);
 			await verifyOutcome(first.value, 1);
+			let attempted = 0;
 
 			for (let i = 0; i < ROUNDS; i++) {
 				const stream = (await client.createUnidirectionalStream()) as Writable;
 				stream.on("error", () => {});
 				stream.end(Buffer.alloc(SIZE, 7));
 				stream.destroy();
+				expect(stream.destroyed).toBe(true);
+				attempted++;
 			}
+			expect(attempted, "exercise twenty destruction races").toBe(20);
 			for (let i = 0; i < ROUNDS; i++) {
 				let elapsed = false;
 				const next = await nextWithTimeout(

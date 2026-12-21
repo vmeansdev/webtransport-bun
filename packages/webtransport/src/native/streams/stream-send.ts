@@ -1,5 +1,6 @@
 import { Writable, type WritableOptions } from "node:stream";
 import { checkStreamErrorCode, sendResetCode } from "../../shared/errors.js";
+import { endSessionWriters } from "../../shared/session-writable.js";
 import { StreamActivity } from "../../shared/stream-idle.js";
 import {
 	DEFAULT_STRICT_STREAM_ERRORS,
@@ -133,6 +134,7 @@ export class SendStream
 	[WT_SESSION_END](): void {
 		if (this.#sessionEnded || this.writableFinished) return;
 		this.#sessionEnded = true;
+		endSessionWriters(this);
 	}
 
 	[WT_ENDED_WITH_SESSION](): boolean {

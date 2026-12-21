@@ -10,14 +10,16 @@ import { optionValues } from "./packaging/package-artifact/cli-options.ts";
 import {
 	npmCacheDir,
 	prebuildDir,
-	type Runtime,
 	root,
 } from "./packaging/package-artifact/config.ts";
 import {
 	assertPackageManifest,
 	packResult,
 } from "./packaging/package-artifact/manifest.ts";
-import { smokeTarball } from "./packaging/package-artifact/smoke.ts";
+import {
+	smokeRuntime,
+	smokeTarball,
+} from "./packaging/package-artifact/smoke.ts";
 import { assertProductionWasm } from "./packaging/package-artifact/wasm.ts";
 
 export { runPackageCommand } from "./packaging/package-artifact/command.ts";
@@ -49,9 +51,9 @@ async function main(): Promise<void> {
 			const requested = optionValues("--runtime");
 			await smokeTarball(
 				path.resolve(root, tarball),
-				(requested.length > 0
-					? requested
-					: ["bun", "node", "deno"]) as Runtime[],
+				(requested.length > 0 ? requested : ["bun", "node", "deno"]).map(
+					smokeRuntime,
+				),
 			);
 			break;
 		}

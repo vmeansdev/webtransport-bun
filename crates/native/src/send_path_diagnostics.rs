@@ -2,7 +2,7 @@
 
 use serde::Serialize;
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Arc, Mutex, OnceLock};
+use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 use std::time::Instant;
 
 const PHASE_COUNT: usize = 5; // unarmed, connect, steady, drain, idle
@@ -179,6 +179,8 @@ pub(crate) use component::Component;
 use histograms::{GaugeSnapshot, HistogramSnapshot, PhaseGauge, PhaseHistogram};
 #[cfg(test)]
 use registry::Registry;
+#[cfg(test)]
+use registry::registry;
 pub(crate) use registry::{control, register};
 
 #[cfg(test)]

@@ -200,7 +200,7 @@ export function createDocTruthRunner() {
 		}
 	};
 
-	function runPolicy(mutate?: (fixture: Fixture, root: string) => void) {
+	function preparePolicy(mutate?: (fixture: Fixture, root: string) => void) {
 		const root = mkdtempSync(join(tmpdir(), "wt-doc-truth-"));
 		roots.push(root);
 		mkdirSync(join(root, "docs"), { recursive: true });
@@ -235,21 +235,21 @@ export function createDocTruthRunner() {
 			join(root, "crates", "native", "src", "session_napi.rs"),
 			`impl SessionHandle {
 	    pub fn send_datagram(&self, env: Env, data: Buffer) -> Result<JsObject> {
-	        env.spawn_future(async move { send_datagram_for_session(&id, &bytes).await })
+	        env.spawn_settled(UNSETTLED, async move { send_datagram_for_session(&id, &bytes).await })
 	    }
 	    pub fn read_datagram(&self, env: Env) -> Result<JsObject> {
 	        let id = self.id.clone();
-	        env.spawn_future(async move {
+	        env.spawn_settled(UNSETTLED, async move {
 	            Ok(read_datagram_for_session(&id).await?.map(PayloadBuffer::from))
 	        })
 	    }
 	    pub fn read_datagram_batch(&self, env: Env, max: u32) -> Result<JsObject> {
-	        env.spawn_future(async move {
+	        env.spawn_settled(UNSETTLED, async move {
 	            Ok(read_datagram_batch_for_session(&id, max).await?.map(|batch| batch))
 	        })
 	    }
 	    pub fn discard_datagram(&self, env: Env, timeout_ms: Option<u32>) -> Result<JsObject> {
-	        env.spawn_future(async move { discard_datagram_for_session(&id, timeout).await })
+	        env.spawn_settled(UNSETTLED, async move { discard_datagram_for_session(&id, timeout).await })
 	    }
 	}`,
 		);
@@ -278,20 +278,20 @@ export function createDocTruthRunner() {
     pub(super) fn read_datagram_inner(&self, env: Env) -> Result<JsObject> {
         let state = self.datagram_read_state();
         // CLIENT_RUNTIME.spawn would add an unnecessary hop.
-        env.spawn_future(async move { Ok(state.read_one().await) })
+        env.spawn_settled(UNSETTLED, async move { Ok(state.read_one().await) })
     }
     pub(super) fn read_datagram_batch_inner(&self, env: Env, max: u32) -> Result<JsObject> {
         let state = self.datagram_read_state();
-        env.spawn_future(async move { Ok(state.read_batch(max).await) })
+        env.spawn_settled(UNSETTLED, async move { Ok(state.read_batch(max).await) })
     }
     pub(super) fn wait_draining_inner(&self, env: Env) -> Result<JsObject> {
-        env.spawn_future(async move { CLIENT_RUNTIME.spawn(drain()).await })
+        env.spawn_settled(UNSETTLED, async move { CLIENT_RUNTIME.spawn(drain()).await })
     }
     pub(super) fn send_datagram_inner(&self, env: Env, data: Buffer) -> Result<JsObject> {
-        env.spawn_future(async move { send_one(data).await })
+        env.spawn_settled(UNSETTLED, async move { send_one(data).await })
     }
     pub(super) fn send_datagram_batch_inner(&self, env: Env, data: Vec<Uint8Array>, elapsed_ms: Option<u32>) -> Result<JsObject> {
-        env.spawn_future(async move { send_batch(data, elapsed_ms).await })
+        env.spawn_settled(UNSETTLED, async move { send_batch(data, elapsed_ms).await })
     }
 }`,
 		);
@@ -395,16 +395,67 @@ export function createDocTruthRunner() {
 			JSON.stringify(manifest),
 		);
 
-		return spawnSync(process.execPath, ["scripts/check-doc-truth.ts"], {
-			cwd: PROJECT_ROOT,
-			env: {
-				...process.env,
-				CHECK_DOC_TRUTH_ROOT: root,
-				CHECK_DOC_TRUTH_ROOT_UNSAFE_TEST_SEAM: "1",
-			},
-			encoding: "utf8",
-		});
+		return root;
 	}
 
-	return { runPolicy, cleanup };
+	function runPreparedPolicy(root: string, deadline?: number) {
+		return runBoundedCommand(
+			process.execPath,
+			["scripts/check-doc-truth.ts"],
+			{
+				cwd: PROJECT_ROOT,
+				env: {
+					...process.env,
+					CHECK_DOC_TRUTH_ROOT: root,
+					CHECK_DOC_TRUTH_ROOT_UNSAFE_TEST_SEAM: "1",
+				},
+			},
+			deadline,
+		);
+	}
+	function runPolicy(mutate?: (fixture: Fixture, root: string) => void) {
+		return runPreparedPolicy(preparePolicy(mutate));
+	}
+
+	return { runPolicy, preparePolicy, runPreparedPolicy, cleanup };
+}
+
+type CommandOptions = { cwd: string; env: NodeJS.ProcessEnv };
+type CommandDependencies = {
+	now: () => number;
+	spawn: typeof spawnSync;
+};
+export function runBoundedCommand(
+	command: string,
+	args: string[],
+	options: CommandOptions,
+	deadline?: number,
+	deps: CommandDependencies = {
+		now: () => performance.now(),
+		spawn: spawnSync,
+	},
+) {
+	const start = deps.now();
+	// Reserve time for fixture restoration and cleanup within the shared budget.
+	const remaining =
+		deadline === undefined ? undefined : Math.floor(deadline - start - 250);
+	if (remaining !== undefined && remaining <= 0)
+		throw new Error(
+			`doc-truth budget exhausted before spawn; elapsed=${start}`,
+		);
+	const result = deps.spawn(command, args, {
+		...options,
+		encoding: "utf8",
+		...(remaining === undefined
+			? {}
+			: { timeout: remaining, killSignal: "SIGKILL" }),
+	});
+	const elapsed = deps.now() - start;
+	if (result.error || result.signal || result.status === null)
+		throw new Error(
+			`doc-truth infrastructure failure after ${elapsed}ms: status=${result.status} signal=${result.signal} error=${result.error?.message ?? "none"} stdout=${result.stdout} stderr=${result.stderr}`,
+		);
+	if (deadline !== undefined && deps.now() >= deadline)
+		throw new Error(`doc-truth shared deadline exceeded after ${elapsed}ms`);
+	return result;
 }

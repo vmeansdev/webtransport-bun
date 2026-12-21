@@ -4,7 +4,7 @@ use super::*;
 
 impl ResolvesServerCert for LiveServerCertResolver {
     fn resolve(&self, client_hello: ClientHello<'_>) -> Option<Arc<CertifiedKey>> {
-        let inner = self.inner.read().ok()?;
+        let inner = self.read();
         if let Some(server_name) = client_hello.server_name() {
             // A name that does not normalize can match no entry, so it is an
             // unknown name and follows the unknown-SNI policy.
@@ -13,11 +13,11 @@ impl ResolvesServerCert for LiveServerCertResolver {
                     self.sni_cert_selections.fetch_add(1, Ordering::Relaxed);
                     return Some(Arc::clone(cert));
                 }
-                if let Some(wildcard_key) = wildcard_lookup_key(&key) {
-                    if let Some(cert) = inner.certs_by_name.get(&wildcard_key) {
-                        self.sni_cert_selections.fetch_add(1, Ordering::Relaxed);
-                        return Some(Arc::clone(cert));
-                    }
+                if let Some(wildcard_key) = wildcard_lookup_key(key.as_str())
+                    && let Some(cert) = inner.certs_by_name.get(&wildcard_key)
+                {
+                    self.sni_cert_selections.fetch_add(1, Ordering::Relaxed);
+                    return Some(Arc::clone(cert));
                 }
             }
             if !inner.certs_by_name.is_empty()
@@ -33,7 +33,38 @@ impl ResolvesServerCert for LiveServerCertResolver {
     }
 }
 
-pub(crate) fn normalize_server_name(server_name: &str) -> std::result::Result<String, String> {
+/// A server name in its canonical SNI-map form. Only `normalize_server_name`
+/// and the wildcard key derived from one make it, so a map keyed by it holds
+/// no name that skipped normalization, and nothing that takes one normalizes
+/// again.
+#[derive(Clone, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub(crate) struct SniName(String);
+
+impl SniName {
+    pub(crate) fn as_str(&self) -> &str {
+        &self.0
+    }
+}
+
+impl std::borrow::Borrow<str> for SniName {
+    fn borrow(&self) -> &str {
+        &self.0
+    }
+}
+
+impl std::fmt::Display for SniName {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+
+impl std::fmt::Debug for SniName {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        std::fmt::Debug::fmt(&self.0, f)
+    }
+}
+
+pub(crate) fn normalize_server_name(server_name: &str) -> std::result::Result<SniName, String> {
     let normalized = server_name.trim().trim_end_matches('.');
     if normalized.is_empty() {
         return Err("serverName must be non-empty".to_string());
@@ -44,9 +75,9 @@ pub(crate) fn normalize_server_name(server_name: &str) -> std::result::Result<St
         if suffix.len() + 2 > 253 {
             return Err(format!("invalid serverName: {}", &normalized[2..]));
         }
-        return Ok(format!("*.{}", suffix));
+        return Ok(SniName(format!("*.{}", suffix)));
     }
-    normalize_ascii_domain(normalized)
+    normalize_ascii_domain(normalized).map(SniName)
 }
 
 pub(super) fn normalize_ascii_domain(server_name: &str) -> std::result::Result<String, String> {
@@ -96,7 +127,7 @@ pub(super) fn validate_wildcard_server_name(server_name: &str) -> std::result::R
     Ok(())
 }
 
-pub(super) fn wildcard_lookup_key(server_name: &str) -> Option<String> {
+pub(super) fn wildcard_lookup_key(server_name: &str) -> Option<SniName> {
     if server_name.starts_with("*.") {
         return None;
     }
@@ -104,7 +135,7 @@ pub(super) fn wildcard_lookup_key(server_name: &str) -> Option<String> {
     if !suffix.contains('.') {
         return None;
     }
-    Some(format!("*.{}", suffix))
+    Some(SniName(format!("*.{}", suffix)))
 }
 
 pub(super) fn parse_cert_chain(
@@ -209,8 +240,8 @@ pub(crate) fn build_live_resolver_from_config(
     )))
 }
 
-pub(crate) fn build_default_dev_resolver(
-) -> std::result::Result<Arc<LiveServerCertResolver>, String> {
+pub(crate) fn build_default_dev_resolver()
+-> std::result::Result<Arc<LiveServerCertResolver>, String> {
     let identity = wtransport::Identity::self_signed(["localhost", "127.0.0.1", "::1"])
         .map_err(|e| format!("failed to create identity: {:?}", e))?;
     let cert_pem = identity

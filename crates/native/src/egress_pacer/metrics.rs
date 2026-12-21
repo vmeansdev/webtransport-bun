@@ -194,9 +194,9 @@ pub(crate) fn stats_json(since: Option<u32>) -> String {
     cumulative["maxLatenessUsSinceProcessStart"] =
         json!(LATE_NANOS_MAX.load(Ordering::Relaxed) / 1_000);
     json!({
-        "pps": cfg.pps,
-        "clump": cfg.clump,
-        "queueMs": cfg.queue_ms,
+        "pps": cfg.pps(),
+        "clump": cfg.clump(),
+        "queueMs": cfg.queue_ms(),
         // The admission bound as the code actually holds it: a target count.
         // See `max_pending` for why the millisecond knob is nominal.
         "maxPendingTargets": cfg.max_pending(),

@@ -1,52 +1,15 @@
-use super::latency_probe::{monotonic_ns, read_stamp, write_stamp};
+use super::latency_probe::{monotonic_ns, write_stamp};
+use super::session_admission::{
+    count_refused_after_accept, is_admission_refusal, refused_after_accept,
+};
+use super::stream_timer::{final_stream_slot, stream_tick};
 use super::*;
 use std::sync::atomic::Ordering;
-use std::sync::Arc;
 use std::time::{Duration, Instant};
-use tokio::time::interval;
-use wtransport::Endpoint;
 
-pub(super) struct SessionLoad {
-    pub(super) schedule: DatagramSchedule,
-    pub(super) streams_per_sec: u64,
-    pub(super) payload_bytes: usize,
-    pub(super) latency: Option<Arc<LatencyProbe>>,
-}
-
-/// Close code the native server sends when it refuses a session at
-/// `maxSessions` (`LIMIT_EXCEEDED_CLOSE_CODE` in crates/native/src/lib.rs).
-const LIMIT_EXCEEDED_CLOSE_CODE: u64 = 3992;
-
-/// After a stream or datagram on a just-accepted session fails, wait briefly
-/// for the session's close reason: at capacity the server closes it with
-/// E_LIMIT_EXCEEDED, and that close can arrive after the client's first
-/// stream already failed with "not connected".
-async fn refused_after_accept(conn: &wtransport::Connection) -> bool {
-    match tokio::time::timeout(Duration::from_millis(500), conn.closed()).await {
-        Ok(reason) => is_admission_refusal(&reason),
-        Err(_) => false,
-    }
-}
-
-/// Move a session counted at `connect()` from ok to refused.
-///
-/// At capacity the server accepts the CONNECT and then closes the connection
-/// with E_LIMIT_EXCEEDED, so `connect()` can return before that close lands.
-/// Every path that sees the session end has to come through here, or the
-/// overload gate reads the refusal as an admission beyond the cap.
-pub(super) fn count_refused_after_accept(counters: &Counters, detail: &dyn std::fmt::Display) {
-    counters.sessions_ok.fetch_sub(1, Ordering::Relaxed);
-    counters.sessions_err.fetch_add(1, Ordering::Relaxed);
-    eprintln!("load-client: session refused after CONNECT accept: {detail}");
-}
-
-fn is_admission_refusal(reason: &wtransport::error::ConnectionError) -> bool {
-    matches!(
-        reason,
-        wtransport::error::ConnectionError::ApplicationClosed(close)
-            if close.code().into_inner() == LIMIT_EXCEEDED_CLOSE_CODE
-    )
-}
+// SessionLoad and the final drain/close sequence live in session_load;
+// the re-export keeps session::SessionLoad and its call sites unchanged.
+pub(super) use super::session_load::SessionLoad;
 
 pub(super) async fn run_session(
     conn: wtransport::Connection,
@@ -55,49 +18,100 @@ pub(super) async fn run_session(
     counters: &Counters,
 ) {
     let SessionLoad {
+        diagnostic_index,
+        stream_phase,
+        clock,
+        reader,
         mut schedule,
+        datagrams_per_sec,
         streams_per_sec,
         payload_bytes,
         latency,
+        join,
     } = load;
-    let start = Instant::now();
+    let mark = |phase: u64| {
+        if let Some(record) = &join {
+            record.mark(phase);
+        }
+    };
+    mark(join_diagnostics::WORKLOAD_START);
+    let initial_index = schedule.index;
+    let start = schedule.window_start(Instant::now(), clock.is_some());
+    let mut diagnostic = super::schedule_diagnostics::SessionDiagnostic::new(
+        counters.diagnostics.as_ref(),
+        diagnostic_index,
+        schedule,
+        start,
+        duration,
+        datagrams_per_sec,
+        streams_per_sec,
+        stream_phase,
+        schedule.index.saturating_sub(initial_index),
+    );
+    let mut end_reason = super::schedule_diagnostics::EndReason::WindowElapsed;
+    let mut sent = 0u64;
+    let mut selected = false;
     let mut stream_sequence = 0u64;
     let mut datagram_sequence = 0u64;
-    let stream_interval = if streams_per_sec > 0 {
-        Duration::from_secs_f64(1.0 / streams_per_sec as f64)
-    } else {
-        Duration::from_secs(3600)
+    let mut st_ticker = super::stream_timer::interval(start + stream_phase, streams_per_sec);
+    let stream_interval = st_ticker.period();
+    // Reuse the payload buffer, stamping each datagram's unique prefix.
+    let mut padded = vec![b'x'; payload_bytes];
+    // Reused for every text payload this session sends.
+    let mut line = String::new();
+    let end = start + duration;
+    let mut last_slot = final_stream_slot(start + stream_phase, stream_interval, end);
+    let mut stream_done = false;
+    let direct = match session_load::start_direct(session_load::DirectStart {
+        clock,
+        schedule,
+        end,
+        conn: &conn,
+        reader: &reader,
+        datagrams_per_sec,
+        mark: &mark,
+        diagnostic: &mut diagnostic,
+        start,
+    }) {
+        Ok(direct) => direct,
+        Err(session_load::SessionEnded) => return,
     };
-
-    let mut st_ticker = interval(stream_interval);
-    st_ticker.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
-
-    // Padded template for bandwidth runs; the per-datagram id is stamped over
-    // the prefix region so every payload stays unique without a fresh alloc.
-    let mut padded = if payload_bytes > 0 {
-        vec![b'x'; payload_bytes]
-    } else {
-        Vec::new()
-    };
-
-    schedule.catch_up(start);
-    let mut first_datagram_due = Some(schedule.deadline().saturating_duration_since(start));
+    let mut first_datagram_due = (direct.is_none() && schedule.burst > 0)
+        .then(|| schedule.deadline().saturating_duration_since(start));
     loop {
+        mark(join_diagnostics::SELECT_WAIT);
         let elapsed = start.elapsed();
         if !session_load_pending(elapsed, duration, first_datagram_due) {
             break;
         }
-        let deadline = schedule.deadline();
+
+        let next_wake = if direct.is_some() || schedule.burst == 0 {
+            end
+        } else {
+            schedule.deadline().min(end)
+        };
         tokio::select! {
             reason = conn.closed() => {
                 if is_admission_refusal(&reason) {
+                    mark(join_diagnostics::REFUSAL_CHECK);
                     count_refused_after_accept(counters, &reason);
+                    mark(join_diagnostics::WORKLOAD_END);
+                    diagnostic.finish(super::schedule_diagnostics::EndReason::Refused, schedule, start.elapsed());
                     return;
                 }
+                end_reason = super::schedule_diagnostics::EndReason::PeerClosed;
                 break;
             }
-            _ = tokio::time::sleep_until(deadline.into()) => {
+            _ = tokio::time::sleep_until(next_wake.into()) => {
+                if direct.is_some() || schedule.burst == 0 { break; }
+                if !timer_send_allowed(schedule.deadline(), end, Instant::now(), first_datagram_due.is_some()) {
+                    end_reason = if Instant::now() >= end {
+                        super::schedule_diagnostics::EndReason::WindowElapsed
+                    } else { super::schedule_diagnostics::EndReason::TimerStopped };
+                    break;
+                }
                 first_datagram_due = None;
+                diagnostic.datagram_tick(schedule, end, Instant::now());
                 let intended_ns = schedule.intended_ns();
                 if let Some(probe) = latency.as_ref() {
                     probe.send_events.fetch_add(1, Ordering::Relaxed);
@@ -105,7 +119,10 @@ pub(super) async fn run_session(
                 let mut first_actual_ns = 0u64;
                 let mut last_actual_ns = 0u64;
                 for burst_index in 0..schedule.burst {
-                    let sent = if payload_bytes > 0 {
+                    let outcome = if let Some(id) = &reader {
+                        if !reader_slot_available(sent, datagrams_per_sec, duration, start.elapsed()) { break; }
+                        conn.send_datagram(text_payload(&mut line, format_args!("{id}:{sent}")))
+                    } else if payload_bytes > 0 {
                         if let Some(probe) = latency.as_ref() {
                             let actual_ns = monotonic_ns();
                             write_stamp(&mut padded, intended_ns, actual_ns, datagram_sequence);
@@ -118,22 +135,14 @@ pub(super) async fn run_session(
                             }
                             last_actual_ns = actual_ns;
                         } else {
-                            let header = format!("load:datagram:{}:", next_probe_id());
-                            let n = header.len().min(padded.len());
-                            padded[..n].copy_from_slice(&header.as_bytes()[..n]);
+                            stamp_probe_header(&mut padded);
                         }
                         conn.send_datagram(&padded)
                     } else {
-                        let payload = format!("load:datagram:{}", next_probe_id());
-                        conn.send_datagram(payload.as_bytes())
+                        conn.send_datagram(text_payload(&mut line, format_args!("load:datagram:{}", next_probe_id())))
                     };
-                    if sent.is_ok() {
-                        counters.datagrams_sent.fetch_add(1, Ordering::Relaxed);
-                        let len = if payload_bytes > 0 { payload_bytes as u64 } else { 0 };
-                        counters.datagram_bytes_sent.fetch_add(len, Ordering::Relaxed);
-                    } else {
-                        counters.datagrams_err.fetch_add(1, Ordering::Relaxed);
-                    }
+                    diagnostic.datagram_result(outcome.is_ok());
+                    record_datagram(counters, &mut sent, payload_bytes, outcome.is_ok());
                 }
                 if let Some(probe) = latency.as_ref() {
                     probe
@@ -141,8 +150,11 @@ pub(super) async fn run_session(
                         .record_signed(last_actual_ns as i64 - first_actual_ns as i64);
                 }
                 schedule.index += 1;
+                let previous_index = schedule.index;
                 let skipped = schedule.catch_up(Instant::now());
+                diagnostic.datagram_cursor(schedule, previous_index);
                 if skipped > 0 {
+                    counters.skipped.fetch_add(skipped, Ordering::Relaxed);
                     if let Some(probe) = latency.as_ref() {
                         probe.ticks_skipped.fetch_add(skipped, Ordering::Relaxed);
                     }
@@ -150,96 +162,116 @@ pub(super) async fn run_session(
             }
             received = conn.receive_datagram(), if elapsed < duration => {
                 match received {
-                    Ok(datagram) => {
-                        counters.datagrams_received.fetch_add(1, Ordering::Relaxed);
-                        counters
-                            .datagram_bytes_received
-                            .fetch_add(datagram.as_ref().len() as u64, Ordering::Relaxed);
-                        if let Some(probe) = latency.as_ref() {
-                            // The server echoes the same payload back, so the
-                            // stamp is the one this process wrote — round-trip
-                            // time against a single clock, no cross-process
-                            // assumption anywhere in it. The server adds one
-                            // field on the way out, its own send instant, which
-                            // splits that round trip into legs.
-                            match read_stamp(datagram.as_ref()) {
-                                Some(stamp) => {
-                                    let now = monotonic_ns() as i64;
-                                    probe.rtt.record_signed(now - stamp.actual_ns as i64);
-                                    if stamp.echo_actual_ns == 0 {
-                                        probe
-                                            .echo_missing_echo_instant
-                                            .fetch_add(1, Ordering::Relaxed);
-                                    } else {
-                                        probe
-                                            .egress
-                                            .record_signed(now - stamp.echo_actual_ns as i64);
-                                        probe.upstream_plus_turnaround.record_signed(
-                                            stamp.echo_actual_ns as i64 - stamp.actual_ns as i64,
-                                        );
-                                    }
-                                }
-                                None => {
-                                    probe.echo_unstamped.fetch_add(1, Ordering::Relaxed);
-                                }
-                            }
-                        }
-                    }
+                    Ok(datagram) => super::session_receive::account(
+                        datagram.as_ref(), reader.as_ref(), direct.as_ref(), &mut sent,
+                        &mut selected, duration, start, latency.as_deref(), counters,
+                    ),
                     Err(e) => {
                         // A refusal close fails this read too, and `select!`
                         // may pick it over the `closed()` branch above.
+                        mark(join_diagnostics::REFUSAL_CHECK);
                         if refused_after_accept(&conn).await {
                             count_refused_after_accept(counters, &e);
+                            mark(join_diagnostics::WORKLOAD_END);
+                            diagnostic.finish(super::schedule_diagnostics::EndReason::Refused, schedule, start.elapsed());
                             return;
                         }
+                        end_reason = super::schedule_diagnostics::EndReason::ReceiveFailed;
                         break;
                     }
                 }
             }
-            _ = st_ticker.tick(), if elapsed < duration => {
-                let result = if stream_sequence.is_multiple_of(2) {
+            due = stream_tick(&mut st_ticker, last_slot), if streams_per_sec > 0 && !stream_done && elapsed < duration => {
+                let now = Instant::now();
+                stream_done = last_slot.is_some() || now >= end;
+                if now >= end {
+                    diagnostic.stream_deadline(due, start + stream_phase, stream_interval, now, end);
+                    continue;
+                }
+                let next = due + stream_interval;
+                last_slot = if now < next { final_stream_slot(next, stream_interval, end) } else { None };
+                if let Some(stats) = &counters.soak { stats.streams.begin(); }
+                let is_uni = stream_sequence.is_multiple_of(2);
+                diagnostic.stream_begin(due, start + stream_phase, stream_interval, now, is_uni);
+                let result = if is_uni {
                     let payload = format!("{LOAD_UNI_PREFIX}{}", next_probe_id()).into_bytes();
+                    mark(join_diagnostics::UNI_OPEN);
                     match conn.open_uni().await {
-                        Ok(opening) => match opening.await {
-                            Ok(mut send) => {
-                                counters.streams_opened.fetch_add(1, Ordering::Relaxed);
-                                counters.load_streams_opened.fetch_add(1, Ordering::Relaxed);
-                                match send.write_all(&payload).await {
-                                    Ok(()) => match send.finish().await {
-                                        Ok(()) => Ok::<(), Box<dyn std::error::Error + Send + Sync>>(()),
+                        Ok(opening) => {
+                            // open_*() and opening.await are distinct waits.
+                            mark(join_diagnostics::UNI_SEND);
+                            match opening.await {
+                                Ok(mut send) => {
+                                    counters.streams_opened.fetch_add(1, Ordering::Relaxed);
+                                    counters.load_streams_opened.fetch_add(1, Ordering::Relaxed);
+                                    diagnostic.stream_opened();
+                                    #[cfg(test)]
+                                    super::schedule_diagnostics::test_gate(counters, super::schedule_diagnostics::GatePoint::AfterOpen).await;
+                                    mark(join_diagnostics::WRITE);
+                                    match send.write_all(&payload).await {
+                                        Ok(()) => {
+                                            diagnostic.stream_written();
+                                            #[cfg(test)]
+                                            super::schedule_diagnostics::test_gate(counters, super::schedule_diagnostics::GatePoint::AfterWrite).await;
+                                            mark(join_diagnostics::FINISH);
+                                            match send.finish().await {
+                                                Ok(()) => Ok::<(), Box<dyn std::error::Error + Send + Sync>>(()),
+                                                Err(e) => Err(Box::new(e) as Box<dyn std::error::Error + Send + Sync>),
+                                            }
+                                        },
                                         Err(e) => Err(Box::new(e) as Box<dyn std::error::Error + Send + Sync>),
-                                    },
-                                    Err(e) => Err(Box::new(e) as Box<dyn std::error::Error + Send + Sync>),
+                                    }
                                 }
+                                Err(e) => Err(Box::new(e) as Box<dyn std::error::Error + Send + Sync>),
                             }
-                            Err(e) => Err(Box::new(e) as Box<dyn std::error::Error + Send + Sync>),
-                        },
+                        }
                         Err(e) => Err(Box::new(e) as Box<dyn std::error::Error + Send + Sync>),
                     }
                 } else {
                     let payload = format!("{LOAD_BIDI_PREFIX}{}", next_probe_id()).into_bytes();
+                    mark(join_diagnostics::BIDI_OPEN);
                     match conn.open_bi().await {
-                        Ok(opening) => match opening.await {
-                            Ok((mut send, _recv)) => {
-                                counters.streams_opened.fetch_add(1, Ordering::Relaxed);
-                                counters.load_streams_opened.fetch_add(1, Ordering::Relaxed);
-                                match send.write_all(&payload).await {
-                                    Ok(()) => match send.finish().await {
-                                        Ok(()) => Ok::<(), Box<dyn std::error::Error + Send + Sync>>(()),
+                        Ok(opening) => {
+                            // open_*() and opening.await are distinct waits.
+                            mark(join_diagnostics::BIDI_SEND);
+                            match opening.await {
+                                Ok((mut send, _recv)) => {
+                                    counters.streams_opened.fetch_add(1, Ordering::Relaxed);
+                                    counters.load_streams_opened.fetch_add(1, Ordering::Relaxed);
+                                    diagnostic.stream_opened();
+                                    #[cfg(test)]
+                                    super::schedule_diagnostics::test_gate(counters, super::schedule_diagnostics::GatePoint::AfterOpen).await;
+                                    mark(join_diagnostics::WRITE);
+                                    match send.write_all(&payload).await {
+                                        Ok(()) => {
+                                            diagnostic.stream_written();
+                                            #[cfg(test)]
+                                            super::schedule_diagnostics::test_gate(counters, super::schedule_diagnostics::GatePoint::AfterWrite).await;
+                                            mark(join_diagnostics::FINISH);
+                                            match send.finish().await {
+                                                Ok(()) => Ok::<(), Box<dyn std::error::Error + Send + Sync>>(()),
+                                                Err(e) => Err(Box::new(e) as Box<dyn std::error::Error + Send + Sync>),
+                                            }
+                                        },
                                         Err(e) => Err(Box::new(e) as Box<dyn std::error::Error + Send + Sync>),
-                                    },
-                                    Err(e) => Err(Box::new(e) as Box<dyn std::error::Error + Send + Sync>),
+                                    }
                                 }
+                                Err(e) => Err(Box::new(e) as Box<dyn std::error::Error + Send + Sync>),
                             }
-                            Err(e) => Err(Box::new(e) as Box<dyn std::error::Error + Send + Sync>),
-                        },
+                        }
                         Err(e) => Err(Box::new(e) as Box<dyn std::error::Error + Send + Sync>),
                     }
                 };
+                diagnostic.stream_result(result.is_ok());
+                if let Some(stats) = &counters.soak { stats.streams.finish(result.is_ok()); }
                 stream_sequence = stream_sequence.wrapping_add(1);
                 if let Err(e) = result {
+                    mark(join_diagnostics::REFUSAL_CHECK);
                     if refused_after_accept(&conn).await {
+                        if let Some(stats) = &counters.soak { stats.refused_streams.fetch_add(1, Ordering::Relaxed); }
                         count_refused_after_accept(counters, &e);
+                        mark(join_diagnostics::WORKLOAD_END);
+                        diagnostic.finish(super::schedule_diagnostics::EndReason::Refused, schedule, start.elapsed());
                         return;
                     }
                     counters.streams_err.fetch_add(1, Ordering::Relaxed);
@@ -248,50 +280,20 @@ pub(super) async fn run_session(
             }
         }
     }
-    if let Some(probe) = latency.as_ref() {
-        probe.record_drive(start.elapsed().as_nanos() as u64);
-    }
-    tokio::time::sleep(LOAD_DRAIN_GRACE).await;
-    // Shutdown state machine: stop (loop exited) → close → wait-for-closed (timeout).
-    conn.close(0u32.into(), b"load test done");
-    let _ = tokio::time::timeout(CLOSE_TIMEOUT, conn.closed()).await;
-}
-
-pub(super) async fn run_reconnect_worker(
-    endpoint: Arc<Endpoint<wtransport::endpoint::endpoint_side::Client>>,
-    url: String,
-    deadline: Instant,
-    reconnect_hold: Duration,
-    counters: Arc<Counters>,
-) {
-    let mut successful_connects = 0u64;
-
-    while Instant::now() < deadline {
-        match endpoint.connect(&url).await {
-            Ok(conn) => {
-                counters.sessions_ok.fetch_add(1, Ordering::Relaxed);
-                if successful_connects > 0 {
-                    counters.reconnects_ok.fetch_add(1, Ordering::Relaxed);
-                }
-                successful_connects = successful_connects.saturating_add(1);
-                run_probe_suite(&conn, counters.as_ref()).await;
-                let remaining = deadline.saturating_duration_since(Instant::now());
-                let hold = reconnect_hold.min(remaining);
-                if !hold.is_zero() {
-                    tokio::time::sleep(hold).await;
-                }
-                conn.close(0u32.into(), b"reconnect churn cycle complete");
-                let _ = tokio::time::timeout(CLOSE_TIMEOUT, conn.closed()).await;
-            }
-            Err(e) => {
-                counters.sessions_err.fetch_add(1, Ordering::Relaxed);
-                eprintln!("load-client: reconnect connect failed: {e}");
-                let backoff =
-                    RECONNECT_ERROR_BACKOFF.min(deadline.saturating_duration_since(Instant::now()));
-                if !backoff.is_zero() {
-                    tokio::time::sleep(backoff).await;
-                }
-            }
-        }
-    }
+    super::session_load::finish_session(
+        conn,
+        &mut diagnostic,
+        end_reason,
+        direct,
+        selected,
+        sent,
+        session_load::SessionFinish {
+            schedule,
+            start,
+            latency,
+            reader,
+            mark: &mark,
+        },
+    )
+    .await;
 }

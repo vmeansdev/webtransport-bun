@@ -28,31 +28,59 @@ afterAll(() => cert.cleanup());
 const tls = { certPem: cert.certPem, keyPem: cert.keyPem };
 const loose = <T>(value: unknown): T => value as T;
 
-async function caught(call: () => unknown): Promise<WebTransportError> {
+async function caught(
+	call: () => unknown,
+	synchronous = false,
+): Promise<WebTransportError> {
+	let thrown = false;
 	let error: unknown;
+	let started: unknown;
 	try {
-		await call();
+		started = call();
 	} catch (e) {
+		thrown = true;
 		error = e;
 	}
+	if (!thrown) {
+		const pending = started instanceof Promise;
+		try {
+			const server = (await started) as
+				| { close?: () => Promise<void> }
+				| undefined;
+			await server?.close?.();
+		} catch (e) {
+			error = e;
+		}
+		if (!synchronous)
+			expect(pending, "asynchronous validation must return a Promise").toBe(
+				true,
+			);
+	}
+	expect(
+		thrown,
+		synchronous
+			? "native construction must throw synchronously"
+			: "native update must return a rejected Promise",
+	).toBe(synchronous);
 	expect(error).toBeInstanceOf(WebTransportError);
 	return error as WebTransportError;
 }
-
 const MESSAGE =
 	"E_UNSUPPORTED_ARGUMENT: tls.serverName is client-only (the SNI a client sends); a server selects certificates by SNI through tls.sni";
 
 describe("server tls.serverName", () => {
 	test("createServer refuses it", async () => {
-		const error = await caught(() =>
-			createServer(
-				loose<ServerOptions>({
-					port: 0,
-					host: "127.0.0.1",
-					tls: { ...tls, serverName: "localhost" },
-					onSession: () => {},
-				}),
-			),
+		const error = await caught(
+			() =>
+				createServer(
+					loose<ServerOptions>({
+						port: 0,
+						host: "127.0.0.1",
+						tls: { ...tls, serverName: "localhost" },
+						onSession: () => {},
+					}),
+				),
+			true,
 		);
 		expect(error.code).toBe(E_UNSUPPORTED_ARGUMENT);
 		expect(error.message).toBe(MESSAGE);

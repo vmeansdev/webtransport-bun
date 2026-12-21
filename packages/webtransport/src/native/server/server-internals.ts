@@ -21,16 +21,19 @@
  *   they are absent in fact, not merely absent from the type.
  */
 
-import type { DatagramReflectorRule } from "../datagrams/datagram-reflector.js";
 // Type-only: erased at runtime, so no import cycle with index.ts.
 import type {
 	MetricsSnapshot,
 	WebTransportBidirectionalStream,
 } from "../../index.js";
 import type { HistogramSnapshot } from "../../shared/types.js";
+import type { DatagramReflectorRule } from "../datagrams/datagram-reflector.js";
 
 /** Campaign-only server counters, never on the public `MetricsSnapshot`. */
 export type InternalServerMetrics = {
+	sessionHighWater?: number;
+	sessionReservations?: number;
+	sessionCapRefusals?: number;
 	/** Datagrams the per-server reflector matched. */
 	datagramReflectHits?: number;
 	/** Reflected replies the transport accepted. */
@@ -59,16 +62,20 @@ export type InternalServerMetrics = {
 	 * through them, datagrams sent one at a time instead, WouldBlocks handed
 	 * to a driver because the ring was full, datagrams dropped because the
 	 * flusher was gone or a fallback WouldBlocked, congestion drops admitted
-	 * by EAGAIN drop mode, send errors, largest batch flushed. All zero while
-	 * batching is off. */
+	 * by EAGAIN drop mode, send errors, largest batch flushed, and datagrams
+	 * skipped as lost after a transient send error (ENOBUFS, an unreachable
+	 * or refusing peer or route, a packet filter's EPERM, or EINVAL for one
+	 * datagram). All zero while batching is off. */
 	udpSendBatchCalls?: number;
 	udpSendBatchMessages?: number;
 	udpSendBatchFallback?: number;
 	udpSendBatchBlocked?: number;
 	udpSendBatchDropped?: number;
 	udpSendBatchCongestionDropped?: number;
+	udpSendBatchOversized?: number;
 	udpSendBatchErrors?: number;
 	udpSendBatchMaxBatch?: number;
+	udpSendBatchTransientDropped?: number;
 	/** Per-connection datagram pump tasks of the wtransport fork's driver. */
 	datagramPumpsSpawned?: number;
 	datagramPumpsLive?: number;
@@ -96,6 +103,9 @@ export type InternalServerMetrics = {
 
 /** Every key of {@link InternalServerMetrics}; the public snapshot drops these. */
 export const INTERNAL_METRIC_KEYS: readonly (keyof InternalServerMetrics)[] = [
+	"sessionHighWater",
+	"sessionReservations",
+	"sessionCapRefusals",
 	"datagramReflectHits",
 	"datagramReflectSent",
 	"datagramReflectQueueFull",
@@ -116,8 +126,10 @@ export const INTERNAL_METRIC_KEYS: readonly (keyof InternalServerMetrics)[] = [
 	"udpSendBatchBlocked",
 	"udpSendBatchDropped",
 	"udpSendBatchCongestionDropped",
+	"udpSendBatchOversized",
 	"udpSendBatchErrors",
 	"udpSendBatchMaxBatch",
+	"udpSendBatchTransientDropped",
 	"datagramPumpsSpawned",
 	"datagramPumpsLive",
 	"quicSessions",

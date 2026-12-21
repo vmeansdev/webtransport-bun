@@ -37,13 +37,6 @@ impl TlsRefusal {
         }
     }
 
-    pub(crate) fn internal(detail: impl Into<String>) -> Self {
-        Self {
-            code: "E_INTERNAL",
-            detail: detail.into(),
-        }
-    }
-
     pub(crate) fn unsupported_argument(detail: impl Into<String>) -> Self {
         Self {
             code: "E_UNSUPPORTED_ARGUMENT",

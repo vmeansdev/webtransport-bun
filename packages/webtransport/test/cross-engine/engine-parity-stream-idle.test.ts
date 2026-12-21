@@ -4,7 +4,10 @@
  * (rig: test/helpers/engine-parity-rig.ts).
  */
 import { describe, expect, test } from "bun:test";
-import { createServer as createNativeRootServer } from "../../src/index.js";
+import {
+	createServer as createNativeRootServer,
+	WebTransportError,
+} from "../../src/index.js";
 import { normalizeWasmEndpointOptions } from "../../src/wasm/api.js";
 import {
 	acceptNext,
@@ -12,9 +15,7 @@ import {
 	idlePair,
 	type LogLine,
 	nativeTls,
-	type Outcome,
 	openWritten,
-	outcome,
 	type ParityCase,
 	type Side,
 	streamOutcome,
@@ -319,6 +320,16 @@ async function portableIdleWarning(engine: Engine) {
 			const warnings = events.filter((e) =>
 				String(e.msg).startsWith("stream limit reached"),
 			);
+			for (const warning of warnings) {
+				expect(
+					warning.peerIp,
+					"idle warning identifies the session peer IP",
+				).toBe(session.peer.ip);
+				expect(
+					warning.peerPort,
+					"idle warning identifies the session peer port",
+				).toBe(session.peer.port);
+			}
 			await withTimeout(
 				accepted.writable.getWriter().write(new Uint8Array([5])),
 				WAIT_MS,
@@ -491,16 +502,15 @@ function streamIdleCases(): ParityCase[] {
 			},
 			async run(engine) {
 				const out: Record<string, string> = {};
-				const render = (o: Outcome) =>
-					"error" in o ? o.error.message : "accepted";
+
 				for (const [name, value] of IDLE_LIMIT_VALUES) {
-					out[name] = render(
-						await serverLimitsOutcome(engine, { streamIdleWarningMs: value }),
-					);
+					out[name] = await serverLimitsOutcome(engine, {
+						streamIdleWarningMs: value,
+					});
 				}
-				out.misspelt = render(
-					await serverLimitsOutcome(engine, { streamIdleWarning: 100 }),
-				);
+				out.misspelt = await serverLimitsOutcome(engine, {
+					streamIdleWarning: 100,
+				});
 				return out;
 			},
 		},
@@ -523,20 +533,32 @@ async function serverLimitsOutcome(
 	engine: Engine,
 	limits: Record<string, unknown>,
 ) {
-	return outcome(async () => {
+	let server: ReturnType<typeof createNativeRootServer>;
+	try {
 		if (engine === "wasm") {
 			normalizeWasmEndpointOptions({ limits } as never);
-			return;
+			return "accepted";
 		}
-		const server = createNativeRootServer({
+		server = createNativeRootServer({
 			host: "127.0.0.1",
 			port: 0,
 			tls: nativeTls,
 			limits: limits as never,
 			onSession: () => {},
 		});
-		await withTimeout(server.close(), WAIT_MS, "server close");
-	});
+	} catch (error) {
+		expect(
+			error,
+			"idle threshold validation must throw WebTransportError",
+		).toBeInstanceOf(WebTransportError);
+		expect(
+			(error as WebTransportError).code,
+			"idle threshold validation code",
+		).toBe("E_INVALID_ARGUMENT");
+		return (error as Error).message;
+	}
+	await withTimeout(server.close(), WAIT_MS, "server close");
+	return "accepted";
 }
 
 /** A `/portable` session's `metricsSnapshot()` around one stream it never touches. */
@@ -565,15 +587,11 @@ const cases: ParityCase[] = [...streamIdleCases()];
 
 describe.skipIf(!wasmAvailable)("engine parity (native vs wasm)", () => {
 	for (const c of cases) {
-		test(
-			c.name,
-			async () => {
-				const native = await c.run("native");
-				const wasm = await c.run("wasm");
-				expect(wasm).toStrictEqual(native);
-				if ("expected" in c) expect(native).toStrictEqual(c.expected);
-			},
-			30_000,
-		);
+		test(c.name, async () => {
+			const native = await c.run("native");
+			const wasm = await c.run("wasm");
+			expect(wasm).toStrictEqual(native);
+			if ("expected" in c) expect(native).toStrictEqual(c.expected);
+		}, 30_000);
 	}
 });

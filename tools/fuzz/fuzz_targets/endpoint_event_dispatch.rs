@@ -3,11 +3,12 @@
 use std::net::SocketAddr;
 
 use libfuzzer_sys::fuzz_target;
+use quinn_proto::Side;
 use web_time::Instant;
 use webtransport_wasm::{
     endpoint::WtEndpoint,
     event::tag,
-    governor::{WasmLimits, WasmRateLimits},
+    governor::{StreamKind, WasmLimits},
     varint,
 };
 
@@ -44,45 +45,35 @@ fn maybe_release_host_token(endpoint: &mut WtEndpoint, encoded: &[u8]) {
     let Some(tag_value) = encoded.first().copied() else {
         return;
     };
+    // Both events end in a length-prefixed payload and the host token; only
+    // the header before the payload differs (event.rs `encode`).
     let mut offset = 1_usize;
     match tag_value {
+        // conn, session_id
         tag::DATAGRAM => {
             let _ = take_varint(encoded, &mut offset);
-            let Some(length) =
-                take_varint(encoded, &mut offset).and_then(|value| usize::try_from(value).ok())
-            else {
-                return;
-            };
-            offset = offset.saturating_add(length).min(encoded.len());
-            let Some(token) =
-                take_varint(encoded, &mut offset).and_then(|value| u32::try_from(value).ok())
-            else {
-                return;
-            };
-            if token != 0 {
-                let _ = endpoint.release_host_token(token);
-            }
+            let _ = take_varint(encoded, &mut offset);
         }
+        // conn, stream, fin byte
         tag::STREAM_DATA => {
             let _ = take_varint(encoded, &mut offset);
             let _ = take_varint(encoded, &mut offset);
             offset = offset.saturating_add(1).min(encoded.len());
-            let Some(length) =
-                take_varint(encoded, &mut offset).and_then(|value| usize::try_from(value).ok())
-            else {
-                return;
-            };
-            offset = offset.saturating_add(length).min(encoded.len());
-            let Some(token) =
-                take_varint(encoded, &mut offset).and_then(|value| u32::try_from(value).ok())
-            else {
-                return;
-            };
-            if token != 0 {
-                let _ = endpoint.release_host_token(token);
-            }
         }
-        _ => {}
+        _ => return,
+    }
+    let Some(length) =
+        take_varint(encoded, &mut offset).and_then(|value| usize::try_from(value).ok())
+    else {
+        return;
+    };
+    offset = offset.saturating_add(length).min(encoded.len());
+    let Some(token) = take_varint(encoded, &mut offset).and_then(|value| u32::try_from(value).ok())
+    else {
+        return;
+    };
+    if token != 0 {
+        let _ = endpoint.release_host_token(token);
     }
 }
 
@@ -131,25 +122,16 @@ fn drain_events(
 
 fuzz_target!(|data: &[u8]| {
     let limits = bounded_limits(data);
-    let rate_limits = WasmRateLimits::default();
     let server_addr = SocketAddr::from(([127, 0, 0, 1], 4433));
     let client_addr = SocketAddr::from(([127, 0, 0, 1], 5544));
-    let Ok(mut server) = WtEndpoint::new_with_limits_and_rate_limits(
-        true,
-        server_addr,
-        client_addr,
-        limits.clone(),
-        rate_limits.clone(),
-    ) else {
+    let Ok(mut server) =
+        WtEndpoint::new_with_limits(Side::Server, server_addr, client_addr, limits.clone())
+    else {
         return;
     };
-    let Ok(mut client) = WtEndpoint::new_with_limits_and_rate_limits(
-        false,
-        client_addr,
-        server_addr,
-        limits,
-        rate_limits,
-    ) else {
+    let Ok(mut client) =
+        WtEndpoint::new_with_limits(Side::Client, client_addr, server_addr, limits)
+    else {
         return;
     };
 
@@ -180,7 +162,7 @@ fuzz_target!(|data: &[u8]| {
             }
             1 => {
                 if let Some((_, session_id)) = client_session {
-                    let stream = client.open_stream(client_conn, session_id, true);
+                    let stream = client.open_stream(client_conn, session_id, StreamKind::Bidi);
                     if stream >= 0 {
                         let stream = stream as u32;
                         let _ = client.stream_write(stream, payload(data, offset + 1));
@@ -195,7 +177,7 @@ fuzz_target!(|data: &[u8]| {
             }
             3 => {
                 if let Some((conn, session_id)) = server_session {
-                    let stream = server.open_stream(conn, session_id, true);
+                    let stream = server.open_stream(conn, session_id, StreamKind::Bidi);
                     if stream >= 0 {
                         let stream = stream as u32;
                         let _ = server.stream_write(stream, payload(data, offset + 1));

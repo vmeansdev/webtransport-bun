@@ -76,7 +76,11 @@ function telemetry(depth: number): Schema {
 	});
 }
 
-const toolIdentity = obj({ path: path(), version: text(200) });
+const toolIdentity = obj({
+	path: path(),
+	version: text(200),
+	versionSha256: sha256,
+});
 export const soakAggregate = obj({
 	mode: lit("aggregate"),
 	status: lit("pass"),

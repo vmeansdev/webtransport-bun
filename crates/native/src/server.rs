@@ -5,8 +5,8 @@
 use napi::Result;
 use serde::Deserialize;
 use std::future::IntoFuture;
-use std::sync::atomic::Ordering;
 use std::sync::Arc;
+use std::sync::atomic::Ordering;
 use std::time::Duration;
 use tokio::sync::watch;
 
@@ -124,10 +124,10 @@ pub(crate) fn parse_sni_entries_json(
 }
 
 pub(crate) struct ServerRuntimeState {
+    /// Taken by `close()`: a server without it is closed.
     pub(crate) shutdown_tx: Option<watch::Sender<()>>,
     pub(crate) tls_resolver: Arc<crate::server_tls::LiveServerCertResolver>,
     pub(crate) explicit_default_cert: bool,
-    pub(crate) closed: bool,
 }
 
 pub(crate) fn ensure_explicit_default_cert(state: &ServerRuntimeState) -> Result<()> {
@@ -140,16 +140,12 @@ pub(crate) fn ensure_explicit_default_cert(state: &ServerRuntimeState) -> Result
 }
 
 pub(crate) fn ensure_server_open(state: &ServerRuntimeState) -> Result<()> {
-    if state.closed {
+    if state.shutdown_tx.is_none() {
         return Err(napi::Error::from_reason(
             "E_SESSION_CLOSED: server is closed",
         ));
     }
     Ok(())
-}
-
-pub(crate) fn map_internal_error(detail: impl std::fmt::Display) -> napi::Error {
-    napi::Error::from_reason(format!("E_INTERNAL: {}", detail))
 }
 
 /// A TLS rotation refused with the code its cause maps to. Bad certificate or
@@ -170,7 +166,7 @@ pub(crate) fn map_certificate_rotation_error(detail: impl std::fmt::Display) -> 
     napi::Error::from_reason(format!("E_TLS: certificate rotation failed: {}", detail))
 }
 
-pub(super) fn normalize_name_for_rotation(server_name: &str) -> Result<String> {
+pub(super) fn normalize_name_for_rotation(server_name: &str) -> Result<crate::server_tls::SniName> {
     crate::server_tls::normalize_server_name(server_name)
         .map_err(|detail| map_tls_rotation_error(TlsRefusal::invalid_argument(detail)))
 }
@@ -180,7 +176,8 @@ pub(super) fn normalize_name_for_rotation(server_name: &str) -> Result<String> {
 /// key material is `E_TLS`, as it is for `createServer`.
 pub(super) fn build_sni_certs(
     sni_certs: &[crate::server_tls::SniCertConfig],
-) -> Result<std::collections::HashMap<String, Arc<rustls::sign::CertifiedKey>>> {
+) -> Result<std::collections::HashMap<crate::server_tls::SniName, Arc<rustls::sign::CertifiedKey>>>
+{
     if sni_certs.len() > crate::server_tls::MAX_SNI_ENTRIES {
         return Err(map_tls_rotation_error(crate::server_tls::sni_cap_refusal()));
     }
@@ -208,11 +205,11 @@ pub(super) fn build_sni_certs(
 mod drain;
 mod tls_rotation;
 
-#[cfg(test)]
-pub(crate) use drain::server_runtime_is_idle;
 pub(crate) use drain::{
-    wait_for_server_drain, CloseDrainTiming, HandshakeDeadline, HandshakeTimedOut,
+    CloseDrainTiming, HandshakeDeadline, HandshakeTimedOut, wait_for_server_drain,
 };
+#[cfg(test)]
+pub(crate) use drain::{SOCKET_HELD_LOG, server_runtime_is_idle};
 pub(crate) use tls_rotation::{
     remove_sni_cert_state, replace_sni_certs_state, rotate_default_cert, rotate_tls_config,
     set_unknown_sni_policy_state, tls_snapshot_from_state, upsert_sni_cert_state,

@@ -3,8 +3,17 @@
  * Tests exact semantics: at limit succeeds, at limit+1 fails.
  */
 import { describe, expect, it } from "bun:test";
-import { connect, createServer, E_LIMIT_EXCEEDED } from "../../../src/index.js";
-import { forEachWithTimeout } from "../../helpers/harness.js";
+import {
+	connect,
+	createServer,
+	E_LIMIT_EXCEEDED,
+	WebTransportError,
+} from "../../../src/index.js";
+import {
+	forEachWithTimeout,
+	nextWithTimeout,
+	withTimeout,
+} from "../../helpers/harness.js";
 
 async function connectWithRetry(
 	url: string,
@@ -17,6 +26,8 @@ async function connectWithRetry(
 		try {
 			return await connect(url, opts);
 		} catch (err) {
+			if (!(err instanceof WebTransportError) || err.code !== E_LIMIT_EXCEEDED)
+				throw err;
 			lastErr = err;
 			await Bun.sleep(100);
 		}
@@ -61,12 +72,20 @@ describe("limit boundaries (P0.4)", () => {
 			for (const s of succeeded) s.session.close();
 
 			// Rejections must occur, and the server must account for them.
+			expect(succeeded.length, "burst must also admit clients").toBeGreaterThan(
+				0,
+			);
 			expect(failed.length).toBeGreaterThan(0);
 			for (const result of failed) {
-				expect(result.err).toMatchObject({ code: E_LIMIT_EXCEEDED });
+				expect(result.err).toBeInstanceOf(WebTransportError);
+				expect(result.err).toMatchObject({
+					code: E_LIMIT_EXCEEDED,
+				});
 			}
 			const m = server.metricsSnapshot();
-			expect(m.limitExceededCount).toBeGreaterThanOrEqual(1);
+			expect(m.limitExceededCount, "one count per burst refusal").toBe(
+				failed.length,
+			);
 
 			// Successes complete: once the burst drains and in-flight returns to zero,
 			// a fresh handshake proceeds normally, proving the cap is not permanent.
@@ -99,6 +118,7 @@ describe("limit boundaries (P0.4)", () => {
 			onSession: () => {},
 		});
 
+		let refusals = 0;
 		const dialWithJitteredRetry = async (): Promise<
 			Awaited<ReturnType<typeof connect>>
 		> => {
@@ -111,6 +131,12 @@ describe("limit boundaries (P0.4)", () => {
 						limits: { handshakeTimeoutMs: 1500 },
 					});
 				} catch (err) {
+					if (
+						!(err instanceof WebTransportError) ||
+						err.code !== E_LIMIT_EXCEEDED
+					)
+						throw err;
+					refusals++;
 					lastErr = err;
 					// Jitter is load-bearing: a fixed timer re-arrives as the
 					// same synchronized wave the server just refused.
@@ -124,17 +150,28 @@ describe("limit boundaries (P0.4)", () => {
 		try {
 			const burst = 24;
 			const started = performance.now();
-			const sessions = await Promise.all(
+			const settled = await Promise.allSettled(
 				Array.from({ length: burst }, () => dialWithJitteredRetry()),
 			);
 			const elapsedMs = performance.now() - started;
+			const sessions = settled.map((result) => {
+				if (result.status === "rejected") throw result.reason;
+				return result.value;
+			});
 
 			// Every client established — zero terminal failures.
 			expect(sessions.length).toBe(burst);
 			// The wave really was refused at the boundary (the retry path was
 			// exercised, not bypassed by a lucky drain).
 			const m = server.metricsSnapshot();
-			expect(m.limitExceededCount).toBeGreaterThanOrEqual(1);
+			expect(
+				refusals,
+				"retry path must observe capacity errors",
+			).toBeGreaterThan(0);
+			expect(m.limitExceededCount, "one count per retried refusal").toBe(
+				refusals,
+			);
+			expect(m.sessionsActive).toBe(burst);
 			// "Hiccup, not outage": the whole burst clears well inside the
 			// retry schedule's own worst case.
 			expect(elapsedMs).toBeLessThan(10_000);
@@ -165,7 +202,8 @@ describe("limit boundaries (P0.4)", () => {
 			}
 			expect(accepted.length).toBe(limit);
 
-			// The server refuses CONNECT before replying with a success status.
+			const beforeRefusal = server.metricsSnapshot().limitExceededCount;
+			// A single excess CONNECT must account for exactly one refusal.
 			await expect(
 				connect(`https://127.0.0.1:${server.address.port}`, {
 					tls: { insecureSkipVerify: true },
@@ -176,7 +214,10 @@ describe("limit boundaries (P0.4)", () => {
 			// are still open.
 			const m = server.metricsSnapshot();
 			expect(m.sessionsActive).toBe(limit);
-			expect(m.limitExceededCount).toBeGreaterThanOrEqual(1);
+			expect(
+				m.limitExceededCount - beforeRefusal,
+				"single excess admission count",
+			).toBe(1);
 			for (const session of accepted) {
 				const ended = await Promise.race([
 					session.closed.then(() => true),
@@ -221,7 +262,7 @@ describe("limit boundaries (P0.4)", () => {
 			},
 		);
 		try {
-			await serverReady;
+			await withTimeout(serverReady, 3000, "server stream session");
 			expect(serverSession).not.toBeNull();
 
 			const opened: any[] = [];
@@ -271,7 +312,7 @@ describe("limit boundaries (P0.4)", () => {
 			},
 		);
 		try {
-			await serverReady;
+			await withTimeout(serverReady, 3000, "server stream session");
 			expect(serverSession).not.toBeNull();
 
 			const opened: any[] = [];
@@ -319,9 +360,11 @@ describe("limit boundaries (P0.4)", () => {
 		);
 		try {
 			const first = await client.createBidirectionalStream();
-			const secondPromise = client.createBidirectionalStream({
-				waitUntilAvailable: true,
-			});
+			const secondPromise = withTimeout(
+				client.createBidirectionalStream({ waitUntilAvailable: true }),
+				1500,
+				"waitUntilAvailable stream",
+			);
 			expect(
 				await Promise.race([
 					secondPromise.then(() => "opened"),
@@ -329,12 +372,7 @@ describe("limit boundaries (P0.4)", () => {
 				]),
 			).toBe("pending");
 			first.destroy();
-			const second = await Promise.race([
-				secondPromise,
-				Bun.sleep(2000).then(() => {
-					throw new Error("timeout waiting for waitUntilAvailable stream");
-				}),
-			]);
+			const second = await secondPromise;
 			expect(second).toBeDefined();
 			second.destroy();
 		} finally {
@@ -432,56 +470,55 @@ describe("limit boundaries (P0.4)", () => {
 		const serverA = createServer({
 			port: 0,
 			tls: { certPem: "", keyPem: "" },
-			onSession: async (s) => {
-				await forEachWithTimeout(
-					s.incomingDatagrams(),
-					5000,
-					"boundary limits server close A incoming datagram",
-					async () => undefined,
-				);
+			onSession: () => {},
+		});
+		let resolveB!: (s: import("../../../src/index.js").ServerSession) => void;
+		const readyB = new Promise<import("../../../src/index.js").ServerSession>(
+			(resolve) => {
+				resolveB = resolve;
 			},
-		});
-
-		let serverBSession: any = null;
-		let resolveServerBReady!: () => void;
-		const serverBReady = new Promise<void>((r) => {
-			resolveServerBReady = r;
-		});
+		);
 		const serverB = createServer({
 			port: 0,
 			tls: { certPem: "", keyPem: "" },
-			onSession: async (s) => {
-				serverBSession = s;
-				resolveServerBReady();
-				await forEachWithTimeout(
-					s.incomingDatagrams(),
-					5000,
-					"boundary limits server close B incoming datagram",
-					async () => undefined,
-				);
-			},
+			onSession: resolveB,
 		});
-
-		const clientB = await connectWithRetry(
-			`https://127.0.0.1:${serverB.address.port}`,
-			{
-				tls: { insecureSkipVerify: true },
-			},
-		);
+		let clientA: Awaited<ReturnType<typeof connect>> | undefined;
+		let clientB: Awaited<ReturnType<typeof connect>> | undefined;
 		try {
-			await Promise.race([
-				serverBReady,
-				Bun.sleep(2000).then(() => {
-					throw new Error("timeout waiting for server B session");
-				}),
-			]);
+			clientB = await connectWithRetry(
+				`https://127.0.0.1:${serverB.address.port}`,
+				{ tls: { insecureSkipVerify: true } },
+			);
+			const sessionB = await withTimeout(readyB, 2000, "server B accepted");
+			clientA = await connectWithRetry(
+				`https://127.0.0.1:${serverA.address.port}`,
+				{ tls: { insecureSkipVerify: true } },
+			);
+			expect(serverA.metricsSnapshot().sessionsActive).toBe(1);
+			expect(serverB.metricsSnapshot().sessionsActive).toBe(1);
 			await serverA.close();
-			await expect(
-				serverBSession.sendDatagram(new Uint8Array(64)),
-			).resolves.toBe(undefined);
+			expect(
+				await withTimeout(clientA.closed, 5000, "owned session closed"),
+			).toMatchObject({ code: 3993, reason: "E_SERVER_CLOSING" });
+			expect(serverA.metricsSnapshot().sessionsActive).toBe(0);
+			expect(
+				serverB.metricsSnapshot().sessionsActive,
+				"other server retains its session",
+			).toBe(1);
+			const payload = new Uint8Array(64).fill(0x5a);
+			await expect(sessionB.sendDatagram(payload)).resolves.toBeUndefined();
+			const packet = await nextWithTimeout(
+				clientB.incomingDatagrams()[Symbol.asyncIterator](),
+				2000,
+				"B remains usable after A shutdown",
+			);
+			expect(packet.done).toBe(false);
+			expect(packet.value).toEqual(new Uint8Array(64).fill(0x5a));
 		} finally {
-			clientB.close();
-			await serverB.close();
+			clientA?.close();
+			clientB?.close();
+			await Promise.all([serverA.close(), serverB.close()]);
 		}
 	}, 15000);
 });

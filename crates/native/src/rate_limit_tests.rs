@@ -432,6 +432,36 @@ fn test_zero_burst_admits_nothing_in_both_limiters() {
     cleanup_server_entries(sid);
 }
 
+#[test]
+fn zero_ip_burst_refuses_without_allocating_session_keys() {
+    let owner = 0xfe10_0002;
+    let ip: IpAddr = "198.51.100.41".parse().unwrap();
+    let prefix: IpAddr = "198.51.100.0".parse().unwrap();
+    assert!(!try_acquire_per_ip_session_with_prefix(owner, ip, 0, 100));
+    assert!(
+        !PER_IP_SESSIONS.contains_key(&(owner, ip)),
+        "zero IP cap retained an address key"
+    );
+    assert!(!PER_PREFIX_SESSIONS.contains_key(&(owner, prefix)));
+    assert!(try_acquire_per_ip_session_with_prefix(owner, ip, 1, 1));
+    release_per_ip_session(owner, ip);
+}
+
+#[test]
+fn zero_prefix_burst_refuses_without_allocating_session_keys() {
+    let owner = 0xfe10_0003;
+    let ip: IpAddr = "2001:db8:5:6:7::42".parse().unwrap();
+    let prefix: IpAddr = "2001:db8:5:6::".parse().unwrap();
+    assert!(!try_acquire_per_ip_session_with_prefix(owner, ip, 40, 0));
+    assert!(
+        !PER_PREFIX_SESSIONS.contains_key(&(owner, prefix)),
+        "zero prefix cap retained a subnet key"
+    );
+    assert!(!PER_IP_SESSIONS.contains_key(&(owner, ip)));
+    assert!(try_acquire_per_ip_session_with_prefix(owner, ip, 1, 1));
+    release_per_ip_session(owner, ip);
+}
+
 /// Concurrent first arrivals must agree on one primary slot. A miss for
 /// the same key cannot draw a second token from the overflow bucket.
 fn check_concurrent_first_arrivals(same_peer: bool) {
@@ -518,4 +548,17 @@ fn last_release_reclaims_both_session_keys_without_discarding_live_counts() {
     release_per_ip_session(server, ip);
     assert!(!PER_IP_SESSIONS.contains_key(&(server, ip)));
     assert!(!PER_PREFIX_SESSIONS.contains_key(&(server, prefix)));
+}
+
+#[cfg(miri)]
+#[test]
+fn miri_table_crosses_capacity() {
+    assert_eq!(MAX_BUCKETS_PER_TABLE, 65_536);
+    let table = BucketTable::with_cap(16);
+    for n in 0..66_u32 {
+        let ip = IpAddr::V4(Ipv4Addr::from(0x0a00_0000 + n));
+        table.try_acquire(9106, ip, 0.0, 1.0);
+    }
+    assert_eq!(table.map.len(), 16);
+    assert_eq!(table.overflow.len(), 1);
 }

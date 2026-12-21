@@ -29,6 +29,20 @@ function streamOpenOptions(
 		: { waitUntilAvailable: options.waitUntilAvailable };
 }
 
+// A raw session has one incoming-stream handler and one datagram handler.
+// Session numbers can repeat on different connections. Key ownership by the
+// session object so the entry expires with it, even when wrappers are dropped.
+type WebSurface = {
+	transport: WasmWebTransport;
+	strict: boolean;
+	readableType: "bytes" | "default";
+	incomingDatagrams?: AsyncIterable<Uint8Array>;
+};
+const surfaces = new WeakMap<
+	WasmSession,
+	"callbacks" | "creating" | WebSurface
+>();
+
 /**
  * Server-session facade over {@link WasmSession}, shaped like the native
  * `ServerSession` so one server codebase runs on either backend.
@@ -42,9 +56,6 @@ function streamOpenOptions(
 export class WasmServerSession {
 	readonly #session: WasmSession;
 	readonly #options: WasmWebTransportOptions;
-	#wt: WasmWebTransport | null = null;
-	#usedCallbacks = false;
-	#incomingDatagrams: AsyncIterable<Uint8Array> | null = null;
 
 	constructor(session: WasmSession, options: WasmWebTransportOptions = {}) {
 		// Not a W3C constructor: null and unknown keys are refused as on every
@@ -57,36 +68,70 @@ export class WasmServerSession {
 		]);
 		validateW3CWrapOptions(options);
 		this.#session = session;
-		this.#options = options;
+		this.#options = {
+			strictW3CErrors: options.strictW3CErrors,
+			datagramsReadableType: options.datagramsReadableType,
+		};
 	}
 
 	/**
 	 * The lazily-built W3C view. Mutually exclusive with the deprecated
 	 * callback API, which owns the same single-slot session callbacks.
 	 */
-	#web(): WasmWebTransport {
-		if (this.#usedCallbacks) {
+	#surface(): WebSurface {
+		const owner = surfaces.get(this.#session);
+		const strict = this.#options.strictW3CErrors === true;
+		const readableType = this.#options.datagramsReadableType ?? "default";
+		if (owner === "callbacks") {
 			throw createW3CMappedError(
 				E_INVALID_ARGUMENT,
 				"E_INVALID_ARGUMENT: the deprecated onDatagram/onIncomingStream callbacks and the W3C stream surface are mutually exclusive on one session",
-				this.#options.strictW3CErrors,
+				strict,
 			);
 		}
-		if (!this.#wt) {
-			this.#wt = new WasmWebTransport(this.#session, this.#options, true);
+		if (owner) {
+			if (
+				owner === "creating" ||
+				owner.strict !== strict ||
+				owner.readableType !== readableType
+			) {
+				throw createW3CMappedError(
+					E_INVALID_ARGUMENT,
+					"E_INVALID_ARGUMENT: the W3C stream surface is already in use on this session",
+					strict,
+				);
+			}
+			return owner;
 		}
-		return this.#wt;
+		surfaces.set(this.#session, "creating");
+		try {
+			const surface = {
+				transport: new WasmWebTransport(this.#session, this.#options, true),
+				strict,
+				readableType,
+			};
+			surfaces.set(this.#session, surface);
+			return surface;
+		} catch (error) {
+			surfaces.delete(this.#session);
+			throw error;
+		}
+	}
+
+	#web(): WasmWebTransport {
+		return this.#surface().transport;
 	}
 
 	#markCallbackUse(): void {
-		if (this.#wt) {
+		const owner = surfaces.get(this.#session);
+		if (owner && owner !== "callbacks") {
 			throw createW3CMappedError(
 				E_INVALID_ARGUMENT,
 				"E_INVALID_ARGUMENT: the W3C stream surface is already in use on this session",
 				this.#options.strictW3CErrors,
 			);
 		}
-		this.#usedCallbacks = true;
+		surfaces.set(this.#session, "callbacks");
 	}
 
 	/** Session id as a string, matching native `ServerSession.id`. */
@@ -152,9 +197,10 @@ export class WasmServerSession {
 	 * a second view that would fight over the reader lock.
 	 */
 	incomingDatagrams(): AsyncIterable<Uint8Array> {
-		if (!this.#incomingDatagrams) {
-			const readable = this.#web().datagrams.readable;
-			this.#incomingDatagrams = (async function* () {
+		const surface = this.#surface();
+		if (!surface.incomingDatagrams) {
+			const readable = surface.transport.datagrams.readable;
+			surface.incomingDatagrams = (async function* () {
 				const reader = readable.getReader();
 				try {
 					for (;;) {
@@ -167,7 +213,7 @@ export class WasmServerSession {
 				}
 			})();
 		}
-		return this.#incomingDatagrams;
+		return surface.incomingDatagrams;
 	}
 
 	get incomingBidirectionalStreams(): ReadableStream<WebTransportBidirectionalStream> {

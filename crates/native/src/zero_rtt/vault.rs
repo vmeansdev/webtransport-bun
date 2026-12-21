@@ -10,26 +10,23 @@ pub(super) type VaultCache = Mutex<LruMap<String, VaultContents>>;
 pub(super) static VAULTS: Lazy<VaultCache> = Lazy::new(|| Mutex::new(LruMap::new(MAX_VAULTS)));
 pub(super) static VAULT_COUNTER: AtomicU64 = AtomicU64::new(1);
 
-/// Parsed TLS identity from a client options JSON blob: the cache key, the
-/// original CA PEM (needed only on a cache-miss build), and the pins.
-pub(super) type ParsedIdentity = (TlsIdentityKey, Option<String>, Vec<[u8; 32]>);
+/// Parsed TLS identity from a client options JSON blob: the cache key and
+/// the trust it was derived from (its CA PEM is needed only on a cache-miss
+/// build).
+pub(super) type ParsedIdentity = (TlsIdentityKey, crate::client::ClientTrust);
 
 pub(super) fn identity_from_opts_json(
     opts_json: &str,
 ) -> std::result::Result<ParsedIdentity, String> {
     let opts: serde_json::Value = serde_json::from_str(opts_json)
         .map_err(|e| format!("E_INTERNAL: invalid client options JSON: {}", e))?;
-    let tls_opts = opts.get("tls");
-    let insecure_skip_verify = tls_opts
-        .and_then(|t| t.get("insecureSkipVerify")?.as_bool())
-        .unwrap_or(false);
-    let ca_pem = tls_opts
-        .and_then(|t| t.get("caPem")?.as_str())
-        .filter(|s| !s.is_empty())
-        .map(String::from);
-    let pinned_hashes = crate::client::parse_server_certificate_hashes(&opts)?;
-    let key = TlsIdentityKey::new(insecure_skip_verify, ca_pem.as_deref(), &pinned_hashes);
-    Ok((key, ca_pem, pinned_hashes))
+    let trust = crate::client::parse_client_trust(&opts).map_err(|e| e.to_string())?;
+    let key = TlsIdentityKey::new(
+        trust.insecure_skip_verify(),
+        trust.ca_pem(),
+        trust.pinned_hashes(),
+    );
+    Ok((key, trust))
 }
 
 pub(super) fn parse_vault_server_name(
@@ -39,7 +36,7 @@ pub(super) fn parse_vault_server_name(
         .filter(|s| !s.is_empty())
         .map(|s| {
             ServerName::try_from(s.clone())
-                .map_err(|_| format!("E_INTERNAL: invalid vault serverName: {}", s))
+                .map_err(|_| format!("E_INVALID_ARGUMENT: invalid vault serverName: {}", s))
         })
         .transpose()
 }
@@ -48,7 +45,7 @@ pub(super) fn export_vault_inner(
     opts_json: &str,
     server_name: Option<String>,
 ) -> std::result::Result<Option<String>, String> {
-    let (key, _, _) = identity_from_opts_json(opts_json)?;
+    let (key, _) = identity_from_opts_json(opts_json)?;
     let filter = parse_vault_server_name(server_name)?;
     let Some(store) = existing_store_for_identity(&key) else {
         return Ok(None);
@@ -76,6 +73,14 @@ pub(super) fn stash_vault(cache: &VaultCache, contents: VaultContents) -> String
     token
 }
 
+fn holds_vault(cache: &VaultCache, token: &str) -> bool {
+    cache
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+        .get(&token.to_owned())
+        .is_some()
+}
+
 pub(super) fn take_vault(cache: &VaultCache, token: &str) -> Option<VaultContents> {
     cache
         .lock()
@@ -87,11 +92,16 @@ pub(super) fn import_vault_inner(
     opts_json: &str,
     token: &str,
 ) -> std::result::Result<bool, String> {
-    let (key, ca_pem, pinned_hashes) = identity_from_opts_json(opts_json)?;
+    let (key, trust) = identity_from_opts_json(opts_json)?;
+    if !holds_vault(&VAULTS, token) {
+        return Ok(false);
+    }
+    // Built before the vault is taken, and outside its lock: a build that
+    // fails must not cost the tickets.
+    let (_, store) = shared_tls_for_identity(&key, trust.ca_pem(), trust.pinned_hashes())?;
     let Some(contents) = take_vault(&VAULTS, token) else {
         return Ok(false);
     };
-    let (_, store) = shared_tls_for_identity(&key, ca_pem.as_deref(), &pinned_hashes)?;
     store.absorb(contents);
     Ok(true)
 }

@@ -155,8 +155,10 @@ mod tests {
         let dgram = build_datagram(QStreamIdType::Valid, PAYLOAD);
         let dgram_write_size = dgram.write_size();
 
-        let mut buffer = vec![0; dgram_write_size - 1];
+        let mut buffer = vec![0xa5; dgram_write_size - 1];
+        let before = buffer.clone();
         assert!(dgram.write(&mut buffer).is_err());
+        assert_eq!(buffer, before, "short datagram preserves destination");
     }
 
     mod utils {

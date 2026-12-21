@@ -1,11 +1,8 @@
 use super::*;
+use crate::session::SendRefusal;
 
-fn cfg(pps: u64, clump: usize) -> PacerConfig {
-    PacerConfig {
-        pps,
-        clump,
-        queue_ms: QUEUE_MS_DEFAULT,
-    }
+fn cfg(pps: u64, clump: u64) -> PacerConfig {
+    pacer_config(pps, Some(clump), None)
 }
 
 #[test]
@@ -85,29 +82,6 @@ fn a_cursor_past_the_horizon_restarts_instead_of_bursting() {
     assert_eq!(RESETS.load(Ordering::Relaxed), before + 1);
 }
 
-/// The paced envelope is a set: every target carries its own decision, and a
-/// refusal is reported at its own index rather than implied by a boundary
-/// the caller has to reconstruct.
-#[test]
-fn admission_answers_per_index_and_agrees_with_the_count() {
-    let decisions = admit_per_index(0, 5, 3);
-    assert_eq!(decisions, vec![true, true, true, false, false]);
-    assert_eq!(
-        decisions.len(),
-        5,
-        "every offered target gets a decision, refused ones included"
-    );
-
-    for (pending, wanted, bound) in [(0u64, 10usize, 4u64), (15, 10, 18_750), (99_999, 10, 8)] {
-        let per_index = admit_per_index(pending, wanted, bound);
-        assert_eq!(
-            per_index.iter().filter(|admit| **admit).count(),
-            admit_count(pending, wanted, bound),
-            "one bound, two readings of it, which must never disagree"
-        );
-    }
-}
-
 #[test]
 fn the_jobs_target_ids_match_the_admitted_indices() {
     let _serial = SUBMIT_TESTS.lock().unwrap_or_else(|p| p.into_inner());
@@ -115,11 +89,11 @@ fn the_jobs_target_ids_match_the_admitted_indices() {
     // job before it is sent. Restore the process-wide queue before asserting.
     let owner = u64::MAX - 104;
     let targets = ["a", "cc", "ddd", "b", "e"].map(str::to_string);
-    pacer().queue.lock().unwrap().thread_running = true;
-    let outcome = submit(&cfg(12, 1), owner, &targets, &[1, 2]);
+    pacer().queue.lock().unwrap().worker = Worker::Running;
+    let outcome = submit(&cfg(12, 1), owner, targets.to_vec(), vec![1, 2]);
     let (job, pending, bytes) = {
         let mut queue = pacer().queue.lock().unwrap();
-        queue.thread_running = false;
+        queue.worker = Worker::Stopped;
         let pending = std::mem::take(&mut queue.pending_targets);
         let bytes = std::mem::take(&mut queue.pending_bytes);
         (queue.jobs.pop_front(), pending, bytes)
@@ -133,10 +107,7 @@ fn the_jobs_target_ids_match_the_admitted_indices() {
     assert_eq!(job.bytes, bytes);
     assert_eq!(outcome.sent, 3);
     assert_eq!(outcome.failed, [3, 4]);
-    assert_eq!(
-        outcome.codes,
-        [crate::datagram_mirror::MirrorFailure::WouldBlock as u8; 2]
-    );
+    assert_eq!(outcome.codes, [3; 2]);
     assert_eq!(queue_totals(), (0, 0, 0));
 }
 
@@ -162,10 +133,10 @@ fn the_reports_ring_is_fifo_owner_scoped_bounded_and_accounts_for_every_failure(
     let owner = 0x5eed_0001;
     let other = 0x5eed_0002;
 
-    record_report(owner, "a", "E_SESSION_CLOSED");
-    record_report(other, "not-mine", "E_SESSION_CLOSED");
-    record_report(owner, "b", WOULD_BLOCK);
-    record_report(owner, "c", "E_QUEUE_FULL");
+    record_report(owner, "a", SendRefusal::SessionClosed);
+    record_report(other, "not-mine", SendRefusal::SessionClosed);
+    record_report(owner, "b", SendRefusal::WouldBlock);
+    record_report(owner, "c", SendRefusal::QueueFull);
 
     // Every drain in this test adds to this, whichever owner it was for, so
     // the closing identity counts what actually left the ring.
@@ -184,45 +155,24 @@ fn the_reports_ring_is_fifo_owner_scoped_bounded_and_accounts_for_every_failure(
     let first = take(owner, 2);
     assert_eq!(
         first,
-        vec![
-            (
-                "a".to_string(),
-                crate::datagram_mirror::MirrorFailure::SessionClosed as u8
-            ),
-            (
-                "b".to_string(),
-                crate::datagram_mirror::MirrorFailure::WouldBlock as u8
-            ),
-        ],
+        vec![("a".to_string(), 1), ("b".to_string(), 3),],
         "oldest first, another owner's entry stepped over rather than taken"
     );
     let rest = take(owner, 16);
     assert_eq!(rest.len(), 1, "max is respected, the remainder stays");
-    assert_eq!(
-        rest[0],
-        (
-            "c".into(),
-            crate::datagram_mirror::MirrorFailure::QueueFull as u8
-        )
-    );
+    assert_eq!(rest[0], ("c".into(), 2));
     assert!(
         take(owner, 16).is_empty(),
         "a drained ring is empty, and an empty drain is not an error"
     );
 
     // The other owner's entry survived every drain above.
-    assert_eq!(
-        take(other, 16),
-        vec![(
-            "not-mine".into(),
-            crate::datagram_mirror::MirrorFailure::SessionClosed as u8
-        )]
-    );
+    assert_eq!(take(other, 16), vec![("not-mine".into(), 1)]);
 
     // Overflow: one past capacity drops exactly one, oldest, and says so.
     let dropped_before = reports_dropped();
     for index in 0..MIRROR_REPORTS_CAP + 1 {
-        record_report(owner, &format!("t{index}"), "E_SESSION_CLOSED");
+        record_report(owner, &format!("t{index}"), SendRefusal::SessionClosed);
     }
     assert_eq!(
         reports_dropped() - dropped_before,
@@ -234,6 +184,21 @@ fn the_reports_ring_is_fifo_owner_scoped_bounded_and_accounts_for_every_failure(
     assert_eq!(
         survivors[0].0, "t1",
         "the oldest entry is the one that goes"
+    );
+
+    for (index, (target, code)) in survivors.iter().enumerate() {
+        assert_eq!(
+            target,
+            &format!("t{}", index + 1),
+            "incorrect surviving report at {index}"
+        );
+        assert_eq!(*code, 1);
+    }
+    assert!(take(owner, 1).is_empty());
+    assert_eq!(drained, 4100);
+    assert_eq!(
+        DEFERRED_FAILURES.load(Ordering::Relaxed) - failures_before,
+        4101
     );
 
     // The identity every other number here rests on: a report is either
@@ -252,28 +217,40 @@ fn admission_refuses_only_the_tail_past_the_bound() {
     assert_eq!(admit_count(15_000, 10_000, 18_750), 3_750);
     assert_eq!(admit_count(18_750, 10_000, 18_750), 0);
     assert_eq!(admit_count(99_999, 10, 18_750), 0);
+    for (pending, bound, expected) in [(0, 4, 4), (15, 18_750, 10), (99_999, 8, 0)] {
+        assert_eq!(
+            admit_count(pending, 10, bound),
+            expected,
+            "pending {pending}"
+        );
+    }
 }
 
-/// Replay of the admission rule against a drain that achieves `achieved_pps`.
-///
-/// This is the submit side and the release side of the real code — the
-/// `admit_count` bound, and the clump-by-clump release the drain performs —
-/// with wall time replaced by a 1 ms step so a 60 s window is a test. It
-/// exists to answer one question with arithmetic instead of a cable run:
-/// what queue latencies are *reachable* at a given refusal count.
-///
-/// Returns `(refused targets, worst time a target spent queued)`.
+/// Deterministic FIFO model with the real target admission rule and a
+/// constant service rate. Each tick admits before draining. Timestamps
+/// are zero-based millisecond buckets. This model does not simulate
+/// worker clumps, scheduling pauses, socket queues or network delays.
+#[derive(Debug)]
+struct Replay {
+    sent: u64,
+    pending: u64,
+    refused: u64,
+    worst_completed: Duration,
+}
+
 fn replay(
     cfg: &PacerConfig,
     achieved_pps: u64,
     job: usize,
     period_ms: u64,
     seconds: u64,
-) -> (u64, Duration) {
+) -> Replay {
     let mut queued: VecDeque<(u64, u64)> = VecDeque::new(); // (admitted at ms, targets)
     let mut pending = 0u64;
     let mut refused = 0u64;
     let mut worst_ms = 0u64;
+    let mut sent_total = 0;
+    let mut credit = 0;
     for ms in 0..seconds * 1_000 {
         if ms % period_ms == 0 {
             let admitted = admit_count(pending, job, cfg.max_pending()) as u64;
@@ -283,7 +260,9 @@ fn replay(
                 queued.push_back((ms, admitted));
             }
         }
-        let mut budget = achieved_pps / 1_000;
+        credit += achieved_pps;
+        let mut budget = credit / 1000;
+        credit %= 1000;
         while budget > 0 {
             let Some((admitted_at, left)) = queued.front_mut() else {
                 break;
@@ -292,49 +271,66 @@ fn replay(
             *left -= sent;
             budget -= sent;
             pending -= sent;
+            sent_total += sent;
             worst_ms = worst_ms.max(ms - *admitted_at);
             if *left == 0 {
                 queued.pop_front();
             }
         }
     }
-    (refused, Duration::from_millis(worst_ms))
+    Replay {
+        sent: sent_total,
+        pending,
+        refused,
+        worst_completed: Duration::from_millis(worst_ms),
+    }
 }
 
-/// Ticket 18's contradiction, settled: the 250 ms bound is enforced, it is
-/// enforced as a *target count*, and at last night's shape that count is
-/// never approached — so zero refusals is what the bound predicts and the
-/// 2 s spread cannot have been spent in this queue.
 #[test]
-fn a_broadcast_that_is_never_refused_cannot_have_waited_the_bound_in_the_queue() {
-    let cfg = PacerConfig {
-        pps: 75_000,
-        clump: 32,
-        queue_ms: QUEUE_MS_DEFAULT,
-    };
+fn paced_queue_latency_depends_on_actual_service_and_arrivals() {
+    let cfg = cfg(75_000, 32);
     assert_eq!(cfg.max_pending(), 18_750);
 
     // Last night's shape: 10 000 targets per broadcast at 5 Hz — 50 k
     // targets/s offered against a 75 k schedule.
-    let (refused, worst) = replay(&cfg, cfg.pps, 10_000, 200, 60);
+    let fast = replay(&cfg, cfg.pps(), 10_000, 200, 60);
+    assert_eq!((fast.sent, fast.pending), (3_000_000, 0));
+    let refused = fast.refused;
+    let worst = fast.worst_completed;
+    assert_eq!(worst, Duration::from_millis(133));
     assert_eq!(refused, 0, "a drain above the offered rate refuses nothing");
     assert!(
-        worst < Duration::from_millis(cfg.queue_ms),
+        worst < Duration::from_millis(cfg.queue_ms()),
         "queue latency {worst:?} at the configured rate must stay under the bound"
     );
 
-    // The queue can only hold a target for ~2 s if the drain runs at about
-    // `max_pending / 2 s` ≈ 9.4 k pps — and that drain refuses most of what
-    // it is offered, which is precisely what the measured run did not do.
-    let (refused_slow, worst_slow) = replay(&cfg, 9_400, 10_000, 200, 60);
+    // The third broadcast fills the queue to the 18,750-target limit.
+    // The final 200 ms period serves 1,880 of those. With continuous
+    // backlog the total drain is 9,400 * 60, and the final target of a
+    // full queue leaves in bucket ceil(18,750 / 9.4) - 1.
+    let slow = replay(&cfg, 9_400, 10_000, 200, 60);
+    assert_eq!(slow.sent, 564_000, "fractional service credit was lost");
+    assert_eq!(slow.pending, 16_870, "last service period backlog");
+    let refused_slow = slow.refused;
+    assert_eq!(refused_slow, 2_419_130);
+    let worst_slow = slow.worst_completed;
+    assert_eq!(worst_slow, Duration::from_millis(1994));
     assert!(
         worst_slow >= Duration::from_millis(1_800),
         "a 9.4 k drain should park targets for ~2 s, saw {worst_slow:?}"
     );
     assert!(
         refused_slow > 2_000_000,
-        "reaching a 2 s queue means refusing millions of targets, saw {refused_slow}"
+        "slow service at this offered rate must refuse millions, saw {refused_slow}"
     );
+    // No refusals alone cannot bound queue residence. This isolated
+    // submission waits over two seconds at a slower constant drain.
+    let sparse = replay(&cfg, 4_000, 10_000, 3_000, 3);
+    assert_eq!(
+        (sparse.sent, sparse.pending, sparse.refused),
+        (10_000, 0, 0)
+    );
+    assert_eq!(sparse.worst_completed, Duration::from_millis(2499));
 }
 
 /// The other half of the answer: `queue_ms` is milliseconds *at the
@@ -343,31 +339,23 @@ fn a_broadcast_that_is_never_refused_cannot_have_waited_the_bound_in_the_queue()
 /// paced number.
 #[test]
 fn the_queue_bound_is_a_target_count_and_only_nominally_a_duration() {
-    let cfg = PacerConfig {
-        pps: 75_000,
-        clump: 32,
-        queue_ms: QUEUE_MS_DEFAULT,
-    };
+    let cfg = cfg(75_000, 32);
     let bound = cfg.max_pending();
     assert_eq!(
-        bound * 1_000 / cfg.pps,
-        cfg.queue_ms,
+        bound * 1_000 / cfg.pps(),
+        cfg.queue_ms(),
         "nominal by construction"
     );
     assert_eq!(
-        bound * 1_000 / (cfg.pps / 2),
-        cfg.queue_ms * 2,
+        bound * 1_000 / (cfg.pps() / 2),
+        cfg.queue_ms() * 2,
         "the same bound is twice the wall time at half the achieved rate"
     );
 }
 
 #[test]
 fn the_admission_bound_is_at_least_one_clump() {
-    let tiny = PacerConfig {
-        pps: 10,
-        clump: 32,
-        queue_ms: 1,
-    };
+    let tiny = pacer_config(10, Some(32), Some(1));
     assert_eq!(tiny.max_pending(), 32);
 }
 
@@ -400,27 +388,108 @@ fn a_failed_spawn_admits_nothing_and_leaves_nothing_queued() {
     }
     let failures_before = THREAD_START_FAILURES.load(Ordering::Relaxed);
     let targets: Vec<String> = (0..5).map(|i| format!("t{i}")).collect();
-    let outcome = submit(&cfg(30_000, 32), owner, &targets, &[9; 16]);
+    let outcome = submit(&cfg(30_000, 32), owner, targets.clone(), vec![9; 16]);
     FAIL_SPAWN_FOR_TESTS.store(false, Ordering::SeqCst);
 
     assert_eq!(outcome.sent, 0, "nothing is admitted without a worker");
     assert_eq!(outcome.failed, vec![0u32, 1, 2, 3, 4]);
     // WouldBlock is the refusal code the facade surfaces as E_QUEUE_FULL.
-    assert_eq!(
-        outcome.codes,
-        [crate::datagram_mirror::MirrorFailure::WouldBlock as u8; 5]
-    );
+    assert_eq!(outcome.codes, [3; 5]);
     assert_eq!(queue_totals(), (0, 0, 0));
     assert!(THREAD_START_FAILURES.load(Ordering::Relaxed) > failures_before);
     let reported = drain_reports(owner, 16);
     assert_eq!(reported.len(), 1);
+    assert_eq!(reported[0], ("orphan".into(), 3));
+}
+
+/// A paced call admits the prefix that fits and refuses every later in-cap
+/// index; a failed spawn refuses all of them.
+#[test]
+fn a_submission_admits_the_prefix_that_fits_and_a_failed_spawn_refuses_it_all() {
+    let _serial = SUBMIT_TESTS.lock().unwrap_or_else(|p| p.into_inner());
+    let owner = u64::MAX - 105;
+    let targets: Vec<String> = (0..10).map(|i| format!("p{i}")).collect();
+    // A simulated running worker, so the job stays queued for inspection.
+    pacer().queue.lock().unwrap().worker = Worker::Running;
+    let outcome = submit(&cfg(12, 1), owner, targets.clone(), vec![1]);
+    let job = {
+        let mut queue = pacer().queue.lock().unwrap();
+        queue.worker = Worker::Stopped;
+        queue.pending_targets = 0;
+        queue.pending_bytes = 0;
+        queue.jobs.pop_front()
+    };
+    assert_eq!(outcome.sent, 3, "paced prefix of ten with room for three");
+    assert_eq!(outcome.failed, (3..10).collect::<Vec<u32>>());
+    assert_eq!(outcome.codes, [3; 7]);
+    let job = job.expect("the admitted prefix is queued");
+    assert_eq!(job.targets, targets[..3]);
+    assert_eq!(job.targets.capacity(), 3, "the refused tail is not kept");
+
+    FAIL_SPAWN_FOR_TESTS.store(true, Ordering::SeqCst);
+    let refused = submit(&cfg(12, 1), owner, targets, vec![1]);
+    FAIL_SPAWN_FOR_TESTS.store(false, Ordering::SeqCst);
+    assert_eq!(refused.sent, 0, "a failed spawn refuses every index");
+    assert_eq!(refused.failed, (0..10).collect::<Vec<u32>>());
+    assert_eq!(refused.codes, [3; 10]);
+    assert_eq!(queue_totals(), (0, 0, 0));
+}
+
+/// One worker at most: a submission starts one only from `Stopped`, joins a
+/// `Running` one, and admits nothing while a dead one is `Recovering`.
+#[test]
+fn a_submission_starts_a_worker_only_from_stopped() {
+    let _serial = SUBMIT_TESTS.lock().unwrap_or_else(|p| p.into_inner());
+    let owner = u64::MAX - 106;
+    let worker = || pacer().queue.lock().unwrap().worker;
+    let set = |state| pacer().queue.lock().unwrap().worker = state;
+    // Any spawn attempt fails, so an attempt shows up as a refusal.
+    FAIL_SPAWN_FOR_TESTS.store(true, Ordering::SeqCst);
+    let failures = || THREAD_START_FAILURES.load(Ordering::Relaxed);
+    let pair = || vec!["w0".to_string(), "w1".to_string()];
+
+    set(Worker::Running);
+    let before = failures();
+    let joined = submit(&cfg(30_000, 32), owner, pair(), vec![1]);
+    let joined_failures = failures() - before;
+    let joined_worker = worker();
+    {
+        let mut queue = pacer().queue.lock().unwrap();
+        queue.jobs.clear();
+        queue.pending_targets = 0;
+        queue.pending_bytes = 0;
+    }
+
+    set(Worker::Recovering);
+    let before = failures();
+    let recovering = submit(&cfg(30_000, 32), owner, pair(), vec![1]);
+    let recovering_failures = failures() - before;
+    let recovering_worker = worker();
+    let recovering_queue = queue_totals();
+
+    set(Worker::Stopped);
+    let before = failures();
+    let stopped = submit(&cfg(30_000, 32), owner, pair(), vec![1]);
+    let stopped_failures = failures() - before;
+    FAIL_SPAWN_FOR_TESTS.store(false, Ordering::SeqCst);
+
     assert_eq!(
-        reported[0],
-        (
-            "orphan".into(),
-            crate::datagram_mirror::MirrorFailure::WouldBlock as u8
-        )
+        (joined.sent, joined_failures, joined_worker),
+        (2, 0, Worker::Running),
+        "a running worker takes the job without a second spawn"
     );
+    assert_eq!(
+        (recovering.sent, recovering_failures, recovering_worker),
+        (0, 0, Worker::Recovering),
+        "nothing is admitted or spawned during recovery"
+    );
+    assert_eq!(recovering_queue, (0, 0, 0));
+    assert_eq!(
+        (stopped.sent, stopped_failures, worker()),
+        (0, 1, Worker::Stopped),
+        "a stopped worker is started, and a failed start leaves it stopped"
+    );
+    assert_eq!(queue_totals(), (0, 0, 0));
 }
 
 #[test]
@@ -429,16 +498,22 @@ fn a_raw_call_past_the_cap_reports_the_tail_instead_of_panicking() {
     FAIL_SPAWN_FOR_TESTS.store(true, Ordering::SeqCst);
     let cap = crate::datagram_mirror::DATAGRAM_MIRROR_MAX as usize;
     let targets: Vec<String> = (0..cap + 3).map(|i| format!("t{i}")).collect();
-    let outcome = submit(&cfg(30_000, 32), u64::MAX - 102, &targets, &[0; 8]);
+    let outcome = submit(
+        &cfg(30_000, 32),
+        u64::MAX - 102,
+        targets.clone(),
+        vec![0; 8],
+    );
     FAIL_SPAWN_FOR_TESTS.store(false, Ordering::SeqCst);
 
     assert_eq!(outcome.sent, 0);
     assert_eq!(outcome.failed, (0..cap as u32 + 3).collect::<Vec<_>>());
     assert_eq!(outcome.codes.len(), cap + 3);
     let tail: Vec<u8> = outcome.codes[outcome.codes.len() - 3..].to_vec();
-    assert!(tail
-        .iter()
-        .all(|c| *c == crate::datagram_mirror::MirrorFailure::TooManyTargets as u8));
+    assert!(
+        tail.iter()
+            .all(|c| *c == crate::datagram_mirror::MirrorFailure::TooManyTargets as u8)
+    );
     assert_eq!(queue_totals(), (0, 0, 0));
 }
 
@@ -455,16 +530,16 @@ fn the_paced_mirror_counts_what_it_offers_and_hands_it_to_the_schedule() {
     let over_cap = crate::session::send_datagram_mirror_paced_with(
         &cfg(30_000, 32),
         owner,
-        &targets,
-        &[7; 8],
+        targets.clone(),
+        vec![7; 8],
         &metrics,
     );
     let pair = ["a".to_string(), "b".to_string()];
     let small = crate::session::send_datagram_mirror_paced_with(
         &cfg(30_000, 32),
         owner,
-        &pair,
-        &[7; 8],
+        pair.to_vec(),
+        vec![7; 8],
         &metrics,
     );
     FAIL_SPAWN_FOR_TESTS.store(false, Ordering::SeqCst);
@@ -494,7 +569,7 @@ fn the_paced_mirror_counts_what_it_offers_and_hands_it_to_the_schedule() {
 
     // With no worker the schedule admits nothing: every in-cap target comes
     // back WouldBlock and the tail TooManyTargets, as `submit` answers.
-    let would_block = crate::datagram_mirror::MirrorFailure::WouldBlock as u8;
+    let would_block = 3;
     let too_many = crate::datagram_mirror::MirrorFailure::TooManyTargets as u8;
     assert_eq!(over_cap.sent, 0);
     assert_eq!(over_cap.failed, (0..cap as u32 + 3).collect::<Vec<_>>());
@@ -556,15 +631,21 @@ fn the_byte_cap_charges_the_payload_once_and_each_target() {
 fn the_option_reconciles_against_the_one_process_configuration() {
     let a = pacer_config(30_000, Some(32), None);
     assert_eq!(a, cfg(30_000, 32));
-    assert_eq!(pacer_config(1, Some(999), Some(0)).clump, CLUMP_MAX);
-    assert_eq!(pacer_config(1, Some(0), Some(0)).queue_ms, 1);
+    assert_eq!(pacer_config(1, Some(999), Some(0)).clump(), CLUMP_MAX);
+    assert_eq!(
+        pacer_config(1, Some(0), Some(0)).queue_ms(),
+        1,
+        "a zero window clamps to one millisecond"
+    );
     assert!(reconcile(Some(&a), &a).is_ok());
     let b = pacer_config(60_000, Some(32), None);
     let conflict = reconcile(Some(&a), &b).unwrap_err();
     assert!(conflict.contains("conflicts"), "{conflict}");
-    assert!(reconcile(None, &a)
-        .unwrap_err()
-        .contains("resolved the egress pacer as off"));
+    assert!(
+        reconcile(None, &a)
+            .unwrap_err()
+            .contains("resolved the egress pacer as off")
+    );
 }
 
 const CHILD: &str = "WT_TEST_PACER_CONFIG_CHILD";
@@ -588,52 +669,83 @@ fn the_process_configuration_and_priority_have_explicit_defaults() {
         } else {
             assert_eq!(
                 config().copied(),
-                Some(PacerConfig {
-                    pps: 30_000,
-                    clump: 32,
-                    queue_ms: 250,
-                })
+                Some(pacer_config(30_000, Some(32), Some(250)))
             );
-            assert_eq!(json["requestedNice"], -5);
-            assert_eq!(json["requestedSchedRrPriority"], 31);
+            if mode == "explicit" {
+                assert_eq!(json["requestedNice"], -5);
+                assert_eq!(json["requestedSchedRrPriority"], 31);
+                // Do not launch a worker with real-time privileges.
+                return;
+            }
+            assert_eq!(mode, "paced");
+            assert_eq!(json.get("requestedNice"), Some(&serde_json::Value::Null));
+            assert_eq!(
+                json.get("requestedSchedRrPriority"),
+                Some(&serde_json::Value::Null)
+            );
         }
+        // This method resolves the cached process configuration too.
+        // Keep its off and on checks in this isolated child, independent
+        // of a caller's WEBTRANSPORT_PACER_PPS.
+        let metrics = crate::server_metrics::ServerMetrics::default();
+        let outcome = crate::session::send_datagram_mirror_paced_for_owner(
+            42,
+            vec!["unknown".into()],
+            b"paced".to_vec(),
+            &metrics,
+        );
+        if mode == "default" {
+            assert!(outcome.is_none(), "unconfigured mirror must be unavailable");
+            assert_eq!(
+                metrics.datagram_mirror_paced_calls.load(Ordering::Acquire),
+                0
+            );
+        } else {
+            let admitted = outcome.expect("configured mirror must admit");
+            assert_eq!(admitted.sent, 1);
+            assert!(admitted.failed.is_empty());
+            assert!(admitted.codes.is_empty());
+            assert_eq!(
+                metrics.datagram_mirror_paced_calls.load(Ordering::Acquire),
+                1
+            );
+            assert_eq!(
+                metrics
+                    .datagram_mirror_paced_targets
+                    .load(Ordering::Acquire),
+                1
+            );
+        }
+        assert_eq!(metrics.datagram_mirror_calls.load(Ordering::Acquire), 0);
         return;
     }
     // Both configuration sources are memoized. Isolate their first read
     // without modifying the environment of any concurrent test.
-    for mode in ["default", "explicit"] {
+    for mode in ["default", "explicit", "paced"] {
         run_pacer_child(mode);
     }
 }
 
 fn run_pacer_child(mode: &str) {
     let mut command = std::process::Command::new(std::env::current_exe().unwrap());
-    command
-        .args(["--exact", std::thread::current().name().unwrap()])
-        .env(CHILD, mode);
+    command.env(CHILD, mode);
     for key in ["PPS", "CLUMP", "QUEUE_MS", "NICE", "SCHED"] {
         command.env_remove(format!("WEBTRANSPORT_PACER_{key}"));
     }
-    if mode == "explicit" {
+    if mode == "paced" {
+        command.env("WEBTRANSPORT_PACER_PPS", "30000");
+    } else if mode == "explicit" {
         command
             .env("WEBTRANSPORT_PACER_PPS", "30000")
             .env("WEBTRANSPORT_PACER_NICE", "-5")
             .env("WEBTRANSPORT_PACER_SCHED", "rr:31");
     }
-    let mut child = command.spawn().unwrap();
-    let deadline = Instant::now() + Duration::from_secs(10);
-    loop {
-        if let Some(status) = child.try_wait().unwrap() {
-            assert!(status.success(), "pacer configuration {mode}");
-            break;
-        }
-        if Instant::now() >= deadline {
-            let _ = child.kill();
-            let _ = child.wait();
-            panic!("pacer configuration {mode} child timed out");
-        }
-        std::thread::sleep(Duration::from_millis(10));
-    }
+    crate::lib_tests::run_exact_child(
+        command,
+        std::thread::current().name().unwrap(),
+        Duration::from_secs(10),
+    )
+    .unwrap_or_else(|e| panic!("pacer configuration {mode}: {e}"));
 }
 
 #[test]
@@ -907,11 +1019,11 @@ fn microbench_schedule_overhead_and_smoothness() {
          spacing ns  p1 {} p50 {} p90 {} p99 {} max {} mean {}\n  \
          longest run of tight departures {worst_run} (bound {burst_bound})\n  \
          schedule cost {:?} total, {:?}/clump\n  stats {}",
-        cfg.clump,
-        cfg.pps,
+        cfg.clump(),
+        cfg.pps(),
         interval,
         wall,
-        (clumps * cfg.clump) as f64 / wall.as_secs_f64(),
+        (clumps * cfg.clump()) as f64 / wall.as_secs_f64(),
         pct(0.01),
         pct(0.50),
         pct(0.90),
@@ -962,6 +1074,10 @@ fn diagnostic_priority_warns_only_for_malformed_configuration() {
 
 #[cfg(target_os = "linux")]
 #[test]
+#[expect(
+    unsafe_code,
+    reason = "the test reads the thread scheduling state back through raw libc calls"
+)]
 fn priority_discloses_the_kernel_result_even_after_scheduler_refusal() {
     // Limit scheduling changes and the achieved snapshot to this child.
     if std::env::var(CHILD).as_deref() != Ok("readback") {
@@ -977,15 +1093,13 @@ fn priority_discloses_the_kernel_result_even_after_scheduler_refusal() {
     *priority_achieved().lock().unwrap() = Some(achieved);
     let value = &priority_json()["achieved"];
     assert!(value["schedErrno"].as_i64().is_some_and(|e| e > 0));
-    // SAFETY: Both getters address this thread and param is valid writable storage.
     let mut param = libc::sched_param { sched_priority: 0 };
-    let nice = unsafe {
-        assert_eq!(libc::sched_getparam(0, &mut param), 0);
-        *libc::__errno_location() = 0;
-        let level = libc::getpriority(libc::PRIO_PROCESS as _, 0);
-        assert_eq!(*libc::__errno_location(), 0);
-        level
-    };
+    // SAFETY: the call addresses this thread and `param` is valid writable storage.
+    assert_eq!(unsafe { libc::sched_getparam(0, &mut param) }, 0);
+    super::priority::clear_errno();
+    // SAFETY: plain integer arguments addressing this thread; no caller memory.
+    let nice = unsafe { libc::getpriority(libc::PRIO_PROCESS as _, 0) };
+    assert_eq!(super::priority::errno(), 0);
     assert_eq!(value["rtPriority"], param.sched_priority);
     assert_eq!(value["nice"], nice);
     if nice != -20 {
@@ -999,6 +1113,10 @@ thread_local! {
 }
 
 #[cfg(target_os = "linux")]
+#[expect(
+    unsafe_code,
+    reason = "the test seam falls through to the raw libc call"
+)]
 pub(super) fn sched_getparam(pid: libc::pid_t, param: &mut libc::sched_param) -> i32 {
     if let Some((status, priority)) = PARAM_RESULT.take() {
         param.sched_priority = priority;
@@ -1022,4 +1140,46 @@ fn priority_uses_the_returned_parameter_only_when_the_query_succeeds() {
         *priority_achieved().lock().unwrap() = Some(achieved);
         assert_eq!(priority_json()["achieved"]["rtPriority"], expected);
     }
+}
+
+/// Replay the schedule without measuring the interpreter's execution time.
+/// The native microbenchmark separately checks wall cost and achieved cadence.
+#[test]
+fn microbench_schedule_overhead_and_smoothness_safety() {
+    let config = cfg(75_000, 32);
+    let step = config.interval();
+    let mut core = PacerCore::new(&config);
+    let start = Instant::now();
+    let mut cursor = start;
+    let mut previous = start;
+    let mut tight = 0;
+    for i in 0..2_000 {
+        // Exactly two clumps of debt must be repaid. One nanosecond
+        // beyond that boundary must reset the cursor instead.
+        let now = match i {
+            500 => cursor + step * 2,
+            501 | 502 => previous,
+            1_000 => cursor + step * 2 + Duration::from_nanos(1),
+            _ => cursor,
+        };
+        if i == 1_000 {
+            cursor = now;
+        }
+        let scheduled = core.next_txtime(now);
+        assert_eq!(scheduled, cursor);
+        let departure = scheduled.max(now);
+        if i > 0 {
+            assert!(departure >= previous);
+            if departure - previous < step / 2 {
+                tight += 1;
+                assert!(tight <= CATCHUP_CLUMPS + 1);
+            } else {
+                tight = 0;
+            }
+        }
+        previous = departure;
+        cursor += step;
+    }
+    assert_eq!(core.resets, 1);
+    assert_eq!(previous - start, step * 2_001 + Duration::from_nanos(1));
 }

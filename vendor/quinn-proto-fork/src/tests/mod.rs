@@ -29,7 +29,6 @@ use crate::{
     Duration, Instant,
     cid_generator::{ConnectionIdGenerator, RandomConnectionIdGenerator},
     crypto::rustls::QuicServerConfig,
-    frame::FrameStruct,
     transport_parameters::TransportParameters,
 };
 mod util;
@@ -69,13 +68,24 @@ fn pending_incoming_survives_server_config_change() {
         };
 
         pair.server.set_server_config(replacement);
+        assert_eq!(pair.server.incoming_buffer_bytes(), 0);
+        let repeated_len = data.len() as u64;
         // Retransmitted Initials must still be buffered after the configuration changes.
-        assert!(
-            pair.server
-                .handle(received, pair.client.addr, None, ecn, data, &mut response)
-                .is_none()
+        assert!(pair
+            .server
+            .handle(received, pair.client.addr, None, ecn, data, &mut response)
+            .is_none());
+        assert_eq!(
+            pair.server.incoming_buffer_bytes(),
+            repeated_len,
+            "pending Initial byte charge"
         );
         let server_ch = pair.server.try_accept(incoming, pair.time).unwrap();
+        assert_eq!(
+            pair.server.incoming_buffer_bytes(),
+            0,
+            "accepted Initial releases buffer"
+        );
         pair.drive();
         for (endpoint, ch) in [(&mut pair.client, client_ch), (&mut pair.server, server_ch)] {
             let conn = endpoint.connections.get_mut(&ch).unwrap();
@@ -125,7 +135,7 @@ fn version_negotiate_server() {
     let now = Instant::now();
     let mut buf = Vec::with_capacity(server.config().get_max_udp_payload_size() as usize);
     // Long-header packet with reserved version number
-    let header = hex!("80 0a1a2a3a 04 00000000 04 00000000 00");
+    let header = hex!("80 0a1a2a3a 04 01020304 04 a1a2a3a4 00");
 
     // RFC 9000 §5.2.2: packets too small to initiate a connection are dropped
     let event = server.handle(now, client_addr, None, None, header[..].into(), &mut buf);
@@ -140,10 +150,23 @@ fn version_negotiate_server() {
     };
 
     assert_ne!(buf[0] & 0x80, 0);
-    assert_eq!(&buf[1..15], hex!("00000000 04 00000000 04 00000000"));
-    assert!(buf[15..].chunks(4).any(|x| {
-        DEFAULT_SUPPORTED_VERSIONS.contains(&u32::from_be_bytes(x.try_into().unwrap()))
-    }));
+    assert_eq!(
+        &buf[1..15],
+        hex!("00000000 04 a1a2a3a4 04 01020304"),
+        "VN swaps both connection IDs"
+    );
+    assert_eq!(buf[15..].len() % 4, 0, "VN version words are complete");
+    let versions: Vec<_> = buf[15..]
+        .chunks_exact(4)
+        .map(|x| u32::from_be_bytes(x.try_into().unwrap()))
+        .collect();
+    assert!(versions.contains(&1), "VN advertises QUIC v1");
+    for version in DEFAULT_SUPPORTED_VERSIONS {
+        assert!(
+            versions.contains(version),
+            "missing advertised version {version}"
+        );
+    }
 }
 
 #[test]
@@ -201,6 +224,29 @@ fn lifecycle() {
     assert!(pair.client_conn_mut(client_ch).using_ecn());
     assert!(pair.server_conn_mut(server_ch).using_ecn());
 
+    // Separate the requested PING from path MTU discovery probes.
+    let before = pair.client_conn_mut(client_ch).stats();
+    assert_eq!(before.frame_tx.ping, before.path.sent_plpmtud_probes);
+    assert!(pair.server.inbound.is_empty());
+    pair.client_conn_mut(client_ch).ping();
+    pair.drive_client();
+    assert_eq!(
+        pair.server.inbound.front().expect("client ping").1,
+        Some(EcnCodepoint::Ect0),
+        "client ECN wire marking"
+    );
+    let after = pair.client_conn_mut(client_ch).stats();
+    assert_eq!(after.frame_tx.ping, before.frame_tx.ping + 1);
+    pair.drive();
+    assert!(pair.client.inbound.is_empty());
+    pair.server_conn_mut(server_ch).ping();
+    pair.drive_server();
+    assert_eq!(
+        pair.client.inbound.front().expect("server ping").1,
+        Some(EcnCodepoint::Ect0),
+        "server ECN wire marking"
+    );
+    pair.drive();
     const REASON: &[u8] = b"whee";
     info!("closing");
     pair.client.connections.get_mut(&client_ch).unwrap().close(
@@ -213,7 +259,10 @@ fn lifecycle() {
                     Some(Event::ConnectionLost { reason: ConnectionError::ApplicationClosed(
                         ApplicationClose { error_code: VarInt(42), ref reason }
                     )}) if reason == REASON);
-    assert_matches!(pair.client_conn_mut(client_ch).poll(), None);
+    assert!(
+        pair.client_conn_mut(client_ch).poll().is_none(),
+        "local close stays silent"
+    );
     assert_eq!(pair.client.known_connections(), 0);
     assert_eq!(pair.client.known_cids(), 0);
     assert_eq!(pair.server.known_connections(), 0);
@@ -228,7 +277,17 @@ fn draft_version_compat() {
     client_config.version(0xff00_0020);
 
     let mut pair = Pair::default();
-    let (client_ch, server_ch) = pair.connect_with(client_config);
+    let client_ch = pair.begin_connect(client_config);
+    pair.drive_client();
+    let initial = &pair.server.inbound.front().expect("client Initial").2;
+    assert_eq!(
+        &initial[1..5],
+        &0xff00_0020u32.to_be_bytes(),
+        "draft version on client Initial"
+    );
+    pair.drive();
+    let server_ch = pair.server.assert_accept();
+    pair.finish_connect(client_ch, server_ch);
 
     assert_matches!(pair.client_conn_mut(client_ch).poll(), None);
     assert!(pair.client_conn_mut(client_ch).using_ecn());
@@ -246,7 +305,10 @@ fn draft_version_compat() {
                     Some(Event::ConnectionLost { reason: ConnectionError::ApplicationClosed(
                         ApplicationClose { error_code: VarInt(42), ref reason }
                     )}) if reason == REASON);
-    assert_matches!(pair.client_conn_mut(client_ch).poll(), None);
+    assert!(
+        pair.client_conn_mut(client_ch).poll().is_none(),
+        "local close stays silent"
+    );
     assert_eq!(pair.client.known_connections(), 0);
     assert_eq!(pair.client.known_cids(), 0);
     assert_eq!(pair.server.known_connections(), 0);
@@ -333,7 +395,19 @@ fn stateless_reset_limit() {
     let time = Instant::now();
     let mut buf = Vec::new();
     let event = endpoint.handle(time, remote, None, None, [0u8; 1024][..].into(), &mut buf);
-    assert!(matches!(event, Some(DatagramEvent::Response(_))));
+    let Some(DatagramEvent::Response(tx)) = event else {
+        panic!("expected stateless reset")
+    };
+    assert_eq!(tx.size, buf.len());
+    assert!((21..1024).contains(&buf.len()));
+    assert_eq!(buf[0] & 0xc0, 0x40, "stateless reset short-header bits");
+    let mut signature = vec![0; endpoint_config.reset_key.signature_len()];
+    endpoint_config.reset_key.sign(&[0; 8], &mut signature);
+    assert_eq!(
+        &buf[buf.len() - 16..],
+        &signature[..16],
+        "stateless reset token suffix"
+    );
     let event = endpoint.handle(time, remote, None, None, [0u8; 1024][..].into(), &mut buf);
     assert!(event.is_none());
     let event = endpoint.handle(
@@ -373,20 +447,48 @@ fn export_keying_material() {
         .unwrap();
 
     // server keying material
-    let mut server_buf = [0u8; 64];
+    let mut server_buf = [0xffu8; 64];
     pair.server_conn_mut(server_ch)
         .crypto_session()
         .export_keying_material(&mut server_buf, LABEL, CONTEXT)
         .unwrap();
 
-    assert_eq!(&client_buf[..], &server_buf[..]);
+    assert_eq!(
+        &client_buf[..],
+        &server_buf[..],
+        "exporter fills both outputs"
+    );
+    let mut changed = client_buf;
+    pair.client_conn_mut(client_ch)
+        .crypto_session()
+        .export_keying_material(&mut changed, LABEL, b"other context")
+        .unwrap();
+    assert_ne!(changed, client_buf, "exporter binds context");
+    changed = client_buf;
+    pair.client_conn_mut(client_ch)
+        .crypto_session()
+        .export_keying_material(&mut changed, b"other label", CONTEXT)
+        .unwrap();
+    assert_ne!(changed, client_buf, "exporter binds label");
+}
+
+// Keep the first client endpoint slot occupied without driving its connection.
+// The server sees only the real connection, so its local handle cannot alias
+// the client's. The spare endpoint state is dropped with the pair.
+fn reserve_client_slot(pair: &mut Pair) {
+    let _ = pair
+        .client
+        .connect(pair.time, client_config(), pair.server.addr, "localhost")
+        .unwrap();
 }
 
 #[test]
 fn finish_stream_simple() {
     let _guard = subscribe();
     let mut pair = Pair::default();
+    reserve_client_slot(&mut pair);
     let (client_ch, server_ch) = pair.connect();
+    assert_ne!(client_ch, server_ch);
 
     let s = pair.client_streams(client_ch).open(Dir::Uni).unwrap();
 
@@ -402,24 +504,17 @@ fn finish_stream_simple() {
     );
     assert_matches!(pair.client_conn_mut(client_ch).poll(), None);
     assert_eq!(pair.client_streams(client_ch).send_streams(), 0);
-    assert_eq!(pair.server_conn_mut(client_ch).streams().send_streams(), 0);
+    assert_eq!(pair.server_conn_mut(server_ch).streams().send_streams(), 0);
     assert_matches!(
         pair.server_conn_mut(server_ch).poll(),
         Some(Event::Stream(StreamEvent::Opened { dir: Dir::Uni }))
     );
     // Receive-only streams do not get `StreamFinished` events
-    assert_eq!(pair.server_conn_mut(client_ch).streams().send_streams(), 0);
+    assert_eq!(pair.server_conn_mut(server_ch).streams().send_streams(), 0);
     assert_matches!(pair.server_streams(server_ch).accept(Dir::Uni), Some(stream) if stream == s);
     assert_matches!(pair.server_conn_mut(server_ch).poll(), None);
 
-    let mut recv = pair.server_recv(server_ch, s);
-    let mut chunks = recv.read(false).unwrap();
-    assert_matches!(
-        chunks.next(usize::MAX),
-        Ok(Some(chunk)) if chunk.offset == 0 && chunk.bytes == MSG
-    );
-    assert_matches!(chunks.next(usize::MAX), Ok(None));
-    let _ = chunks.finalize();
+    verify_stream_payload(pair.server_recv(server_ch, s), MSG, true);
 }
 
 #[test]
@@ -573,52 +668,85 @@ fn reject_missing_client_cert() {
 fn congestion() {
     let _guard = subscribe();
     let mut pair = Pair::default();
-    let (client_ch, _) = pair.connect();
+    let (client_ch, server_ch) = pair.connect();
 
     const TARGET: u64 = 2048;
     assert!(pair.client_conn_mut(client_ch).congestion_window() > TARGET);
     let s = pair.client_streams(client_ch).open(Dir::Uni).unwrap();
     // Send data without receiving ACKs until the congestion state falls below target
+    let mut expected = Vec::new();
     while pair.client_conn_mut(client_ch).congestion_window() > TARGET {
+        assert!(expected.len() < 128 * 1024, "bounded congestion fill");
+        expected.extend_from_slice(&[42; 1024]);
         let n = pair.client_send(client_ch, s).write(&[42; 1024]).unwrap();
         assert_eq!(n, 1024);
         pair.drive_client();
     }
+    let depleted = pair.client_conn_mut(client_ch).congestion_window();
     // Ensure that the congestion state recovers after receiving the ACKs
     pair.drive();
     assert!(pair.client_conn_mut(client_ch).congestion_window() >= TARGET);
     pair.client_send(client_ch, s).write(&[42; 1024]).unwrap();
+    assert!(
+        pair.client_conn_mut(client_ch).congestion_window() > depleted,
+        "ACK credit recovered"
+    );
+    verify_stream_payload(pair.server_recv(server_ch, s), &expected, false);
 }
 
 #[test]
 fn close_is_not_blocked_by_congestion_control() {
     let _guard = subscribe();
     let mut pair = Pair::default();
-    let (client_ch, _) = pair.connect();
+    let (client_ch, server_ch) = pair.connect();
     let s = pair.client_streams(client_ch).open(Dir::Uni).unwrap();
     let mut queued = 0;
-    while queued < 1 << 20 {
+    for _ in 0..1024 {
         queued += pair.client_send(client_ch, s).write(&[42; 1024]).unwrap();
     }
-    let now = pair.time;
+    assert_eq!(queued, 1 << 20);
+    let mut now = pair.time;
     let conn = pair.client_conn_mut(client_ch);
     let mut buf = Vec::new();
     // Packets that are never acknowledged fill the congestion window, with
     // stream data still queued behind it.
-    loop {
+    for _ in 0..1024 {
         buf.clear();
         if conn.poll_transmit(now, 1, &mut buf).is_none() {
-            break;
+            if conn.congestion_window() <= u64::from(conn.current_mtu()) {
+                break;
+            }
+            // Advance past pacing delays without delivering any ACKs.
+            now += Duration::from_millis(1);
         }
     }
     assert!(conn.bytes_in_flight() > 0);
+    assert!(conn.bytes_in_flight() < queued as u64);
+    assert!(
+        conn.congestion_window() < u64::from(conn.current_mtu()),
+        "no room for another full datagram"
+    );
 
-    conn.close(now, VarInt(42), Bytes::new());
+    now += Duration::from_millis(10);
     buf.clear();
     assert!(
-        conn.poll_transmit(now, 1, &mut buf).is_some(),
-        "the CONNECTION_CLOSE goes out at once"
+        conn.poll_transmit(now, 1, &mut buf).is_none(),
+        "blocked after pacing"
     );
+    conn.close(now, VarInt(42), Bytes::from_static(b"congested"));
+    buf.clear();
+    let tx = conn
+        .poll_transmit(now, 1, &mut buf)
+        .expect("the CONNECTION_CLOSE goes out at once");
+    // Deliver only that packet. An unrelated transmission cannot pass.
+    pair.server
+        .inbound
+        .push_back((now, tx.ecn, BytesMut::from(&buf[..tx.size])));
+    pair.server.drive(now, pair.client.addr);
+    assert_matches!(pair.server_conn_mut(server_ch).poll(),
+        Some(Event::ConnectionLost { reason: ConnectionError::ApplicationClosed(
+            ApplicationClose { error_code: VarInt(42), ref reason }
+        )}) if reason.as_ref() == b"congested");
 }
 
 #[test]
@@ -660,7 +788,27 @@ fn zero_rtt_happypath() {
     assert!(pair.client_conn_mut(client_ch).has_0rtt());
     let s = pair.client_streams(client_ch).open(Dir::Uni).unwrap();
     const MSG: &[u8] = b"Hello, 0-RTT!";
-    pair.client_send(client_ch, s).write(MSG).unwrap();
+    assert_eq!(pair.client_send(client_ch, s).write(MSG), Ok(MSG.len()));
+    pair.drive_client();
+    pair.drive_server();
+    if pair.server.connections.is_empty() {
+        pair.drive_client();
+        pair.drive_server();
+    }
+    let early = *pair
+        .server
+        .connections
+        .keys()
+        .next()
+        .expect("resumed server connection");
+    assert!(
+        pair.server_conn_mut(early).is_handshaking(),
+        "server still handshaking"
+    );
+    assert!(
+        pair.server_conn_mut(early).stats().frame_rx.stream > 0,
+        "STREAM before completion"
+    );
     pair.drive();
 
     assert_matches!(
@@ -679,23 +827,22 @@ fn zero_rtt_happypath() {
         pair.server_conn_mut(server_ch).poll(),
         Some(Event::HandshakeDataReady)
     );
-    // We don't currently preserve stream event order wrt. connection events
-    assert_matches!(
-        pair.server_conn_mut(server_ch).poll(),
-        Some(Event::Connected)
+    // Both events are required, without imposing their relative order.
+    let server = pair.server_conn_mut(server_ch);
+    let events = [server.poll(), server.poll()];
+    assert!(
+        events.iter().any(|e| matches!(e, Some(Event::Connected))),
+        "resumed connection event"
     );
-    assert_matches!(
-        pair.server_conn_mut(server_ch).poll(),
-        Some(Event::Stream(StreamEvent::Opened { dir: Dir::Uni }))
+    assert!(
+        events.iter().any(|e| matches!(
+            e,
+            Some(Event::Stream(StreamEvent::Opened { dir: Dir::Uni }))
+        )),
+        "early unidirectional stream"
     );
 
-    let mut recv = pair.server_recv(server_ch, s);
-    let mut chunks = recv.read(false).unwrap();
-    assert_matches!(
-        chunks.next(usize::MAX),
-        Ok(Some(chunk)) if chunk.offset == 0 && chunk.bytes == MSG
-    );
-    let _ = chunks.finalize();
+    verify_stream_payload(pair.server_recv(server_ch, s), MSG, false);
     assert_eq!(pair.client_conn_mut(client_ch).stats().path.lost_packets, 0);
 }
 
@@ -729,9 +876,14 @@ fn zero_rtt_rejection() {
         .unwrap()
         .close(pair.time, VarInt(0), [][..].into());
     pair.drive();
-    assert_matches!(
-        pair.server_conn_mut(server_ch).poll(),
-        Some(Event::ConnectionLost { .. })
+    assert!(
+        matches!(
+            pair.server_conn_mut(server_ch).poll(),
+            Some(Event::ConnectionLost { reason: ConnectionError::ApplicationClosed(
+                ApplicationClose { error_code: VarInt(0), ref reason }
+            ) }) if reason.is_empty()
+        ),
+        "priming connection application close"
     );
     assert_matches!(pair.server_conn_mut(server_ch).poll(), None);
     pair.client.connections.clear();
@@ -753,7 +905,11 @@ fn zero_rtt_rejection() {
     const MSG: &[u8] = b"Hello, 0-RTT!";
     pair.client_conn_mut(client_ch)
         .set_send_window(MSG.len() as u64);
-    pair.client_send(client_ch, s).write(MSG).unwrap();
+    assert_eq!(
+        pair.client_send(client_ch, s).write(MSG),
+        Ok(MSG.len()),
+        "full early reservation"
+    );
     pair.drive();
     assert!(!pair.client_conn_mut(client_ch).accepted_0rtt());
     let server_ch = pair.server.assert_accept();
@@ -777,8 +933,9 @@ fn zero_rtt_rejection() {
 
     // Rejecting early data must release the entire send window for 1-RTT traffic.
     assert_eq!(
-        pair.client_send(client_ch, s2).write(MSG).unwrap(),
-        MSG.len()
+        pair.client_send(client_ch, s2).write(MSG),
+        Ok(MSG.len()),
+        "restored window after rejection"
     );
     pair.client_send(client_ch, s2).finish().unwrap();
     pair.drive();
@@ -789,7 +946,7 @@ fn zero_rtt_rejection() {
     let _ = chunks.finalize();
 }
 
-fn test_zero_rtt_incoming_limit<F: FnOnce(&mut ServerConfig)>(configure_server: F) {
+fn test_zero_rtt_incoming_limit(global: bool) {
     // caller sets the server limit to 4000 bytes
     // the client writes 8000 bytes
     const CLIENT_WRITES: usize = 8000;
@@ -801,7 +958,11 @@ fn test_zero_rtt_incoming_limit<F: FnOnce(&mut ServerConfig)>(configure_server: 
 
     let _guard = subscribe();
     let mut server_config = server_config();
-    configure_server(&mut server_config);
+    if global {
+        server_config.incoming_buffer_size_total(4000);
+    } else {
+        server_config.incoming_buffer_size(4000);
+    }
     let mut pair = Pair::new(Arc::new(EndpointConfig::default()), server_config);
     let config = client_config();
 
@@ -825,13 +986,69 @@ fn test_zero_rtt_incoming_limit<F: FnOnce(&mut ServerConfig)>(configure_server: 
     let client_ch = pair.begin_connect(config);
     assert!(pair.client_conn_mut(client_ch).has_0rtt());
     let s = pair.client_streams(client_ch).open(Dir::Uni).unwrap();
-    pair.client_send(client_ch, s)
-        .write(&vec![0; CLIENT_WRITES])
-        .unwrap();
+    let data: Vec<_> = (0..CLIENT_WRITES).map(|i| (i % 251) as u8).collect();
+    assert_eq!(
+        pair.client_send(client_ch, s).write(&data),
+        Ok(CLIENT_WRITES)
+    );
     pair.drive();
     let incoming = pair.server.waiting_incoming.pop().unwrap();
     assert!(pair.server.waiting_incoming.is_empty());
-    let _ = pair.server.try_accept(incoming, pair.time);
+    assert_eq!(
+        pair.server.incoming_buffer_bytes(),
+        3600,
+        "pending 0-RTT charge"
+    );
+
+    // Another Initial fits a distinct per-attempt limit but exceeds 4000 in aggregate.
+    let mut other = Pair::default();
+    other.begin_connect(client_config());
+    other.drive_client();
+    let (_, ecn, initial) = other.server.inbound.pop_front().unwrap();
+    let mut response = Vec::new();
+    let Some(DatagramEvent::NewConnection(second)) = pair.server.handle(
+        pair.time,
+        other.client.addr,
+        None,
+        ecn,
+        initial.clone(),
+        &mut response,
+    ) else {
+        panic!("expected second pending attempt")
+    };
+    let expected = if global {
+        3600
+    } else {
+        3600 + initial.len() as u64
+    };
+    assert!(pair
+        .server
+        .handle(
+            pair.time,
+            other.client.addr,
+            None,
+            ecn,
+            initial,
+            &mut response
+        )
+        .is_none());
+    assert_eq!(
+        pair.server.incoming_buffer_bytes(),
+        expected,
+        "independent pending attempt budget"
+    );
+    pair.server.ignore(second);
+    assert_eq!(
+        pair.server.incoming_buffer_bytes(),
+        3600,
+        "ignore releases only second attempt"
+    );
+    pair.server.try_accept(incoming, pair.time).unwrap();
+    assert_eq!(
+        pair.server.incoming_buffer_bytes(),
+        0,
+        "accept releases pending bytes"
+    );
     pair.drive();
 
     assert_matches!(
@@ -850,24 +1067,35 @@ fn test_zero_rtt_incoming_limit<F: FnOnce(&mut ServerConfig)>(configure_server: 
         pair.server_conn_mut(server_ch).poll(),
         Some(Event::HandshakeDataReady)
     );
-    // We don't currently preserve stream event order wrt. connection events
-    assert_matches!(
-        pair.server_conn_mut(server_ch).poll(),
-        Some(Event::Connected)
+    // Both events are required, without imposing their relative order.
+    let server = pair.server_conn_mut(server_ch);
+    let events = [server.poll(), server.poll()];
+    assert!(
+        events.iter().any(|e| matches!(e, Some(Event::Connected))),
+        "resumed connection event"
     );
-    assert_matches!(
-        pair.server_conn_mut(server_ch).poll(),
-        Some(Event::Stream(StreamEvent::Opened { dir: Dir::Uni }))
+    assert!(
+        events.iter().any(|e| matches!(
+            e,
+            Some(Event::Stream(StreamEvent::Opened { dir: Dir::Uni }))
+        )),
+        "early unidirectional stream"
     );
 
     let mut recv = pair.server_recv(server_ch, s);
-    let mut chunks = recv.read(false).unwrap();
+    let mut chunks = recv.read(true).unwrap();
     let mut offset = 0;
     loop {
         match chunks.next(usize::MAX) {
             Ok(Some(chunk)) => {
-                assert_eq!(chunk.offset as usize, offset);
-                offset += chunk.bytes.len();
+                assert_eq!(chunk.offset as usize, offset, "limited ordered offset");
+                let end = offset + chunk.bytes.len();
+                assert_eq!(
+                    &chunk.bytes[..],
+                    &data[offset..end],
+                    "limited 0-RTT payload integrity"
+                );
+                offset = end;
             }
             Err(ReadError::Blocked) => break,
             Ok(None) => panic!("unexpected stream end"),
@@ -884,16 +1112,12 @@ fn test_zero_rtt_incoming_limit<F: FnOnce(&mut ServerConfig)>(configure_server: 
 
 #[test]
 fn zero_rtt_incoming_buffer_size() {
-    test_zero_rtt_incoming_limit(|config| {
-        config.incoming_buffer_size(4000);
-    });
+    test_zero_rtt_incoming_limit(false);
 }
 
 #[test]
 fn zero_rtt_incoming_buffer_size_total() {
-    test_zero_rtt_incoming_limit(|config| {
-        config.incoming_buffer_size_total(4000);
-    });
+    test_zero_rtt_incoming_limit(true);
 }
 
 #[test]
@@ -1010,6 +1234,8 @@ fn stream_id_limit() {
         .streams()
         .open(Dir::Uni)
         .expect("couldn't open first stream");
+    assert_eq!(s.0, 2, "first client uni identity");
+    pair.client.capture_inbound_packets = true;
     assert_eq!(
         pair.client_streams(client_ch).open(Dir::Uni),
         None,
@@ -1061,6 +1287,21 @@ fn stream_id_limit() {
         .streams()
         .open(Dir::Uni)
         .expect("didn't get stream id budget");
+    assert_eq!(s.0, 6, "second client uni identity");
+    let limits: Vec<_> = pair
+        .client
+        .captured_packets
+        .drain(..)
+        .flat_map(captured_frames)
+        .filter_map(|f| match f {
+            Frame::MaxStreams {
+                dir: Dir::Uni,
+                count,
+            } => Some(count),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(limits, [2], "uni limit after consumption");
     pair.client_send(client_ch, s).finish().unwrap();
     pair.drive();
     // Make sure the server actually processes data on the newly-available stream
@@ -1089,6 +1330,7 @@ fn data_blocked() {
     };
     let mut pair = Pair::new(Default::default(), server);
     let (client_ch, server_ch) = pair.connect();
+    pair.server.capture_inbound_packets = true;
 
     // Fill the connection-level window, then run into the limit
     let s = pair.client_streams(client_ch).open(Dir::Uni).unwrap();
@@ -1136,7 +1378,12 @@ fn data_blocked() {
     assert_matches!(pair.server_streams(server_ch).accept(Dir::Uni), Some(stream) if stream == s);
     let mut recv = pair.server_recv(server_ch, s);
     let mut chunks = recv.read(true).unwrap();
-    assert_matches!(chunks.next(usize::MAX), Ok(Some(chunk)) if chunk.bytes.len() == 10);
+    let mut prefix = Vec::new();
+    while let Ok(Some(chunk)) = chunks.next(usize::MAX) {
+        assert_eq!(chunk.offset, prefix.len() as u64, "credit prefix offset");
+        prefix.extend(chunk.bytes);
+    }
+    assert_eq!(prefix, b"0123456789", "credit prefix bytes");
     let _ = chunks.finalize();
     pair.drive();
     assert_eq!(
@@ -1153,6 +1400,18 @@ fn data_blocked() {
     let stats = pair.client_conn_mut(client_ch).stats();
     assert_eq!(stats.frame_tx.data_blocked, 2);
     assert_eq!(stats.frame_tx.stream_data_blocked, 0);
+    let frames = pair
+        .server
+        .captured_packets
+        .into_iter()
+        .flat_map(captured_frames);
+    let limits: Vec<_> = frames
+        .filter_map(|f| match f {
+            Frame::DataBlocked { offset } => Some(offset),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(limits, [10, 20], "DATA_BLOCKED limit");
 }
 
 #[test]
@@ -1167,6 +1426,7 @@ fn stream_data_blocked() {
     };
     let mut pair = Pair::new(Default::default(), server);
     let (client_ch, server_ch) = pair.connect();
+    pair.server.capture_inbound_packets = true;
 
     // Fill the stream-level window, then run into the limit
     let s = pair.client_streams(client_ch).open(Dir::Uni).unwrap();
@@ -1214,7 +1474,12 @@ fn stream_data_blocked() {
     assert_matches!(pair.server_streams(server_ch).accept(Dir::Uni), Some(stream) if stream == s);
     let mut recv = pair.server_recv(server_ch, s);
     let mut chunks = recv.read(true).unwrap();
-    assert_matches!(chunks.next(usize::MAX), Ok(Some(chunk)) if chunk.bytes.len() == 10);
+    let mut prefix = Vec::new();
+    while let Ok(Some(chunk)) = chunks.next(usize::MAX) {
+        assert_eq!(chunk.offset, prefix.len() as u64, "credit prefix offset");
+        prefix.extend(chunk.bytes);
+    }
+    assert_eq!(prefix, b"0123456789", "credit prefix bytes");
     let _ = chunks.finalize();
     pair.drive();
     assert_eq!(
@@ -1231,6 +1496,18 @@ fn stream_data_blocked() {
     let stats = pair.client_conn_mut(client_ch).stats();
     assert_eq!(stats.frame_tx.stream_data_blocked, 2);
     assert_eq!(stats.frame_tx.data_blocked, 0);
+    let frames = pair
+        .server
+        .captured_packets
+        .into_iter()
+        .flat_map(captured_frames);
+    let blocked: Vec<_> = frames
+        .filter_map(|f| match f {
+            Frame::StreamDataBlocked { id, offset } => Some((id, offset)),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(blocked, [(s, 10), (s, 20)], "STREAM_DATA_BLOCKED identity");
 }
 
 #[test]
@@ -1253,7 +1530,7 @@ fn data_blocked_not_sent_under_limit() {
 fn data_blocked_not_sent_for_local_send_window() {
     let _guard = subscribe();
     let mut pair = Pair::default();
-    let (client_ch, _server_ch) = pair.connect();
+    let (client_ch, server_ch) = pair.connect();
 
     // Running out of our own send window is not the peer's flow control limit
     pair.client_conn_mut(client_ch).set_send_window(5);
@@ -1275,6 +1552,16 @@ fn data_blocked_not_sent_for_local_send_window() {
             .data_blocked,
         0
     );
+    assert_eq!(
+        pair.client_conn_mut(client_ch)
+            .stats()
+            .frame_tx
+            .stream_data_blocked,
+        0
+    );
+    assert_eq!(pair.client_send(client_ch, s).write(b"56789"), Ok(5));
+    pair.drive();
+    verify_stream_payload(pair.server_recv(server_ch, s), b"0123456789", false);
 }
 
 #[test]
@@ -1363,6 +1650,7 @@ fn data_blocked_retransmit() {
     };
     let mut pair = Pair::new(Default::default(), server);
     let (client_ch, server_ch) = pair.connect();
+    pair.server.capture_inbound_packets = true;
 
     let s = pair.client_streams(client_ch).open(Dir::Uni).unwrap();
     assert_eq!(
@@ -1376,6 +1664,14 @@ fn data_blocked_retransmit() {
         Err(WriteError::Blocked)
     );
     pair.drive_client();
+    assert_eq!(
+        pair.client_conn_mut(client_ch)
+            .stats()
+            .frame_tx
+            .data_blocked,
+        1
+    );
+    assert!(!pair.server.inbound.is_empty());
     pair.server.inbound.clear(); // Lose the packet carrying the frame
     pair.drive();
 
@@ -1395,12 +1691,31 @@ fn data_blocked_retransmit() {
             .data_blocked
             > 0
     );
+    let frames = pair
+        .server
+        .captured_packets
+        .into_iter()
+        .flat_map(captured_frames);
+    let limits: Vec<_> = frames
+        .filter_map(|f| match f {
+            Frame::DataBlocked { offset } => Some(offset),
+            _ => None,
+        })
+        .collect();
+    assert!(
+        !limits.is_empty() && limits.iter().all(|&limit| limit == 10),
+        "DATA_BLOCKED limit"
+    );
 }
 
 #[test]
 fn key_update_simple() {
     let _guard = subscribe();
-    let mut pair = Pair::default();
+    // Fix the simulated endpoints' random initial phase budgets so an
+    // automatic update cannot preempt the forced update under test.
+    let mut endpoint = EndpointConfig::default();
+    endpoint.rng_seed(Some([37; 32]));
+    let mut pair = Pair::new(Arc::new(endpoint), server_config());
     let (client_ch, server_ch) = pair.connect();
     let s = pair
         .client
@@ -1430,11 +1745,22 @@ fn key_update_simple() {
     let _ = chunks.finalize();
 
     info!("initiating key update");
+    let initial_phase = pair.client_conn_mut(client_ch).test_key_phase();
     pair.client_conn_mut(client_ch).force_key_update();
+    assert_ne!(
+        pair.client_conn_mut(client_ch).test_key_phase(),
+        initial_phase,
+        "sender advances key phase"
+    );
 
     const MSG2: &[u8] = b"hello2";
     pair.client_send(client_ch, s).write(MSG2).unwrap();
     pair.drive();
+    assert_ne!(
+        pair.server_conn_mut(server_ch).test_key_phase(),
+        initial_phase,
+        "peer adopts key phase"
+    );
 
     assert_matches!(pair.server_conn_mut(server_ch).poll(), Some(Event::Stream(StreamEvent::Readable { id })) if id == s);
     assert_matches!(pair.server_conn_mut(server_ch).poll(), None);
@@ -1468,16 +1794,45 @@ fn key_update_reordered() {
     pair.client_send(client_ch, s).write(MSG1).unwrap();
     pair.client.drive(pair.time, pair.server.addr);
     assert!(!pair.client.outbound.is_empty());
+    let delayed = pair.client.outbound.front().unwrap().1.clone();
     pair.client.delay_outbound();
 
+    let initial_phase = pair.client_conn_mut(client_ch).test_key_phase();
     pair.client_conn_mut(client_ch).force_key_update();
+    assert_ne!(
+        pair.client_conn_mut(client_ch).test_key_phase(),
+        initial_phase,
+        "sender advances key phase"
+    );
     info!("updated keys");
 
     const MSG2: &[u8] = b"two";
     pair.client_send(client_ch, s).write(MSG2).unwrap();
     pair.client.drive(pair.time, pair.server.addr);
+    let fresh = pair
+        .client
+        .outbound
+        .front()
+        .expect("new phase packet")
+        .1
+        .clone();
     pair.client.finish_delay();
+    assert_eq!(
+        pair.client.outbound.front().unwrap().1,
+        fresh,
+        "new phase precedes delayed prefix"
+    );
+    assert_eq!(
+        pair.client.outbound.back().unwrap().1,
+        delayed,
+        "delayed prefix retained"
+    );
     pair.drive();
+    assert_ne!(
+        pair.server_conn_mut(server_ch).test_key_phase(),
+        initial_phase,
+        "peer adopts key phase"
+    );
 
     assert_eq!(pair.client_conn_mut(client_ch).stats().path.lost_packets, 0);
     assert_matches!(
@@ -1486,13 +1841,12 @@ fn key_update_reordered() {
     );
     assert_matches!(pair.server_streams(server_ch).accept(Dir::Bi), Some(stream) if stream == s);
 
-    let mut recv = pair.server_recv(server_ch, s);
-    let mut chunks = recv.read(true).unwrap();
-    let buf1 = chunks.next(usize::MAX).unwrap().unwrap();
-    assert_matches!(&*buf1.bytes, MSG1);
-    let buf2 = chunks.next(usize::MAX).unwrap().unwrap();
-    assert_eq!(buf2.bytes, MSG2);
-    let _ = chunks.finalize();
+    verify_stream_payload(
+        pair.server_recv(server_ch, s),
+        &[MSG1, MSG2].concat(),
+        false,
+    );
+    pair.drive();
 
     assert_eq!(pair.client_conn_mut(client_ch).stats().path.lost_packets, 0);
     assert_eq!(pair.server_conn_mut(server_ch).stats().path.lost_packets, 0);
@@ -1504,7 +1858,29 @@ fn initial_retransmit() {
     let mut pair = Pair::default();
     let client_ch = pair.begin_connect(client_config());
     pair.client.drive(pair.time, pair.server.addr);
+    let first = &pair.client.outbound.front().expect("first Initial sent").1;
+    assert!(
+        first.len() >= 1200 && first[0] & 0xf0 == 0xc0,
+        "valid lost Initial"
+    );
+    let started = pair.time;
     pair.client.outbound.clear(); // Drop initial
+    let mut attempts = 0;
+    while pair.server.inbound.is_empty() && attempts < 16 {
+        let next = pair.client.next_wakeup().expect("anti-deadlock timer");
+        pair.time = pair.time.max(next);
+        pair.drive_client();
+        attempts += 1;
+    }
+    assert!(
+        !pair.server.inbound.is_empty(),
+        "recovery probe reached server"
+    );
+    assert_eq!(
+        pair.client_conn_mut(client_ch).test_pto_count(),
+        1,
+        "first PTO epoch"
+    );
     pair.drive();
     assert_matches!(
         pair.client_conn_mut(client_ch).poll(),
@@ -1514,6 +1890,7 @@ fn initial_retransmit() {
         pair.client_conn_mut(client_ch).poll(),
         Some(Event::Connected)
     );
+    assert!(pair.time > started, "timer advanced after Initial loss");
 }
 
 #[test]
@@ -1577,10 +1954,12 @@ fn instant_server_close() {
     let _guard = subscribe();
     let mut pair = Pair::default();
     info!("connecting");
-    pair.begin_connect(client_config());
+    reserve_client_slot(&mut pair);
+    let client_ch = pair.begin_connect(client_config());
     pair.drive_client();
     pair.server.drive_incoming(pair.time, pair.client.addr);
     let server_ch = pair.server.assert_accept();
+    assert_ne!(client_ch, server_ch);
     info!("closing");
     pair.server
         .connections
@@ -1589,7 +1968,7 @@ fn instant_server_close() {
         .close(pair.time, VarInt(42), Bytes::new());
     pair.drive();
     assert_matches!(
-        pair.client_conn_mut(server_ch).poll(),
+        pair.client_conn_mut(client_ch).poll(),
         Some(Event::ConnectionLost {
             reason: ConnectionError::ConnectionClosed(ConnectionClose {
                 error_code: TransportErrorCode::APPLICATION_ERROR,
@@ -1614,14 +1993,24 @@ fn idle_timeout() {
     let (client_ch, server_ch) = pair.connect();
     pair.client_conn_mut(client_ch).ping();
     let start = pair.time;
+    let mut remaining = 1000;
 
     while !pair.client_conn_mut(client_ch).is_closed()
         || !pair.server_conn_mut(server_ch).is_closed()
     {
+        assert!(remaining > 0, "bounded idle expiry");
+        remaining -= 1;
         if !pair.step() {
             if let Some(t) = min_opt(pair.client.next_wakeup(), pair.server.next_wakeup()) {
                 pair.time = t;
             }
+        }
+        if pair.time - start < Duration::from_millis(IDLE_TIMEOUT) {
+            assert!(
+                !pair.client_conn_mut(client_ch).is_closed()
+                    && !pair.server_conn_mut(server_ch).is_closed(),
+                "no early idle expiry"
+            );
         }
         pair.client.inbound.clear(); // Simulate total S->C packet loss
     }
@@ -1645,16 +2034,28 @@ fn idle_timeout() {
 fn connection_close_sends_acks() {
     let _guard = subscribe();
     let mut pair = Pair::default();
-    let (client_ch, _server_ch) = pair.connect();
+    reserve_client_slot(&mut pair);
+    let (client_ch, server_ch) = pair.connect();
+    assert_ne!(client_ch, server_ch);
 
     let client_acks = pair.client_conn_mut(client_ch).stats().frame_rx.acks;
 
     pair.client_conn_mut(client_ch).ping();
     pair.drive_client();
+    let ping = pair.client_conn_mut(client_ch).test_last_ack_eliciting();
+    pair.client.capture_inbound_packets = true;
+    pair.drive_server();
+    // Drop all queued server-to-client packets, including any immediate ACK,
+    // so the closing packet must independently acknowledge the ping.
+    pair.client.inbound.clear();
 
     let time = pair.time;
-    pair.server_conn_mut(client_ch)
+    pair.server_conn_mut(server_ch)
         .close(time, VarInt(42), Bytes::new());
+    assert!(
+        pair.server_conn_mut(server_ch).is_closed(),
+        "server close must close the selected server connection"
+    );
 
     pair.drive();
 
@@ -1662,6 +2063,19 @@ fn connection_close_sends_acks() {
     assert!(
         client_acks_2 > client_acks,
         "Connection close should send pending ACKs"
+    );
+    assert!(
+        pair.client
+            .captured_packets
+            .into_iter()
+            .map(captured_frames)
+            .any(|frames| {
+                frames.iter().any(|f| matches!(f, Frame::Close(_)))
+                    && frames.iter().any(
+                        |f| matches!(f,Frame::Ack(ack) if ack.iter().any(|r|r.contains(&ping))),
+                    )
+            }),
+        "closing ACK covers ping"
     );
 }
 
@@ -1701,9 +2115,16 @@ fn migration() {
 
     // Assert that just receiving the ping message is accounted into the servers
     // anti-amplification budget
+    pair.server.capture_inbound_packets = true;
     pair.drive_client();
+    let received: usize = pair.server.inbound.iter().map(|p| p.2.len()).sum();
+    assert!(received > 0);
     pair.drive_server();
-    assert_ne!(pair.server_conn_mut(server_ch).total_recvd(), 0);
+    assert_eq!(
+        pair.server_conn_mut(server_ch).total_recvd(),
+        received as u64,
+        "new path received bytes"
+    );
 
     pair.drive();
     assert_matches!(pair.client_conn_mut(client_ch).poll(), None);
@@ -1724,6 +2145,22 @@ fn migration() {
             - client_stats_after_connect.frame_tx.immediate_ack,
         1
     );
+    let mut responses = pair
+        .server
+        .captured_packets
+        .into_iter()
+        .map(captured_frames)
+        .filter(|frames| frames.iter().any(|f| matches!(f, Frame::PathResponse(_))));
+    let response = responses.next().expect("path response");
+    assert_eq!(
+        response
+            .iter()
+            .filter(|f| matches!(f, Frame::ImmediateAck))
+            .count(),
+        1,
+        "path response requests ACK"
+    );
+    assert!(responses.next().is_none());
 }
 
 fn test_flow_control(config: TransportConfig, window_size: usize) {
@@ -1775,6 +2212,12 @@ fn test_flow_control(config: TransportConfig, window_size: usize) {
     loop {
         match chunks.next(usize::MAX) {
             Ok(Some(chunk)) => {
+                assert_eq!(chunk.offset, cursor as u64, "first window absolute offset");
+                assert_eq!(
+                    &chunk.bytes[..],
+                    &msg[cursor..cursor + chunk.bytes.len()],
+                    "first window payload"
+                );
                 cursor += chunk.bytes.len();
             }
             Ok(None) => {
@@ -1794,6 +2237,7 @@ fn test_flow_control(config: TransportConfig, window_size: usize) {
     assert_eq!(cursor, window_size);
     pair.drive();
     info!("writing");
+    let msg = vec![0xCD; window_size + 10];
     assert_eq!(pair.client_send(client_ch, s).write(&msg), Ok(window_size));
     assert_eq!(
         pair.client_send(client_ch, s).write(&msg[window_size..]),
@@ -1807,6 +2251,16 @@ fn test_flow_control(config: TransportConfig, window_size: usize) {
     loop {
         match chunks.next(usize::MAX) {
             Ok(Some(chunk)) => {
+                assert_eq!(
+                    chunk.offset,
+                    (window_size + cursor) as u64,
+                    "second window absolute offset"
+                );
+                assert_eq!(
+                    &chunk.bytes[..],
+                    &msg[cursor..cursor + chunk.bytes.len()],
+                    "second window payload"
+                );
                 cursor += chunk.bytes.len();
             }
             Ok(None) => {
@@ -1871,7 +2325,7 @@ fn connection_credit_reaches_every_blocked_stream() {
             .map(|_| pair.client_streams(client_ch).open(Dir::Uni).unwrap())
             .collect::<Vec<_>>();
         for &s in &streams {
-            while pair.client_send(client_ch, s).write(&msg).is_ok() {}
+            spend_until_blocked(|| pair.client_send(client_ch, s).write(&msg), 16_000);
         }
         pair.drive();
         while pair.client_conn_mut(client_ch).poll().is_some() {}
@@ -1898,20 +2352,23 @@ fn connection_credit_reaches_every_blocked_stream() {
                     woken.push(id);
                 }
             }
+            let mut expected = streams.clone();
+            if reverse && step % 2 == 1 {
+                expected.reverse();
+            }
+            assert_eq!(woken, expected, "FIFO credit identities");
             if reverse {
                 woken.reverse();
             }
             let mut granted = Vec::new();
             for id in woken {
-                let mut bytes = 0;
-                while let Ok(n) = pair.client_send(client_ch, id).write(&msg) {
-                    bytes += n;
-                }
+                let bytes = spend_until_blocked(|| pair.client_send(client_ch, id).write(&msg), 16_000);
                 granted.push(bytes);
             }
             pair.drive();
 
             assert_eq!(granted.len(), STREAMS, "step {step}: every stream is woken");
+            assert_eq!(granted, vec![2000; STREAMS], "exact equal grants");
             let share = released.div_ceil(STREAMS);
             assert!(
                 granted.iter().all(|&bytes| bytes > 0 && bytes <= share),
@@ -1965,6 +2422,23 @@ fn client_writable(pair: &mut Pair, client_ch: ConnectionHandle) -> Vec<StreamId
     woken
 }
 
+// No peer progress occurs inside this loop. Each successful write must
+// consume at least one byte from the finite connection credit.
+fn spend_until_blocked(mut write: impl FnMut() -> Result<usize, WriteError>, limit: usize) -> usize {
+    let mut total = 0;
+    loop {
+        match write() {
+            Err(WriteError::Blocked) => return total,
+            Err(error) => panic!("unexpected credit terminal: {error:?}"),
+            Ok(n) => {
+                assert!(n > 0, "positive credit progress");
+                assert!(n <= limit - total, "exceeded fixture credit");
+                total += n;
+            }
+        }
+    }
+}
+
 /// Blocks every stream on connection flow control, lets the peer read everything and returns
 /// the streams the credit increase woke, each with its share
 fn block_then_share(
@@ -1976,7 +2450,7 @@ fn block_then_share(
 ) -> Vec<StreamId> {
     let msg = [0xAB; 64 * 1024];
     for &s in streams {
-        while pair.client_send(client_ch, s).write(&msg).is_ok() {}
+        spend_until_blocked(|| pair.client_send(client_ch, s).write(&msg), 20_000);
     }
     pair.drive();
     client_writable(pair, client_ch);
@@ -2001,7 +2475,7 @@ fn spent_connection_credit_share_does_not_block_at_rest() {
     assert_eq!(woken, streams);
     let msg = [0xAB; 64 * 1024];
     let share = pair.client_send(client_ch, streams[0]).write(&msg).unwrap();
-    assert!(share < 16_000, "two takers split the credit: {share}");
+    assert_eq!(share, 8_000, "two equal grants");
     pair.drive();
     read_client_uni(&mut pair, server_ch, &mut accepted);
     pair.drive();
@@ -2076,6 +2550,7 @@ fn connection_credit_share_does_not_outlive_its_round() {
         Ok(100)
     );
     let share = pair.client_send(client_ch, streams[1]).write(&msg).unwrap();
+    assert_eq!(share, 5334, "three-way grant");
     assert_eq!(
         pair.client_send(client_ch, streams[1]).write(&msg),
         Err(WriteError::Blocked)
@@ -2116,7 +2591,7 @@ fn idle_holders_do_not_dilute_connection_credit_share() {
         // The busy stream spends its share and waits for the next round; with idle streams
         // that never wrote, the peer must raise the limit before they stop counting.
         for _ in 0..2 {
-            while pair.client_send(client_ch, busy).write(&msg).is_ok() {}
+            spend_until_blocked(|| pair.client_send(client_ch, busy).write(&msg), 16_000);
             pair.drive();
             if never_write {
                 read_client_uni(&mut pair, server_ch, &mut accepted);
@@ -2127,7 +2602,10 @@ fn idle_holders_do_not_dilute_connection_credit_share() {
                 break;
             }
         }
-        while pair.client_send(client_ch, busy).write(&msg).is_ok() {}
+        let available = pair.client_conn_mut(client_ch).test_write_limit();
+        let granted = spend_until_blocked(|| pair.client_send(client_ch, busy).write(&msg), 16_000) as u64;
+        assert!(available > 0);
+        assert_eq!(granted, available, "busy writer used all credit");
         let other = pair.client_streams(client_ch).open(Dir::Uni).unwrap();
         assert_eq!(
             pair.client_send(client_ch, other).write(&msg),
@@ -2218,6 +2696,12 @@ fn streams_left_asleep(seed: u64, churn: bool) -> usize {
             }
         }
         // Quiescent: nothing in flight, so nothing would run quinn's driver again.
+        if pair.client_conn_mut(client_ch).test_write_limit() > 0 {
+            assert!(
+                !blocked.iter().zip(pending).any(|(&b, p)| b && p > 0),
+                "pending writer lost wake"
+            );
+        }
         for id in client_writable(&mut pair, client_ch) {
             if let Some(s) = ids.iter().position(|&i| i == id) {
                 if blocked[s] && pending[s] > 0 {
@@ -2228,6 +2712,14 @@ fn streams_left_asleep(seed: u64, churn: bool) -> usize {
         }
     }
     asleep
+}
+
+// Fast control beyond the ignored 1..=2000 sweep.
+#[test]
+fn credit_driver_sweep_control() {
+    for churn in [false, true] {
+        assert_eq!(streams_left_asleep(2001, churn), 0);
+    }
 }
 
 /// The seeds of `connection_credit_leaves_no_stream_asleep_sweep` that left a stream asleep
@@ -2289,12 +2781,29 @@ fn connection_credit_share_floor_prevents_tiny_fragments() {
         .map(|_| pair.client_streams(client_ch).open(Dir::Uni).unwrap())
         .collect::<Vec<_>>();
     let woken = block_then_share(&mut pair, client_ch, server_ch, &ids, &mut accepted);
-    assert_eq!(woken.len(), STREAMS);
+    assert_eq!(woken, ids, "FIFO credit identities");
     let msg = [0xAB; 64 * 1024];
     let first = pair.client_send(client_ch, woken[0]).write(&msg).unwrap();
     assert!(
         first >= 1_200,
         "expected floor >= 1200 B with 256 streams on a 16 KiB window, got {first}"
+    );
+    assert_eq!(first, 1200, "crowded grant");
+    for id in &woken[1..13] {
+        assert_eq!(
+            pair.client_send(client_ch, *id).write(&msg),
+            Ok(1200),
+            "crowded grant"
+        );
+    }
+    assert_eq!(
+        pair.client_send(client_ch, woken[13]).write(&msg),
+        Ok(784),
+        "window remainder"
+    );
+    assert_eq!(
+        pair.client_send(client_ch, woken[14]).write(&msg),
+        Err(WriteError::Blocked)
     );
 }
 
@@ -2304,7 +2813,12 @@ fn connection_credit_does_not_starve_tail_streams_in_wake_order() {
     // drained ahead of streams that did write, so tail streams never starve even when the
     // share floor or ceiling rounding lets early streams exhaust the round's credit.
     let _guard = subscribe();
-    for (streams, window) in [(64usize, 1_000u32), (64, 2_000), (256, 16_000), (300, 16_000)] {
+    for (streams, window) in [
+        (64usize, 1_000u32),
+        (64, 2_000),
+        (256, 16_000),
+        (300, 16_000),
+    ] {
         let (mut pair, client_ch, server_ch) = credit_pair(window);
         let mut accepted = Vec::new();
         let ids = (0..streams)
@@ -2312,7 +2826,7 @@ fn connection_credit_does_not_starve_tail_streams_in_wake_order() {
             .collect::<Vec<_>>();
         let msg = [0xAB; 64 * 1024];
         for &s in &ids {
-            while pair.client_send(client_ch, s).write(&msg).is_ok() {}
+            spend_until_blocked(|| pair.client_send(client_ch, s).write(&msg), window as usize);
         }
         let mut granted = vec![0u64; streams];
         for _ in 0..200 {
@@ -2323,9 +2837,7 @@ fn connection_credit_does_not_starve_tail_streams_in_wake_order() {
             woken.extend(client_writable(&mut pair, client_ch));
             for id in woken {
                 let i = ids.iter().position(|&x| x == id).unwrap();
-                while let Ok(n) = pair.client_send(client_ch, id).write(&msg) {
-                    granted[i] += n as u64;
-                }
+                granted[i] += spend_until_blocked(|| pair.client_send(client_ch, id).write(&msg), window as usize) as u64;
             }
         }
         let starved = granted.iter().filter(|&&g| g == 0).count();
@@ -2371,6 +2883,12 @@ fn stopped_stream_with_spent_share_reports_stopped_immediately() {
     assert_eq!(read_client_uni(&mut pair, server_ch, &mut accepted), 16_000);
     pair.drive();
     let woken = client_writable(&mut pair, client_ch);
+    // A and B also receive stream-level credit. C was only connection-blocked.
+    assert_eq!(
+        woken.iter().filter(|&&id| id == c).count(),
+        1,
+        "one connection wake for C"
+    );
     assert!(woken.contains(&a) && woken.contains(&b) && woken.contains(&c));
     assert_eq!(pair.client_send(client_ch, a).write(&msg), Ok(5_334));
     assert_eq!(pair.client_send(client_ch, b).write(&msg), Ok(5_334));
@@ -2395,14 +2913,16 @@ fn stopped_stream_with_spent_share_reports_stopped_immediately() {
 fn stop_opens_bidi() {
     let _guard = subscribe();
     let mut pair = Pair::default();
+    reserve_client_slot(&mut pair);
     let (client_ch, server_ch) = pair.connect();
+    assert_ne!(client_ch, server_ch);
     assert_eq!(pair.client_streams(client_ch).send_streams(), 0);
     let s = pair.client_streams(client_ch).open(Dir::Bi).unwrap();
     assert_eq!(pair.client_streams(client_ch).send_streams(), 1);
     const ERROR: VarInt = VarInt(42);
     pair.client
         .connections
-        .get_mut(&server_ch)
+        .get_mut(&client_ch)
         .unwrap()
         .recv_stream(s)
         .stop(ERROR)
@@ -2413,9 +2933,9 @@ fn stop_opens_bidi() {
         pair.server_conn_mut(server_ch).poll(),
         Some(Event::Stream(StreamEvent::Opened { dir: Dir::Bi }))
     );
-    assert_eq!(pair.server_conn_mut(client_ch).streams().send_streams(), 0);
+    assert_eq!(pair.server_conn_mut(server_ch).streams().send_streams(), 0);
     assert_matches!(pair.server_streams(server_ch).accept(Dir::Bi), Some(stream) if stream == s);
-    assert_eq!(pair.server_conn_mut(client_ch).streams().send_streams(), 1);
+    assert_eq!(pair.server_conn_mut(server_ch).streams().send_streams(), 1);
 
     let mut recv = pair.server_recv(server_ch, s);
     let mut chunks = recv.read(false).unwrap();
@@ -2429,9 +2949,9 @@ fn stop_opens_bidi() {
     assert_matches!(
         pair.server_conn_mut(server_ch).poll(),
         Some(Event::Stream(StreamEvent::Stopped {
-            id: _,
+            id,
             error_code: ERROR
-        }))
+        })) if id == s
     );
     assert_matches!(pair.server_conn_mut(server_ch).poll(), None);
 }
@@ -2497,9 +3017,26 @@ fn keep_alive() {
     };
     let mut pair = Pair::new(Default::default(), server);
     let (client_ch, server_ch) = pair.connect();
+    let (client_idle, _) = pair.client_conn_mut(client_ch).test_liveness_deadlines();
+    let (server_idle, keepalive) = pair.server_conn_mut(server_ch).test_liveness_deadlines();
+    for deadline in [client_idle, server_idle] {
+        assert!(
+            deadline.is_some_and(|t| t > pair.time),
+            "negotiated idle deadline"
+        );
+    }
+    assert_eq!(
+        keepalive,
+        Some(pair.time + Duration::from_millis(5)),
+        "keepalive deadline"
+    );
+    let before = pair.client_conn_mut(client_ch).stats().frame_rx.ping;
+    let mut remaining = 1000;
     // Run a good while longer than the idle timeout
     let end = pair.time + Duration::from_millis(20 * IDLE_TIMEOUT);
     while pair.time < end {
+        assert!(remaining > 0, "bounded keepalive progress");
+        remaining -= 1;
         if !pair.step() {
             if let Some(time) = min_opt(pair.client.next_wakeup(), pair.server.next_wakeup()) {
                 pair.time = time;
@@ -2508,6 +3045,10 @@ fn keep_alive() {
         assert!(!pair.client_conn_mut(client_ch).is_closed());
         assert!(!pair.server_conn_mut(server_ch).is_closed());
     }
+    assert!(
+        pair.client_conn_mut(client_ch).stats().frame_rx.ping > before,
+        "peer receives keepalive"
+    );
 }
 
 #[test]
@@ -2533,41 +3074,37 @@ fn cid_rotation() {
     let mut pair = Pair::new_from_endpoint(client, server);
     let (_, server_ch) = pair.connect();
 
-    let mut round: u64 = 1;
+    // The advertised limit includes the original handshake CID. The local
+    // issuance cap is eight, so the five advertised slots bind in this pair.
     let mut stop = pair.time;
-    let end = pair.time + 5 * CID_TIMEOUT;
-
-    use crate::LOC_CID_COUNT;
-    use crate::cid_queue::CidQueue;
-    let mut active_cid_num = CidQueue::LEN as u64 + 1;
-    active_cid_num = active_cid_num.min(LOC_CID_COUNT);
-    let mut left_bound = 0;
-    let mut right_bound = active_cid_num - 1;
-
-    while pair.time < end {
+    for round in 0..5 {
         stop += CID_TIMEOUT;
-        // Run a while until PushNewCID timer fires
-        while pair.time < stop {
+        for _ in 0..100 {
+            if pair.time >= stop {
+                break;
+            }
             if !pair.step() {
-                if let Some(time) = min_opt(pair.client.next_wakeup(), pair.server.next_wakeup()) {
-                    pair.time = time;
-                }
+                pair.time = min_opt(pair.client.next_wakeup(), pair.server.next_wakeup())
+                    .expect("missing rotation timer");
             }
         }
-        info!(
-            "Checking active cid sequence range before {:?} seconds",
-            round * CID_TIMEOUT.as_secs()
-        );
-        let _bound = (left_bound, right_bound);
-        assert_matches!(
+        assert_eq!(pair.time, stop, "CID rotation deadline in round {round}");
+        // Observe every sequence just before firing the timer. Min and max
+        // alone cannot distinguish a missing interior ID.
+        let first = round * 5;
+        assert_eq!(
             pair.server_conn_mut(server_ch).active_local_cid_seq(),
-            _bound
+            (first..first + 5).collect::<Vec<_>>(),
+            "active CID set in round {round}"
         );
-        round += 1;
-        left_bound += active_cid_num;
-        right_bound += active_cid_num;
         pair.drive_server();
     }
+    assert!(!pair.drive_bounded(), "fifth rotation must settle");
+    assert_eq!(
+        pair.server_conn_mut(server_ch).active_local_cid_seq(),
+        (25..30).collect::<Vec<_>>(),
+        "final active CID set"
+    );
 }
 
 #[test]
@@ -2583,10 +3120,14 @@ fn cid_retirement() {
     // Any unexpected behavior may trigger TransportError::CONNECTION_ID_LIMIT_ERROR
     assert!(!pair.client_conn_mut(client_ch).is_closed());
     assert!(!pair.server_conn_mut(server_ch).is_closed());
-    assert_matches!(pair.client_conn_mut(client_ch).active_rem_cid_seq(), 1);
+    assert_eq!(
+        pair.client_conn_mut(client_ch).active_rem_cid_seq(),
+        1,
+        "retirement 2623"
+    );
 
-    use crate::LOC_CID_COUNT;
     use crate::cid_queue::CidQueue;
+    use crate::LOC_CID_COUNT;
     let mut active_cid_num = CidQueue::LEN as u64;
     active_cid_num = active_cid_num.min(LOC_CID_COUNT);
 
@@ -2602,14 +3143,20 @@ fn cid_retirement() {
     assert_eq!(
         pair.client_conn_mut(client_ch).active_rem_cid_seq(),
         next_retire_prior_to,
+        "retirement 2639"
     );
 }
 
 #[test]
 fn finish_stream_flow_control_reordered() {
     let _guard = subscribe();
-    let mut pair = Pair::default();
+    let mut config = server_config();
+    Arc::get_mut(&mut config.transport)
+        .unwrap()
+        .stream_receive_window(5u32.into());
+    let mut pair = Pair::new(Default::default(), config);
     let (client_ch, server_ch) = pair.connect();
+    pair.client.capture_inbound_packets = true;
 
     let s = pair.client_streams(client_ch).open(Dir::Uni).unwrap();
 
@@ -2635,6 +3182,17 @@ fn finish_stream_flow_control_reordered() {
     pair.server.drive(pair.time, pair.client.addr); // Acknowledge
     pair.server.finish_delay(); // Add flow control packets after
     pair.drive();
+    let credits: Vec<_> = pair
+        .client
+        .captured_packets
+        .drain(..)
+        .flat_map(captured_frames)
+        .filter_map(|f| match f {
+            Frame::MaxStreamData { id, offset } => Some((id, offset)),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(credits, [(s, 10)], "delayed stream credit");
 
     assert_matches!(
         pair.client_conn_mut(client_ch).poll(),
@@ -2673,6 +3231,16 @@ fn handshake_1rtt_handling() {
     pair.client_send(client_ch, s).finish().unwrap();
     pair.client.drive(pair.time, pair.server.addr);
 
+    pair.drive_client();
+    assert!(!pair.server.inbound.is_empty(), "1-RTT flight to process");
+    pair.drive_server();
+    assert!(pair.server_conn_mut(server_ch).is_handshaking());
+    assert_eq!(
+        pair.server_conn_mut(server_ch).stats().frame_rx.stream,
+        0,
+        "no early 1-RTT processing"
+    );
+    assert!(pair.server_streams(server_ch).accept(Dir::Uni).is_none());
     // Add the handshake flight back on.
     pair.client.finish_delay();
 
@@ -2739,24 +3307,40 @@ fn stop_during_finish() {
 fn congested_tail_loss() {
     let _guard = subscribe();
     let mut pair = Pair::default();
-    let (client_ch, _) = pair.connect();
+    let (client_ch, server_ch) = pair.connect();
 
     const TARGET: u64 = 2048;
     assert!(pair.client_conn_mut(client_ch).congestion_window() > TARGET);
     let s = pair.client_streams(client_ch).open(Dir::Uni).unwrap();
     // Send data without receiving ACKs until the congestion state falls below target
+    let mut expected = Vec::new();
     while pair.client_conn_mut(client_ch).congestion_window() > TARGET {
+        assert!(expected.len() < 128 * 1024, "bounded congestion fill");
+        expected.extend_from_slice(&[42; 1024]);
         let n = pair.client_send(client_ch, s).write(&[42; 1024]).unwrap();
         assert_eq!(n, 1024);
         pair.drive_client();
     }
     assert!(!pair.server.inbound.is_empty());
     pair.server.inbound.clear();
+    let depleted = pair.client_conn_mut(client_ch).congestion_window();
     // Ensure that the congestion state recovers after retransmits occur and are ACKed
     info!("recovering");
     pair.drive();
     assert!(pair.client_conn_mut(client_ch).congestion_window() > TARGET);
-    pair.client_send(client_ch, s).write(&[42; 1024]).unwrap();
+    assert!(
+        pair.client_conn_mut(client_ch).congestion_window() > depleted,
+        "ACK credit recovered"
+    );
+    let ack_before = pair.client_conn_mut(client_ch).stats().frame_rx.acks;
+    assert_eq!(pair.client_send(client_ch, s).write(&[42; 1024]), Ok(1024));
+    expected.extend_from_slice(&[42; 1024]);
+    pair.drive();
+    assert!(
+        pair.client_conn_mut(client_ch).stats().frame_rx.acks > ack_before,
+        "ACKs observed after post-recovery write"
+    );
+    verify_stream_payload(pair.server_recv(server_ch, s), &expected, false);
 }
 
 // Send a tail-loss probe when GSO segment_size is less than INITIAL_MTU
@@ -2784,6 +3368,13 @@ fn tail_loss_small_segment_size() {
     // Doing one step makes the client advance time to the PTO fire time.
     info!("stepping forward to PTO");
     pair.step();
+    let now = pair.time;
+    pair.client_conn_mut(client_ch).handle_timeout(now);
+    assert_eq!(
+        pair.client_conn_mut(client_ch).test_pto_count(),
+        1,
+        "first PTO epoch"
+    );
 
     // Still no datagrams frames received by the server.
     let server_stats = pair.server_conn_mut(server_ch).stats();
@@ -2793,9 +3384,10 @@ fn tail_loss_small_segment_size() {
     // sending a ping.  These are small enough that the segment_size is less than the
     // INITIAL_MTU.
     info!("Sending datagram batch");
-    for _ in 0..DGRAM_NUM {
+    let before = pair.client_conn_mut(client_ch).stats().udp_tx;
+    for i in 0..DGRAM_NUM {
         pair.client_datagrams(client_ch)
-            .send(vec![0; DGRAM_LEN].into(), false)
+            .send(vec![i as u8 + 1; DGRAM_LEN].into(), false)
             .unwrap();
     }
 
@@ -2806,6 +3398,16 @@ fn tail_loss_small_segment_size() {
     // Finally the server should have received some datagrams.
     let server_stats = pair.server_conn_mut(server_ch).stats();
     assert_eq!(server_stats.frame_rx.datagram, DGRAM_NUM);
+    let after = pair.client_conn_mut(client_ch).stats().udp_tx;
+    let sent = after.datagrams - before.datagrams;
+    assert!(sent >= DGRAM_NUM, "tail batch submissions");
+    assert!(after.ios - before.ios < sent, "tail batch uses GSO");
+    let mut queue = pair.server_datagrams(server_ch);
+    for i in 0..DGRAM_NUM {
+        let data = queue.recv().expect("tail batch delivery");
+        assert_eq!(data, vec![i as u8 + 1; DGRAM_LEN], "tail batch bytes");
+    }
+    assert!(queue.recv().is_none(), "tail batch exhausted");
 }
 
 // Respect max_datagrams when TLP happens
@@ -2821,7 +3423,7 @@ fn tail_loss_respect_max_datagrams() {
         c_config
     };
     let mut pair = Pair::default();
-    let (client_ch, _) = pair.connect_with(client_config);
+    let (client_ch, server_ch) = pair.connect_with(client_config);
 
     const DGRAM_LEN: usize = 1000; // High enough so GSO batch could be built
     const DGRAM_NUM: u64 = 5; // Enough to build a GSO batch.
@@ -2837,12 +3439,20 @@ fn tail_loss_respect_max_datagrams() {
     // Doing one step makes the client advance time to the PTO fire time.
     info!("stepping forward to PTO");
     pair.step();
+    let now = pair.time;
+    pair.client_conn_mut(client_ch).handle_timeout(now);
+    assert_eq!(
+        pair.client_conn_mut(client_ch).test_pto_count(),
+        1,
+        "first no-GSO PTO epoch"
+    );
 
     // start sending datagram batches but the first should be a TLP
     info!("Sending datagram batch");
-    for _ in 0..DGRAM_NUM {
+    let before = pair.client_conn_mut(client_ch).stats().udp_tx;
+    for i in 0..DGRAM_NUM {
         pair.client_datagrams(client_ch)
-            .send(vec![0; DGRAM_LEN].into(), false)
+            .send(vec![i as u8 + 1; DGRAM_LEN].into(), false)
             .unwrap();
     }
 
@@ -2851,6 +3461,16 @@ fn tail_loss_respect_max_datagrams() {
     // Finally checking the number of sent udp datagrams match the number of iops
     let client_stats = pair.client_conn_mut(client_ch).stats();
     assert_eq!(client_stats.udp_tx.ios, client_stats.udp_tx.datagrams);
+    let after = pair.client_conn_mut(client_ch).stats().udp_tx;
+    let sent = after.datagrams - before.datagrams;
+    assert!(sent >= DGRAM_NUM, "tail batch submissions");
+    assert_eq!(after.ios - before.ios, sent, "single segment transmits");
+    let mut queue = pair.server_datagrams(server_ch);
+    for i in 0..DGRAM_NUM {
+        let data = queue.recv().expect("tail batch delivery");
+        assert_eq!(data, vec![i as u8 + 1; DGRAM_LEN], "tail batch bytes");
+    }
+    assert!(queue.recv().is_none(), "tail batch exhausted");
 }
 
 #[test]
@@ -2917,7 +3537,8 @@ fn datagram_recv_buffer_overflow() {
     assert_matches!(pair.server_conn_mut(server_ch).poll(), None);
     assert_eq!(
         pair.client_conn_mut(client_ch).datagrams().max_size(),
-        Some(WINDOW - Datagram::SIZE_BOUND)
+        Some(WINDOW - 1 - 8),
+        "DATAGRAM type plus eight-byte length"
     );
 
     const DATA1: &[u8] = &[0xAB; (PAYLOAD_WINDOW / 3) + 1];
@@ -3010,6 +3631,8 @@ fn datagram_send_buffer_space_preserves_queued_datagrams() {
     }
     let available = pair.client_datagrams(client_ch).send_buffer_space();
     assert!(available > 0);
+    // Three descriptors were budgeted separately. Only two payloads have been queued.
+    assert_eq!(available, 100 - 7 - 2, "remaining datagram payload space");
     let third = Bytes::from(vec![3; available]);
     pair.client_datagrams(client_ch)
         .send(third.clone(), true)
@@ -3107,7 +3730,17 @@ fn datagram_send_buffer_blocks_until_drained() {
         pair.client_datagrams(client_ch).send(data.clone(), false),
         Err(SendDatagramError::Blocked(data.clone()))
     );
+    assert_eq!(pair.client_datagrams(client_ch).send_buffer_space(), 0);
+    assert_matches!(pair.client_conn_mut(client_ch).poll(), None);
     pair.drive();
+    assert!(
+        matches!(
+            pair.client_conn_mut(client_ch).poll(),
+            Some(Event::DatagramsUnblocked)
+        ),
+        "drained sender must wake before retry"
+    );
+    assert_matches!(pair.client_conn_mut(client_ch).poll(), None);
     for i in 0..2u8 {
         assert_eq!(
             pair.server_datagrams(server_ch).recv().unwrap(),
@@ -3175,6 +3808,30 @@ fn large_initial() {
         pair.server_conn_mut(server_ch).poll(),
         Some(Event::Connected)
     );
+    let hd = pair
+        .client_conn_mut(client_ch)
+        .crypto_session()
+        .handshake_data()
+        .unwrap()
+        .downcast::<crate::crypto::rustls::HandshakeData>()
+        .unwrap();
+    assert_eq!(
+        hd.protocol,
+        Some(42u32.to_be_bytes().to_vec()),
+        "large Initial client ALPN"
+    );
+    let hd = pair
+        .server_conn_mut(server_ch)
+        .crypto_session()
+        .handshake_data()
+        .unwrap()
+        .downcast::<crate::crypto::rustls::HandshakeData>()
+        .unwrap();
+    assert_eq!(
+        hd.protocol,
+        Some(42u32.to_be_bytes().to_vec()),
+        "large Initial server ALPN"
+    );
 }
 
 #[test]
@@ -3190,7 +3847,12 @@ fn finish_acked() {
     const MSG: &[u8] = b"hello";
     pair.client_send(client_ch, s).write(MSG).unwrap();
     info!("client sends data to server");
+    let before = pair.client_conn_mut(client_ch).stats().frame_rx.acks;
+    pair.client_conn_mut(client_ch).immediate_ack();
+    pair.client.capture_inbound_packets = true;
     pair.drive_client(); // send data to server
+    let data_pn = pair.client_conn_mut(client_ch).test_last_ack_eliciting();
+    assert_eq!(pair.server.inbound.len(), 1);
     info!("server acknowledges data");
     pair.drive_server(); // process data and send data ack
 
@@ -3217,6 +3879,26 @@ fn finish_acked() {
     // Send FIN, receive data ack
     info!("client receives ACK, sends FIN");
     pair.drive_client();
+    let fin_pn = pair.client_conn_mut(client_ch).test_last_ack_eliciting();
+    assert!(fin_pn > data_pn);
+    assert_eq!(
+        pair.client_conn_mut(client_ch).stats().frame_rx.acks - before,
+        1,
+        "isolated ACK arrived"
+    );
+    let acks: Vec<_> = pair
+        .client
+        .captured_packets
+        .drain(..)
+        .flat_map(captured_frames)
+        .filter_map(|f| match f {
+            Frame::Ack(ack) => Some(ack),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(acks.len(), 1);
+    let covers = |pn| acks[0].iter().any(|range| range.contains(&pn));
+    assert_eq!((covers(data_pn), covers(fin_pn)), (true, false));
     // Check for premature finish from data ack
     assert_matches!(pair.client_conn_mut(client_ch).poll(), None);
     // Process FIN ack
@@ -3244,16 +3926,41 @@ fn finish_retransmit() {
 
     const MSG: &[u8] = b"hello";
     pair.client_send(client_ch, s).write(MSG).unwrap();
+    pair.client.capture_inbound_packets = true;
     pair.drive_client(); // send data to server
+    let data_pn = pair.client_conn_mut(client_ch).test_last_ack_eliciting();
+    assert_eq!(pair.server.inbound.len(), 1);
     pair.server.inbound.clear(); // Lose it
 
     // Send FIN
+    let before = pair.client_conn_mut(client_ch).stats().frame_rx.acks;
+    pair.client_conn_mut(client_ch).immediate_ack();
     pair.client_send(client_ch, s).finish().unwrap();
     pair.drive_client();
+    let fin_pn = pair.client_conn_mut(client_ch).test_last_ack_eliciting();
+    assert!(fin_pn > data_pn);
     // Process FIN
     pair.drive_server();
     // Receive FIN ack, but no data ack
     pair.drive_client();
+    assert_eq!(
+        pair.client_conn_mut(client_ch).stats().frame_rx.acks - before,
+        1,
+        "isolated ACK arrived"
+    );
+    let acks: Vec<_> = pair
+        .client
+        .captured_packets
+        .drain(..)
+        .flat_map(captured_frames)
+        .filter_map(|f| match f {
+            Frame::Ack(ack) => Some(ack),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(acks.len(), 1);
+    let covers = |pn| acks[0].iter().any(|range| range.contains(&pn));
+    assert_eq!((covers(data_pn), covers(fin_pn)), (false, true));
     // Check for premature finish from FIN ack
     assert_matches!(pair.client_conn_mut(client_ch).poll(), None);
     // Recover
@@ -3296,10 +4003,15 @@ fn repeated_request_response() {
     let (client_ch, server_ch) = pair.connect();
     const REQUEST: &[u8] = b"hello";
     const RESPONSE: &[u8] = b"world";
-    for _ in 0..3 {
+    for index in 0..3 {
         let s = pair.client_streams(client_ch).open(Dir::Bi).unwrap();
 
-        pair.client_send(client_ch, s).write(REQUEST).unwrap();
+        assert_eq!(s.0, index * 4, "fresh client bidi identity");
+        assert_eq!(
+            pair.client_send(client_ch, s).write(REQUEST),
+            Ok(REQUEST.len()),
+            "request accepted"
+        );
         pair.client_send(client_ch, s).finish().unwrap();
 
         pair.drive();
@@ -3314,7 +4026,11 @@ fn repeated_request_response() {
 
         assert_matches!(chunks.next(usize::MAX), Ok(None));
         let _ = chunks.finalize();
-        pair.server_send(server_ch, s).write(RESPONSE).unwrap();
+        assert_eq!(
+            pair.server_send(server_ch, s).write(RESPONSE),
+            Ok(RESPONSE.len()),
+            "response accepted"
+        );
         pair.server_send(server_ch, s).finish().unwrap();
 
         pair.drive();
@@ -3339,16 +4055,40 @@ fn handshake_anti_deadlock_probe() {
     let server = server_config_with_cert(cert.clone(), key);
     let client = client_config_with_certs(vec![cert]);
     let mut pair = Pair::new(Default::default(), server);
+    pair.wire_sizes = Some(Default::default());
 
     let client_ch = pair.begin_connect(client);
     // Client sends initial
     pair.drive_client();
     // Server sends first flight, gets blocked on anti-amplification
     pair.drive_server();
+    let [initial, flight] = pair.wire_sizes.as_ref().unwrap();
+    let credit: usize = initial.iter().sum();
+    let sent: usize = flight.iter().sum();
+    assert_eq!(credit, 1200);
+    assert_eq!(sent, 3 * credit, "initial amplification budget");
     // Client acks...
     pair.drive_client();
     // ...but it's lost, so the server doesn't get anti-amplification credit from it
+    assert!(!pair.server.inbound.is_empty(), "ACK flight to drop");
+    assert!(pair.client_conn_mut(client_ch).is_handshaking());
     pair.server.inbound.clear();
+    let mut attempts = 0;
+    while pair.server.inbound.is_empty() && attempts < 16 {
+        let next = pair.client.next_wakeup().expect("anti-deadlock timer");
+        pair.time = pair.time.max(next);
+        pair.drive_client();
+        attempts += 1;
+    }
+    assert!(
+        !pair.server.inbound.is_empty(),
+        "recovery probe reached server"
+    );
+    assert_eq!(
+        pair.client_conn_mut(client_ch).test_pto_count(),
+        1,
+        "first PTO epoch"
+    );
     // Client sends an anti-deadlock probe, and the handshake completes as usual.
     pair.drive();
     assert_matches!(
@@ -3371,12 +4111,18 @@ fn server_can_send_3_inital_packets() {
     let server = server_config_with_cert(cert.clone(), key);
     let client = client_config_with_certs(vec![cert]);
     let mut pair = Pair::new(Default::default(), server);
+    pair.wire_sizes = Some(Default::default());
 
     let client_ch = pair.begin_connect(client);
     // Client sends initial
     pair.drive_client();
     // Server sends first flight, gets blocked on anti-amplification
     pair.drive_server();
+    let [initial, flight] = pair.wire_sizes.as_ref().unwrap();
+    let credit: usize = initial.iter().sum();
+    let sent: usize = flight.iter().sum();
+    assert_eq!(credit, 1200);
+    assert_eq!(sent, 3 * credit, "initial amplification budget");
     // Server should have queued 3 packets at this time
     assert_eq!(pair.client.inbound.len(), 3);
 
@@ -3444,6 +4190,7 @@ fn loss_probe_requests_immediate_ack() {
     pair.mtu = default_mtu;
 
     // Drive the connection further so a loss probe is sent
+    pair.server.capture_inbound_packets = true;
     pair.drive();
 
     // Assert that two IMMEDIATE_ACKs were sent (two loss probes)
@@ -3452,6 +4199,27 @@ fn loss_probe_requests_immediate_ack() {
         stats_after_recovery.frame_tx.immediate_ack - stats_after_connect.frame_tx.immediate_ack,
         2
     );
+    let probes: Vec<_> = pair
+        .server
+        .captured_packets
+        .into_iter()
+        .map(captured_frames)
+        .filter(|f| {
+            f.iter()
+                .any(|frame| matches!(frame, Frame::Ping | Frame::ImmediateAck))
+        })
+        .collect();
+    assert_eq!(probes.len(), 2, "probe packet count");
+    for frames in probes {
+        assert_eq!(
+            frames
+                .iter()
+                .filter(|f| matches!(f, Frame::ImmediateAck))
+                .count(),
+            1,
+            "loss probe ACK request"
+        );
+    }
 }
 
 #[test]
@@ -3473,6 +4241,7 @@ fn connect_too_low_mtu() {
 fn connect_lost_mtu_probes_do_not_trigger_congestion_control() {
     let _guard = subscribe();
     let mut pair = Pair::default();
+    pair.wire_sizes = Some(Default::default());
     pair.mtu = 1200;
 
     let (client_ch, server_ch) = pair.connect();
@@ -3481,6 +4250,12 @@ fn connect_lost_mtu_probes_do_not_trigger_congestion_control() {
     let client_stats = pair.client_conn_mut(client_ch).stats();
     let server_stats = pair.server_conn_mut(server_ch).stats();
 
+    // Binary search over 1200..=1452, with three attempts per rejected size.
+    let [client, server] = pair.wire_sizes.take().unwrap();
+    let probes = |sizes: Vec<usize>| sizes.into_iter().filter(|&n| n > 1200).collect::<Vec<_>>();
+    let expected = [1326, 1326, 1326, 1262, 1262, 1262, 1230, 1230, 1230];
+    assert_eq!(probes(client), expected, "client MTU wire sequence");
+    assert_eq!(probes(server), expected, "server MTU wire sequence");
     // Sanity check (all MTU probes should have been lost)
     assert_eq!(client_stats.path.sent_plpmtud_probes, 9);
     assert_eq!(client_stats.path.lost_plpmtud_probes, 9);
@@ -3581,10 +4356,19 @@ fn connect_runs_mtud_again_after_600_seconds() {
         .max_idle_timeout(None);
 
     let mut pair = Pair::new(Default::default(), server_config);
+    pair.wire_sizes = Some(Default::default());
     pair.mtu = 1400;
+    reserve_client_slot(&mut pair);
     let (client_ch, server_ch) = pair.connect_with(client_config);
+    assert_ne!(client_ch, server_ch);
     pair.drive();
 
+    // Binary search over 1200..=1452, with three attempts per rejected size.
+    let [client, server] = pair.wire_sizes.take().unwrap();
+    let probes = |sizes: Vec<usize>| sizes.into_iter().filter(|&n| n > 1200).collect::<Vec<_>>();
+    let expected = [1326, 1389, 1420, 1420, 1420];
+    assert_eq!(probes(client), expected, "client MTU wire sequence");
+    assert_eq!(probes(server), expected, "server MTU wire sequence");
     // Sanity check: the mtu has been discovered
     let client_conn = pair.client_conn_mut(client_ch);
     assert_eq!(client_conn.path_mtu(), 1389);
@@ -3603,10 +4387,19 @@ fn connect_runs_mtud_again_after_600_seconds() {
     assert_eq!(pair.server_conn_mut(server_ch).path_mtu(), 1389);
 
     // The MTU changes after 600 seconds, because now MTUD runs for the second time
-    pair.time += Duration::from_secs(600);
+    let discovered = pair.time;
+    pair.time = discovered + Duration::from_secs(599);
+    pair.drive();
+    for path in [
+        pair.client_conn_mut(client_ch).stats().path,
+        pair.server_conn_mut(server_ch).stats().path,
+    ] {
+        assert_eq!(path.sent_plpmtud_probes, 5, "cached path before renewal");
+    }
+    pair.time = discovered + Duration::from_secs(600);
     pair.drive();
     assert!(!pair.client_conn_mut(client_ch).is_closed());
-    assert!(!pair.server_conn_mut(client_ch).is_closed());
+    assert!(!pair.server_conn_mut(server_ch).is_closed());
     assert_eq!(pair.client_conn_mut(client_ch).path_mtu(), 1452);
     assert_eq!(pair.server_conn_mut(server_ch).path_mtu(), 1452);
 }
@@ -3626,12 +4419,33 @@ fn blackhole_after_mtu_change_repairs_itself() {
     // Back to the base MTU
     pair.mtu = 1200;
 
-    // The payload will be sent in a single packet, because the detected MTU was 1444, but it will
-    // be dropped because the link no longer supports that packet size!
-    let payload = vec![42; 1300];
+    // A single packet fits the original 1452 MTU but exceeds the reduced path.
+    // Use varying bytes to expose corruption across retransmitted chunk boundaries.
+    let payload: Vec<u8> = (0..1300).map(|i| (i % 251) as u8).collect();
     let s = pair.client_streams(client_ch).open(Dir::Uni).unwrap();
     pair.client_send(client_ch, s).write(&payload).unwrap();
-    let out_of_bounds = pair.drive_bounded();
+    let mut out_of_bounds = true;
+    let mut previous = 0;
+    for _ in 0..100 {
+        let active = pair.step();
+        let stats = pair.client_conn_mut(client_ch).stats().path;
+        if stats.lost_packets > previous {
+            assert_eq!(
+                stats.congestion_events, stats.lost_packets,
+                "one congestion event per lost burst"
+            );
+            assert_eq!(
+                stats.black_holes_detected,
+                u64::from(stats.lost_packets > 3),
+                "black hole loss epoch"
+            );
+            previous = stats.lost_packets;
+        }
+        if !active {
+            out_of_bounds = false;
+            break;
+        }
+    }
 
     if out_of_bounds {
         panic!("Connections never reached an idle state");
@@ -3642,8 +4456,9 @@ fn blackhole_after_mtu_change_repairs_itself() {
 
     // The whole packet arrived in the end
     assert_eq!(buf.len(), 1300);
+    assert_eq!(buf, payload, "reassembled black-hole payload");
 
-    // Sanity checks (black hole detected after 3 lost packets)
+    // Three suspicious bursts are tolerated. The next one triggers detection.
     let client_stats = pair.client_conn_mut(client_ch).stats();
     assert!(client_stats.path.lost_packets >= 3);
     assert!(client_stats.path.congestion_events >= 3);
@@ -3654,6 +4469,7 @@ fn blackhole_after_mtu_change_repairs_itself() {
 fn mtud_probes_include_immediate_ack() {
     let _guard = subscribe();
     let mut pair = Pair::default();
+    pair.server.capture_short_packets = true;
     let (client_ch, _) = pair.connect();
     pair.drive();
 
@@ -3663,6 +4479,50 @@ fn mtud_probes_include_immediate_ack() {
     // Each probe contains a ping and an immediate ack
     assert_eq!(stats.frame_tx.ping, 4);
     assert_eq!(stats.frame_tx.immediate_ack, 4);
+    let probes: Vec<_> = pair
+        .server
+        .captured_packets
+        .into_iter()
+        .map(captured_frames)
+        .filter(|f| {
+            f.iter()
+                .any(|frame| matches!(frame, Frame::Ping | Frame::ImmediateAck))
+        })
+        .collect();
+    assert_eq!(probes.len(), 4, "probe packet count");
+    for frames in probes {
+        assert_eq!(
+            frames.iter().filter(|f| matches!(f, Frame::Ping)).count(),
+            1,
+            "MTU probe PING"
+        );
+        assert_eq!(
+            frames
+                .iter()
+                .filter(|f| matches!(f, Frame::ImmediateAck))
+                .count(),
+            1,
+            "MTU probe ACK request"
+        );
+    }
+}
+
+fn verify_stream_payload(mut recv: RecvStream, payload: &[u8], finished: bool) {
+    let mut chunks = recv.read(true).unwrap();
+    let mut received = Vec::new();
+    loop {
+        match chunks.next(usize::MAX) {
+            Ok(Some(chunk)) => {
+                assert_eq!(chunk.offset, received.len() as u64, "reassembled offset");
+                received.extend(chunk.bytes);
+            }
+            Ok(None) if finished => break,
+            Err(ReadError::Blocked) if !finished => break,
+            other => panic!("unexpected stream state {other:?}"),
+        }
+    }
+    let _ = chunks.finalize();
+    assert_eq!(received, payload, "reassembled payload");
 }
 
 #[test]
@@ -3670,42 +4530,54 @@ fn packet_splitting_with_default_mtu() {
     let _guard = subscribe();
 
     // The payload needs to be split in 2 in order to be sent, because it is higher than the max MTU
-    let payload = vec![42; 1300];
+    let payload: Vec<_> = (0..1300).map(|i| (i % 251) as u8).collect();
 
     let mut pair = Pair::default();
     pair.mtu = 1200;
-    let (client_ch, _) = pair.connect();
+    let (client_ch, server_ch) = pair.connect();
     pair.drive();
 
     let s = pair.client_streams(client_ch).open(Dir::Uni).unwrap();
 
-    pair.client_send(client_ch, s).write(&payload).unwrap();
+    assert_eq!(
+        pair.client_send(client_ch, s).write(&payload),
+        Ok(payload.len()),
+        "full write accepted"
+    );
     pair.client.drive(pair.time, pair.server.addr);
     assert_eq!(pair.client.outbound.len(), 2);
 
     pair.drive_client();
     assert_eq!(pair.server.inbound.len(), 2);
+    pair.drive();
+    verify_stream_payload(pair.server_recv(server_ch, s), &payload, false);
 }
 
 #[test]
 fn packet_splitting_not_necessary_after_higher_mtu_discovered() {
     let _guard = subscribe();
-    let payload = vec![42; 1300];
+    let payload: Vec<_> = (0..1300).map(|i| (i % 251) as u8).collect();
 
     let mut pair = Pair::default();
     pair.mtu = 1500;
 
-    let (client_ch, _) = pair.connect();
+    let (client_ch, server_ch) = pair.connect();
     pair.drive();
 
     let s = pair.client_streams(client_ch).open(Dir::Uni).unwrap();
 
-    pair.client_send(client_ch, s).write(&payload).unwrap();
+    assert_eq!(
+        pair.client_send(client_ch, s).write(&payload),
+        Ok(payload.len()),
+        "full write accepted"
+    );
     pair.client.drive(pair.time, pair.server.addr);
     assert_eq!(pair.client.outbound.len(), 1);
 
     pair.drive_client();
     assert_eq!(pair.server.inbound.len(), 1);
+    pair.drive();
+    verify_stream_payload(pair.server_recv(server_ch, s), &payload, false);
 }
 
 #[test]
@@ -3747,6 +4619,10 @@ fn single_ack_eliciting_packet_triggers_ack_after_delay() {
     // The time is start + max_ack_delay
     let default_max_ack_delay_ms = TransportParameters::default().max_ack_delay.into_inner();
     assert_eq!(
+        default_max_ack_delay_ms, 25,
+        "default maximum ACK delay is 25 ms"
+    );
+    assert_eq!(
         pair.time,
         start + Duration::from_millis(default_max_ack_delay_ms)
     );
@@ -3757,9 +4633,11 @@ fn single_ack_eliciting_packet_triggers_ack_after_delay() {
         .unwrap()
         .collect::<Result<Vec<_>, _>>()
         .unwrap();
-    assert_eq!(frames.len(), 1);
+    frames.retain(|f| !matches!(f, Frame::Padding));
+    assert_eq!(frames.len(), 1, "single delayed ACK");
     if let Frame::Ack(ack) = frames.remove(0) {
         let ack_delay_exp = TransportParameters::default().ack_delay_exponent;
+        assert_eq!(ack_delay_exp.into_inner(), 3, "ACK delay exponent is three");
         let delay = ack.delay << ack_delay_exp.into_inner();
         assert_eq!(delay, default_max_ack_delay_ms * 1_000);
     } else {
@@ -3808,6 +4686,8 @@ fn out_of_order_ack_eliciting_packet_triggers_ack() {
     pair.mtu = 0;
     pair.client_conn_mut(client_ch).ping();
     pair.drive_client();
+    let lost = pair.client_conn_mut(client_ch).test_last_ack_eliciting();
+    assert!(pair.server.inbound.is_empty(), "zero MTU discarded ping");
 
     // Sanity check (ping sent, no ACK received)
     let client_stats_after_first_ping = pair.client_conn_mut(client_ch).stats();
@@ -3824,6 +4704,11 @@ fn out_of_order_ack_eliciting_packet_triggers_ack() {
     pair.mtu = default_mtu;
     pair.client_conn_mut(client_ch).ping();
     pair.drive_client();
+    assert_eq!(
+        pair.client_conn_mut(client_ch).test_last_ack_eliciting(),
+        lost + 1,
+        "number gap"
+    );
     pair.drive_server();
     pair.drive_client();
 
@@ -3962,14 +4847,17 @@ fn ack_frequency_ack_delayed_from_first_of_flight() {
         0
     );
 
-    // Server: Send an ACK after ACK delay expires
-    pair.time += Duration::from_millis(20);
+    // At 20 ms RTT the requested 30 ms delay is capped at 25 ms.
+    // The first ping arrived at 10 ms and the later pair at 15 ms.
+    // Checking at 40 ms would also accept restarting the timer on that pair.
+    pair.time += Duration::from_millis(15);
     let server_stats_before = pair.server_conn_mut(server_ch).stats();
     pair.drive_server();
     let server_stats_after = pair.server_conn_mut(server_ch).stats();
     assert_eq!(
         server_stats_after.frame_tx.acks - server_stats_before.frame_tx.acks,
-        1
+        1,
+        "ACK deadline remains anchored to the first ping"
     );
 }
 
@@ -3998,7 +4886,16 @@ fn ack_frequency_ack_sent_after_max_ack_delay() {
     );
 
     // Server: send an ack after max_ack_delay has elapsed
-    pair.time += max_ack_delay;
+    // The 20 ms path RTT clamps the 30 ms preference to the automatic 25 ms floor.
+    let deadline = pair.time + Duration::from_millis(25);
+    pair.time = deadline - Duration::from_micros(1);
+    pair.drive_server();
+    assert_eq!(
+        pair.server_conn_mut(server_ch).stats().frame_tx.acks,
+        server_stats_after.frame_tx.acks,
+        "negotiated ACK deadline"
+    );
+    pair.time = deadline;
     let server_stats_before = pair.server_conn_mut(server_ch).stats();
     pair.drive_server();
     let server_stats_after = pair.server_conn_mut(server_ch).stats();
@@ -4008,7 +4905,8 @@ fn ack_frequency_ack_sent_after_max_ack_delay() {
     );
     assert_eq!(
         server_stats_after.frame_tx.acks - server_stats_before.frame_tx.acks,
-        1
+        1,
+        "negotiated ACK deadline"
     );
 }
 
@@ -4058,6 +4956,34 @@ fn ack_frequency_ack_sent_after_packets_above_threshold() {
         server_stats_after.frame_tx.acks - server_stats_before.frame_tx.acks,
         1
     );
+
+    // Isolate both sides of the negotiated threshold before the delay timer fires.
+    let (mut pair, client_ch, server_ch) = setup_ack_frequency_test(max_ack_delay);
+    let before = pair.server_conn_mut(server_ch).stats();
+    for _ in 0..10 {
+        pair.client_conn_mut(client_ch).ping();
+        pair.drive_client();
+    }
+    pair.time += pair.latency;
+    pair.drive_server();
+    let ten = pair.server_conn_mut(server_ch).stats();
+    assert_eq!(ten.frame_rx.ping - before.frame_rx.ping, 10);
+    assert_eq!(
+        ten.frame_tx.acks - before.frame_tx.acks,
+        0,
+        "no ACK at exactly ten"
+    );
+    pair.client_conn_mut(client_ch).ping();
+    pair.drive_client();
+    pair.time += pair.latency;
+    pair.drive_server();
+    let eleven = pair.server_conn_mut(server_ch).stats();
+    assert_eq!(eleven.frame_rx.ping - before.frame_rx.ping, 11);
+    assert_eq!(
+        eleven.frame_tx.acks - before.frame_tx.acks,
+        1,
+        "ACK on eleventh packet"
+    );
 }
 
 #[test]
@@ -4080,11 +5006,17 @@ fn ack_frequency_ack_sent_after_reordered_packets_below_threshold() {
     pair.mtu = 0;
     pair.client_conn_mut(client_ch).ping();
     pair.drive_client();
+    let lost = pair.client_conn_mut(client_ch).test_last_ack_eliciting();
 
     // Restore the default MTU and send another ping, which will arrive earlier than the dropped one
     pair.mtu = DEFAULT_MTU;
     pair.client_conn_mut(client_ch).ping();
     pair.drive_client();
+    assert_eq!(
+        pair.client_conn_mut(client_ch).test_last_ack_eliciting(),
+        lost + 1,
+        "number gap"
+    );
 
     // Server: receive first ping, send no ACK
     pair.time += Duration::from_millis(5);
@@ -4172,6 +5104,11 @@ fn ack_frequency_update_max_delay() {
     let _guard = subscribe();
     let (mut pair, client_ch, server_ch) = setup_ack_frequency_test(Duration::from_millis(200));
 
+    let (initial, delay) = pair.server_conn_mut(server_ch).test_ack_request();
+    assert_eq!(initial, Some(0), "initial ACK sequence");
+    let mut previous_delay = delay.as_micros() as u64;
+    assert_eq!(previous_delay, 25_000, "initial ACK delay floor");
+
     // Ack frequency was sent initially
     assert_eq!(
         pair.server_conn_mut(server_ch)
@@ -4197,6 +5134,7 @@ fn ack_frequency_update_max_delay() {
 
     // RTT jumps, client sends another ping
     info!("delayed ping");
+    pair.server.capture_inbound_packets = true;
     pair.latency *= 10;
     pair.client_conn_mut(client_ch).ping();
     pair.drive();
@@ -4209,6 +5147,35 @@ fn ack_frequency_update_max_delay() {
             .ack_frequency
             >= 2
     );
+    let updates: Vec<_> = pair
+        .server
+        .captured_packets
+        .into_iter()
+        .flat_map(captured_frames)
+        .filter_map(|f| match f {
+            Frame::AckFrequency(a) => Some(a),
+            _ => None,
+        })
+        .collect();
+    assert!(!updates.is_empty(), "adaptive request");
+    for (i, update) in updates.iter().enumerate() {
+        assert_eq!(
+            update.sequence.into_inner(),
+            i as u64 + 1,
+            "adaptive ACK sequence"
+        );
+        assert_eq!(
+            update.ack_eliciting_threshold.into_inner(),
+            10,
+            "adaptive ACK threshold"
+        );
+        let delay = update.request_max_ack_delay.into_inner();
+        assert!(
+            delay > previous_delay && delay <= 200_000,
+            "adaptive ACK delay"
+        );
+        previous_delay = delay;
+    }
 }
 
 fn stream_chunks(mut recv: RecvStream) -> Vec<u8> {
@@ -4235,13 +5202,21 @@ fn pure_sender_voluntarily_acks() {
 
     let receiver_acks_initial = pair.server_conn_mut(server_ch).stats().frame_rx.acks;
 
-    for _ in 0..100 {
+    let mut last_ack = 0;
+    let mut count = receiver_acks_initial;
+    for i in 1..=100 {
         const MSG: &[u8] = b"hello";
         pair.client_datagrams(client_ch)
             .send(Bytes::from_static(MSG), true)
             .unwrap();
         pair.drive();
         assert_eq!(pair.server_datagrams(server_ch).recv().unwrap(), MSG);
+        let actual = pair.server_conn_mut(server_ch).stats().frame_rx.acks;
+        if actual > count {
+            last_ack = i;
+            count = actual;
+        }
+        assert!(i - last_ack <= 12, "voluntary ACK cadence");
     }
 
     let receiver_acks_final = pair.server_conn_mut(server_ch).stats().frame_rx.acks;
@@ -4256,10 +5231,14 @@ fn silently_drop_rejected_initials() {
     let mut server_config = server_config();
     server_config.max_incoming(0);
     let mut pair = Pair::new(Arc::new(EndpointConfig::default()), server_config);
+    pair.wire_sizes = Some(Default::default());
 
     let client_ch = pair.begin_connect(client_config());
     pair.drive();
     pair.server.assert_no_accept();
+    let [initial, reply] = pair.wire_sizes.as_ref().unwrap();
+    assert!(!initial.is_empty());
+    assert!(reply.is_empty(), "saturated listener silent");
     // `drive()` stops once the client's only remaining timer is its idle timeout; advance
     // past it so the unanswered attempt gives up.
     pair.time += Duration::from_secs(60);
@@ -4269,6 +5248,10 @@ fn silently_drop_rejected_initials() {
         Some(Event::ConnectionLost {
             reason: ConnectionError::TimedOut,
         })
+    );
+    assert!(
+        pair.wire_sizes.unwrap()[1].is_empty(),
+        "saturated listener silent"
     );
 }
 
@@ -4342,7 +5325,7 @@ fn endpoint_and_connection_impl_send_sync() {
 fn stream_gso() {
     let _guard = subscribe();
     let mut pair = Pair::default();
-    let (client_ch, _) = pair.connect();
+    let (client_ch, server_ch) = pair.connect();
 
     let s = pair.client_streams(client_ch).open(Dir::Uni).unwrap();
 
@@ -4351,13 +5334,19 @@ fn stream_gso() {
     // Send 20KiB of stream data, which comfortably fits inside two `tests::util::MAX_DATAGRAMS`
     // datagram batches
     info!("sending");
-    for _ in 0..20 {
-        pair.client_send(client_ch, s).write(&[0; 1024]).unwrap();
+    let payload: Vec<_> = (0..20 * 1024).map(|i| (i % 251) as u8).collect();
+    for piece in payload.chunks_exact(1024) {
+        assert_eq!(
+            pair.client_send(client_ch, s).write(piece),
+            Ok(1024),
+            "full write accepted"
+        );
     }
     pair.client_send(client_ch, s).finish().unwrap();
     pair.drive();
     let final_ios = pair.client_conn_mut(client_ch).stats().udp_tx.ios;
     assert_eq!(final_ios - initial_ios, 2);
+    verify_stream_payload(pair.server_recv(server_ch, s), &payload, true);
 }
 
 #[test]
@@ -4381,12 +5370,18 @@ fn datagram_gso() {
     info!("sending");
     const DATAGRAM_LEN: usize = 1024;
     const DATAGRAMS: usize = 10;
-    for _ in 0..DATAGRAMS {
+    for id in 0..DATAGRAMS {
         pair.client_datagrams(client_ch)
-            .send(Bytes::from_static(&[0; DATAGRAM_LEN]), false)
+            .send(Bytes::from(vec![id as u8; DATAGRAM_LEN]), false)
             .unwrap();
     }
     pair.drive();
+    // This deterministic path has neither loss nor reordering.
+    for expected in 0..DATAGRAMS {
+        let data = pair.server_datagrams(server_ch).recv().expect("GSO peer payload");
+        assert_eq!(data.as_ref(), &[expected as u8; DATAGRAM_LEN], "GSO body");
+    }
+    assert_eq!(pair.server_datagrams(server_ch).recv(), None, "GSO tail");
     let final_ios = pair.client_conn_mut(client_ch).stats().udp_tx.ios;
     let final_bytes = pair.client_conn_mut(client_ch).stats().udp_tx.bytes;
     assert_eq!(final_ios - initial_ios, 1);
@@ -4410,23 +5405,25 @@ fn gso_truncation() {
     // produce a QUIC packet of the same length as the first.
     info!("sending");
     const SIZES: [usize; 3] = [1024, 768, 768];
-    for len in SIZES {
+    for (i, len) in SIZES.into_iter().enumerate() {
         pair.client_datagrams(client_ch)
-            .send(vec![0; len].into(), false)
+            .send(vec![i as u8 + 1; len].into(), false)
             .unwrap();
     }
     pair.drive();
     let final_ios = pair.client_conn_mut(client_ch).stats().udp_tx.ios;
     assert_eq!(final_ios - initial_ios, 2);
-    for len in SIZES {
-        assert_eq!(
-            pair.server_datagrams(server_ch)
-                .recv()
-                .expect("datagram lost")
-                .len(),
-            len
-        );
+    for (i, len) in SIZES.into_iter().enumerate() {
+        let data = pair
+            .server_datagrams(server_ch)
+            .recv()
+            .expect("datagram lost");
+        assert_eq!(data, vec![i as u8 + 1; len], "GSO application bytes");
     }
+    assert!(
+        pair.server_datagrams(server_ch).recv().is_none(),
+        "no extra GSO datagrams"
+    );
 }
 
 #[test]
@@ -4513,7 +5510,7 @@ fn min_mtu_does_not_pad_zero_rtt_batch_tail() {
         let client_ch = pair.begin_connect(config);
         assert!(pair.client_conn_mut(client_ch).has_0rtt());
         let stream = pair.client_streams(client_ch).open(Dir::Uni).unwrap();
-        let data = vec![42; 3_000];
+        let data: Vec<_> = (0..3_000).map(|i| (i % 251) as u8).collect();
         assert_eq!(
             pair.client_send(client_ch, stream).write(&data),
             Ok(data.len())
@@ -4546,7 +5543,7 @@ fn min_mtu_does_not_pad_zero_rtt_batch_tail() {
             received.extend_from_slice(&chunk.bytes);
         }
         let _ = chunks.finalize();
-        assert_eq!(received, data);
+        assert_eq!(received, data, "0-RTT batch bytes");
     }
 }
 
@@ -4662,10 +5659,10 @@ fn pad_to_mtu() {
     const LEN_1: usize = 800;
     const LEN_2: usize = 600;
     pair.client_datagrams(client_ch)
-        .send(vec![0; LEN_1].into(), false)
+        .send(vec![0x11; LEN_1].into(), false)
         .unwrap();
     pair.client_datagrams(client_ch)
-        .send(vec![0; LEN_2].into(), false)
+        .send(vec![0x22; LEN_2].into(), false)
         .unwrap();
     pair.client.drive(pair.time, pair.server.addr);
 
@@ -4685,20 +5682,28 @@ fn pad_to_mtu() {
     let final_ios = pair.client_conn_mut(client_ch).stats().udp_tx.ios;
     assert_eq!(final_ios - initial_ios, 1);
 
+    let mut received = pair.server_datagrams(server_ch);
     assert_eq!(
-        pair.server_datagrams(server_ch)
-            .recv()
-            .expect("datagram lost")
-            .len(),
-        LEN_1
+        received.recv().expect("datagram lost"),
+        vec![0x11; LEN_1],
+        "first padded payload"
     );
     assert_eq!(
-        pair.server_datagrams(server_ch)
-            .recv()
-            .expect("datagram lost")
-            .len(),
-        LEN_2
+        received.recv().expect("datagram lost"),
+        vec![0x22; LEN_2],
+        "second padded payload"
     );
+    assert!(received.recv().is_none(), "no extra padded datagrams");
+}
+
+// Decode at the receiving endpoint so frame co-location and contents are
+// independent of the sender's counters. Padding has no application semantics.
+fn captured_frames(packet: Vec<u8>) -> Vec<Frame> {
+    frame::Iter::new(packet.into())
+        .unwrap()
+        .map(Result::unwrap)
+        .filter(|f| !matches!(f, Frame::Padding))
+        .collect()
 }
 
 /// Verify that a large application datagram is sent successfully when an ACK frame too large to fit
@@ -4706,19 +5711,23 @@ fn pad_to_mtu() {
 #[test]
 fn large_datagram_with_acks() {
     let _guard = subscribe();
-    let mut pair = Pair::default();
-    let (client_ch, server_ch) = pair.connect();
+    let mut pair = Pair::default_with_deterministic_pns();
+    let (client_ch, server_ch) = pair.connect_with(client_config_with_deterministic_pns());
 
     // Force the client to generate a large ACK frame by dropping several packets
     for _ in 0..10 {
         pair.server_conn_mut(server_ch).ping();
         pair.drive_server();
-        pair.client.inbound.pop_back();
+        pair.client
+            .inbound
+            .pop_back()
+            .expect("missing ping to drop");
         pair.server_conn_mut(server_ch).ping();
         pair.drive_server();
     }
 
     let max_size = pair.client_datagrams(client_ch).max_size().unwrap();
+    pair.server.capture_inbound_packets = true;
     let msg = Bytes::from(vec![0; max_size]);
     pair.client_datagrams(client_ch)
         .send(msg.clone(), true)
@@ -4728,6 +5737,23 @@ fn large_datagram_with_acks() {
     let final_datagrams = pair.client_conn_mut(client_ch).stats().udp_tx.datagrams;
     assert_eq!(pair.server_datagrams(server_ch).recv().unwrap(), msg);
     assert_eq!(final_datagrams - initial_datagrams, 2);
+    let packets: Vec<_> = pair
+        .server
+        .captured_packets
+        .into_iter()
+        .map(captured_frames)
+        .collect();
+    assert_eq!(packets.len(), 2);
+    assert!(
+        packets.iter().any(|frames| matches!(frames.as_slice(),
+        [Frame::Ack(ack)] if ack.iter().count() >= 10)),
+        "separate multi-range ACK"
+    );
+    assert!(
+        packets.iter().any(|frames| matches!(frames.as_slice(),
+        [Frame::Datagram(frame)] if frame.data == msg)),
+        "separate maximum DATAGRAM"
+    );
 }
 
 /// Verify that an ACK prompted by receipt of many non-ACK-eliciting packets is sent alongside
@@ -4735,20 +5761,30 @@ fn large_datagram_with_acks() {
 #[test]
 fn voluntary_ack_with_large_datagrams() {
     let _guard = subscribe();
-    let mut pair = Pair::default();
-    let (client_ch, _) = pair.connect();
+    // Keep packet-number skips enabled but reproducible in this simulated pair.
+    let mut endpoint = EndpointConfig::default();
+    endpoint.rng_seed(Some([37; 32]));
+    let mut pair = Pair::new(Arc::new(endpoint), server_config());
+    let (client_ch, server_ch) = pair.connect();
+    pair.server.capture_inbound_packets = true;
+    pair.client.capture_inbound_packets = true;
 
     // Prompt many large ACKs from the server
     let initial_datagrams = pair.client_conn_mut(client_ch).stats().udp_tx.datagrams;
-    // Send enough packets that we're confident some packet numbers will be skipped, ensuring that
-    // larger ACKs occur
+    // Exercise repeated skipped packet numbers and the resulting larger ACKs.
     const COUNT: usize = 256;
-    for _ in 0..COUNT {
+    for i in 0..COUNT {
         let max_size = pair.client_datagrams(client_ch).max_size().unwrap();
+        let data = Bytes::from(vec![i as u8; max_size]);
         pair.client_datagrams(client_ch)
-            .send(vec![0; max_size].into(), true)
+            .send(data.clone(), true)
             .unwrap();
         pair.drive();
+        assert_eq!(
+            pair.server_datagrams(server_ch).recv(),
+            Some(data),
+            "maximum datagram {i}"
+        );
     }
     let final_datagrams = pair.client_conn_mut(client_ch).stats().udp_tx.datagrams;
     // Failure may indicate `max_size` is too small and ACKs are reliably being packed into the same
@@ -4757,6 +5793,30 @@ fn voluntary_ack_with_large_datagrams() {
         final_datagrams - initial_datagrams,
         COUNT as u64,
         "client should have sent some ACK-only packets"
+    );
+    assert_eq!(pair.server_datagrams(server_ch).recv(), None);
+    assert!(!pair.client.captured_packets.is_empty());
+    for packet in pair.client.captured_packets {
+        assert!(
+            matches!(captured_frames(packet).as_slice(), [Frame::Ack(_)]),
+            "voluntary ACK requires non-eliciting peer traffic"
+        );
+    }
+    let mut ack_only = 0;
+    for packet in pair.server.captured_packets {
+        match captured_frames(packet).as_slice() {
+            [Frame::Ack(_)] => ack_only += 1,
+            [Frame::Datagram(_)]
+            | [Frame::Ack(_), Frame::Datagram(_)]
+            | [Frame::Datagram(_), Frame::Ack(_)] => {}
+            frames => panic!("unexpected voluntary ACK fixture frames: {frames:?}"),
+        }
+    }
+    assert!(ack_only > 0, "peer must decode a voluntary ACK-only packet");
+    assert_eq!(
+        final_datagrams - initial_datagrams,
+        COUNT as u64 + ack_only,
+        "voluntary datagram accounting"
     );
 }
 
@@ -4771,7 +5831,10 @@ fn path_changes_unblock_oversized_datagrams() {
         assert!(old_max > 1200);
         let empty_space = pair.server_datagrams(server_ch).send_buffer_space();
         let data = Bytes::from(vec![42; old_max]);
+        let mut allowance = empty_space / old_max + 1;
         loop {
+            assert!(allowance > 0, "bounded path-change fill");
+            allowance -= 1;
             match pair.server_datagrams(server_ch).send(data.clone(), false) {
                 Ok(()) => {}
                 Err(SendDatagramError::Blocked(_)) => break,
@@ -4813,9 +5876,12 @@ fn path_changes_unblock_oversized_datagrams() {
             pair.server_datagrams(server_ch).send_buffer_space(),
             empty_space
         );
-        assert!(
+        assert_eq!(
             iter::from_fn(|| pair.server_conn_mut(server_ch).poll())
-                .any(|event| matches!(event, Event::DatagramsUnblocked))
+                .filter(|e| matches!(e, Event::DatagramsUnblocked))
+                .count(),
+            1,
+            "one unblock transition"
         );
 
         let small = Bytes::from_static(b"small");
@@ -4848,7 +5914,10 @@ fn oversized_datagrams_trigger_unblock() {
     // Send datagrams until the send buffer is full.
     let max_size = pair.client_datagrams(client_ch).max_size().unwrap();
     let data = vec![0; max_size];
+    let mut allowance = send_buffer_size / max_size + 1;
     loop {
+        assert!(allowance > 0, "bounded oversized fill");
+        allowance -= 1;
         match pair
             .client_datagrams(client_ch)
             .send(data.clone().into(), false)
@@ -4864,8 +5933,14 @@ fn oversized_datagrams_trigger_unblock() {
     pair.mtu = 1200;
 
     // Drive the pair until black hole detection kicks in and the path MTU is adjusted.
+    let mut steps = 1000;
     while pair.step() {
+        assert!(steps > 0, "bounded MTU recovery");
+        steps -= 1;
+        allowance = send_buffer_size / max_size + 1;
         let err = loop {
+            assert!(allowance > 0, "bounded oversized refill");
+            allowance -= 1;
             if let Err(e) = pair
                 .client_datagrams(client_ch)
                 .send(data.clone().into(), false)
@@ -4907,6 +5982,11 @@ fn oversized_datagrams_trigger_unblock() {
         Some(Event::DatagramsUnblocked) => {}
         _ => panic!("expected DatagramsUnblocked event"),
     }
+    assert_eq!(
+        pair.client_datagrams(client_ch).max_size(),
+        Some(1200 - 1 - 8 - 4 - 16 - 9),
+        "reduced datagram maximum"
+    );
 }
 
 #[test]
@@ -4926,6 +6006,7 @@ fn ack_bundled_with_datagrams() {
     let server_tx_packets_before_datagram =
         pair.server_conn_mut(server_ch).stats().udp_tx.datagrams;
 
+    pair.client.capture_inbound_packets = true;
     pair.server_datagrams(server_ch)
         .send(vec![0; 1].into(), false)
         .unwrap();
@@ -4945,6 +6026,19 @@ fn ack_bundled_with_datagrams() {
     );
 
     pair.drive();
+
+    assert_eq!(pair.client.captured_packets.len(), 1);
+    let frames = captured_frames(pair.client.captured_packets.pop().unwrap());
+    assert!(
+        matches!(frames.as_slice(), [Frame::Ack(_), Frame::Datagram(d)] | [Frame::Datagram(d), Frame::Ack(_)]
+        if d.data.as_ref() == [0]),
+        "peer must decode ACK with outgoing DATAGRAM"
+    );
+    assert_eq!(
+        pair.client_datagrams(client_ch).recv(),
+        Some(Bytes::from_static(&[0]))
+    );
+    assert_eq!(pair.client_datagrams(client_ch).recv(), None);
 
     // No more acks should be sent from server since ACK to the first packet has been sent with the datagram
     assert_eq!(

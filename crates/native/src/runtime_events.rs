@@ -1,9 +1,23 @@
 //! Runtime logging, TSFN event batching, startup reporting, and UDP buffer knob.
 
-use crate::close_info::LogEvent;
 use crate::warn_invalid_knob;
 use once_cell::sync::Lazy;
 use std::sync::atomic::AtomicU64;
+
+/// `eprintln!` that ignores a failed write. The host may have closed stderr,
+/// and a report must not panic inside a panic handler or a session's teardown.
+macro_rules! report_stderr {
+    ($($arg:tt)*) => {{
+        use std::io::Write as _;
+        let _ = writeln!(std::io::stderr().lock(), $($arg)*);
+    }};
+}
+pub(crate) use report_stderr;
+
+mod log;
+#[cfg(test)]
+pub(crate) use log::parse_stderr_warnings;
+pub(crate) use log::{LogLevel, LogText, emit_log, renders_text};
 
 pub(crate) static SESSION_ID_COUNTER: AtomicU64 = AtomicU64::new(0);
 pub(crate) static SESSION_ID_SEED: Lazy<u64> = Lazy::new(|| {
@@ -24,6 +38,15 @@ pub(crate) static TSFN_DELIVERY_FAILURE_COUNT: std::sync::atomic::AtomicUsize =
     std::sync::atomic::AtomicUsize::new(0);
 #[cfg(test)]
 pub(crate) static CHANNEL_DELIVERY_FAILURE_COUNT: std::sync::atomic::AtomicUsize =
+    std::sync::atomic::AtomicUsize::new(0);
+// Per-kind completion counters for the create_* response paths. A Release
+// increment happens only after the failure line's best-effort write has returned, so
+// an Acquire reader can treat a delta as proof the write attempt finished.
+#[cfg(test)]
+pub(crate) static CREATE_BIDI_RESPONSE_COMPLETIONS: std::sync::atomic::AtomicUsize =
+    std::sync::atomic::AtomicUsize::new(0);
+#[cfg(test)]
+pub(crate) static CREATE_UNI_RESPONSE_COMPLETIONS: std::sync::atomic::AtomicUsize =
     std::sync::atomic::AtomicUsize::new(0);
 
 pub(crate) fn parse_server_udp_send_buffer_bytes(
@@ -51,103 +74,19 @@ pub(crate) fn parse_server_udp_send_buffer_bytes(
     }
 }
 
-pub(crate) fn server_udp_send_buffer_bytes() -> Result<Option<usize>, String> {
-    static RESOLVED: std::sync::OnceLock<Result<Option<usize>, String>> =
-        std::sync::OnceLock::new();
-    RESOLVED
-        .get_or_init(|| {
-            let raw = std::env::var("WEBTRANSPORT_NATIVE_SERVER_UDP_SNDBUF_BYTES").ok();
-            // Like every other unsupported knob, a malformed value warns once
-            // and falls back to the default (the untouched bind path) instead
-            // of failing every createServer in the process. A valid value the
-            // OS will not honour is still a startup error, raised at bind.
-            parse_server_udp_send_buffer_bytes(raw.as_deref()).or_else(|msg| {
-                warn_invalid_knob(&msg, "0, the default bind path");
-                Ok(None)
-            })
+pub(crate) fn server_udp_send_buffer_bytes() -> Option<usize> {
+    static RESOLVED: std::sync::OnceLock<Option<usize>> = std::sync::OnceLock::new();
+    *RESOLVED.get_or_init(|| {
+        let raw = std::env::var("WEBTRANSPORT_NATIVE_SERVER_UDP_SNDBUF_BYTES").ok();
+        // Like every other unsupported knob, a malformed value warns once
+        // and falls back to the default (the untouched bind path) instead
+        // of failing every createServer in the process. A valid value the
+        // OS will not honour is still a startup error, raised at bind.
+        parse_server_udp_send_buffer_bytes(raw.as_deref()).unwrap_or_else(|msg| {
+            warn_invalid_knob(&msg, "0, the default bind path");
+            None
         })
-        .clone()
-}
-
-/// `WEBTRANSPORT_NATIVE_STDERR_WARNINGS=1`, resolved once per process.
-fn stderr_warnings_enabled() -> bool {
-    static ENABLED: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    *ENABLED.get_or_init(|| {
-        parse_stderr_warnings(
-            std::env::var("WEBTRANSPORT_NATIVE_STDERR_WARNINGS")
-                .ok()
-                .as_deref(),
-        )
     })
-}
-
-pub(crate) fn parse_stderr_warnings(raw: Option<&str>) -> bool {
-    matches!(raw.map(str::trim), Some("1"))
-}
-
-pub(crate) fn emit_log(
-    tx: &Option<tokio::sync::mpsc::Sender<LogEvent>>,
-    redact: bool,
-    level: &str,
-    msg: std::fmt::Arguments<'_>,
-    session_id: Option<&str>,
-    peer_ip: Option<&str>,
-    peer_port: Option<u32>,
-) {
-    // Keep stderr quiet by default to avoid log floods during load/soak runs.
-    // Full structured details still go through the optional JS log callback.
-    // WEBTRANSPORT_NATIVE_STDERR_WARNINGS=1 (diagnostic runs) writes warn and
-    // error events verbatim to stderr from this thread, bypassing the bounded
-    // channel, the N-API batcher and the JS loop, so the one warning a run
-    // exists to capture can neither be dropped under a connect storm nor
-    // perturb the server the way a JS log hook would.
-    if matches!(level, "warn" | "error") && stderr_warnings_enabled() {
-        eprintln!(
-            "webtransport-native: [{level}] {msg}{}{}",
-            session_id
-                .map(|id| format!(" session={id}"))
-                .unwrap_or_default(),
-            peer_ip
-                .map(|ip| format!(" peer={ip}:{}", peer_port.unwrap_or(0)))
-                .unwrap_or_default()
-        );
-    } else if matches!(level, "error") {
-        eprintln!("webtransport-native: [{}]", level);
-    }
-    // Without a JS listener nothing below is observable; build nothing.
-    let Some(tx) = tx else { return };
-    let out_msg = if redact {
-        match level {
-            "error" => "native error (redacted)",
-            "warn" => "native warning (redacted)",
-            "info" => "native info",
-            "debug" => "native debug",
-            _ => "native event",
-        }
-        .to_string()
-    } else {
-        msg.to_string()
-    };
-    if tx
-        .try_send(LogEvent {
-            level: level.to_string(),
-            msg: out_msg,
-            session_id: if redact {
-                None
-            } else {
-                session_id.map(String::from)
-            },
-            peer_ip: if redact {
-                None
-            } else {
-                peer_ip.map(String::from)
-            },
-            peer_port: if redact { None } else { peer_port },
-        })
-        .is_err()
-    {
-        eprintln!("webtransport-native: log event dropped (queue full or closed)");
-    }
 }
 
 pub(crate) fn report_tsfn_status(context: &str, status: napi::Status) {
@@ -159,7 +98,7 @@ pub(crate) fn report_tsfn_status(context: &str, status: napi::Status) {
         TSFN_DELIVERY_FAILURE_COUNT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
     }
     if let Some(message) = tsfn_status_message(context, status, log_expected_closes()) {
-        eprintln!("{message}");
+        report_stderr!("{message}");
     }
 }
 
@@ -183,6 +122,11 @@ pub(crate) fn tsfn_status_message(
     }
 }
 
+// Exception (A5, 4.9 sibling): read by whichever thread failed to deliver
+// a callback, so it can race a JavaScript setenv. It runs only on that
+// failure path, and memoizing it would change when the knob takes effect.
+// Expiry: when the addon snapshots its environment knobs on the JavaScript
+// thread at module load.
 fn log_expected_closes() -> bool {
     std::env::var("WEBTRANSPORT_LOG_EXPECTED_CHANNEL_CLOSES")
         .ok()
@@ -195,7 +139,17 @@ pub(crate) fn report_channel_failure(context: &str) {
     {
         CHANNEL_DELIVERY_FAILURE_COUNT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
     }
-    eprintln!("webtransport-native: {} channel delivery failed", context);
+    report_stderr!("webtransport-native: {} channel delivery failed", context);
+    #[cfg(test)]
+    match context {
+        "create_bidi response" => {
+            CREATE_BIDI_RESPONSE_COMPLETIONS.fetch_add(1, std::sync::atomic::Ordering::Release)
+        }
+        "create_uni response" => {
+            CREATE_UNI_RESPONSE_COMPLETIONS.fetch_add(1, std::sync::atomic::Ordering::Release)
+        }
+        _ => 0,
+    };
 }
 
 pub(crate) fn report_channel_closed(context: &str) {
@@ -204,7 +158,7 @@ pub(crate) fn report_channel_closed(context: &str) {
         CHANNEL_DELIVERY_FAILURE_COUNT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
     }
     if log_expected_closes() {
-        eprintln!("webtransport-native: {} channel closed (expected)", context);
+        report_stderr!("webtransport-native: {} channel closed (expected)", context);
     }
 }
 
@@ -212,9 +166,9 @@ pub(crate) fn send_startup_result(
     startup_tx: &mut Option<std::sync::mpsc::Sender<std::result::Result<u16, String>>>,
     res: std::result::Result<u16, String>,
 ) {
-    if let Some(tx) = startup_tx.take() {
-        if tx.send(res).is_err() {
-            report_channel_failure("startup result");
-        }
+    if let Some(tx) = startup_tx.take()
+        && tx.send(res).is_err()
+    {
+        report_channel_failure("startup result");
     }
 }

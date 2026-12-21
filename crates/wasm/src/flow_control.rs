@@ -14,6 +14,7 @@
 //! limited.
 
 use crate::capsule::FlowCapsule;
+use crate::governor::StreamKind;
 
 /// Largest value a `WT_MAX_STREAMS` capsule may carry (2^60).
 const MAX_STREAMS_LIMIT: u64 = 1 << 60;
@@ -116,21 +117,19 @@ impl SendFlow {
     }
 
     /// Whether the peer's limit lets us open one more stream of this kind.
-    pub fn may_open(&self, bidi: bool) -> bool {
-        let (limit, opened) = if bidi {
-            (self.bidi_limit, self.bidi_opened)
-        } else {
-            (self.uni_limit, self.uni_opened)
+    pub fn may_open(&self, kind: StreamKind) -> bool {
+        let (limit, opened) = match kind {
+            StreamKind::Bidi => (self.bidi_limit, self.bidi_opened),
+            StreamKind::Uni => (self.uni_limit, self.uni_opened),
         };
         limit.is_none_or(|l| opened < l)
     }
 
     /// Count a stream we opened.
-    pub fn note_opened(&mut self, bidi: bool) {
-        let n = if bidi {
-            &mut self.bidi_opened
-        } else {
-            &mut self.uni_opened
+    pub fn note_opened(&mut self, kind: StreamKind) {
+        let n = match kind {
+            StreamKind::Bidi => &mut self.bidi_opened,
+            StreamKind::Uni => &mut self.uni_opened,
         };
         *n = n.saturating_add(1);
     }
@@ -235,34 +234,32 @@ impl RecvFlow {
         }
     }
 
-    fn of(&self, bidi: bool) -> &RecvStreams {
-        if bidi {
-            &self.bidi
-        } else {
-            &self.uni
+    fn of(&self, kind: StreamKind) -> &RecvStreams {
+        match kind {
+            StreamKind::Bidi => &self.bidi,
+            StreamKind::Uni => &self.uni,
         }
     }
 
-    fn of_mut(&mut self, bidi: bool) -> &mut RecvStreams {
-        if bidi {
-            &mut self.bidi
-        } else {
-            &mut self.uni
+    fn of_mut(&mut self, kind: StreamKind) -> &mut RecvStreams {
+        match kind {
+            StreamKind::Bidi => &mut self.bidi,
+            StreamKind::Uni => &mut self.uni,
         }
     }
 
     /// Count one peer-initiated stream. Returns whether it is within the limit
     /// we advertised (`false`: the peer ran past its credit). The stream is
     /// counted either way.
-    pub fn note_peer_opened(&mut self, bidi: bool) -> bool {
-        let t = self.of_mut(bidi);
+    pub fn note_peer_opened(&mut self, kind: StreamKind) -> bool {
+        let t = self.of_mut(kind);
         t.opened = t.opened.saturating_add(1);
         t.opened <= t.advertised
     }
 
     /// One counted stream is finished from our side. Never exceeds `opened`.
-    pub fn note_released(&mut self, bidi: bool) {
-        let t = self.of_mut(bidi);
+    pub fn note_released(&mut self, kind: StreamKind) {
+        let t = self.of_mut(kind);
         if t.released < t.opened {
             t.released += 1;
         }
@@ -270,8 +267,8 @@ impl RecvFlow {
 
     /// A new limit for this type if one is due; records it as advertised, so a
     /// second call without further releases returns `None`.
-    pub fn take_due_grant(&mut self, bidi: bool) -> Option<u64> {
-        let t = self.of_mut(bidi);
+    pub fn take_due_grant(&mut self, kind: StreamKind) -> Option<u64> {
+        let t = self.of_mut(kind);
         if !t.is_due() {
             return None;
         }
@@ -279,16 +276,16 @@ impl RecvFlow {
         Some(t.advertised)
     }
 
-    pub fn advertised(&self, bidi: bool) -> u64 {
-        self.of(bidi).advertised
+    pub fn advertised(&self, kind: StreamKind) -> u64 {
+        self.of(kind).advertised
     }
 
-    pub fn opened(&self, bidi: bool) -> u64 {
-        self.of(bidi).opened
+    pub fn opened(&self, kind: StreamKind) -> u64 {
+        self.of(kind).opened
     }
 
-    pub fn released(&self, bidi: bool) -> u64 {
-        self.of(bidi).released
+    pub fn released(&self, kind: StreamKind) -> u64 {
+        self.of(kind).released
     }
 }
 

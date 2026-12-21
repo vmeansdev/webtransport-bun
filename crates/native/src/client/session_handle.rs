@@ -1,17 +1,18 @@
 //! N-API ClientSessionHandle struct and thin binding surface.
 
+use super::session_ops::UNSETTLED;
 use super::{
-    effective_max_datagram_size, AcceptBiReq, AcceptUniReq, ClientMetrics, ClientSendLine,
-    OpenBiReq, OpenUniReq, SessionTransport,
+    AcceptBiReq, AcceptUniReq, ClientMetrics, ClientSendLine, OpenBiReq, OpenUniReq,
+    SessionTransport, effective_max_datagram_size,
 };
-use crate::client_stream::{ClientBidiStreamHandle, ClientUniRecvHandle, ClientUniSendHandle};
 use crate::error::WtResult;
+use crate::promise_napi::SpawnSettled;
 use napi::bindgen_prelude::{Buffer, Either, Uint8Array};
 use napi::{Env, JsObject, Result};
 use napi_derive::napi;
-use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
-use tokio::sync::{mpsc, watch, Mutex as TokioMutex, Notify};
+use std::sync::atomic::{AtomicBool, Ordering};
+use tokio::sync::{Mutex as TokioMutex, Notify, mpsc, watch};
 
 #[napi]
 #[derive(Clone)]
@@ -19,16 +20,16 @@ pub struct ClientSessionHandle {
     pub(super) id: String,
     pub(super) peer_ip: String,
     pub(super) peer_port: u32,
-    pub(super) dgram_send_tx: Option<mpsc::Sender<Vec<u8>>>,
+    pub(super) dgram_send_tx: mpsc::Sender<Vec<u8>>,
     pub(super) dgram_recv_rx: Arc<TokioMutex<mpsc::Receiver<bytes::Bytes>>>,
     pub(super) datagram_budget_bytes: u64,
     pub(super) backpressure_timeout_ms: u64,
     pub(super) max_datagram_size: usize,
-    pub(super) stream_open_bi_tx: Option<mpsc::Sender<OpenBiReq>>,
-    pub(super) stream_open_uni_tx: Option<mpsc::Sender<OpenUniReq>>,
-    pub(super) stream_accept_bi_tx: Option<mpsc::Sender<AcceptBiReq>>,
-    pub(super) stream_accept_uni_tx: Option<mpsc::Sender<AcceptUniReq>>,
-    pub(super) close_tx: Option<Arc<watch::Sender<(u32, String)>>>,
+    pub(super) stream_open_bi_tx: mpsc::Sender<OpenBiReq>,
+    pub(super) stream_open_uni_tx: mpsc::Sender<OpenUniReq>,
+    pub(super) stream_accept_bi_tx: mpsc::Sender<AcceptBiReq>,
+    pub(super) stream_accept_uni_tx: mpsc::Sender<AcceptUniReq>,
+    pub(super) close_tx: Arc<watch::Sender<(u32, String)>>,
     pub(super) client_metrics: Arc<ClientMetrics>,
     pub(super) closed: Arc<AtomicBool>,
     pub(super) datagram_lifecycle_notify: Arc<Notify>,
@@ -96,24 +97,24 @@ impl ClientSessionHandle {
     /// Resolves once the session's QUIC connection has closed (at most
     /// `CONNECTION_GONE_WAIT` after the session ended): from then on its
     /// stream handles can be disposed without anything reaching the wire.
-    #[napi]
-    pub async fn connection_closed(&self) {
-        self.transport.gone.wait().await;
+    #[napi(ts_return_type = "Promise<void>")]
+    pub fn connection_closed(&self, env: Env) -> Result<JsObject> {
+        let transport = Arc::clone(&self.transport);
+        env.spawn_settled(UNSETTLED, async move {
+            transport.gone.wait().await;
+            Ok(())
+        })
     }
 
     #[napi]
     pub fn max_datagram_size(&self) -> u32 {
-        let path = self.transport.conn().and_then(|c| c.max_datagram_size());
+        let path = self.transport.max_datagram_size();
         effective_max_datagram_size(self.max_datagram_size, path)
     }
 
     #[napi]
     pub fn path_max_datagram_size(&self) -> WtResult<Option<u32>> {
-        Ok(self
-            .transport
-            .conn()
-            .and_then(|c| c.max_datagram_size())
-            .map(|n| n as u32))
+        Ok(self.transport.max_datagram_size().map(|n| n as u32))
     }
 
     #[napi(ts_return_type = "Promise<string | null>")]
@@ -126,7 +127,10 @@ impl ClientSessionHandle {
         let Some(state) = self.datagram_send_state() else {
             return Some("E_SESSION_CLOSED".to_string());
         };
-        state.try_send_one(data.as_ref()).map(str::to_string)
+        state
+            .try_send_one(data.as_ref())
+            .err()
+            .map(|refusal| refusal.code().to_string())
     }
 
     #[napi(ts_return_type = "Promise<DatagramBatchResult>")]
@@ -173,29 +177,35 @@ impl ClientSessionHandle {
         self.metrics_snapshot_inner()
     }
 
-    #[napi]
-    pub async fn create_bidi_stream(&self) -> Either<ClientBidiStreamHandle, String> {
-        match self.create_bidi_stream_inner().await {
-            Ok(handle) => Either::A(handle),
-            Err(error) => Either::B(error.reason.clone()),
-        }
+    #[napi(ts_return_type = "Promise<ClientBidiStreamHandle | string>")]
+    pub fn create_bidi_stream(&self, env: Env) -> Result<JsObject> {
+        let opened = self.create_bidi_stream_inner();
+        env.spawn_settled(UNSETTLED, async move {
+            Ok(match opened.await {
+                Ok(handle) => Either::A(handle),
+                Err(error) => Either::B(error.reason),
+            })
+        })
     }
 
-    #[napi]
-    pub async fn create_uni_stream(&self) -> Either<ClientUniSendHandle, String> {
-        match self.create_uni_stream_inner().await {
-            Ok(handle) => Either::A(handle),
-            Err(error) => Either::B(error.reason.clone()),
-        }
+    #[napi(ts_return_type = "Promise<ClientUniSendHandle | string>")]
+    pub fn create_uni_stream(&self, env: Env) -> Result<JsObject> {
+        let opened = self.create_uni_stream_inner();
+        env.spawn_settled(UNSETTLED, async move {
+            Ok(match opened.await {
+                Ok(handle) => Either::A(handle),
+                Err(error) => Either::B(error.reason),
+            })
+        })
     }
 
-    #[napi]
-    pub async fn accept_bidi_stream(&self) -> Result<Option<ClientBidiStreamHandle>> {
-        self.accept_bidi_stream_inner().await
+    #[napi(ts_return_type = "Promise<ClientBidiStreamHandle | null>")]
+    pub fn accept_bidi_stream(&self, env: Env) -> Result<JsObject> {
+        env.spawn_settled(UNSETTLED, self.accept_bidi_stream_inner())
     }
 
-    #[napi]
-    pub async fn accept_uni_stream(&self) -> Result<Option<ClientUniRecvHandle>> {
-        self.accept_uni_stream_inner().await
+    #[napi(ts_return_type = "Promise<ClientUniRecvHandle | null>")]
+    pub fn accept_uni_stream(&self, env: Env) -> Result<JsObject> {
+        env.spawn_settled(UNSETTLED, self.accept_uni_stream_inner())
     }
 }

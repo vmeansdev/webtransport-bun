@@ -71,7 +71,7 @@ fn finalization_only_dispatches_a_present_ownership_hint() {
 
 #[test]
 fn only_external_buffer_refusal_selects_the_copy_path() {
-    use accounting::{external_disposition, ExternalDisposition};
+    use accounting::{ExternalDisposition, external_disposition};
     assert_eq!(
         external_disposition(sys::Status::napi_no_external_buffers_allowed),
         ExternalDisposition::Copy,
@@ -85,7 +85,7 @@ fn only_external_buffer_refusal_selects_the_copy_path() {
 
 #[test]
 fn only_success_transfers_the_external_buffer_to_the_finalizer() {
-    use accounting::{external_disposition, ExternalDisposition};
+    use accounting::{ExternalDisposition, external_disposition};
     assert_eq!(
         external_disposition(sys::Status::napi_ok),
         ExternalDisposition::Transfer,

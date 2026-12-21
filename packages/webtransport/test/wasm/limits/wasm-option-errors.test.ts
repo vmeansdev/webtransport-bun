@@ -87,7 +87,13 @@ const cases: ReadonlyArray<[string, Options, Fields]> = [
 	],
 	[
 		"cross-field bidi streams > global",
-		{ limits: { maxStreamsPerSessionBidi: 10, maxStreamsGlobal: 5 } },
+		{
+			limits: {
+				maxStreamsPerSessionBidi: 10,
+				maxStreamsPerSessionUni: 3,
+				maxStreamsGlobal: 5,
+			},
+		},
 		["limits.maxStreamsPerSessionBidi", "limits.maxStreamsGlobal"],
 	],
 	[
@@ -131,6 +137,11 @@ const cases: ReadonlyArray<[string, Options, Fields]> = [
 		{ rateLimits: { datagramsIngressPerSec: 10, datagramsIngressBurst: 5 } },
 		["rateLimits.datagramsIngressBurst", "rateLimits.datagramsIngressPerSec"],
 	],
+	[
+		"zero handshake rate",
+		{ rateLimits: { handshakesPerSec: 0 } },
+		["rateLimits.handshakesPerSec"],
+	],
 	["wtMaxSessions zero", { wtMaxSessions: 0 }, ["wtMaxSessions"]],
 	["wtMaxSessions above 256", { wtMaxSessions: 257 }, ["wtMaxSessions"]],
 	["wtMaxSessions non-integer", { wtMaxSessions: 1.5 }, ["wtMaxSessions"]],
@@ -153,10 +164,15 @@ function expectInvalidArgument(fn: () => unknown, fields: Fields): void {
 	} catch (error) {
 		thrown = error;
 	}
-	expect(thrown).toBeInstanceOf(WebTransportError);
+	expect(thrown, "synchronous WebTransportError").toBeInstanceOf(
+		WebTransportError,
+	);
 	expect((thrown as WebTransportError).code).toBe(E_INVALID_ARGUMENT);
 	for (const field of fields) {
-		expect((thrown as WebTransportError).message).toContain(field);
+		const keys = (thrown as WebTransportError).message.match(
+			/[A-Za-z_$][\w$]*(?:\.[A-Za-z_$][\w$]*)*/g,
+		);
+		expect(keys, "complete option key").toContain(field);
 	}
 }
 
@@ -205,6 +221,10 @@ describe("WASM option validation reports E_INVALID_ARGUMENT", () => {
 			);
 			expect(rejection).toBeInstanceOf(WebTransportError);
 			expect((rejection as WebTransportError).code).toBe(E_INVALID_ARGUMENT);
+			expect(
+				(rejection as WebTransportError).message,
+				"connect names invalid session count",
+			).toMatch(/\bwtMaxSessions\b/);
 		},
 	);
 });

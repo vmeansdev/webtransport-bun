@@ -40,7 +40,10 @@ fn the_caller_visible_code_looks_through_a_wrapper_to_its_cause() {
 fn timed_out_connection_is_an_idle_timeout() {
     let msg = connection_error_message(&ConnectionError::TimedOut);
     assert!(msg.starts_with("E_SESSION_IDLE_TIMEOUT: "), "{msg}");
-    assert!(is_session_end_message(&msg));
+    assert_eq!(
+        AcceptRefusal::from_connection(&ConnectionError::TimedOut),
+        AcceptRefusal::Ended
+    );
     assert_clean(&msg);
 }
 
@@ -48,7 +51,10 @@ fn timed_out_connection_is_an_idle_timeout() {
 fn locally_closed_connection_is_session_closed() {
     let msg = connection_error_message(&ConnectionError::LocallyClosed);
     assert!(msg.starts_with("E_SESSION_CLOSED: "), "{msg}");
-    assert!(is_session_end_message(&msg));
+    assert_eq!(
+        AcceptRefusal::from_connection(&ConnectionError::LocallyClosed),
+        AcceptRefusal::Ended
+    );
     assert_clean(&msg);
 }
 
@@ -56,14 +62,17 @@ fn locally_closed_connection_is_session_closed() {
 fn unexpected_connection_failure_is_one_clean_internal_error() {
     let msg = connection_error_message(&ConnectionError::CidsExhausted);
     assert_eq!(msg, "E_INTERNAL: codeless: CIDs exhausted");
-    assert!(!is_session_end_message(&msg));
+    assert_eq!(
+        AcceptRefusal::from_connection(&ConnectionError::CidsExhausted),
+        AcceptRefusal::Failed(msg)
+    );
 }
 
 #[test]
 fn stream_opening_errors_map_to_stable_codes() {
-    let closed = stream_opening_error_message(&StreamOpeningError::NotConnected);
+    let closed = stream_opening_error(&StreamOpeningError::NotConnected).to_string();
     assert!(closed.starts_with("E_SESSION_CLOSED: "), "{closed}");
-    let refused = stream_opening_error_message(&StreamOpeningError::Refused);
+    let refused = stream_opening_error(&StreamOpeningError::Refused).to_string();
     assert!(refused.starts_with("E_LIMIT_EXCEEDED: "), "{refused}");
     assert_clean(&closed);
     assert_clean(&refused);
@@ -117,9 +126,19 @@ fn mapped_messages_are_never_reclassified_as_codeless() {
 }
 
 #[test]
-fn session_end_detection_only_matches_session_codes() {
-    assert!(is_session_end_message("E_SESSION_CLOSED"));
-    assert!(is_session_end_message("E_SESSION_IDLE_TIMEOUT: x"));
-    assert!(!is_session_end_message("E_LIMIT_EXCEEDED"));
-    assert!(!is_session_end_message("E_INTERNAL: codeless: x"));
+fn all_lists_every_code_once_at_its_ordinal() {
+    assert_eq!(WtCode::ALL.len(), code::VARIANTS, "ALL misses a variant");
+    for (index, code) in WtCode::ALL.into_iter().enumerate() {
+        assert_eq!(code::ordinal(code), index, "ALL[{index}] is {code:?}");
+    }
+}
+
+#[test]
+fn only_the_internal_code_is_codeless() {
+    for code in WtCode::ALL {
+        let codeless = WtError::with_code(code, "x".to_string())
+            .detail
+            .starts_with(INTERNAL_MESSAGE_PREFIX);
+        assert_eq!(codeless, code == WtCode::EInternal, "{code:?}");
+    }
 }

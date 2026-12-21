@@ -63,6 +63,13 @@ impl SessionTransport {
         self.get().map(|(conn, _)| conn)
     }
 
+    /// The largest datagram payload the path carries now; `None` when the
+    /// session has no connection or its peer takes no datagrams.
+    pub(super) fn max_datagram_size(&self) -> Option<usize> {
+        let slot = self.slot.lock().unwrap_or_else(|e| e.into_inner());
+        slot.as_ref()?.0.max_datagram_size()
+    }
+
     pub(super) fn release(&self) {
         self.slot.lock().unwrap_or_else(|e| e.into_inner()).take();
     }

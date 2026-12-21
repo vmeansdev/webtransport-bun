@@ -24,6 +24,7 @@ type FakeSocketState = {
 	abort?: () => Promise<void>;
 	releaseSocket?: () => Promise<void>;
 	writerReleased?: boolean;
+	writerReleases?: number;
 	socketClosed?: Promise<void>;
 };
 
@@ -58,6 +59,7 @@ function installFakeSocket(state: FakeSocketState): unknown {
 					},
 					releaseLock: () => {
 						state.writerReleased = true;
+						state.writerReleases = (state.writerReleases ?? 0) + 1;
 					},
 				}),
 			} as unknown as WritableStream<unknown>,
@@ -102,9 +104,11 @@ describe("Direct Sockets UDP backpressure", () => {
 
 			const payload = Uint8Array.of(7);
 			for (let i = 0; i < DIRECT_SOCKETS_MAX_PENDING_WRITES; i += 1) {
+				payload[0] = (7 + i) & 255;
 				transport.send(payload, { address: "127.0.0.1", port: 4433 });
 			}
 			// A one-byte overflow isolates count from the independent byte cap.
+			payload[0] = 42;
 			transport.send(payload, { address: "127.0.0.1", port: 4433 });
 			payload[0] = 99;
 
@@ -126,6 +130,10 @@ describe("Direct Sockets UDP backpressure", () => {
 			expect(transport.pendingWriteCount).toBe(0);
 			expect(transport.pendingWriteBytes).toBe(0);
 			expect(state.writes).toHaveLength(DIRECT_SOCKETS_MAX_PENDING_WRITES);
+			expect(
+				state.writes.map(({ data }) => Array.from(data)),
+				"ordered accepted payloads",
+			).toEqual(Array.from({ length: 256 }, (_, i) => [(7 + i) & 255]));
 			expect(writableNotifications).toBeGreaterThan(0);
 			// At most one wake per settled write plus one at drain completion.
 			// Restarting an empty drain recursively emits spurious callbacks.
@@ -214,6 +222,12 @@ describe("Direct Sockets UDP backpressure", () => {
 				() => transport.pendingWriteCount === 0,
 				"drained recovery",
 			);
+			expect(state.writes.map(({ data }) => Array.from(data))).toEqual([
+				[1, 2],
+				[3],
+			]);
+			expect(transport.droppedWriteCount, "no drop after recovery").toBe(1);
+			expect(transport.pendingWriteBytes).toBe(0);
 			await transport.close();
 		} finally {
 			if (prior === undefined) {
@@ -360,6 +374,7 @@ describe("Direct Sockets UDP backpressure", () => {
 	});
 
 	test("a socket release rejection reaches every closer even when stream cancellation fails", async () => {
+		const fault = new Error("port still bound");
 		const state: FakeSocketState = {
 			deferred: [],
 			writes: [],
@@ -369,7 +384,7 @@ describe("Direct Sockets UDP backpressure", () => {
 			},
 			abort: () => new Promise<void>(() => {}),
 			releaseSocket: async () => {
-				throw new Error("port still bound");
+				throw fault;
 			},
 		};
 		const prior = installFakeSocket(state);
@@ -377,10 +392,17 @@ describe("Direct Sockets UDP backpressure", () => {
 			const transport = await DirectSocketsUdpTransport.bind("127.0.0.1", 4433);
 			const closing = transport.close();
 			expect(transport.close()).toBe(closing);
-			await expect(closing).rejects.toMatchObject({
-				code: "E_INTERNAL",
-				message: expect.stringContaining("port still bound"),
-			});
+			const failure = await closing.then(
+				() => undefined,
+				(error: unknown) => error,
+			);
+			expect(failure).toBeInstanceOf(Error);
+			expect(failure).toMatchObject({ code: "E_INTERNAL" });
+			expect((failure as Error).message, "socket failure operation").toContain(
+				"Direct Sockets close",
+			);
+			expect((failure as Error).message).toContain("port still bound");
+			expect((failure as Error).cause, "original socket failure").toBe(fault);
 			expect(state.writerReleased).toBe(true);
 			expect(state.closed).toBe(false);
 		} finally {
@@ -403,6 +425,10 @@ describe("Direct Sockets UDP backpressure", () => {
 			await transport.close();
 			await transport.close();
 			expect(state.writerReleased).toBe(true);
+			expect(
+				state.writerReleases,
+				"writer released once across repeated close",
+			).toBe(1);
 		} finally {
 			(globalThis as { UDPSocket?: unknown }).UDPSocket = prior;
 		}
@@ -430,21 +456,23 @@ for (const mode of ["connect", "bind"] as const) {
 					"127.0.0.1",
 					4433,
 				));
-				const dest = { address: "127.0.0.1", port: 4433 };
+				const dest = { address: "127.0.0.2", port: 5544 };
 				t.send(Uint8Array.of(0), dest);
 				await waitFor(() => state.deferred.length === 1, "blocked writer");
 				const input = sample();
 				t.send(input, dest);
+				dest.address = "127.0.0.3";
+				dest.port = 6789;
 				input[0] = 99;
 				expect(t.pendingWriteCount).toBe(2);
 				expect(t.pendingWriteBytes).toBe(3);
 				state.deferred.shift()?.resolve();
 				await waitFor(() => state.writes.length === 2, "second packet");
 				const msg = state.writes[1]!;
-				expect(msg).toEqual({
+				expect(msg, "bound target snapshot").toEqual({
 					data: Uint8Array.of(1, 2),
 					...(mode === "bind"
-						? { remoteAddress: dest.address, remotePort: dest.port }
+						? { remoteAddress: "127.0.0.2", remotePort: 5544 }
 						: {}),
 				});
 				msg.data[1] = 88;

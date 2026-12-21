@@ -66,6 +66,17 @@ impl ArrivalProfile {
             Self::Tick => "tick",
         }
     }
+
+    /// Session `index` of `sessions`' phase offset in one send period.
+    /// Uniform spreads sessions evenly across the period; tick deliberately
+    /// does not. A caller only asks for an index below `sessions`, so
+    /// `sessions > 0` whenever this runs.
+    pub(super) fn offset_ns(self, period_ns: u64, index: usize, sessions: usize) -> u64 {
+        match self {
+            Self::Uniform => period_ns * index as u64 / sessions as u64,
+            Self::Tick => 0,
+        }
+    }
 }
 
 pub(super) fn parse_arrival_profile(raw: Option<&str>) -> ArrivalProfile {
@@ -134,6 +145,7 @@ pub(super) struct RunOptions<'a> {
     pub(super) mode: ClientMode,
     pub(super) url: &'a str,
     pub(super) num_sessions: usize,
+    pub(super) ramp: Duration,
     pub(super) duration: Duration,
     pub(super) datagrams_per_sec: u64,
     pub(super) streams_per_sec: u64,

@@ -649,3 +649,103 @@ const K_MAX_INITIAL_CONGESTION_WINDOW: u64 = 200;
 
 const PROBE_RTT_BASED_ON_BDP: bool = true;
 const DRAIN_TO_TARGET: bool = true;
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    // Drive the controller's actual packet-timed round counter. One sent and
+    // acknowledged packet per turn, with independent sequence and wall time.
+    struct Trace {
+        bbr: Bbr,
+        now: Instant,
+        pn: u64,
+    }
+
+    impl Trace {
+        fn new() -> Self {
+            let mut trace = Self {
+                bbr: Bbr::new(Arc::new(BbrConfig::default()), 1200),
+                now: Instant::now(),
+                pn: 0,
+            };
+            trace.sample(10, false); // Seed timestamps, no rate yet.
+            trace
+        }
+
+        fn sample(&mut self, interval_ms: u64, app_limited: bool) -> u64 {
+            self.now += Duration::from_millis(interval_ms);
+            self.pn += 1;
+            let rtt = Duration::from_millis(1);
+            let ack = self.now + rtt;
+            self.bbr.on_sent(self.now, 1200, self.pn);
+            self.bbr
+                .on_ack(ack, self.now, 1200, app_limited, &RttEstimator::new(rtt));
+            self.bbr.on_end_acks(ack, 0, app_limited, Some(self.pn));
+            self.bbr.max_bandwidth.get_estimate()
+        }
+    }
+
+    #[test]
+    fn lower_delivery_rates_age_out_the_peak_in_packet_rounds() {
+        let mut trace = Trace::new();
+        assert_eq!(trace.sample(10, false), 120_000);
+        // The vintage BBR filter counts round distance, not elapsed time
+        // or ProbeBW cycles. The old peak survives at distance ten.
+        for _ in 1..10 {
+            trace.sample(100, false);
+        }
+        assert_eq!(
+            trace.sample(100, false),
+            120_000,
+            "peak expired before round eleven"
+        );
+        assert_eq!(
+            trace.sample(100, false),
+            12_000,
+            "peak outlived ten packet rounds"
+        );
+    }
+
+    #[test]
+    fn app_limited_samples_only_update_the_peak_when_at_least_as_fast() {
+        let mut trace = Trace::new();
+        assert_eq!(trace.sample(100, false), 12_000);
+        for _ in 0..12 {
+            trace.sample(200, true);
+        }
+        assert_eq!(
+            trace.bbr.max_bandwidth.get_estimate(),
+            12_000,
+            "slow app-limited sample aged the peak"
+        );
+        assert_eq!(
+            trace.sample(10, true),
+            120_000,
+            "faster app-limited rate was discarded"
+        );
+    }
+
+    #[test]
+    fn equal_app_limited_sample_refreshes_the_peak_timestamp() {
+        let mut trace = Trace::new();
+        assert_eq!(trace.sample(10, false), 120_000);
+        for _ in 0..9 {
+            trace.sample(100, false);
+        }
+        assert_eq!(trace.sample(10, true), 120_000);
+        assert_eq!(
+            trace.sample(100, false),
+            120_000,
+            "equal app-limited sample did not refresh peak"
+        );
+        for _ in 0..9 {
+            trace.sample(100, false);
+        }
+        assert_eq!(
+            trace.sample(100, false),
+            12_000,
+            "refreshed peak never expired"
+        );
+    }
+}

@@ -9,6 +9,7 @@
  * connection, and its FIN could reach the peer ahead of the session's close.
  */
 import { describe, expect, test } from "bun:test";
+import { readWithTimeout, waitFor, withTimeout } from "../helpers/harness.js";
 import {
 	type Engine,
 	type Loose,
@@ -17,8 +18,8 @@ import {
 	startServer,
 	WAIT_MS,
 } from "../helpers/session-end-writers.js";
-import { readWithTimeout, withTimeout } from "../helpers/harness.js";
 import { wasmAvailable } from "../helpers/wasm-availability.js";
+import { expectSessionEnd, finishSessionRig } from "./session-end-checks.js";
 
 const ENGINES: Engine[] = ["native", "wasm"];
 const ROUNDS = 4;
@@ -89,23 +90,34 @@ async function oneRound(opener: Opener, peer: Engine, kind: "uni" | "bidi") {
 			cleanups,
 			false,
 		);
-		await withTimeout(
-			(async () => {
-				while (rig.sessions.length < 1) await Bun.sleep(5);
-			})(),
+		await waitFor(
+			() => rig.sessions.length,
+			(n) => n > 0,
 			WAIT_MS,
+			5,
 			"server session",
 		);
 		const session = rig.sessions[0];
 		const [own, other] = byClient ? [client.wt, session] : [session, client.wt];
-		const stream =
+		const stream: Loose =
 			kind === "bidi"
-				? await own.createBidirectionalStream()
-				: await own.createUnidirectionalStream();
+				? await withTimeout(
+						own.createBidirectionalStream(),
+						WAIT_MS,
+						"open bidi",
+					)
+				: await withTimeout(
+						own.createUnidirectionalStream(),
+						WAIT_MS,
+						"open uni",
+					);
 		await write(stream, Uint8Array.of(1));
 		const accepted = await acceptFirst(other, kind);
 		const reader = (kind === "bidi" ? accepted.readable : accepted).getReader();
-		await readWithTimeout(reader, WAIT_MS, "peer first read");
+		const first = await readWithTimeout(reader, WAIT_MS, "peer first read");
+		expect(first.value, "peer must receive setup byte before close").toEqual(
+			Uint8Array.of(1),
+		);
 		if (kind === "bidi") {
 			await write(accepted, new Uint8Array(100));
 			// A Node reader buffers what arrives without consuming it.
@@ -117,13 +129,10 @@ async function oneRound(opener: Opener, peer: Engine, kind: "uni" | "bidi") {
 		else session.close();
 		const end = await settle(pending, WAIT_MS);
 		expect(stream).toBeDefined();
+		expectSessionEnd(end);
 		return (end as Loose)?.code ?? end;
 	} finally {
-		for (const fn of cleanups.reverse()) {
-			try {
-				await withTimeout(Promise.resolve(fn()), WAIT_MS, "cleanup");
-			} catch {}
-		}
+		await finishSessionRig(cleanups);
 	}
 }
 

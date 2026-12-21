@@ -35,7 +35,8 @@ impl SinkWireError {
                 code: "E_STREAM_RESET",
                 aux: app,
             },
-            fault => Self {
+            fault @ (crate::stream_fault::StreamFault::Code(_)
+            | crate::stream_fault::StreamFault::PeerStopped(_)) => Self {
                 kind: RecordType::Error,
                 code: fault.code(),
                 aux: 0,
@@ -80,7 +81,7 @@ impl SinkSource {
 
 pub struct SinkTaskConfig {
     pub clock: SinkClock,
-    /// Constructed (and therefore validated) at open time.
+    /// Built at open time from the validated framing.
     pub framing: Option<Deframer>,
     /// Block-mode stall deadline: ring full AND no consumer heartbeat for
     /// this long ends the sink (the abandoned-reader lesson — a dead worker

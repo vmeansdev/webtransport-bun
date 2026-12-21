@@ -5,6 +5,7 @@ mod bidi_init;
 mod bidi_lifecycle;
 mod bidi_read;
 mod bidi_write;
+mod bridge_end;
 mod bridges_read;
 mod bridges_write;
 mod budget;
@@ -12,6 +13,7 @@ mod chunk;
 mod discard;
 mod guard;
 mod idle_send;
+mod probe;
 mod read_batch;
 mod read_direct;
 mod read_single;
@@ -27,12 +29,20 @@ mod uni_recv_ops;
 mod uni_recv_read;
 mod uni_send_handle;
 mod write_admit;
+mod write_chunk;
+mod write_error;
 mod write_gate;
 
+#[cfg(test)]
+mod bridge_fault_tests;
+#[cfg(test)]
+mod bridge_panic_tests;
 #[cfg(test)]
 mod bridge_release_tests;
 #[cfg(test)]
 mod client_stream_tests;
+#[cfg(test)]
+mod core_tests;
 #[cfg(test)]
 mod send_admission_server_tests;
 #[cfg(test)]
@@ -47,49 +57,54 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 
 pub use bidi_handle::ClientBidiStreamHandle;
 pub(crate) use bridges_write::{spawn_uni_send_bridge, spawn_uni_send_bridge_on};
-pub use budget::{BudgetDirection, DeferredStreamBudgetConfig, StreamBudget};
+pub use budget::{BudgetDirection, BudgetSlot, DeferredStreamBudgetConfig, StreamBudget};
 #[cfg(test)]
 pub(crate) use chunk::STREAM_BATCH_MAX_BYTES;
 pub use chunk::{CoalescedChunks, StreamChunk};
 pub(crate) use discard::{
-    await_probe, discard_recv_stream, discard_recv_stream_zero_copy, STREAM_READ_BUFFER_BYTES,
+    STREAM_READ_BUFFER_BYTES, await_probe, discard_recv_stream, discard_recv_stream_zero_copy,
 };
-pub use guard::StreamGuard;
+pub use guard::{StreamGuard, StreamKind};
 pub(crate) use guard::{open_with_credit, refuse_peer_bidi};
 pub(crate) use send_admission::StreamSendLine;
 pub(crate) use send_admission_server::ServerSendLine;
-pub use sink_ref::sink_buffer_refs_live_for_tests;
 pub(crate) use sink_ref::ActiveSink;
+pub use sink_ref::sink_buffer_refs_live_for_tests;
 pub(crate) use state::StreamCmd;
 pub use state::WriteState;
 pub use uni_recv_handle::ClientUniRecvHandle;
 pub use uni_send_handle::ClientUniSendHandle;
+pub use write_chunk::WriteChunk;
 
-use bridges_read::spawn_recv_bridge_on_with_permit;
+use bidi_handle::BidiStreamCore;
+use bridges_read::{bridge_claim_refused, spawn_recv_bridge_on_with_permit};
 use bridges_write::spawn_bidi_write_bridge_on;
-use budget::{reserve_for_recv, RecvReserveOutcome};
-use chunk::{poll_once, resolve_batch_budget, ReadHold};
+use budget::{RecvReserveOutcome, reserve_for_recv};
+use chunk::{ReadHold, poll_once, resolve_batch_budget};
 use discard::{
-    acquire_deferred_read_bridge_permit, end_unfinished_lazy_send, installed_budget,
-    mark_abandoned_receive, should_reset_on_oversized_chunk, stop_bridge_started_after_abort,
-    stop_undelivered_receive, BUDGET_POLL_INTERVAL, STREAM_CHANNEL_CAPACITY,
+    BUDGET_POLL_INTERVAL, ReadBridgeSlots, STREAM_CHANNEL_CAPACITY,
+    acquire_deferred_read_bridge_permit, end_unfinished_lazy_send, install_read_bridge,
+    installed_budget, mark_abandoned_receive, should_reset_on_oversized_chunk,
+    stop_undelivered_receive,
 };
 use idle_send::read_ended_receive_half;
 use read_batch::{
-    classify_batch_poll, read_bridge_batch, BatchStep, BridgeReadCtx, DirectReadCtx, TerminalLatch,
+    BatchStep, BridgeReadCtx, DirectReadCtx, TerminalLatch, classify_batch_poll, read_bridge_batch,
 };
 use read_direct::read_deferred_direct_batch;
 use sink_bridge::{
     open_read_sink_common, sink_release_buffer_common, sink_stats_common, wait_sink_exit,
 };
 use sink_ref::{
-    fire_sink_stop, release_sink_buffer_ref, sink_of, CountedRef, SinkBufferRef, SinkOpenCtx,
+    CountedRef, SinkBufferRef, SinkOpenCtx, fire_sink_stop, is_detachable, release_sink_buffer_ref,
+    sink_of,
 };
 use state::{
-    abortable, admission_deadline, ended_half_error, enqueue_before, release_send_slot, LazySend,
-    ReadBridgeParts, ReadErrorSlot, SendSlot, WriteErrorSlot,
+    LazySend, ReadBridgeParts, ReadErrorSlot, SendSlot, WriteErrorSlot, abortable,
+    admission_deadline, ended_half_error, enqueue_before, release_send_slot,
 };
-use write_admit::{admit_write, WriteTarget};
+use uni_recv_handle::UniRecvCore;
+use write_admit::{WriteTarget, admit_write};
 
 #[cfg(test)]
 use bridges_write::run_write_bridge;
@@ -98,18 +113,31 @@ use idle_send::watch_lazy_send_stop;
 #[cfg(test)]
 use state::SendAbort;
 
-/// Which tokio runtime a handle's lazily-created bridges spawn on.
+/// Which tokio runtime a handle's lazily-created bridges spawn on. A server
+/// handle names the server whose close abort phase aborts its bridges.
 #[derive(Clone, Copy)]
 pub enum BridgeRuntime {
-    Server,
+    Server { owner: u64 },
     Client,
 }
 
 impl BridgeRuntime {
     pub(super) fn get(self) -> &'static tokio::runtime::Runtime {
         match self {
-            Self::Server => &RUNTIME,
+            Self::Server { .. } => &RUNTIME,
             Self::Client => &crate::CLIENT_RUNTIME,
+        }
+    }
+
+    /// Spawn a read or write bridge. Server bridges are registered with their
+    /// owner so close can abort them; client bridges end with their session.
+    pub(super) fn spawn_bridge<F>(self, bridge: F)
+    where
+        F: std::future::Future<Output = ()> + Send + 'static,
+    {
+        match self {
+            Self::Server { owner } => crate::server_bridges::spawn(&RUNTIME, owner, bridge),
+            Self::Client => drop(crate::CLIENT_RUNTIME.spawn(bridge)),
         }
     }
 }

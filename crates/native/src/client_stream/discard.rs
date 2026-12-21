@@ -2,12 +2,12 @@
 
 use super::*;
 use crate::error::from_reason as wt_from_reason;
-use crate::stream_fault::StreamFault;
+use crate::stream_fault::{DiscardFault, StreamFault};
 use napi::Result;
 use once_cell::sync::Lazy;
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::{Arc, Mutex};
-use tokio::sync::{oneshot, Notify, OwnedSemaphorePermit, Semaphore};
+use tokio::sync::{Mutex as TokioMutex, Notify, OwnedSemaphorePermit, Semaphore, mpsc, oneshot};
 
 pub(super) const BUDGET_POLL_INTERVAL: tokio::time::Duration =
     tokio::time::Duration::from_millis(50);
@@ -22,12 +22,12 @@ pub(crate) const STREAM_READ_BUFFER_BYTES: usize = 4 * 1024;
 pub(crate) async fn discard_recv_stream(
     mut recv_stream: wtransport::RecvStream,
     scratch: &mut [u8],
-) -> std::result::Result<(), String> {
+) -> std::result::Result<(), DiscardFault> {
     loop {
-        match recv_stream.read(scratch).await {
+        match super::bridges_read::read_wire(&mut recv_stream, scratch).await {
             Ok(Some(_)) => {}
             Ok(None) => return Ok(()),
-            Err(error) => return Err(StreamFault::from_read(&error).code().to_string()),
+            Err(error) => return Err(StreamFault::from_read(&error).into()),
         }
     }
 }
@@ -38,7 +38,7 @@ pub(crate) async fn discard_recv_stream(
 /// preserves full delivery/error accounting while avoiding a temporary copy.
 pub(crate) async fn discard_recv_stream_zero_copy(
     mut recv_stream: wtransport::RecvStream,
-) -> std::result::Result<(), String> {
+) -> std::result::Result<(), DiscardFault> {
     loop {
         match recv_stream
             .quic_stream_mut()
@@ -48,7 +48,7 @@ pub(crate) async fn discard_recv_stream_zero_copy(
             Ok(Some(_)) => {}
             Ok(None) => return Ok(()),
             Err(error) => {
-                return Err(StreamFault::from_quic_read(&error).code().to_string());
+                return Err(StreamFault::from_quic_read(&error).into());
             }
         }
     }
@@ -96,33 +96,24 @@ pub(super) fn end_unfinished_lazy_send(
     }
 }
 
-pub(super) fn should_reset_on_oversized_chunk(sz: u64, budget: &Option<StreamBudget>) -> bool {
-    budget.as_ref().is_some_and(|b| sz > b.max_stream)
+pub(super) fn should_reset_on_oversized_chunk(sz: u64, budget: Option<&StreamBudget>) -> bool {
+    budget.is_some_and(|b| sz > b.max_stream)
 }
 
 /// Budget in force for a deferred stream, materializing the retained config on
 /// first use. Whichever half of the stream is touched first — a read or a write
 /// — installs the budget; the send half derives its own counter from it with
 /// [`StreamBudget::for_send`].
-pub(super) fn installed_budget(
-    budget: &Mutex<Option<StreamBudget>>,
-    deferred: &Mutex<Option<DeferredStreamBudgetConfig>>,
-) -> Result<Option<StreamBudget>> {
-    let mut budget_guard = budget
+pub(super) fn installed_budget(budget: &Mutex<BudgetSlot>) -> Result<Option<StreamBudget>> {
+    let mut slot = budget
         .lock()
         .map_err(|_| napi::Error::from_reason("E_INTERNAL: stream budget lock poisoned"))?;
-    if let Some(existing) = budget_guard.as_ref() {
-        return Ok(Some(existing.clone()));
+    if matches!(*slot, BudgetSlot::Deferred(_))
+        && let BudgetSlot::Deferred(config) = std::mem::replace(&mut *slot, BudgetSlot::None)
+    {
+        *slot = BudgetSlot::Installed(config.materialize());
     }
-    let materialized = deferred
-        .lock()
-        .map_err(|_| napi::Error::from_reason("E_INTERNAL: deferred budget lock poisoned"))?
-        .take()
-        .map(DeferredStreamBudgetConfig::materialize);
-    if let Some(ref value) = materialized {
-        *budget_guard = Some(value.clone());
-    }
-    Ok(materialized)
+    Ok(slot.installed().cloned())
 }
 
 /// Await-point accounting for leak forensics: each counter tracks how many
@@ -132,29 +123,29 @@ pub(super) fn installed_budget(
 pub(crate) mod await_probe {
     use std::sync::atomic::{AtomicI64, Ordering};
 
-    pub static READ_METHOD: AtomicI64 = AtomicI64::new(0);
-    pub static WRITE_METHOD: AtomicI64 = AtomicI64::new(0);
-    pub static FINISH_METHOD: AtomicI64 = AtomicI64::new(0);
-    pub static PERMIT_WAIT: AtomicI64 = AtomicI64::new(0);
-    pub static RX_MUTEX: AtomicI64 = AtomicI64::new(0);
-    pub static RX_RECV: AtomicI64 = AtomicI64::new(0);
-    pub static DIRECT_QUINN_READ: AtomicI64 = AtomicI64::new(0);
-    pub static DIRECT_BUDGET_WAIT: AtomicI64 = AtomicI64::new(0);
-    pub static BRIDGE_SELECT: AtomicI64 = AtomicI64::new(0);
-    pub static BRIDGE_BUDGET_WAIT: AtomicI64 = AtomicI64::new(0);
-    pub static BRIDGE_SEND: AtomicI64 = AtomicI64::new(0);
+    pub(crate) static READ_METHOD: AtomicI64 = AtomicI64::new(0);
+    pub(crate) static WRITE_METHOD: AtomicI64 = AtomicI64::new(0);
+    pub(crate) static FINISH_METHOD: AtomicI64 = AtomicI64::new(0);
+    pub(crate) static PERMIT_WAIT: AtomicI64 = AtomicI64::new(0);
+    pub(crate) static RX_MUTEX: AtomicI64 = AtomicI64::new(0);
+    pub(crate) static RX_RECV: AtomicI64 = AtomicI64::new(0);
+    pub(crate) static DIRECT_QUINN_READ: AtomicI64 = AtomicI64::new(0);
+    pub(crate) static DIRECT_BUDGET_WAIT: AtomicI64 = AtomicI64::new(0);
+    pub(crate) static BRIDGE_SELECT: AtomicI64 = AtomicI64::new(0);
+    pub(crate) static BRIDGE_BUDGET_WAIT: AtomicI64 = AtomicI64::new(0);
+    pub(crate) static BRIDGE_SEND: AtomicI64 = AtomicI64::new(0);
 
-    pub struct Guard(&'static AtomicI64);
+    pub(crate) struct Guard(&'static AtomicI64);
     impl Drop for Guard {
         fn drop(&mut self) {
             self.0.fetch_sub(1, Ordering::Relaxed);
         }
     }
-    pub fn enter(counter: &'static AtomicI64) -> Guard {
+    pub(crate) fn enter(counter: &'static AtomicI64) -> Guard {
         counter.fetch_add(1, Ordering::Relaxed);
         Guard(counter)
     }
-    pub fn snapshot() -> Vec<(&'static str, i64)> {
+    pub(crate) fn snapshot() -> Vec<(&'static str, i64)> {
         [
             ("readMethod", &READ_METHOD),
             ("writeMethod", &WRITE_METHOD),
@@ -192,25 +183,58 @@ pub(super) async fn acquire_deferred_read_bridge_permit(
     }
 }
 
-/// Stop a receive bridge that started while `stop_sending` or dispose ran.
-/// The stopper sets the abort flag and then takes `stop_tx`; a bridge whose
-/// `stop_tx` went in after that take would run unstopped with the stream in
-/// hand, so the starter re-reads the flag once its `stop_tx` is in. Returns
-/// whether the bridge was stopped here.
-pub(super) fn stop_bridge_started_after_abort(
-    stop_tx: &Mutex<Option<oneshot::Sender<u32>>>,
-    read_aborted: &AtomicBool,
-    stop_code: &AtomicU32,
-) -> bool {
-    if !read_aborted.load(Ordering::Acquire) {
-        return false;
+/// The handle slots a started receive bridge is installed into.
+pub(super) struct ReadBridgeSlots<'a> {
+    pub(super) read_rx: &'a Mutex<Option<Arc<TokioMutex<mpsc::Receiver<StreamChunk>>>>>,
+    pub(super) stop_tx: &'a Mutex<Option<oneshot::Sender<u32>>>,
+    pub(super) error_slot: &'a Mutex<Option<ReadErrorSlot>>,
+    pub(super) read_aborted: &'a AtomicBool,
+    pub(super) stop_code: &'a AtomicU32,
+}
+
+/// Install a started receive bridge on its handle.
+///
+/// The stopper (`stop_sending` or dispose) sets the abort flag and then takes
+/// `stop_tx`; a bridge whose `stop_tx` went in after that take would run
+/// unstopped with the stream in hand, so the flag is re-read once `stop_tx`
+/// is in. A bridge started after an abort is stopped here and its queue is
+/// taken back off the handle, so the chunks it already queued give their
+/// reservations back now instead of at dispose; the read that started it,
+/// and every later one, rejects with `E_STREAM_RESET`.
+pub(super) fn install_read_bridge(
+    slots: ReadBridgeSlots<'_>,
+    (read_rx, stop_tx, error_slot): ReadBridgeParts,
+) -> Result<()> {
+    slots
+        .read_rx
+        .lock()
+        .map_err(|_| napi::Error::from_reason("E_INTERNAL: stream read lock poisoned"))?
+        .replace(Arc::new(TokioMutex::new(read_rx)));
+    slots
+        .stop_tx
+        .lock()
+        .map_err(|_| napi::Error::from_reason("E_INTERNAL: stream stop lock poisoned"))?
+        .replace(stop_tx);
+    slots
+        .error_slot
+        .lock()
+        .map_err(|_| napi::Error::from_reason("E_INTERNAL: deferred error lock poisoned"))?
+        .replace(error_slot);
+    if !slots.read_aborted.load(Ordering::Acquire) {
+        return Ok(());
     }
-    if let Ok(mut guard) = stop_tx.lock() {
-        if let Some(tx) = guard.take() {
-            let _ = tx.send(stop_code.load(Ordering::Acquire));
-        }
+    if let Ok(mut guard) = slots.stop_tx.lock()
+        && let Some(tx) = guard.take()
+    {
+        let _ = tx.send(slots.stop_code.load(Ordering::Acquire));
     }
-    true
+    // Release must happen even past a poisoned lock: `take` is one step.
+    slots
+        .read_rx
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .take();
+    Err(wt_from_reason("E_STREAM_RESET"))
 }
 
 /// Stop the receive half of a stream the application never received (it sat
@@ -243,11 +267,11 @@ pub(super) fn mark_abandoned_receive(
     if handled {
         return;
     }
-    if let Ok(mut deferred) = deferred_recv.lock() {
-        if let Some((_, guard)) = deferred.as_mut() {
-            guard.mark_abandoned();
-            return;
-        }
+    if let Ok(mut deferred) = deferred_recv.lock()
+        && let Some((_, guard)) = deferred.as_mut()
+    {
+        guard.mark_abandoned();
+        return;
     }
     if let Some(watch) = slot_watch.get() {
         watch.store(true, Ordering::Release);

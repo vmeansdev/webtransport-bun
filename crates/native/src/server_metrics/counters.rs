@@ -29,7 +29,7 @@ impl ServerMetrics {
 
     pub fn try_acquire_handshake(&self, max: u64) -> bool {
         self.handshakes_in_flight
-            .fetch_update(Ordering::AcqRel, Ordering::Acquire, |current| {
+            .try_update(Ordering::AcqRel, Ordering::Acquire, |current| {
                 (current < max).then_some(current + 1)
             })
             .is_ok()
@@ -37,7 +37,7 @@ impl ServerMetrics {
 
     pub fn release_handshake(&self) {
         self.handshakes_in_flight
-            .fetch_update(Ordering::AcqRel, Ordering::Acquire, |current| {
+            .try_update(Ordering::AcqRel, Ordering::Acquire, |current| {
                 Some(current.saturating_sub(1))
             })
             .ok();
@@ -46,7 +46,7 @@ impl ServerMetrics {
     /// Try to reserve n bytes against global budget using compare-and-swap.
     pub fn try_reserve_queued_bytes(&self, n: u64, max: u64) -> bool {
         self.queued_bytes_global
-            .fetch_update(Ordering::Relaxed, Ordering::Relaxed, |current| {
+            .try_update(Ordering::Relaxed, Ordering::Relaxed, |current| {
                 current
                     .checked_add(n)
                     .and_then(|next| (next <= max).then_some(next))
@@ -85,7 +85,12 @@ impl ServerMetrics {
             .fetch_add(1, Ordering::Relaxed);
     }
 
-    /// Try to reserve n bytes against both global and per-session budget using CAS.
+    /// Try to reserve n bytes against both the global and the session budget.
+    ///
+    /// A session that is already full is refused before the global budget is
+    /// touched. One that fills up in between gives the global charge back,
+    /// which wakes the sends that met a full global budget meanwhile: they
+    /// would otherwise wait for a release that may never come.
     pub fn try_reserve_queued_bytes_with_session(
         &self,
         session_queued: &std::sync::atomic::AtomicU64,
@@ -93,11 +98,23 @@ impl ServerMetrics {
         global_max: u64,
         session_max: u64,
     ) -> ReserveQueuedBytes {
+        let fits = |queued: &AtomicU64, max: u64| {
+            let next = queued.load(Ordering::Relaxed).checked_add(n);
+            next.is_some_and(|next| next <= max)
+        };
+        if !fits(session_queued, session_max) {
+            return if fits(&self.queued_bytes_global, global_max) {
+                ReserveQueuedBytes::Session
+            } else {
+                ReserveQueuedBytes::Global
+            };
+        }
         if !self.try_reserve_queued_bytes(n, global_max) {
             return ReserveQueuedBytes::Global;
         }
+        super::after_global_charge();
         let ok = session_queued
-            .fetch_update(Ordering::Relaxed, Ordering::Relaxed, |current| {
+            .try_update(Ordering::Relaxed, Ordering::Relaxed, |current| {
                 current
                     .checked_add(n)
                     .and_then(|next| (next <= session_max).then_some(next))
@@ -105,6 +122,7 @@ impl ServerMetrics {
             .is_ok();
         if !ok {
             self.release_queued_bytes(n);
+            self.datagram_capacity_notify.notify_waiters();
             return ReserveQueuedBytes::Session;
         }
         ReserveQueuedBytes::Ok
@@ -123,7 +141,7 @@ impl ServerMetrics {
     ) -> bool {
         let take = |counter: &AtomicU64, cap: u64| {
             counter
-                .fetch_update(Ordering::AcqRel, Ordering::Acquire, |current| {
+                .try_update(Ordering::AcqRel, Ordering::Acquire, |current| {
                     (current < cap).then_some(current + 1)
                 })
                 .is_ok()
@@ -133,6 +151,8 @@ impl ServerMetrics {
         }
         if !take(session_counter, session_cap) {
             self.streams_active.fetch_sub(1, Ordering::AcqRel);
+            // Another session may have observed this provisional reservation.
+            self.stream_capacity_notify.notify_waiters();
             return false;
         }
         true
@@ -155,8 +175,8 @@ impl ServerMetrics {
                 .abandoned_stream_log
                 .get()
                 .and_then(tokio::sync::mpsc::WeakSender::upgrade),
-            false,
-            "warn",
+            crate::LogText::Verbatim,
+            crate::LogLevel::Warn,
             format_args!("{ABANDONED_STREAM_WARNING}"),
             None,
             None,
@@ -228,12 +248,11 @@ impl ServerMetrics {
     /// every session competing for this server instance's global budget.
     pub fn release_datagram_capacity(
         &self,
-        session_queued: &std::sync::atomic::AtomicU64,
-        session_notify: &Notify,
+        session: &crate::session_registry::SessionMetrics,
         n: u64,
     ) {
-        Self::release_session_queued_bytes(session_queued, self, n);
-        session_notify.notify_waiters();
+        Self::release_session_queued_bytes(&session.queued_bytes, self, n);
+        session.capacity_notify.notify_waiters();
         self.datagram_capacity_notify.notify_waiters();
     }
 }

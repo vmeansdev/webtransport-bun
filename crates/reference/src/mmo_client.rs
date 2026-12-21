@@ -26,16 +26,19 @@
 //! reconnects with **no permit pool at all** (`--storm-concurrency 0`), and the
 //! accept series the gate reads is the server's own.
 
-// Shared with the other load binaries so both ends of a stamp are one
-// implementation. This binary writes v3 upstream and reads v3 downstream, so
-// unlike `scale_client` it uses both halves.
-#[allow(dead_code)]
-mod g6_protocol;
-#[allow(dead_code)]
+#![expect(
+    clippy::print_stdout,
+    clippy::print_stderr,
+    reason = "CLI output is the tool's interface; tests/stdout_contract.rs pins which stream each line uses"
+)]
+
 mod g6_sharding;
-#[allow(dead_code)]
-mod latency_probe;
 mod receiver_diagnostic;
+
+// The crate's library, shared with the other load binaries so both ends of a
+// stamp are one implementation. This binary writes v3 upstream and reads v3
+// downstream, so unlike `scale_client` it uses both halves.
+use reference::{g6_protocol, latency_probe};
 
 #[path = "mmo_client/args.rs"]
 mod args;
@@ -113,6 +116,10 @@ use stats::*;
 use validation::*;
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
+    if let Err(error) = thread_qos::init(std::env::var("MMO_CLIENT_QOS").ok().as_deref()) {
+        eprintln!("{error}");
+        std::process::exit(2);
+    }
     // Before anything spawns: the main thread's class is inherited by
     // threads created without an explicit attribute.
     thread_qos::apply_self();
@@ -122,8 +129,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let diagnostic_config = std::mem::take(&mut options.receiver_diagnostic);
     let diagnostic =
         receiver_diagnostic::Diagnostic::open(&diagnostic_config, options.storm_cohort > 0)?;
-    let active_workload_sessions =
-        validate_active_workload_sessions(options.sessions, options.active_workload_sessions)?;
+    let active_workload_sessions = options.driving_sessions;
     let pre_registration_sha256 =
         validate_pre_registration_sha256(options.pre_registration_sha256.as_deref())?;
     let started_at_iso = validate_started_at(options.started_at.as_deref())?;

@@ -70,11 +70,26 @@ pub(crate) struct PreparedBatch {
 /// no ordinary caller ever reaches this; a raw-addon caller gets the honest
 /// `{sent: <=256, code: "E_BATCH_TOO_LARGE"}` and can re-call with the rest.
 pub(crate) fn prepare_batch(data: &[Uint8Array]) -> PreparedBatch {
+    prepare_payloads(data)
+}
+
+fn prepare_payloads(data: &[impl AsRef<[u8]>]) -> PreparedBatch {
     let (take, truncated) = split_at_cap(data.len());
     PreparedBatch {
-        items: data[..take].iter().map(|item| item.to_vec()).collect(),
+        items: data[..take]
+            .iter()
+            .map(|item| item.as_ref().to_vec())
+            .collect(),
         truncated,
     }
+}
+
+/// Bytes a batch with these element lengths will copy: only the prefix one
+/// native call carries.
+pub(crate) fn batch_charge(lens: impl Iterator<Item = usize>) -> u64 {
+    lens.take(DATAGRAM_BATCH_MAX as usize)
+        .map(|len| len as u64)
+        .sum()
 }
 
 /// How much of a caller's array one native call may carry, and what to report
@@ -117,6 +132,34 @@ where
 mod tests {
     use super::*;
 
+    async fn bounded(
+        op: impl std::future::Future<Output = DatagramBatchResult>,
+    ) -> DatagramBatchResult {
+        tokio::time::timeout(std::time::Duration::from_secs(1), op)
+            .await
+            .expect("batch submission did not finish")
+    }
+
+    fn oversized_input() -> PreparedBatch {
+        let mut data = (0..257u16)
+            .map(|i| i.to_be_bytes().to_vec())
+            .collect::<Vec<_>>();
+        let prepared = prepare_payloads(&data);
+        for item in &mut data {
+            item.fill(0xff);
+        }
+        assert_eq!(prepared.items.len(), 256, "copy exactly the native prefix");
+        assert_eq!(prepared.truncated.as_deref(), Some("E_BATCH_TOO_LARGE"));
+        assert_eq!(
+            prepared.items,
+            (0..256u16)
+                .map(|i| i.to_be_bytes().to_vec())
+                .collect::<Vec<_>>(),
+            "retain original ordered bytes after reuse"
+        );
+        prepared
+    }
+
     #[test]
     fn empty_input_prepares_nothing_and_reports_no_truncation() {
         let prepared = prepare_batch(&[]);
@@ -150,7 +193,17 @@ mod tests {
             items: vec![vec![1], vec![2], vec![3]],
             truncated: None,
         };
-        let result = send_prepared(prepared, |_| async { Ok(()) }).await;
+        let mut seen = Vec::new();
+        let result = bounded(send_prepared(prepared, |item| {
+            seen.push(item);
+            async { Ok(()) }
+        }))
+        .await;
+        assert_eq!(
+            seen,
+            vec![vec![1], vec![2], vec![3]],
+            "submit each batch payload in order"
+        );
         assert_eq!(result.sent, 3);
         assert!(result.code.is_none());
     }
@@ -161,10 +214,10 @@ mod tests {
             items: vec![vec![1], vec![2], vec![3]],
             truncated: None,
         };
-        let mut seen = 0usize;
-        let result = send_prepared(prepared, |_| {
-            seen += 1;
-            let fail = seen == 2;
+        let mut seen = Vec::new();
+        let result = bounded(send_prepared(prepared, |item| {
+            let fail = item == [2];
+            seen.push(item);
             async move {
                 if fail {
                     Err("E_QUEUE_FULL".to_string())
@@ -172,35 +225,49 @@ mod tests {
                     Ok(())
                 }
             }
-        })
+        }))
         .await;
         assert_eq!(
             result.sent, 1,
             "element 1 failed, so elements 0..1 went out"
         );
         assert_eq!(result.code.as_deref(), Some("E_QUEUE_FULL"));
-        assert_eq!(seen, 2, "elements after the failure are not attempted");
+        assert_eq!(
+            seen,
+            vec![vec![1], vec![2]],
+            "elements after the failure are not attempted"
+        );
     }
 
     #[tokio::test]
     async fn truncation_is_reported_only_after_every_prepared_item_is_sent() {
-        let prepared = PreparedBatch {
-            items: vec![vec![1], vec![2]],
-            truncated: Some("E_BATCH_TOO_LARGE".to_string()),
-        };
-        let result = send_prepared(prepared, |_| async { Ok(()) }).await;
-        assert_eq!(result.sent, 2);
+        let prepared = oversized_input();
+        let mut seen = Vec::new();
+        let result = bounded(send_prepared(prepared, |item| {
+            seen.push(item);
+            async { Ok(()) }
+        }))
+        .await;
+        assert_eq!(
+            seen,
+            (0..256u16)
+                .map(|i| i.to_be_bytes().to_vec())
+                .collect::<Vec<_>>()
+        );
+        assert_eq!(result.sent, 256);
         assert_eq!(result.code.as_deref(), Some("E_BATCH_TOO_LARGE"));
     }
 
     #[tokio::test]
     async fn a_failure_outranks_truncation() {
-        let prepared = PreparedBatch {
-            items: vec![vec![1], vec![2]],
-            truncated: Some("E_BATCH_TOO_LARGE".to_string()),
-        };
-        let result =
-            send_prepared(prepared, |_| async { Err("E_SESSION_CLOSED".to_string()) }).await;
+        let prepared = oversized_input();
+        let mut seen = Vec::new();
+        let result = bounded(send_prepared(prepared, |item| {
+            seen.push(item);
+            async { Err("E_SESSION_CLOSED".to_string()) }
+        }))
+        .await;
+        assert_eq!(seen, vec![vec![0, 0]], "one submission up to first failure");
         assert_eq!(result.sent, 0);
         assert_eq!(result.code.as_deref(), Some("E_SESSION_CLOSED"));
     }

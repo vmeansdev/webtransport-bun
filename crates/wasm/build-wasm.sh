@@ -21,9 +21,176 @@ if [[ ! "$RELEASE_RUST_TOOLCHAIN" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$ 
   exit 1
 fi
 export RUSTUP_TOOLCHAIN="$RELEASE_RUST_TOOLCHAIN"
-CARGO=(cargo)
+
+# Git Bash / MSYS / Cygwin: rustup and Windows PATHs report drive-rooted
+# C:\ or C:/ paths that bash cannot stat or exec. Convert only through a
+# real cygpath after rejecting drive-relative (C:foo) and ordinary relative
+# paths, and keep both forms: the /c/... shell path for PATH and exec, the
+# cygpath -m Windows path for native consumers like cargo reading RUSTC.
+case "$(uname -s 2>/dev/null || true)" in
+  MINGW* | MSYS* | CYGWIN*)
+    CYGPATH_BIN="$(command -v cygpath || true)"
+    if [ -z "$CYGPATH_BIN" ]; then
+      echo "build-wasm: MSYS/Cygwin shells need cygpath to resolve drive-rooted tool paths" >&2
+      exit 1
+    fi ;;
+  *) CYGPATH_BIN="" ;;
+esac
+to_shell_path() { # <path> <name> -> drive/POSIX-absolute path usable by this shell
+  local raw="$1" name="$2" shell_path
+  if [ -z "$CYGPATH_BIN" ]; then
+    printf '%s\n' "$raw"
+    return 0
+  fi
+  if [ -z "$raw" ]; then
+    return 0
+  fi
+  case "$raw" in
+    [A-Za-z]:[/\\]*) ;;
+    [A-Za-z]:*)
+      echo "build-wasm: $name path is drive-relative, got $raw" >&2
+      return 1 ;;
+    /*) ;;
+    *)
+      echo "build-wasm: $name path must be absolute, got $raw" >&2
+      return 1 ;;
+  esac
+  if ! shell_path="$("$CYGPATH_BIN" -u -- "$raw" 2>/dev/null)"; then
+    echo "build-wasm: cygpath could not convert $name path $raw" >&2
+    return 1
+  fi
+  if [ -z "$shell_path" ]; then
+    echo "build-wasm: cygpath returned no shell path for $name ($raw)" >&2
+    return 1
+  fi
+  case "$shell_path" in
+    /*) ;;
+    *)
+      echo "build-wasm: converted $name path is not absolute, got $shell_path" >&2
+      return 1 ;;
+  esac
+  printf '%s\n' "$shell_path"
+}
+to_windows_path() { # <shell path> <name> -> Windows form verified to identify the same file
+  local shell_path="$1" name="$2" win_path back_path
+  if [ -z "$CYGPATH_BIN" ]; then
+    printf '%s\n' "$shell_path"
+    return 0
+  fi
+  if [ -z "$shell_path" ]; then
+    return 0
+  fi
+  if ! win_path="$("$CYGPATH_BIN" -m -- "$shell_path" 2>/dev/null)"; then
+    echo "build-wasm: cygpath could not produce a Windows path for $name ($shell_path)" >&2
+    return 1
+  fi
+  if [ -z "$win_path" ]; then
+    echo "build-wasm: cygpath returned an empty Windows path for $name ($shell_path)" >&2
+    return 1
+  fi
+  case "$win_path" in
+    [A-Za-z]:[/\\]*) ;;
+    *)
+      echo "build-wasm: Windows $name path is not drive-rooted, got $win_path" >&2
+      return 1 ;;
+  esac
+  if ! back_path="$("$CYGPATH_BIN" -u -- "$win_path" 2>/dev/null)"; then
+    echo "build-wasm: cygpath could not re-check Windows $name path $win_path" >&2
+    return 1
+  fi
+  if [ "$back_path" != "$shell_path" ]; then
+    echo "build-wasm: Windows $name path $win_path does not identify the same file as $shell_path" >&2
+    return 1
+  fi
+  printf '%s\n' "$win_path"
+}
+
+# A Homebrew rustc ahead of rustup on PATH selected the wrong rustc/sysroot
+# even via `rustup run VERSION cargo`. Resolve absolute rustc/cargo/rustdoc
+# for the pinned toolchain, verify every version with token-exact matching
+# before any cargo metadata/clean/build below, and bind PATH plus explicit
+# RUSTC/RUSTDOC for every scoped subprocess; wrappers like sccache are kept
+# and receive the selected compiler.
+require_exact_tool() { # <path> <name>
+  local tool_path="$1" tool_name="$2" tool_version_output tool_version_line
+  if [ -z "$tool_path" ] || [ ! -x "$tool_path" ]; then
+    echo "build-wasm: $tool_name for Rust $RELEASE_RUST_TOOLCHAIN not found; install it" >&2
+    return 1
+  fi
+  case "$tool_path" in
+    /*) ;;
+    *)
+      echo "build-wasm: $tool_name path must be absolute, got $tool_path" >&2
+      return 1 ;;
+  esac
+  # Check the exit status of the full --version call BEFORE parsing its
+  # first line; a `| head -n 1` pipeline reports head's status and would let
+  # a failing tool with plausible output slip through under set -e.
+  if ! tool_version_output="$("$tool_path" --version 2>/dev/null)"; then
+    echo "build-wasm: $tool_name at $tool_path --version exited nonzero" >&2
+    return 1
+  fi
+  tool_version_line="${tool_version_output%%$'\n'*}"
+  case "$tool_version_line" in
+    "$tool_name $RELEASE_RUST_TOOLCHAIN "*) return 0 ;;
+    *)
+      echo "build-wasm: $tool_name version mismatch: expected $RELEASE_RUST_TOOLCHAIN, got ${tool_version_line:-unknown}" >&2
+      return 1 ;;
+  esac
+}
 if command -v rustup >/dev/null 2>&1; then
-  CARGO=(rustup run "$RELEASE_RUST_TOOLCHAIN" cargo)
+  RUSTUP_BIN="$(command -v rustup)"
+  RUSTUP_VERSION_OUTPUT=""
+  if ! RUSTUP_VERSION_OUTPUT="$("$RUSTUP_BIN" --version 2>/dev/null)"; then
+    echo "build-wasm: rustup at $RUSTUP_BIN --version exited nonzero" >&2
+    exit 1
+  fi
+  RUSTUP_VERSION_LINE="${RUSTUP_VERSION_OUTPUT%%$'\n'*}"
+  case "$RUSTUP_VERSION_LINE" in
+    rustup\ [0-9]*.[0-9]*.[0-9]*) ;;
+    *)
+      echo "build-wasm: rustup at $RUSTUP_BIN is not usable (rustup --version did not report a rustup version)" >&2
+      exit 1 ;;
+  esac
+  RUSTC_ABS="$("$RUSTUP_BIN" which --toolchain "$RELEASE_RUST_TOOLCHAIN" rustc 2>/dev/null)" || RUSTC_ABS=""
+  CARGO_ABS="$("$RUSTUP_BIN" which --toolchain "$RELEASE_RUST_TOOLCHAIN" cargo 2>/dev/null)" || CARGO_ABS=""
+  RUSTDOC_ABS="$("$RUSTUP_BIN" which --toolchain "$RELEASE_RUST_TOOLCHAIN" rustdoc 2>/dev/null)" || RUSTDOC_ABS=""
+  RUSTC_ABS="$(to_shell_path "$RUSTC_ABS" rustc)" || exit 1
+  CARGO_ABS="$(to_shell_path "$CARGO_ABS" cargo)" || exit 1
+  RUSTDOC_ABS="$(to_shell_path "$RUSTDOC_ABS" rustdoc)" || exit 1
+  require_exact_tool "$RUSTC_ABS" rustc || exit 1
+  require_exact_tool "$CARGO_ABS" cargo || exit 1
+  require_exact_tool "$RUSTDOC_ABS" rustdoc || exit 1
+  RUSTC_WIN="$(to_windows_path "$RUSTC_ABS" rustc)" || exit 1
+  RUSTDOC_WIN="$(to_windows_path "$RUSTDOC_ABS" rustdoc)" || exit 1
+  export RUSTC="$RUSTC_WIN" RUSTDOC="$RUSTDOC_WIN"
+  PATH="$(dirname "$CARGO_ABS"):$PATH"
+  export PATH
+  CARGO=("$CARGO_ABS")
+else
+  # Non-rustup WASM builds must carry absolute, exact-version rustc, cargo
+  # and rustdoc, and prove the wasm32 target really compiles; there is no
+  # rustup target list to trust.
+  RUSTC_ABS="$(command -v rustc || true)"
+  CARGO_ABS="$(command -v cargo || true)"
+  RUSTDOC_ABS="$(command -v rustdoc || true)"
+  RUSTC_ABS="$(to_shell_path "$RUSTC_ABS" rustc)" || exit 1
+  CARGO_ABS="$(to_shell_path "$CARGO_ABS" cargo)" || exit 1
+  RUSTDOC_ABS="$(to_shell_path "$RUSTDOC_ABS" rustdoc)" || exit 1
+  require_exact_tool "$RUSTC_ABS" rustc || exit 1
+  require_exact_tool "$CARGO_ABS" cargo || exit 1
+  require_exact_tool "$RUSTDOC_ABS" rustdoc || exit 1
+  RUSTC_WIN="$(to_windows_path "$RUSTC_ABS" rustc)" || exit 1
+  RUSTDOC_WIN="$(to_windows_path "$RUSTDOC_ABS" rustdoc)" || exit 1
+  export RUSTC="$RUSTC_WIN" RUSTDOC="$RUSTDOC_WIN"
+  WASM_PROBE_DIR="$(mktemp -d)"
+  trap 'rm -rf "$WASM_PROBE_DIR"' EXIT
+  printf 'pub fn probe() {}\n' > "$WASM_PROBE_DIR/probe.rs"
+  if ! "$RUSTC_ABS" --edition 2021 --crate-type rlib --target wasm32-unknown-unknown --emit=metadata --out-dir "$WASM_PROBE_DIR" "$WASM_PROBE_DIR/probe.rs" >/dev/null 2>&1; then
+    echo "build-wasm: rustc $RELEASE_RUST_TOOLCHAIN cannot compile a probe for wasm32-unknown-unknown; install the wasm32-unknown-unknown target" >&2
+    exit 1
+  fi
+  CARGO=("$CARGO_ABS")
 fi
 
 # wasm32 C deps (ring) need a clang that can target wasm32 and an llvm-ar:

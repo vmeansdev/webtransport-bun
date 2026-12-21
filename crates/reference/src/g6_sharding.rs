@@ -23,21 +23,21 @@ use wtransport::quinn::ConnectionId;
 
 /// Registered opening-DCID length (plan §1): quinn's default, and different
 /// from [`SERVER_CID_LEN`], so the steering program hash-places it.
-pub const REGISTERED_DCID_LEN: usize = 20;
+pub(crate) const REGISTERED_DCID_LEN: usize = 20;
 /// `CID_LEN` in `steer_by_cid.bpf.c`: 1 + SERVER_ID_LEN (2) + NONCE_LEN (8).
 /// An opening DCID of exactly this length takes the server-id path instead of
 /// the client-DCID hash and, missing in `slot_by_server_id`, the kernel hash.
-pub const SERVER_CID_LEN: usize = 1 + 2 + 8;
+pub(crate) const SERVER_CID_LEN: usize = 1 + 2 + 8;
 /// `place_by_client_dcid` refuses shorter DCIDs (RFC 9000 §7.2).
-pub const MIN_HASHED_DCID_LEN: usize = 8;
+pub(crate) const MIN_HASHED_DCID_LEN: usize = 8;
 /// The BPF sockarray build cap the scan uses (`-DMAX_INSTANCES`, ≤ 64).
-pub const MAX_SHARDS: u32 = 64;
+pub(crate) const MAX_SHARDS: u32 = 64;
 
 const FNV_OFFSET_BASIS: u32 = 0x811c_9dc5;
 const FNV_PRIME: u32 = 0x0100_0193;
 
 /// FNV-1a over the first eight octets, exactly as the BPF program computes it.
-pub fn fnv1a_first8(dcid: &[u8]) -> Option<u32> {
+pub(crate) fn fnv1a_first8(dcid: &[u8]) -> Option<u32> {
     if dcid.len() < MIN_HASHED_DCID_LEN {
         return None;
     }
@@ -51,20 +51,20 @@ pub fn fnv1a_first8(dcid: &[u8]) -> Option<u32> {
 
 /// Whether the steering program hash-places an opening long-header packet
 /// with a DCID of this length (rather than reading a server id from it).
-pub fn hash_placed(dcid_len: usize) -> bool {
+pub(crate) fn hash_placed(dcid_len: usize) -> bool {
     dcid_len >= MIN_HASHED_DCID_LEN && dcid_len != SERVER_CID_LEN
 }
 
 /// The sockarray slot `place_by_client_dcid` selects for this DCID with
 /// `MAX_INSTANCES == shard_count`. Slot `K` holds server id `K + 1`.
-pub fn placement_slot(dcid: &[u8], shard_count: u32) -> Option<u32> {
+pub(crate) fn placement_slot(dcid: &[u8], shard_count: u32) -> Option<u32> {
     if shard_count == 0 {
         return None;
     }
     fnv1a_first8(dcid).map(|hash| hash % shard_count)
 }
 
-pub fn server_id_for_slot(slot: u32) -> u32 {
+pub(crate) fn server_id_for_slot(slot: u32) -> u32 {
     slot + 1
 }
 
@@ -72,18 +72,18 @@ pub fn server_id_for_slot(slot: u32) -> u32 {
 /// without a new dependency. Opening DCIDs need unpredictability against
 /// nothing here — only uniformity, so placement of untargeted sessions is the
 /// same uniform spread quinn's own random DCIDs give.
-pub struct DcidRng {
+pub(crate) struct DcidRng {
     state: AtomicU64,
 }
 
 impl DcidRng {
-    pub fn seeded(seed: u64) -> Self {
+    pub(crate) fn seeded(seed: u64) -> Self {
         Self {
             state: AtomicU64::new(seed),
         }
     }
 
-    pub fn from_entropy() -> Self {
+    pub(crate) fn from_entropy() -> Self {
         let mut seed = [0u8; 8];
         let from_urandom = std::fs::File::open("/dev/urandom")
             .and_then(|mut file| std::io::Read::read_exact(&mut file, &mut seed))
@@ -100,7 +100,7 @@ impl DcidRng {
         Self::seeded(seed)
     }
 
-    pub fn next_u64(&self) -> u64 {
+    pub(crate) fn next_u64(&self) -> u64 {
         let mut z = self
             .state
             .fetch_add(0x9e37_79b9_7f4a_7c15, Ordering::Relaxed)
@@ -110,7 +110,7 @@ impl DcidRng {
         z ^ (z >> 31)
     }
 
-    pub fn fill(&self, out: &mut [u8]) {
+    pub(crate) fn fill(&self, out: &mut [u8]) {
         for chunk in out.chunks_mut(8) {
             let word = self.next_u64().to_le_bytes();
             chunk.copy_from_slice(&word[..chunk.len()]);
@@ -118,42 +118,49 @@ impl DcidRng {
     }
 }
 
-/// What a session's opening DCIDs look like.
+/// What a session's opening DCIDs look like. Only [`DcidPlan::new`] builds
+/// one, so every plan has a reachable target: [`DcidPlan::draw`] for a slot
+/// outside the shard count would never return.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub struct DcidPlan {
-    pub len: usize,
-    pub shard_count: u32,
+pub(crate) struct DcidPlan {
+    len: usize,
+    shard_count: u32,
     /// Draw until the placement slot equals this one (raid co-location).
-    pub target_slot: Option<u32>,
+    target_slot: Option<u32>,
 }
 
 impl DcidPlan {
-    pub fn validate(&self) -> Result<(), String> {
-        if self.shard_count == 0 || self.shard_count > MAX_SHARDS {
+    pub(crate) fn new(
+        len: usize,
+        shard_count: u32,
+        target_slot: Option<u32>,
+    ) -> Result<Self, String> {
+        if shard_count == 0 || shard_count > MAX_SHARDS {
             return Err(format!(
-                "mmo-client: --shard-count must be 1..={MAX_SHARDS}, got {}",
-                self.shard_count
+                "mmo-client: --shard-count must be 1..={MAX_SHARDS}, got {shard_count}"
             ));
         }
-        if !(MIN_HASHED_DCID_LEN..=REGISTERED_DCID_LEN).contains(&self.len) {
+        if !(MIN_HASHED_DCID_LEN..=REGISTERED_DCID_LEN).contains(&len) {
             return Err(format!(
-                "mmo-client: --dcid-len must be {MIN_HASHED_DCID_LEN}..={REGISTERED_DCID_LEN}, got {}",
-                self.len
+                "mmo-client: --dcid-len must be {MIN_HASHED_DCID_LEN}..={REGISTERED_DCID_LEN}, got {len}"
             ));
         }
-        if let Some(slot) = self.target_slot {
-            if slot >= self.shard_count {
-                return Err(format!(
-                    "mmo-client: --target-shard {slot} is not a slot of {} shards",
-                    self.shard_count
-                ));
-            }
+        if let Some(slot) = target_slot
+            && slot >= shard_count
+        {
+            return Err(format!(
+                "mmo-client: --target-shard {slot} is not a slot of {shard_count} shards"
+            ));
         }
-        Ok(())
+        Ok(Self {
+            len,
+            shard_count,
+            target_slot,
+        })
     }
 
     /// One opening DCID and the number of draws it took.
-    pub fn draw(&self, rng: &DcidRng) -> (Vec<u8>, u32) {
+    pub(crate) fn draw(&self, rng: &DcidRng) -> (Vec<u8>, u32) {
         let mut attempts = 0u32;
         loop {
             attempts = attempts.saturating_add(1);
@@ -162,7 +169,7 @@ impl DcidPlan {
             match self.target_slot {
                 None => return (dcid, attempts),
                 Some(target) if placement_slot(&dcid, self.shard_count) == Some(target) => {
-                    return (dcid, attempts)
+                    return (dcid, attempts);
                 }
                 Some(_) => {}
             }
@@ -175,26 +182,26 @@ impl DcidPlan {
 /// `quinn::Endpoint::connect`, immediately before the first Initial is
 /// queued — the client-side Initial issue instant V-R reads).
 #[derive(Clone, Debug, Eq, PartialEq)]
-pub struct Opening {
+pub(crate) struct Opening {
     pub dcid: Vec<u8>,
     pub issued_ns: u64,
 }
 
 #[derive(Default)]
-pub struct OpeningRecord {
+pub(crate) struct OpeningRecord {
     first: Mutex<Option<Opening>>,
 }
 
 impl OpeningRecord {
     fn record(&self, opening: Opening) {
-        if let Ok(mut slot) = self.first.lock() {
-            if slot.is_none() {
-                *slot = Some(opening);
-            }
+        if let Ok(mut slot) = self.first.lock()
+            && slot.is_none()
+        {
+            *slot = Some(opening);
         }
     }
 
-    pub fn take(&self) -> Option<Opening> {
+    pub(crate) fn take(&self) -> Option<Opening> {
         self.first.lock().ok().and_then(|mut slot| slot.take())
     }
 }
@@ -207,9 +214,9 @@ tokio::task_local! {
     pub static OPENING: Arc<OpeningRecord>;
 }
 
-pub type DcidProvider = Arc<dyn Fn() -> ConnectionId + Send + Sync>;
+pub(crate) type DcidProvider = Arc<dyn Fn() -> ConnectionId + Send + Sync>;
 
-pub fn provider(plan: DcidPlan, rng: Arc<DcidRng>, clock: fn() -> u64) -> DcidProvider {
+pub(crate) fn provider(plan: DcidPlan, rng: Arc<DcidRng>, clock: fn() -> u64) -> DcidProvider {
     Arc::new(move || {
         let (dcid, _) = plan.draw(&rng);
         let issued_ns = clock();
@@ -223,8 +230,10 @@ pub fn provider(plan: DcidPlan, rng: Arc<DcidRng>, clock: fn() -> u64) -> DcidPr
 /// `processes` generator processes. Global index `g = local * processes +
 /// index`; the cohort is `g < cohort`. The share is therefore exactly
 /// `evenShare` (`tools/load/g6-client-merge.ts`), and the severed sessions of
-/// process `index` are its first `share` local indices.
-pub fn cohort_share(cohort: usize, processes: usize, index: usize) -> usize {
+/// process `index` are its first `share` local indices. Only the tests use
+/// it, to pin that rule against the TypeScript merge.
+#[cfg(test)]
+pub(crate) fn cohort_share(cohort: usize, processes: usize, index: usize) -> usize {
     if processes == 0 || index >= processes {
         return 0;
     }

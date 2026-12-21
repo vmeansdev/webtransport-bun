@@ -9,6 +9,7 @@ import {
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
+	type WasmSession,
 	__resetWasmClientPoolForTests,
 	connectWasm,
 	createWasmServer,
@@ -156,6 +157,7 @@ describe("wasm parity epic helpers", () => {
 				datagramsIn: 4,
 				datagramsOut: 5,
 				streamsActive: 2,
+				streamsIdle: 1,
 				queuedBytes: 3,
 				streamWriteWaitCount: 6,
 				streamWriteTimeoutCount: 1,
@@ -164,10 +166,13 @@ describe("wasm parity epic helpers", () => {
 		};
 		const ss = toWasmServerSession(fake as never);
 		expect(ss.maxDatagramSize).toBe(1200);
-		expect(ss.metricsSnapshot()).toEqual({
+		fake.maxDatagramSize = 987;
+		expect(ss.maxDatagramSize, "wrapper tracks negotiated limit").toBe(987);
+		expect(ss.metricsSnapshot(), "wrapper includes idle stream gauge").toEqual({
 			datagramsIn: 4,
 			datagramsOut: 5,
 			streamsActive: 2,
+			streamsIdle: 1,
 			queuedBytes: 3,
 			streamWriteWaitCount: 6,
 			streamWriteTimeoutCount: 1,
@@ -235,9 +240,9 @@ describe("wasm parity epic helpers", () => {
 				expect(second.manager).toBe(first.manager);
 				expect(second.session).not.toBe(first.session);
 
-				first.manager.close();
+				await first.manager.close();
 			} finally {
-				server.close();
+				await server.close();
 			}
 		},
 	);
@@ -248,15 +253,18 @@ describe("wasm parity epic helpers", () => {
 			const relay = new InMemoryRelay();
 			const serverAddr = { address: "127.0.0.1", port: 4811 };
 			const clientAddr = { address: "127.0.0.1", port: 5811 };
-			let serverSession: {
-				sendDatagram: (data: Uint8Array) => Promise<void>;
-			} | null = null;
+			const serverSession = Promise.withResolvers<WasmSession>();
+			const oneWay = Promise.withResolvers<Uint8Array>();
 			const server = createWasmServer(
 				wasm,
 				relay.endpoint(serverAddr),
 				(session) => {
-					serverSession = session;
+					serverSession.resolve(session);
 					session.onDatagram((data) => {
+						if (data[0] === 17) {
+							oneWay.resolve(data.slice());
+							return;
+						}
 						void session.sendDatagram(data); // echo
 					});
 				},
@@ -274,31 +282,80 @@ describe("wasm parity epic helpers", () => {
 					{},
 				);
 
-				const beforeManager = manager.metricsSnapshot();
-				const beforeSession = session.metricsSnapshot();
-				expect(beforeManager.sessionsActive).toBe(1);
-				expect(beforeManager.datagramsOut).toBe(0);
-				expect(beforeSession.datagramsOut).toBe(0);
+				try {
+					const snapshotAt = (epoch: number) => {
+						const now = Date.now;
+						try {
+							Date.now = () => epoch;
+							return manager.metricsSnapshot();
+						} finally {
+							Date.now = now;
+						}
+					};
+					const epoch = Date.UTC(2026, 1, 1, 1, 2, 3, 456);
+					const beforeManager = snapshotAt(epoch);
+					expect(beforeManager.nowMs, "snapshot uses epoch milliseconds").toBe(
+						epoch,
+					);
+					expect(beforeManager.datagramsIn).toBe(0);
+					const beforeSession = session.metricsSnapshot();
+					expect(beforeManager.sessionsActive).toBe(1);
+					expect(beforeManager.datagramsOut).toBe(0);
+					expect(beforeSession.datagramsOut).toBe(0);
+					expect(beforeSession.datagramsIn).toBe(0);
 
-				const echoed = Promise.withResolvers<Uint8Array>();
-				session.onDatagram((data) => echoed.resolve(data.slice()));
-				await session.sendDatagram(new TextEncoder().encode("hello"));
-				expect(
-					await withTimeout(echoed.promise, 3000, "WASM datagram echo"),
-				).toEqual(new TextEncoder().encode("hello"));
+					const echoed = Promise.withResolvers<Uint8Array>();
+					session.onDatagram((data) => echoed.resolve(data.slice()));
+					await session.sendDatagram(new TextEncoder().encode("hello"));
+					expect(
+						await withTimeout(echoed.promise, 3000, "WASM datagram echo"),
+					).toEqual(new TextEncoder().encode("hello"));
 
-				const afterManager = manager.metricsSnapshot();
-				const afterSession = session.metricsSnapshot();
-				expect(afterManager.datagramsOut).toBe(beforeManager.datagramsOut + 1);
-				expect(afterManager.datagramsIn).toBe(beforeManager.datagramsIn + 1);
-				expect(afterSession.datagramsOut).toBe(beforeSession.datagramsOut + 1);
-				expect(afterSession.datagramsIn).toBe(beforeSession.datagramsIn + 1);
-				expect(afterManager.nowMs).toBeGreaterThanOrEqual(beforeManager.nowMs);
+					const afterManager = snapshotAt(epoch + 123);
+					expect(afterManager.nowMs).toBe(epoch + 123);
+					const afterSession = session.metricsSnapshot();
+					expect(afterManager.datagramsOut).toBe(
+						beforeManager.datagramsOut + 1,
+					);
+					expect(afterManager.datagramsIn).toBe(beforeManager.datagramsIn + 1);
+					expect(afterSession.datagramsOut).toBe(
+						beforeSession.datagramsOut + 1,
+					);
+					expect(afterSession.datagramsIn).toBe(beforeSession.datagramsIn + 1);
+					expect(afterManager.nowMs).toBeGreaterThanOrEqual(
+						beforeManager.nowMs,
+					);
 
-				expect(serverSession).not.toBeNull();
-				manager.close();
+					const remote = await withTimeout(
+						serverSession.promise,
+						3000,
+						"server accepted metrics session",
+					);
+					await session.sendDatagram(Uint8Array.of(17, 29));
+					expect(
+						await withTimeout(oneWay.promise, 3000, "one-way delivery"),
+					).toEqual(Uint8Array.of(17, 29));
+					const totals = manager.metricsSnapshot();
+					const local = session.metricsSnapshot();
+					expect(
+						totals.datagramsIn,
+						"manager counts only received packets",
+					).toBe(1);
+					expect(totals.datagramsOut, "manager counts both sends").toBe(2);
+					expect(
+						local.datagramsIn,
+						"session counts only received packets",
+					).toBe(1);
+					expect(local.datagramsOut, "session counts both sends").toBe(2);
+					expect(remote.metricsSnapshot()).toMatchObject({
+						datagramsIn: 2,
+						datagramsOut: 1,
+					});
+				} finally {
+					await manager.close();
+				}
 			} finally {
-				server.close();
+				await server.close();
 			}
 		},
 	);
@@ -332,50 +389,69 @@ describe("wasm parity epic helpers", () => {
 						{},
 					);
 
-					expect(session.metricsSnapshot().queuedBytes).toBe(0);
-
-					// No onDatagram handler yet, so every echo is retained by the
-					// session's inbound queue and holds a host reservation.
-					const payload = new Uint8Array(512).fill(7);
-					const sent = 4;
-					for (let i = 0; i < sent; i++) await session.sendDatagram(payload);
-
-					const queuedDeadline = Date.now() + 3000;
-					while (
-						session.metricsSnapshot().datagramsIn < sent &&
-						Date.now() < queuedDeadline
-					) {
-						await Bun.sleep(5);
-					}
-					const stalled = session.metricsSnapshot();
-					expect(stalled.datagramsIn).toBe(sent);
-					expect(stalled.queuedBytes).toBe(sent * payload.byteLength);
-
-					expect(manager.resourceSnapshot().hostReservationsActive).toBe(sent);
-					if (drain) {
-						// Draining the queue must return the retained-byte count to zero
-						// even though cumulative traffic keeps growing.
-						let delivered = 0;
-						session.onDatagram((data) => {
-							expect(data).toEqual(payload);
-							delivered += 1;
-						});
-						expect(delivered).toBe(sent);
+					try {
 						expect(session.metricsSnapshot().queuedBytes).toBe(0);
 
-						const stats = session.connectionStats();
-						expect(stats.bytesSent).toBeGreaterThan(0);
-						expect(stats.bytesReceived).toBeGreaterThan(0);
+						// No onDatagram handler yet, so every echo is retained by the
+						// session's inbound queue and holds a host reservation.
+						const initial = session.connectionStats();
+						const payloads = [11, 21, 31, 41].map((byte) =>
+							new Uint8Array(512).fill(byte),
+						);
+						const sent = payloads.length;
+						const totalBytes = sent * 512;
+						for (const payload of payloads)
+							await session.sendDatagram(payload.slice());
 
+						const queuedDeadline = Date.now() + 3000;
+						while (
+							session.metricsSnapshot().datagramsIn < sent &&
+							Date.now() < queuedDeadline
+						) {
+							await Bun.sleep(5);
+						}
+						const stalled = session.metricsSnapshot();
+						expect(stalled.datagramsIn).toBe(sent);
+						expect(stalled.queuedBytes).toBe(totalBytes);
+
+						expect(manager.resourceSnapshot().hostReservationsActive).toBe(
+							sent,
+						);
+						if (drain) {
+							// Draining the queue must return the retained-byte count to zero
+							// even though cumulative traffic keeps growing.
+							const delivered: Uint8Array[] = [];
+							session.onDatagram((data) => {
+								delivered.push(data.slice());
+							});
+							expect(delivered).toHaveLength(sent);
+							// QUIC datagrams may reorder. Compare each payload with its own independently held input.
+							expect(
+								delivered.sort((a, b) => (a[0] ?? 0) - (b[0] ?? 0)),
+								"drain preserves distinct payload bytes",
+							).toEqual(payloads);
+							expect(session.metricsSnapshot().queuedBytes).toBe(0);
+
+							const stats = session.connectionStats();
+							expect(
+								stats.bytesSent - initial.bytesSent,
+								"sent bytes include all requests",
+							).toBeGreaterThanOrEqual(totalBytes);
+							expect(
+								stats.bytesReceived - initial.bytesReceived,
+								"received bytes include all echoes",
+							).toBeGreaterThanOrEqual(totalBytes);
+
+							expect(manager.resourceSnapshot().hostReservationsActive).toBe(0);
+						}
+						session.close();
+						expect(session.metricsSnapshot().queuedBytes).toBe(0);
 						expect(manager.resourceSnapshot().hostReservationsActive).toBe(0);
+					} finally {
+						await manager.close();
 					}
-					session.close();
-					expect(session.metricsSnapshot().queuedBytes).toBe(0);
-					expect(manager.resourceSnapshot().hostReservationsActive).toBe(0);
-
-					manager.close();
 				} finally {
-					server.close();
+					await server.close();
 				}
 			},
 		);

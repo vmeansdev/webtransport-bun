@@ -127,13 +127,17 @@ does not hold a thread, and a soak does not accumulate them. Submission is a
 mutex + `VecDeque` push + condvar notify: the JS thread's per-call cost is one
 lock, one `Arc<Vec<u8>>` clone and one `Vec<String>` move, independent of `N`.
 
-The idle exit clears `thread_running` inside the same critical section that saw
+The idle exit moves the worker from `Running` to `Stopped` inside the same critical section that saw
 the queue empty, which is what keeps a respawn from racing a still-running
 thread — two schedules on one queue is two cursors, and two cursors is twice the
-configured rate. Every *other* way out of the thread (a panic in a send, a
-poisoned lock) is caught by an `ExitGuard` that clears the flag on unwind;
-without it a dead thread leaves the flag set, no submission ever respawns one,
-and the queue wedges with every subsequent target refused. `threadStarts` counts
+configured rate. On abnormal exit the worker is `Recovering`, which refuses new
+submissions during cleanup. It reports the unfinished tail of the current
+job and every waiting target through the bounded, owner-scoped reports
+ring. It never retries an interrupted send, whose delivery is uncertain.
+Completed targets retain their original outcome. After releasing all
+abandoned buffers it clears both charges and returns the worker to `Stopped` together.
+A subsequent submission can start a replacement worker. A poisoned queue
+continues to refuse admission. `threadStarts` counts
 the spawns, so a window with more than one is visible in the artifact rather
 than inferred from a rate that quietly halved.
 
@@ -145,33 +149,31 @@ and would show up directly as inter-clump jitter; a bounded spin costs at most
 ## Backpressure and memory
 
 The queue is bounded in *targets*, at `pps × queue_ms / 1000` (default 18 750
-targets at 75 k, floored at one clump). Targets past the bound are refused at
-admission with `E_WOULD_BLOCK` in the envelope, which is the code the caller
-already handles for a target with no budget. Unbounded queueing would trade
-packet loss for latency and RSS, silently, which is a worse failure than the one
-being fixed.
+targets at 75 k, floored at one clump) and by 64 MiB of charged bytes.
+Admission counts one payload per job plus 24 bytes and the UTF-8 id
+length for each target. The public envelope reports `E_QUEUE_FULL` at
+each refused index. The internal non-parking signal `E_WOULD_BLOCK`
+maps to that public error.
 
-**`queue_ms` is milliseconds at the *configured* rate, not a latency bound.** The
-conversion above uses `pps`, so a full queue is `queue_ms` of wall time only
-while the pacer achieves `pps`; at half the achieved rate the same 18 750 targets
-are 500 ms of work. Real queue latency is `pendingTargets ÷ achieved pps`, and
-the achieved rate is only readable from the windowed stats
-(`window.clumps × clump ÷ window seconds`) — which is why no paced number is
-interpretable without them.
+**`queue_ms` is the nominal duration at the configured rate.** Servicing
+18,750 targets takes 250 ms at 75,000 targets/s and 500 ms at 37,500/s
+under constant service. Dividing pending targets by an observed average
+rate only estimates residence. A window's clump count times the configured
+clump size can overstate service when jobs end in partial clumps. Direct
+residence measurements require matching admission and departure times.
 
-The bound cannot be turned into a real latency bound without timestamping each
-admission, which would put a clock read on the JS thread's per-target path to
-bound something the drain already bounds.
-
-What that means for reading a run: **zero `E_WOULD_BLOCK` from a paced mirror is
-evidence the queue stayed below its bound, so it also caps how long any target
-can have sat there.** A spread far above `queue_ms` with zero refusals is not a
-contradiction and not a leak in the bound — it says the delay is downstream of
-admission (the drain's own duration, the socket, the path, or the receiver). The
-arithmetic is pinned in
-`a_broadcast_that_is_never_refused_cannot_have_waited_the_bound_in_the_queue`:
-holding a target for ~2 s inside this queue requires a drain near 9.4 k pps,
-which at a 50 k/s offered rate refuses millions of targets.
+A refusal count alone cannot bound queue residence or locate the cause
+of arrival spread. The FIFO model in
+`paced_queue_latency_depends_on_actual_service_and_arrivals` admits before
+service in each 1 ms bucket. It sends a 10,000-target job every 200 ms
+for 60 seconds. At constant service of 75,000 targets/s it completes all
+3,000,000 with no refusals. At 9,400/s it completes 564,000, leaves 16,870
+pending and refuses 2,419,130. The largest completed waits are 133 and
+1,994 ms respectively, measured as the difference in bucket indices.
+A single 10,000-target job at 4,000/s has no refusals and a largest wait
+of 2,499 ms. These are model outputs. The model omits clumps, scheduling
+pauses, network effects and any time after the last tick. The historical
+arrival spread remains unexplained without direct measurements.
 
 The bound is released **clump by clump** as the drain progresses, not when a job
 finishes. A 10 000-target job that has already sent 9 000 is 1 000 targets of
@@ -207,11 +209,9 @@ discards the reap list, which is the actionable half of the mirror design; a
 completion promise per broadcast reintroduces the ThreadsafeFunction — a host
 event-loop reference — that the promise-free path exists to avoid.
 
-Admission also became per-index (`admit_per_index`) rather than a
-`targets[..admitted]` slice, so the paced envelope is a set and not a prefix,
-matching design M4. Ticket 07's per-workload profiles remains the natural home
-for *choosing* pacing per workload; what is settled here is the contract that
-comes with it.
+The paced schedule admits a prefix in target order until the count or
+byte limit binds. It reports every refused tail index individually.
+Synchronous fan-out can still succeed for a later target after a refusal.
 
 ## Knobs
 

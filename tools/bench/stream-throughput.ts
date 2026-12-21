@@ -46,6 +46,18 @@ function readExactly(stream: Duplex, n: number): Promise<Buffer> {
 	});
 }
 
+export async function echoRound(
+	stream: Duplex,
+	payload: Buffer,
+): Promise<void> {
+	// Removing the previous data listener leaves a Duplex flowing. A loopback
+	// echo can arrive before the write callback, so subscribe before writing.
+	await Promise.all([
+		readExactly(stream, payload.length),
+		writeAsync(stream, payload),
+	]);
+}
+
 async function finishStream(stream: Duplex): Promise<void> {
 	const ended = new Promise<void>((resolve, reject) => {
 		stream.once("end", resolve);
@@ -93,8 +105,7 @@ async function main() {
 	let bytesWritten = 0;
 
 	for (let i = 0; i < ROUNDS; i++) {
-		await writeAsync(stream, payload);
-		await readExactly(stream, payload.length);
+		await echoRound(stream, payload);
 		bytesWritten += payload.length;
 	}
 	const elapsed = (performance.now() - start) / 1000;
@@ -115,7 +126,8 @@ async function main() {
 	console.log(JSON.stringify(result));
 }
 
-main().catch((e) => {
-	console.error(e);
-	process.exit(1);
-});
+if (import.meta.main)
+	main().catch((e) => {
+		console.error(e);
+		process.exit(1);
+	});

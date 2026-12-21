@@ -10,6 +10,72 @@ Operational requirements:
 
 Canonical release truth: `docs/release-status.json`. This page describes operational guidance for the current candidate surfaces.
 
+## Private UDP preflight for distributed tests
+
+Check the data path from the actual generator to the server's private address.
+An SSH session proves access to the management port only. For each client,
+check its route and source address. On the Linux server, check the return
+route with `ip route get "$CLIENT"`, the ingress zone with
+`firewall-cmd --get-zone-of-interface="$IFACE"` and the bound socket with
+`ss -Hulnp "sport = :$PORT"`. Use the UDP port assigned by the OS to the
+running test server. Confirm its PID and local address before admitting traffic.
+
+If firewalld blocks the path and you administer the test machines, a
+short-lived runtime rule can admit just the generator and test socket. Run the
+following in a dedicated Bash subshell on the server. Set `ZONE` to the
+verified ingress zone, `CLIENT` and `SERVER` to the approved private IPv4
+addresses, and `PORT` to the verified UDP port. Pass the generator control
+command as the subshell's arguments. This assumes one rule
+owner per port and a workload shorter than 210 seconds.
+
+```bash
+set -eu
+test "$#" -gt 0
+rule="rule family=\"ipv4\" source address=\"$CLIENT/32\" destination address=\"$SERVER/32\" port port=\"$PORT\" protocol=\"udp\" accept"
+fw() { sudo -n firewall-cmd --zone="$ZONE" "$@"; }
+if fw --query-rich-rule="$rule"; then
+  echo "Existing rule left untouched" >&2
+  exit 1
+else
+  test "$?" -eq 1
+fi
+fw --add-rich-rule="$rule" --timeout=210
+cleanup() {
+  fw --remove-rich-rule="$rule" || exit 1
+  if fw --query-rich-rule="$rule"; then exit 1; else test "$?" -eq 1; fi
+}
+trap cleanup EXIT
+fw --query-rich-rule="$rule"
+"$@"
+```
+
+For a causal check, use a temporary nonce echo listener and a fresh client
+source port for each attempt. Verify refusal or timeout before admission,
+a matching response from the bound peer during admission, then refusal or
+timeout after cleanup. An established UDP flow can survive rule removal.
+Repeat admission on the actual campaign port. Share that rule across the
+main and overload clients using the same address pair and port. Keep the
+port bound while the rule is active. Never open an ephemeral range or
+make the test rule permanent.
+
+A successful echo does not establish capacity. Send the workload directly
+over UDP, then check the artifact's server-observed peer addresses, offered
+traffic, deliveries, overload recovery and memory. Compare Linux UDP
+`RcvbufErrors` before and after the run. Kernel packet counts and application
+datagram counts are different units.
+
+## Linux UDP receive capacity
+
+On Linux the native server requests up to 4 MiB of `SO_RCVBUF` per UDP
+socket to absorb brief scheduling delays. It respects `net.core.rmem_max`
+and preserves larger existing defaults. If the limit cannot be read from
+procfs or the hint is denied, the server uses the system default. Linux
+reports twice the accepted request, up to 8 MiB including accounting
+overhead. This is a kernel queue limit per socket, shared across sessions.
+It does not preallocate that amount or change the application queue caps.
+Monitor socket drops in `/proc/net/udp` and `/proc/net/udp6` alongside
+process RSS. Sustained overload can still exhaust this queue.
+
 ## Recommended defaults
 - Keep maxSessions conservative initially (e.g., 200–500) until tested.
 - Keep per-session queued bytes low (<= 2 MiB).
@@ -135,6 +201,23 @@ Canonical release truth: `docs/release-status.json`. This page describes operati
   admitted CONNECTs count toward the admission occupied set; see the WASM
   footguns section above). The native backend has no such option.
 
+### Native event callbacks while the event loop is stalled
+
+The native server hands `session`/`session_closed` events and `log` events,
+and a native client hands its `log` events, to JavaScript in batches through
+a bounded channel: 512 events for each server channel, 64 for each client
+connect. Batches the event loop has not yet taken are bounded too: at most
+`ceil(channel capacity / batch size)` of them, one channel's worth of full
+batches (server sessions 8 batches of up to 64 events, server log 4 of up to
+128, client log 2 of up to 32). While that many are waiting, the batcher
+stops draining its channel, so a stalled event loop holds at most about twice
+the channel's events. Producers then meet the full channel exactly as under
+any other burst: a log event is dropped and counted (see the `log event
+dropped` line below), and a session event waits for room, holding up only
+that session's announcement or close report. Nothing is reordered, and
+everything still queued arrives once the loop runs again. The bound is
+derived from the channel and batch sizes and has no knob of its own.
+
 ## Metrics to monitor
 - sessionsActive, handshakesInFlight, streamsActive
 - wasm: wtSessionsActive, sessionClosedCount (governor snapshot)
@@ -252,7 +335,7 @@ datagram sends only; stream writes have their own counters, below.
 writes that could not be taken at once and had to wait, once per write;
 `webtransport_stream_write_timeout_total` (`streamWriteTimeoutCount`) counts
 stream writes that failed with `E_BACKPRESSURE_TIMEOUT` because a peer took
-none of their bytes (native: no 16 KiB step) for `backpressureTimeoutMs`.
+none of their bytes (native: no admission step) for `backpressureTimeoutMs`.
 Both engines count them the same way (docs/METRICS.md, "Stream write waits
 and timeouts"). The shipped rules file does not alert on them yet; these are
 the expressions to start from:
@@ -322,14 +405,17 @@ handshake. A native client reports any non-2xx CONNECT answer as
 server reads as a rate limit too); a wasm client reports 429 so and any other
 status as `E_SESSION_CLOSED`.
 
-A native server's endpoint keeps draining for a moment after `server.close()`
-resolves. A native client that dials the closed port in that window is
-refused at the QUIC level and rejects with `E_LIMIT_EXCEEDED` ("admission
-limit") at once; once the endpoint is gone the dial gets no answer and
-rejects with `E_HANDSHAKE_TIMEOUT`. On macOS the first window was under
-150 ms in a local probe, but its length is not bounded by the API. Treat
-either code from a server you just closed as "not listening", not as
-overload.
+A native server's `close()` waits, for at most 1 s once the server is idle,
+for its UDP socket to close, so the same port can be bound again as soon as
+`close()` resolves. A socket still held when that second runs out (logged at
+debug level: "server close: the UDP socket was still held after the drain;
+close resolved without it"), or after a
+close that had to abort sessions, is released a moment later. A native client
+that dials the port while the endpoint is still draining is refused at the
+QUIC level and rejects with `E_LIMIT_EXCEEDED` ("admission limit") at once;
+once the endpoint is gone the dial gets no answer and rejects with
+`E_HANDSHAKE_TIMEOUT`. Treat either code from a server you just closed as
+"not listening", not as overload.
 
 A third limit looks like a rate but caps concurrency:
 `rateLimits.handshakesBurst` (default 40) is also the most sessions one client
@@ -360,7 +446,7 @@ what the host's handshake memory actually tolerates.
 - `idleTimeoutMs` (default 60s): connection closed if no activity for this duration.
 - Activity: any data sent or received (handshake, datagrams, stream data). QUIC keepalives may extend the window.
 - When idle timeout fires: session closes with appropriate code; `closed` promise resolves.
-- Slow-reader detection: a stream write that gets no step of its bytes admitted for `backpressureTimeoutMs` (on native a step is 16 KiB or the rest of the write; see "Flow-control windows" below) fails with `E_BACKPRESSURE_TIMEOUT` and its send half is reset. A write that keeps making progress does not time out however long it takes, but progress reaches a native writer in jumps, not at the reader's rate: the reader's QUIC stack announces more stream credit only once an eighth of its stream window (`streamReceiveWindow`, by default `maxQueuedBytesPerStream`, 256 KiB) has been read, and a step is admitted only when 16 KiB of the write has been taken by the transport, so a jump a little short of a step can leave the next step waiting for a second one. A reader keeps a native writer alive if it drains at least the larger of 32 KiB and an eighth of its stream window within every `backpressureTimeoutMs`: 6.4 KiB/s at the defaults. Measured (one native writer, one 1 MiB write, the reader pacing itself per chunk, defaults on both sides): 4 and 6 KiB/s fail with `E_BACKPRESSURE_TIMEOUT` 5 s after the reader's buffers fill, 7 KiB/s ran 120 s without failing, 8, 9, 10 and 16 KiB/s complete; with the reader's `maxQueuedBytesPerStream` at 16 KiB (a 2 KiB window update), 3.4, 4 and 5 KiB/s still fail and 6 KiB/s completes, so do not size the reader below the 32 KiB floor. These timeouts are counted in `streamWriteTimeoutCount` (`webtransport_stream_write_timeout_total`), not in `backpressureTimeoutCount`, which counts datagram sends only; see "Alerting on stream writes".
+- Slow-reader detection: a stream write that gets no step of its bytes admitted for `backpressureTimeoutMs` (see the native step size under "Flow-control windows" below) fails with `E_BACKPRESSURE_TIMEOUT` and its send half is reset. A write that keeps making progress does not time out however long it takes, but progress reaches a native writer in jumps, not at the reader's rate: the reader's QUIC stack announces more stream credit only once an eighth of its stream window (`streamReceiveWindow`, by default `maxQueuedBytesPerStream`, 256 KiB) has been read, and at default limits a full step needs 16 KiB of available capacity, so a jump a little short of a step can leave the next step waiting for a second one. A reader keeps a native writer alive if it drains at least the larger of 32 KiB and an eighth of its stream window within every `backpressureTimeoutMs`: 6.4 KiB/s at the defaults. Measured (one native writer, one 1 MiB write, the reader pacing itself per chunk, defaults on both sides): 4 and 6 KiB/s fail with `E_BACKPRESSURE_TIMEOUT` 5 s after the reader's buffers fill, 7 KiB/s ran 120 s without failing, 8, 9, 10 and 16 KiB/s complete; with the reader's `maxQueuedBytesPerStream` at 16 KiB (a 2 KiB window update), 3.4, 4 and 5 KiB/s still fail and 6 KiB/s completes, so do not size the reader below the 32 KiB floor. These timeouts are counted in `streamWriteTimeoutCount` (`webtransport_stream_write_timeout_total`), not in `backpressureTimeoutCount`, which counts datagram sends only; see "Alerting on stream writes".
 
 ## Runbook: handshake p99 high
 
@@ -436,6 +522,41 @@ When `queuedBytesGlobal` rises and stays high:
 
 ## RSS trend analysis
 
+### Linux x64 server memory after drain
+
+For a dedicated Bun server on glibc Linux x64, compare a fresh process
+with the same launch using `glibc.malloc.tcache_count=0`. This disables
+glibc's per-thread allocation cache for that process. Use it only when
+measured recovery improves and throughput and latency still pass. It can
+increase allocator contention. The addon leaves the host allocator settings
+alone. Never set this system-wide. If the service already sets
+`GLIBC_TUNABLES`, review the existing configuration first.
+
+```bash
+# Dedicated service only. Start from an environment without existing tunables.
+test -z "${GLIBC_TUNABLES+x}" &&
+  env GLIBC_TUNABLES=glibc.malloc.tcache_count=0 bun server.ts
+```
+
+Restart without the prefix to roll back. Child processes inherit the variable.
+Keep generators outside this environment. With a previously unset variable,
+prefix local generator commands with `env -u GLIBC_TUNABLES`. Verify the
+server and clients separately. Leave the workload, warmup and sampling
+unchanged.
+
+On revision `fe7ff448` with glibc 2.44 and Bun 1.4.5, a Linux host ran
+nine generators and the server on separate CPU groups. A Mac on the LAN
+ran the tenth generator. Each generator owned 1,000 sessions. The server
+used six native workers, dedicated receive, two Tokio workers and batch
+size 64. Post-close charged memory was 1.464–1.481× service-ready with
+default glibc caching and 1.206–1.218× with the server-only setting.
+The latter two runs peaked at 1,010.309 and 1,012.488 MiB. One Mac run
+skipped 242,388 of its 12 million slots. The two cold deltas of 20.125
+and 19.414 MiB still exceeded the 13.1 MiB Linux limit. These measurements
+do not qualify the release. See [the full acceptance criteria](TESTPLAN.md).
+
+### Short-run RSS triage
+
 `bun run test:load-addon` writes RSS samples to `tools/load/rss-trend.json` and `rss-trend.csv` (override with `RSS_TREND_OUT`). Format: `ts_ms,rss_mb,sessions,streams`.
 
 **Acceptable growth heuristics** (short load, ~15–30s):
@@ -448,11 +569,17 @@ When `queuedBytesGlobal` rises and stays high:
 2. Check `queuedBytesGlobal` in metrics—high queue can inflate RSS.
 3. Run `bun run test:soak-addon` with `SOAK_DURATION=300`; if RSS grows linearly, suspect leak.
 
-**Raw RSS vs charged memory on long-running servers.** On glibc Linux arm64, the addon shares the system allocator and
+**Explicit memory relief.** `releaseNativeMemory()` first frees unused table storage in empty session and tracked-task registry shards. It skips busy or occupied shards and leaves uninitialized registries alone. A later insertion can allocate storage again. This best-effort step runs once per explicit request, before allocator collection. Setting `WEBTRANSPORT_DISABLE_ALLOCATOR_RELIEF=1` disables both steps. Ordinary server shutdown does not request relief.
+
+**Raw RSS vs charged memory on long-running servers.** On glibc Linux arm64 and x64, the addon uses private anonymous mappings for the Quinn receive batch layout (1472 × 64 × 32 bytes, alignment 1). Any Rust allocation with that exact layout follows this path. Closing and dropping an endpoint releases the mapping. Other layouts use the system allocator. This avoids changing process-wide glibc thresholds.
 `releaseNativeMemory()` requests that glibc return free pages with `malloc_trim(0)`.
 On other targets the addon uses mimalloc, which can retain freed pages as
 reclaimable `MADV_FREE` arenas rather than returning them to the OS
-immediately. On a many-hour run this makes **raw RSS climb even when the
+immediately. Explicit relief attempts to collect on each distinct mimalloc
+worker in the server and client runtimes. Only the calling thread waits for
+completion, for up to 500 ms per runtime. A diagnostic reports incomplete
+worker coverage. The return value describes collection on the calling thread.
+On a many-hour run allocator retention makes **raw RSS climb even when the
 process's charged/working-set memory is flat** — harmless with headroom, but
 on a memory-constrained host the kernel OOM-killer counts raw RSS and can
 kill an otherwise-healthy server. Call `releaseNativeMemory()` to request allocator relief **periodically** — e.g. every
@@ -478,10 +605,10 @@ drift. Its debug knobs:
   the knobs are recorded in the segment artifact (`debugKnobs`) so evidence
   readers can see when they were active.
 
-**Minimum Bun runtime: 1.3.14.** Bun `<= 1.3.13` permanently leaks one
+**Supported Bun runtime: 1.5.x.** Bun `<= 1.3.13` permanently leaks one
 `WritableStream` + rejection `Error` per stream whose close is rejected
 (peer STOP_SENDING racing a close). The soak harness refuses to record or
-aggregate evidence from older runtimes, and the library warns once at
+aggregate evidence outside the stable 1.5.x line, and the library warns once at
 startup on them.
 
 ## Troubleshooting
@@ -696,7 +823,7 @@ thing on both engines: writes complete until those bounds are full, then a
 write waits and fails with `E_BACKPRESSURE_TIMEOUT` after
 `backpressureTimeoutMs`; native accepts about one stream budget more before
 it waits. `backpressureTimeoutMs` bounds how long one write goes without progress (a
-byte accepted on wasm, a 16 KiB step admitted on native), not how long the
+byte accepted on wasm, an admission step on native), not how long the
 connection goes without progress, so
 concurrent writes on one connection depend on how freed send capacity is
 shared out:
@@ -746,10 +873,13 @@ shared out:
   a line in the order they started to wait (the first poll of the write,
   not the call): later writes join its back even if they would fit, freed
   bytes go to the first waiting write whose own stream has room for one
-  step (16 KiB, or the rest of the write), and that write takes one step
-  while another waiting write could also go, else all the room there is.
+  step. The step is the minimum of 16 KiB, the remaining write length,
+  the stream byte cap and the session and global send halves. Temporary
+  occupancy does not change it. The writer takes one step while another
+  waiting write could also go, else all the room there is.
   A queued piece's bytes are given back as QUIC accepts them, in steps of
-  at least 16 KiB, so `queuedBytes` falls while the piece drains.
+  at least 16 KiB or the remaining piece, so `queuedBytes` falls while
+  the piece drains.
   `backpressureTimeoutMs` bounds each step, not the write: a write fails
   only after that long with none of its bytes admitted. Writes on one
   stream go in one at a time, whole and in order; a write that fails after
@@ -894,11 +1024,14 @@ release candidate can be redone.
   buffer drops is counted in `datagramsDroppedTransportBuffer` (and
   `datagramsDropped`) on both engines, live, by a counter the vendored
   quinn-proto adds (`vendor/quinn-proto-fork/`, docs/FORK_MAINTENANCE.md).
-- **The wtransport fork reads datagrams in a dedicated per-connection pump
-  task** (was: inline in the connection driver's `select!`). A datagram now
-  wakes only that task instead of re-polling the driver's accept and
-  control-stream futures under the connection lock. Same capacity-1
-  backpressure and error path. Costs one extra Tokio task per connection.
+- **The wtransport fork uses one datagram pump per connection.** The pump
+  reserves the only channel slot before waiting on QUIC. After the first
+  handoff, the serialized consumer can take a buffered datagram directly
+  when the slot is empty and the pump is outside the read gate. It polls
+  once and never waits on QUIC. The pump holds the same gate through
+  publication so direct reads cannot overtake queued data. A decode error
+  stops direct reads until the driver handles the error and a new pump
+  publishes. This adds no queue capacity or per-packet tasks.
   `WTRANSPORT_DATAGRAM_PUMP=0` restores the inline path. It is an unsupported
   knob (see below), kept for paired A/B measurement.
 
@@ -971,11 +1104,19 @@ from, never what it enforces. Each is read once per process, except
 time the event they govern happens, so changing them in a running process
 takes effect.
 
-Independently of these switches, every native `error`-level log event also
-writes a bare `webtransport-native: [error]` line to stderr (no message: the
-redaction policy applies, and the full event goes to your `log` hook). A
+Independently of these switches, native `error`-level log events also write
+a bare `webtransport-native: [error]` line to stderr (no message: the
+redaction policy applies, and the full event goes to your `log` hook). A peer
+that fails handshakes in a loop makes one such event per attempt, so only the
+process's first prints that line; later ones print at most one
+`webtransport-native: [error] xN (error events since the last line)` summary
+per second, counting every error event since the previous line. A
 `webtransport-native: log event dropped (queue full or closed)` line means the
-bounded log channel to your hook was full. Neither can be turned off; set
+bounded log channel to your hook was full. Only the process's first dropped
+event prints that line; later drops print at most one
+`webtransport-native: N log events dropped (queue full or closed)` summary per
+second, counting every drop since the previous line (drops after the last
+summary print with the next drop). Neither can be turned off; set
 `WEBTRANSPORT_NATIVE_STDERR_WARNINGS=1` to get the full text on stderr
 instead.
 
@@ -984,7 +1125,7 @@ instead.
 | `WEBTRANSPORT_NATIVE_ADDON_PATH` | unset | Load the native addon from this exact path instead of `prebuilds/` |
 | `WEBTRANSPORT_METRICS_PREFIX` | `webtransport_` | Name prefix used by `metricsToPrometheus` (`METRICS_PREFIX`) |
 | `WEBTRANSPORT_NATIVE_STDERR_WARNINGS=1` | off | Also write native `warn`/`error` log events straight to stderr, bypassing the bounded log channel (so they survive a connect storm) |
-| `WEBTRANSPORT_VERBOSE_PANICS=1` | off | Print the payload of a contained native task panic, not just the one-line notice |
+| `WEBTRANSPORT_VERBOSE_PANICS=1` | off | Print the payload of a contained native task panic, not just the one-line notice (a server created with `debug: true` prints it too) |
 | `WEBTRANSPORT_STRICT_STREAM_ERRORS=1` | off | Rethrow a stream error that has no `error` listener (as an uncaught exception) instead of only warning; per-stream `strictStreamErrors` overrides it. Node streams only: a W3C facade stream reports its errors through its rejected promises and never warns or rethrows |
 | `WEBTRANSPORT_SUPPRESS_UNHANDLED_STREAM_ERROR_LOGS=1` | off | Silence the `unhandled ... stream error` warning for streams with no `error` listener |
 | `WEBTRANSPORT_SUPPRESS_READY_REJECTION_WARN=1` | off | Silence the warning when a facade closed during connect later sees `ready` reject |
@@ -1036,7 +1177,7 @@ falls back to its default. The process is never aborted.
 | `WEBTRANSPORT_PACER_NICE`, `WEBTRANSPORT_PACER_SCHED` | unset | thread priority of the (experimental) egress pacer: a nice value, or `rr:<prio>` |
 | `WEBTRANSPORT_DATAGRAM_BATCH_DIAGNOSTICS` | off | `1` arms per-process incoming-datagram batch counters, readable only through `__TESTING__` (JavaScript side, read at module load) |
 | `WEBTRANSPORT_STREAM_BATCH_DIAGNOSTICS` | off | `1` accumulates per-process stream-chunk crossing counters, readable only through `__TESTING__` (JavaScript side) |
-| `WEBTRANSPORT_CLIENT_DATAGRAM_RETAIN` | on | `0` copies every received client datagram instead of retaining large transport buffers |
+| `WEBTRANSPORT_CLIENT_DATAGRAM_RETAIN` | on | `0` copies every received client datagram instead of retaining large transport buffers; read once, at the process's first `connect` |
 | `WEBTRANSPORT_DISABLE_ALLOCATOR_RELIEF` | off | `1` disables explicit allocator relief in `releaseNativeMemory()`, including the purge-disabled RSS campaign and cycle controls |
 
 Two cases are refused at `createServer` rather than replaced by a default,
@@ -1050,6 +1191,21 @@ because the request itself cannot be honoured. Both fail with a recoverable
 
 A *malformed* `WEBTRANSPORT_NATIVE_SERVER_UDP_SNDBUF_BYTES` warns and falls
 back like every other knob.
+
+With `WEBTRANSPORT_NATIVE_UDP_SEND_BATCH` on, a send error the kernel reports
+for one datagram does not always end the endpoint. As quinn-udp does, the
+batched sender skips the datagram as a lost packet, and QUIC retransmission
+recovers it, when the error is `EMSGSIZE` (an MTU probe larger than the path)
+or a transient refusal: `ENOBUFS`; `ECONNREFUSED`, `EHOSTUNREACH` or
+`ENETUNREACH` reported by ICMP; `EPERM` from a packet filter (an iptables or
+nftables reject, a BPF cgroup hook); or `EINVAL` for one datagram's
+arguments. A `sendmmsg` batch refused with `EINVAL` or `EIO` is how Linux
+refuses GSO, so it is first retried one segment at a time and only a segment
+the fallback cannot send either is skipped. This applies to `sendmmsg`
+batches, the one-at-a-time fallback and the reflector's priority send alike.
+The datagrams after the refused one are still sent. Transient skips are
+counted in the internal `udpSendBatchTransientDropped` metric. Every other
+error (`EBADF`, say) still latches and ends the endpoint.
 
 ## Sizing the JS read side (stream tail latency)
 
@@ -1108,7 +1264,7 @@ The rules that follow from the measurements, in order of leverage:
 
 - Client `connect()` surface: datagrams, bidi/uni streams, metrics, configurable limits
 - Configured target matrix: macOS + Linux + Windows (arm64/x64 on macOS, x64 on Linux/Windows)
-- Configured runtime matrix: Bun >= 1.3.14, Node, Deno
+- Configured runtime matrix: Bun 1.5.x, Node, Deno
 - Node-API addon portability applies across the configured runtime matrix
 
 ## Public internet deployment
@@ -1374,3 +1530,12 @@ yarn add @webtransport-bun/webtransport@0.3.0
 - Open an issue to track the regression and fix
 - Consider deprecating the bad release on npm: `npm deprecate @webtransport-bun/webtransport@<bad_version> "Critical regression; use <known_good_version>"`
 - Cut a patch release once the fix is merged and tested
+
+### Sustained high-rate UDP reception
+
+For a busy server where the shared runtime falls behind on socket reads,
+set `WEBTRANSPORT_NATIVE_SERVER_RECV_RUNTIME=dedicated` before startup.
+This gives each endpoint a reader thread. Connection work stays on the
+existing server runtime. Budget the additional thread per endpoint and
+compare UDP drops, actual delivery and process memory under the same load.
+A larger kernel queue alone cannot compensate for sustained reader starvation.

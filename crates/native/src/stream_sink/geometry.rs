@@ -1,7 +1,7 @@
 //! Geometry has no access to the caller's backing pointer.
 #![forbid(unsafe_code)]
 
-use super::{SinkRing, DATA_OFFSET, MAX_DATA_CAPACITY, MIN_DATA_CAPACITY};
+use super::{DATA_OFFSET, MAX_DATA_CAPACITY, MIN_DATA_CAPACITY, SinkRing};
 
 impl SinkRing {
     /// Decide whether the declared geometry is usable before touching the buffer.

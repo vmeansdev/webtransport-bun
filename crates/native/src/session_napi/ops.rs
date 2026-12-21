@@ -1,12 +1,21 @@
 //! SessionHandle N-API helper methods running on the server runtime.
 
 use super::*;
+use crate::promise_napi::SpawnSettled;
+
+/// What a session promise rejects with when its task ends without settling
+/// it.
+const UNSETTLED: &str = "E_INTERNAL: session operation ended unsettled";
 
 impl SessionHandle {
     /// Spawn an N-API future that counts itself against this session's owner
     /// for as long as it is unsettled. Every async method on this handle goes
     /// through here: an operation invisible to the counters is an operation
     /// that can pin the event loop past `server.close()` with no evidence.
+    ///
+    /// Its promise settles through `promise_napi`, so one still in flight
+    /// when its environment is torn down settles nothing; the future owns
+    /// what it reads, never the handle.
     pub(super) fn spawn_counted<T, F>(
         &self,
         env: Env,
@@ -18,7 +27,9 @@ impl SessionHandle {
         F: 'static + Send + std::future::Future<Output = Result<T>>,
     {
         let guard = AsyncOpGuard::new(&self.ops, kind);
-        env.spawn_future(async move {
+        env.spawn_settled(UNSETTLED, async move {
+            // Uncounted before it settles, so a caller that has seen it
+            // settle reads the counters without it.
             let _guard = guard;
             fut.await
         })
@@ -42,7 +53,8 @@ impl SessionHandle {
     pub(super) fn wait_draining_impl(&self, env: Env) -> Result<JsObject> {
         let id = self.id.clone();
         self.spawn_counted(env, AsyncOpKind::Lifecycle, async move {
-            let Some((conn, ..)) = session_registry::get(&id) else {
+            let Some(session_registry::SessionHandles { conn, .. }) = session_registry::get(&id)
+            else {
                 return Ok(());
             };
             RUNTIME
@@ -65,10 +77,21 @@ impl SessionHandle {
         elapsed_ms: Option<u32>,
     ) -> Result<JsObject> {
         let id = self.id.clone();
-        let prepared = crate::datagram_batch::prepare_batch(&data);
         let elapsed = u64::from(elapsed_ms.unwrap_or(0));
-        let place = crate::session::begin_datagram_batch(&id);
+        // Charged with what it will copy before copying, as a client batch is.
+        let charge = crate::datagram_batch::batch_charge(data.iter().map(|item| item.len()));
+        let admitted = crate::session::begin_datagram_batch(&id, charge)
+            .map(|place| (place, crate::datagram_batch::prepare_batch(&data)));
         self.spawn_counted(env, AsyncOpKind::Datagram, async move {
+            let (place, prepared) = match admitted {
+                Ok(admitted) => admitted,
+                Err(refusal) => {
+                    return Ok(crate::datagram_batch::DatagramBatchResult::new(
+                        0,
+                        Some(refusal.code().to_string()),
+                    ));
+                }
+            };
             Ok(send_datagram_batch_for_session(&id, prepared, elapsed, place).await)
         })
     }
@@ -96,7 +119,8 @@ impl SessionHandle {
     pub(super) fn connection_stats_impl(
         &self,
     ) -> WtResult<Option<crate::metrics::QuicConnectionStats>> {
-        let Some((conn, _, _, _, _, _, _)) = session_registry::get(&self.id) else {
+        let Some(session_registry::SessionHandles { conn, .. }) = session_registry::get(&self.id)
+        else {
             return Ok(None);
         };
         Ok(Some(crate::metrics::quic_stats_from_conn(&conn)))

@@ -22,6 +22,7 @@ import {
 } from "./browser-helpers.js";
 import { getInteropCertPath, getInteropKeyPath } from "./cert-hash.js";
 import { ensureInteropCerts } from "./prepare-certs.ts";
+import { observedClose } from "./reconnect.js";
 
 const QUIC_PORT = resolveInteropQuicPort();
 const HEALTH_PORT = resolveInteropHealthPort();
@@ -131,22 +132,24 @@ async function collectReadable(
 	return chunks;
 }
 
-let certPath = getInteropCertPath();
-let keyPath = getInteropKeyPath();
-if (!existsSync(certPath) || !existsSync(keyPath)) {
+let certPath = process.env.WT_BROWSER_CERT ?? getInteropCertPath();
+let keyPath = process.env.WT_BROWSER_KEY ?? getInteropKeyPath();
+if (
+	(process.env.WT_BROWSER_CERT || process.env.WT_BROWSER_KEY) &&
+	(!process.env.WT_BROWSER_CERT ||
+		!process.env.WT_BROWSER_KEY ||
+		!existsSync(certPath) ||
+		!existsSync(keyPath))
+)
+	throw new Error("invalid browser TLS files");
+if (!process.env.WT_BROWSER_CERT) {
 	await ensureInteropCerts();
 	certPath = getInteropCertPath();
 	keyPath = getInteropKeyPath();
 }
 const certPem = existsSync(certPath) ? readFileSync(certPath, "utf-8") : "";
 const keyPem = existsSync(keyPath) ? readFileSync(keyPath, "utf-8") : "";
-if (!certPem || !keyPem) {
-	console.warn(
-		"addon-server: no ECDSA certs at",
-		certPath,
-		"; run 'bun run prepare:interop' for Chromium interop",
-	);
-}
+if (!certPem || !keyPem) throw new Error("Missing interop TLS material");
 
 // Optional dynamic-QPACK advertisement for the QPACK interop project. Off
 // unless WT_QPACK_MAX_TABLE_CAPACITY is set, so the default interop run keeps
@@ -162,8 +165,9 @@ if (qpackMaxTableCapacity !== undefined) {
 	);
 }
 
-const wtServer = createServer({
+export const wtServer = createServer({
 	port: QUIC_PORT,
+	...(process.env.WT_BROWSER_BIND ? { host: process.env.WT_BROWSER_BIND } : {}),
 	tls: { certPem, keyPem },
 	...(qpackMaxTableCapacity === undefined ? {} : { qpackMaxTableCapacity }),
 	// Keep QUIC idle as a backstop above the application idle closer so the
@@ -183,8 +187,7 @@ const wtServer = createServer({
 			.then((info) => {
 				closeEvents.push({
 					timestampMs: Date.now(),
-					code: Number(info?.code ?? 0),
-					reason: String(info?.reason ?? ""),
+					...observedClose(info),
 				});
 				if (closeEvents.length > MAX_CLOSE_EVENTS) closeEvents.shift();
 			})
@@ -300,7 +303,7 @@ const wtServer = createServer({
 	},
 });
 
-const healthServer = createHttpServer((_req, res) => {
+export const healthServer = createHttpServer((_req, res) => {
 	const req = _req;
 	const url = new URL(req.url ?? "/", "http://127.0.0.1");
 	if (url.pathname === "/execution-identity") {
@@ -320,7 +323,16 @@ const healthServer = createHttpServer((_req, res) => {
 			Connection: "close",
 			"Cache-Control": "no-store",
 		});
-		res.end(JSON.stringify({ closeEvents }));
+		const { sessionsActive, sessionTasksActive, streamTasksActive } =
+			wtServer.metricsSnapshot();
+		res.end(
+			JSON.stringify({
+				closeEvents,
+				sessionsActive,
+				sessionTasksActive,
+				streamTasksActive,
+			}),
+		);
 		return;
 	}
 	res.writeHead(200, { "Content-Length": 0, Connection: "close" });

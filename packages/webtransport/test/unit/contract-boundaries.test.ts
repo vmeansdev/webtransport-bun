@@ -114,6 +114,10 @@ test("close dictionary permits empty facade info and enforces UTF8 bytes", () =>
 	expect(() =>
 		validateCloseInfo({ reason: `${"€".repeat(341)}a` }),
 	).not.toThrow();
+	expect(
+		() => validateCloseInfo({ reason: "€".repeat(341) + "ab" }),
+		"reject exactly 1025 UTF-8 bytes",
+	).toThrow(expect.objectContaining({ code: "E_INVALID_ARGUMENT" }));
 	expect(() => validateCloseInfo({ reason: "€".repeat(342) })).toThrow(
 		/E_INVALID_ARGUMENT/,
 	);
@@ -124,6 +128,12 @@ test("idle threshold includes equality and requires every owner to leave", async
 	a.at = 10;
 	expect(a.idle(19, 10)).toBe(false);
 	expect(a.idle(20, 10)).toBe(true);
+	const only = new StreamActivity();
+	only.at = 10;
+	const attached = only.attachSink({ async close() {} });
+	expect(only.idle(only.at + 100, 10), "sink alone prevents idle").toBe(false);
+	await attached.close();
+	expect(only.idle(only.at + 100, 10)).toBe(true);
 	a.engage();
 	const sink = a.attachSink({ async close() {} });
 	await sink.close();

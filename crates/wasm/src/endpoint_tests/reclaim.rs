@@ -56,8 +56,8 @@ fn silent_client_past_deadline() -> (WtEndpoint, usize, Instant) {
         handshake_timeout_ms: 500,
         ..WasmLimits::default()
     };
-    let mut server = WtEndpoint::new_with_limits(true, saddr, caddr, limits).unwrap();
-    let mut client = WtEndpoint::new(false, caddr, saddr).unwrap();
+    let mut server = WtEndpoint::new_with_limits(Side::Server, saddr, caddr, limits).unwrap();
+    let mut client = WtEndpoint::new(Side::Client, caddr, saddr).unwrap();
     let _ = client.connect("localhost");
     let t0 = Instant::now();
     let mut pkts = Vec::new();
@@ -246,11 +246,11 @@ fn idle_timeout_leaves_quinn_endpoint_empty() {
 #[test]
 fn many_unanswered_initials_retain_nothing_after_the_deadline() {
     let saddr: SocketAddr = "127.0.0.1:443".parse().unwrap();
-    let mut server = WtEndpoint::new(true, saddr, "127.0.0.1:1".parse().unwrap()).unwrap();
+    let mut server = WtEndpoint::new(Side::Server, saddr, "127.0.0.1:1".parse().unwrap()).unwrap();
     let t0 = Instant::now();
     for i in 0..200usize {
         let addr: SocketAddr = format!("10.0.{}.1:5000", i).parse().unwrap();
-        let mut c = WtEndpoint::new(false, addr, saddr).unwrap();
+        let mut c = WtEndpoint::new(Side::Client, addr, saddr).unwrap();
         let _ = c.connect("localhost");
         let mut pkts = Vec::new();
         c.poll_transmits(t0, &mut pkts);
@@ -272,7 +272,7 @@ fn many_unanswered_initials_retain_nothing_after_the_deadline() {
 fn teardown_removes_stream_sessions_on_both_sides() {
     let (mut server, mut client, cid) = establish_pair(2);
     for _ in 0..20 {
-        let s = client.open_stream(cid, 0, true);
+        let s = client.open_stream(cid, 0, StreamKind::Bidi);
         assert!(s > 0);
         client.stream_write(s as u32, b"x");
     }
@@ -300,7 +300,7 @@ fn send_on_connect_stream(
     bytes: &[u8],
 ) {
     let ch = client.id_to_handle[&cid];
-    let connect = client.sessions[&ch].connect_stream.unwrap();
+    let connect = client.sessions[&ch].primary.stream().unwrap();
     let mut now = Instant::now();
     let step = std::time::Duration::from_millis(1);
     let mut off = 0;
@@ -385,7 +385,7 @@ fn repeated_drain_capsules_emit_one_session_draining_and_leave_the_queue_free() 
     let (mut server, _client, _cid) = establish_pair(2);
     server_events(&mut server);
     let h = *server.id_to_handle.values().next().unwrap();
-    let sid = server.sessions[&h].connect_stream.unwrap();
+    let sid = server.sessions[&h].primary.stream().unwrap();
     // 80 frames x 1000 drain capsules: 80,000 events if each one is queued,
     // more than the 65,536 event queue.
     let frame = crate::capsule::encode_drain().repeat(1000);
@@ -405,9 +405,11 @@ fn repeated_drain_capsules_emit_one_session_draining_and_leave_the_queue_free() 
         .filter(|ev| matches!(ev, WtEvent::SessionDraining { .. }))
         .count();
     assert_eq!(draining, 1);
-    assert!(events
-        .iter()
-        .any(|ev| matches!(ev, WtEvent::ConnectionClosed { conn: 4242, .. })));
+    assert!(
+        events
+            .iter()
+            .any(|ev| matches!(ev, WtEvent::ConnectionClosed { conn: 4242, .. }))
+    );
 }
 
 #[test]
@@ -578,7 +580,7 @@ fn closing_connections_past_the_connection_caps_retire_the_oldest_at_once() {
         max_handshakes_in_flight: 1,
         ..WasmLimits::default()
     };
-    let mut server = WtEndpoint::new_with_limits(true, saddr, caddr, limits).unwrap();
+    let mut server = WtEndpoint::new_with_limits(Side::Server, saddr, caddr, limits).unwrap();
     server.set_wt_max_sessions(1);
     let mut closed = Vec::new();
     let mut clients = Vec::new();
@@ -609,7 +611,7 @@ fn closing_connections_past_the_connection_caps_retire_the_oldest_at_once() {
 fn servicing_a_handle_that_is_not_closing_changes_nothing() {
     let saddr: SocketAddr = SADDR.parse().unwrap();
     let caddr: SocketAddr = CADDR.parse().unwrap();
-    let mut server = WtEndpoint::new(true, saddr, caddr).unwrap();
+    let mut server = WtEndpoint::new(Side::Server, saddr, caddr).unwrap();
     let before = server.inner.open_connections();
     server.service_closing(ConnectionHandle(4242), Instant::now());
     assert!(server.closing.is_empty());
@@ -622,8 +624,8 @@ fn retirement_forwards_identifier_requests_behind_the_reset_token() {
         ConnectionId, ConnectionIdGenerator, Endpoint, EndpointConfig, RandomConnectionIdGenerator,
     };
     use std::sync::{
-        atomic::{AtomicUsize, Ordering},
         Arc,
+        atomic::{AtomicUsize, Ordering},
     };
 
     struct CountedIds(Arc<AtomicUsize>, RandomConnectionIdGenerator);
@@ -654,12 +656,17 @@ fn retirement_forwards_identifier_requests_behind_the_reset_token() {
     });
     let caddr: SocketAddr = CADDR.parse().unwrap();
     let saddr: SocketAddr = SADDR.parse().unwrap();
-    let mut server = WtEndpoint::new(true, saddr, caddr).unwrap();
-    let mut client = WtEndpoint::new(false, caddr, saddr).unwrap();
+    let mut server = WtEndpoint::new(Side::Server, saddr, caddr).unwrap();
+    let mut client = WtEndpoint::new(Side::Client, caddr, saddr).unwrap();
     client.inner = Endpoint::new(Arc::new(config), None, true, None);
     let id = client.connect("localhost");
     pump(&mut client, &mut server, 600);
-    assert!(client.sessions.values().any(|session| session.established));
+    assert!(
+        client
+            .sessions
+            .values()
+            .any(|session| session.primary.established())
+    );
     let before = generated.load(Ordering::Relaxed);
     let now = Instant::now();
     client.close_conn(id as u32, 0, b"", now);

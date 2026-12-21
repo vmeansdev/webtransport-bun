@@ -4,9 +4,8 @@ use bytes::{Buf, BufMut, Bytes, BytesMut};
 use thiserror::Error;
 
 use crate::{
-    ConnectionId,
     coding::{self, BufExt, BufMutExt},
-    crypto,
+    crypto, ConnectionId,
 };
 
 /// Decodes a QUIC packet's invariant header
@@ -24,8 +23,34 @@ use crate::{
 #[cfg_attr(test, derive(Clone))]
 #[derive(Debug)]
 pub struct PartialDecode {
-    plain_header: ProtectedHeader,
+    plain_header: RoutedHeader,
     buf: io::Cursor<BytesMut>,
+}
+
+// Each connection reserves a block of event slots. Keep the common short
+// header inline and pay for extended fields only on long packets.
+#[derive(Clone, Debug)]
+enum RoutedHeader {
+    Short { spin: bool, dst_cid: ConnectionId },
+    Extended(Box<ProtectedHeader>),
+}
+
+impl From<ProtectedHeader> for RoutedHeader {
+    fn from(header: ProtectedHeader) -> Self {
+        match header {
+            ProtectedHeader::Short { spin, dst_cid } => Self::Short { spin, dst_cid },
+            header => Self::Extended(Box::new(header)),
+        }
+    }
+}
+
+impl RoutedHeader {
+    fn extended(&self) -> Option<&ProtectedHeader> {
+        match self {
+            Self::Short { .. } => None,
+            Self::Extended(header) => Some(header),
+        }
+    }
 }
 
 #[allow(clippy::len_without_is_empty)]
@@ -40,21 +65,29 @@ impl PartialDecode {
         let mut buf = io::Cursor::new(bytes);
         let plain_header =
             ProtectedHeader::decode(&mut buf, cid_parser, supported_versions, grease_quic_bit)?;
-        let dgram_len = buf.get_ref().len();
+        // Keep wire lengths wide until bounded by the actual buffer, including on wasm32.
+        let dgram_len = buf.get_ref().len() as u64;
         let packet_len = plain_header
             .payload_len()
-            .map(|len| (buf.position() + len) as usize)
+            .map(|len| buf.position() + len)
             .unwrap_or(dgram_len);
-        match dgram_len.cmp(&packet_len) {
-            Ordering::Equal => Ok((Self { plain_header, buf }, None)),
-            Ordering::Less => Err(PacketDecodeError::InvalidHeader(
-                "packet too short to contain payload length",
-            )),
-            Ordering::Greater => {
-                let rest = Some(buf.get_mut().split_off(packet_len));
-                Ok((Self { plain_header, buf }, rest))
+        let rest = match dgram_len.cmp(&packet_len) {
+            Ordering::Equal => None,
+            Ordering::Less => {
+                return Err(PacketDecodeError::InvalidHeader(
+                    "packet too short to contain payload length",
+                ));
             }
-        }
+            Ordering::Greater => Some(buf.get_mut().split_off(packet_len as usize)),
+        };
+        // No extended allocation for rejected packet lengths.
+        Ok((
+            Self {
+                plain_header: RoutedHeader::from(plain_header),
+                buf,
+            },
+            rest,
+        ))
     }
 
     /// The underlying partially-decoded packet data
@@ -63,11 +96,11 @@ impl PartialDecode {
     }
 
     pub(crate) fn initial_header(&self) -> Option<&ProtectedInitialHeader> {
-        self.plain_header.as_initial()
+        self.plain_header.extended()?.as_initial()
     }
 
     pub(crate) fn has_long_header(&self) -> bool {
-        !matches!(self.plain_header, ProtectedHeader::Short { .. })
+        self.plain_header.extended().is_some()
     }
 
     pub(crate) fn is_initial(&self) -> bool {
@@ -76,7 +109,10 @@ impl PartialDecode {
 
     pub(crate) fn space(&self) -> Option<SpaceId> {
         use ProtectedHeader::*;
-        match self.plain_header {
+        let Some(header) = self.plain_header.extended() else {
+            return Some(SpaceId::Data);
+        };
+        match header {
             Initial { .. } => Some(SpaceId::Initial),
             Long {
                 ty: LongType::Handshake,
@@ -92,15 +128,18 @@ impl PartialDecode {
     }
 
     pub(crate) fn is_0rtt(&self) -> bool {
-        match self.plain_header {
-            ProtectedHeader::Long { ty, .. } => ty == LongType::ZeroRtt,
+        match self.plain_header.extended() {
+            Some(ProtectedHeader::Long { ty, .. }) => *ty == LongType::ZeroRtt,
             _ => false,
         }
     }
 
     /// The destination connection ID of the packet
     pub fn dst_cid(&self) -> &ConnectionId {
-        self.plain_header.dst_cid()
+        match &self.plain_header {
+            RoutedHeader::Short { dst_cid, .. } => dst_cid,
+            RoutedHeader::Extended(header) => header.dst_cid(),
+        }
     }
 
     /// Length of QUIC packet being decoded
@@ -119,6 +158,10 @@ impl PartialDecode {
             mut buf,
         } = self;
 
+        let plain_header = match plain_header {
+            RoutedHeader::Short { spin, dst_cid } => Short { spin, dst_cid },
+            RoutedHeader::Extended(header) => *header,
+        };
         if let Initial(ProtectedInitialHeader {
             dst_cid,
             src_cid,
@@ -494,8 +537,7 @@ impl PartialEncode {
 
         debug_assert!(
             pn_pos + 4 + header_crypto.sample_size() <= buf.len(),
-            "packet must be padded to at least {} bytes for header protection sampling",
-            pn_pos + 4 + header_crypto.sample_size()
+            "insufficient packet padding for header protection sampling"
         );
         header_crypto.encrypt(pn_pos, buf);
     }
@@ -620,11 +662,12 @@ impl ProtectedHeader {
 
             match LongHeaderType::from_byte(first)? {
                 LongHeaderType::Initial => {
-                    let token_len = buf.get_var()? as usize;
+                    let token_len = buf.get_var()?;
                     let token_start = buf.position() as usize;
-                    if token_len > buf.remaining() {
+                    if token_len > buf.remaining() as u64 {
                         return Err(PacketDecodeError::InvalidHeader("token out of bounds"));
                     }
+                    let token_len = token_len as usize;
                     buf.advance(token_len);
 
                     let len = buf.get_var()?;
@@ -770,7 +813,9 @@ impl PacketNumber {
         // The following code calculates a candidate value and makes sure it's within the packet
         // number window.
         let candidate = (expected & !mask) | truncated;
-        if expected.checked_sub(hwin).is_some_and(|x| candidate <= x) {
+        if candidate < (1u64 << 62) - win
+            && expected.checked_sub(hwin).is_some_and(|x| candidate <= x)
+        {
             candidate + win
         } else if candidate > expected + hwin && candidate > win {
             candidate - win
@@ -927,6 +972,33 @@ mod tests {
     }
 
     #[test]
+    fn pn_expand_independent_windows() {
+        // RFC 9000 A.3. Use wire suffixes directly, independent of PacketNumber::new.
+        use PacketNumber::*;
+        let limit = 1u64 << 62;
+        for (suffix, expected, decoded) in [
+            (U8(0xff), 0x101, 0xff),
+            (U16(0xfffe), 0x1_0001, 0xfffe),
+            (U24(0xff_fffd), 0x100_0001, 0xff_fffd),
+            (U32(0xffff_fffc), 0x1_0000_0001, 0xffff_fffc),
+            (U8(0xff), 0, 0xff),
+            (U8(0), 0x80, 0x100),
+            (U8(0x81), 0x101, 0x181),
+            (U8(0xff), limit - 1, limit - 1),
+            (U8(0), limit - 1, limit - 256),
+            (U16(0), limit - 1, limit - 65536),
+            (U24(0), limit - 1, limit - (1 << 24)),
+            (U32(0), limit - 1, limit - (1 << 32)),
+        ] {
+            assert_eq!(
+                suffix.expand(expected),
+                decoded,
+                "RFC packet window at {expected}"
+            );
+        }
+    }
+
+    #[test]
     fn pn_expand_roundtrip() {
         for expected in 0..1024 {
             for actual in expected..1024 {
@@ -938,8 +1010,8 @@ mod tests {
     #[cfg(any(feature = "rustls-aws-lc-rs", feature = "rustls-ring"))]
     #[test]
     fn header_encoding() {
-        use crate::Side;
         use crate::crypto::rustls::{initial_keys, initial_suite_from_provider};
+        use crate::Side;
         #[cfg(all(feature = "rustls-aws-lc-rs", not(feature = "rustls-ring")))]
         use rustls::crypto::aws_lc_rs::default_provider;
         #[cfg(feature = "rustls-ring")]
@@ -1010,5 +1082,301 @@ mod tests {
                 panic!("unexpected header {:?}", packet.header);
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod routed_header_tests {
+    use super::*;
+
+    // RFC 9000 §§12.2, 12.3, 17.2–17.3. Literal v1 wire fixtures, independent
+    // of Header::encode. Only the packet framing is under test here.
+    const BODY: &[u8] = b"0123456789abcdefgh";
+    const SHORT: &[u8] = &[0x64, 0xab, 0xcd, 0x13, 0x36];
+    const INITIAL: &[u8] = &[
+        0xc0, 0, 0, 0, 1, 2, 0xab, 0xcd, 3, 1, 2, 3, 3, 7, 8, 9, 0x40, 20, 0x13, 0x36,
+    ];
+    const HANDSHAKE: &[u8] = &[
+        0xe0, 0, 0, 0, 1, 2, 0xab, 0xcd, 3, 1, 2, 3, 0x40, 20, 0x13, 0x36,
+    ];
+    const ZERO_RTT: &[u8] = &[
+        0xd0, 0, 0, 0, 1, 2, 0xab, 0xcd, 3, 1, 2, 3, 0x40, 20, 0x13, 0x36,
+    ];
+
+    fn dst() -> ConnectionId {
+        ConnectionId::new(&[0xab, 0xcd])
+    }
+    fn src() -> ConnectionId {
+        ConnectionId::new(&[1, 2, 3])
+    }
+
+    // RFC 9001 §5.4. Exercise a masked PN length and key phase, with the
+    // minimum sample available at PN offset + 4. No payload crypto required.
+    struct Mask(usize);
+    impl crypto::HeaderKey for Mask {
+        fn decrypt(&self, offset: usize, packet: &mut [u8]) {
+            assert_eq!(offset, self.0);
+            packet[0] ^= if packet[0] & 0x80 == 0 { 5 } else { 1 };
+            packet[offset] ^= 1;
+            packet[offset + 1] ^= 2;
+        }
+        fn encrypt(&self, offset: usize, packet: &mut [u8]) {
+            self.decrypt(offset, packet);
+        }
+        fn sample_size(&self) -> usize {
+            16
+        }
+    }
+
+    fn decode(bytes: &[u8]) -> Result<(PartialDecode, Option<BytesMut>), PacketDecodeError> {
+        PartialDecode::new(
+            BytesMut::from(bytes),
+            &FixedLengthConnectionIdParser::new(2),
+            &[1],
+            false,
+        )
+    }
+
+    fn route(
+        header: &[u8],
+        body: &[u8],
+        offset: usize,
+        space: Option<SpaceId>,
+        zero: bool,
+    ) -> PartialDecode {
+        let wire = [header, body].concat();
+        let (p, rest) = decode(&wire).unwrap();
+        assert!(rest.is_none());
+        assert_eq!(p.data(), wire);
+        assert_eq!(p.len(), wire.len());
+        assert_eq!(p.buf.position(), offset as u64);
+        assert_eq!(*p.dst_cid(), dst());
+        assert_eq!(p.space(), space);
+        assert_eq!(p.is_initial(), space == Some(SpaceId::Initial));
+        assert_eq!(
+            p.initial_header().is_some(),
+            space == Some(SpaceId::Initial)
+        );
+        assert_eq!(p.is_0rtt(), zero, "early data classification");
+        let long = header[0] & 0x80 != 0;
+        assert_eq!(p.has_long_header(), long);
+        assert_eq!(matches!(p.plain_header, RoutedHeader::Extended(_)), long);
+        if long && space.is_some() {
+            let tail = [SHORT, BODY].concat();
+            let (first, rest) = decode(&[wire.as_slice(), &tail].concat()).unwrap();
+            assert_eq!(first.data(), wire);
+            assert_eq!(first.buf.position(), offset as u64);
+            assert_eq!(rest.as_deref(), Some(tail.as_slice()), "coalesced tail");
+            assert_eq!(
+                first.finish(Some(&Mask(offset))).unwrap().payload.as_ref(),
+                body
+            );
+        }
+        p
+    }
+
+    fn finish(p: PartialDecode, plain_first: u8, header: &[u8], body: &[u8]) -> Header {
+        let protected = p.space().is_some();
+        let key = Mask(p.buf.position() as usize);
+        let packet = p
+            .finish(protected.then_some(&key as &dyn crypto::HeaderKey))
+            .unwrap();
+        let mut expected = header.to_vec();
+        expected[0] = plain_first;
+        if protected {
+            expected[key.0..].copy_from_slice(&[0x12, 0x34]);
+            assert_eq!(packet.header.number(), Some(PacketNumber::U16(0x1234)));
+        }
+        assert_eq!(packet.header_data.as_ref(), expected);
+        assert_eq!(packet.payload.as_ref(), body);
+        if let Header::Initial(initial) = &packet.header {
+            assert_eq!(initial.token.as_ref(), &[7, 8, 9], "Initial token offset");
+        }
+        let mut encoded = Vec::new();
+        let partial = packet.header.encode(&mut encoded);
+        encoded.extend_from_slice(body);
+        partial.finish(&mut encoded, &key, None);
+        assert_eq!(encoded, [header, body].concat());
+        packet.header
+    }
+
+    #[test]
+    fn initial() {
+        let p = route(INITIAL, BODY, 18, Some(SpaceId::Initial), false);
+        let h = p.initial_header().unwrap();
+        assert_eq!(
+            (h.dst_cid, h.src_cid, h.version, h.len),
+            (dst(), src(), 1, 20)
+        );
+        assert_eq!(h.token_pos, 13..16);
+        let Header::Initial(h) = finish(p, 0xc1, INITIAL, BODY) else {
+            panic!("expected Initial")
+        };
+        assert_eq!((h.dst_cid, h.src_cid, h.version), (dst(), src(), 1));
+    }
+
+    fn check_long(header: &[u8], first: u8, kind: LongType, space: SpaceId) {
+        let p = route(header, BODY, 14, Some(space), kind == LongType::ZeroRtt);
+        let Some(ProtectedHeader::Long {
+            ty,
+            dst_cid,
+            src_cid,
+            version,
+            len,
+        }) = p.plain_header.extended()
+        else {
+            panic!("expected protected Long")
+        };
+        assert_eq!(
+            (*ty, *dst_cid, *src_cid, *version, *len),
+            (kind, dst(), src(), 1, 20)
+        );
+        let Header::Long {
+            ty,
+            dst_cid,
+            src_cid,
+            version,
+            ..
+        } = finish(p, first, header, BODY)
+        else {
+            panic!("expected Long")
+        };
+        assert_eq!((ty, dst_cid, src_cid, version), (kind, dst(), src(), 1));
+    }
+
+    #[test]
+    fn handshake() {
+        check_long(HANDSHAKE, 0xe1, LongType::Handshake, SpaceId::Handshake);
+    }
+
+    #[test]
+    fn zero_rtt() {
+        check_long(ZERO_RTT, 0xd1, LongType::ZeroRtt, SpaceId::Data);
+    }
+
+    #[test]
+    fn short() {
+        for (wire, plain, expected_spin, phase) in [
+            (0x64, 0x61, true, false),
+            (0x40, 0x45, false, true),
+            (0x60, 0x65, true, true),
+            (0x44, 0x41, false, false),
+        ] {
+            let mut header = SHORT.to_vec();
+            header[0] = wire;
+            let p = route(&header, BODY, 3, Some(SpaceId::Data), false);
+            let RoutedHeader::Short { spin, dst_cid } = &p.plain_header else {
+                panic!("expected inline Short")
+            };
+            assert_eq!((*spin, *dst_cid), (expected_spin, dst()), "inline spin bit");
+            let Header::Short {
+                spin,
+                key_phase,
+                dst_cid,
+                ..
+            } = finish(p, plain, &header, BODY)
+            else {
+                panic!("expected Short")
+            };
+            assert_eq!((spin, key_phase, dst_cid), (expected_spin, phase, dst()));
+        }
+    }
+
+    #[test]
+    fn retry() {
+        let header = &[0xf0, 0, 0, 0, 1, 2, 0xab, 0xcd, 3, 1, 2, 3];
+        let p = route(header, BODY, 12, None, false);
+        let Some(ProtectedHeader::Retry {
+            dst_cid,
+            src_cid,
+            version,
+        }) = p.plain_header.extended()
+        else {
+            panic!("expected protected Retry")
+        };
+        assert_eq!((*dst_cid, *src_cid, *version), (dst(), src(), 1));
+        let Header::Retry {
+            dst_cid,
+            src_cid,
+            version,
+        } = finish(p, 0xf0, header, BODY)
+        else {
+            panic!("expected Retry")
+        };
+        assert_eq!((dst_cid, src_cid, version), (dst(), src(), 1));
+    }
+
+    #[test]
+    fn version_negotiation() {
+        let header = &[0xed, 0, 0, 0, 0, 2, 0xab, 0xcd, 3, 1, 2, 3];
+        let versions = &[0, 0, 0, 1, 0x6b, 0x33, 0x43, 0xcf];
+        let p = route(header, versions, 12, None, false);
+        let Some(ProtectedHeader::VersionNegotiate {
+            dst_cid,
+            src_cid,
+            random,
+        }) = p.plain_header.extended()
+        else {
+            panic!("expected protected VN")
+        };
+        assert_eq!((*dst_cid, *src_cid, *random), (dst(), src(), 0x6d));
+        let Header::VersionNegotiate {
+            dst_cid,
+            src_cid,
+            random,
+        } = finish(p, 0xed, header, versions)
+        else {
+            panic!("expected VN")
+        };
+        assert_eq!((dst_cid, src_cid, random), (dst(), src(), 0x6d));
+    }
+
+    #[test]
+    fn invalid_lengths() {
+        for header in [INITIAL, HANDSHAKE, ZERO_RTT] {
+            let truncated = [header, &BODY[..17]].concat();
+            assert_eq!(
+                decode(&truncated).unwrap_err(),
+                PacketDecodeError::InvalidHeader("packet too short to contain payload length")
+            );
+            assert!(decode(&header[..header.len() - 3]).is_err());
+        }
+        // Both eight-byte lengths encode 2^32 + n. Truncating to usize on
+        // wasm32 would accept the smaller valid packet or token.
+        for (header, n) in [(&HANDSHAKE[..12], 20), (&INITIAL[..12], 3)] {
+            let tail = if n == 20 {
+                &HANDSHAKE[14..]
+            } else {
+                &INITIAL[13..]
+            };
+            assert!(
+                decode(&[header, &[0xc0, 0, 0, 1, 0, 0, 0, n], tail, BODY].concat()).is_err(),
+                "oversized wire length"
+            );
+        }
+        assert_eq!(
+            decode(&INITIAL[..15]).unwrap_err(),
+            PacketDecodeError::InvalidHeader("token out of bounds")
+        );
+        assert!(decode(&SHORT[..2]).is_err());
+        assert!(decode(&[0, 0xab, 0xcd]).is_err());
+    }
+
+    #[test]
+    fn truncated_sample() {
+        let (p, _) = decode(&[SHORT, &BODY[..17]].concat()).unwrap();
+        assert!(matches!(
+            p.finish(Some(&Mask(3))),
+            Err(PacketDecodeError::InvalidHeader(
+                "packet too short to extract header protection sample"
+            ))
+        ));
+    }
+
+    #[test]
+    #[cfg(target_pointer_width = "64")]
+    fn event_size() {
+        let bytes = std::mem::size_of::<crate::ConnectionEvent>();
+        assert!(bytes <= 160, "ConnectionEvent occupies {bytes} bytes");
     }
 }

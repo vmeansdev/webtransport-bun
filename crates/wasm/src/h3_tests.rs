@@ -100,9 +100,11 @@ fn max_sessions_uses_chromium_draft07_codepoint() {
     assert_eq!(setting::WEBTRANSPORT_MAX_SESSIONS, 0xc671_706a);
     let buf = encode_control_preamble(42);
     // Eight-byte QUIC varint for draft-07 followed by the one-byte limit.
-    assert!(settings_payload(&buf)
-        .windows(9)
-        .any(|w| w == [0xc0, 0, 0, 0, 0xc6, 0x71, 0x70, 0x6a, 42]));
+    assert!(
+        settings_payload(&buf)
+            .windows(9)
+            .any(|w| w == [0xc0, 0, 0, 0, 0xc6, 0x71, 0x70, 0x6a, 42])
+    );
 }
 
 #[test]
@@ -155,6 +157,12 @@ fn safari_settings_fill_the_flow_control_fields() {
     .unwrap();
     assert_eq!(s.max_sessions, 1);
     assert_eq!(s.max_sessions_d13, 1);
+    let asymmetric = parse_settings(&encode_pairs(&[(0xc671_706a, 3), (0x14e9_cd29, 7)])).unwrap();
+    assert_eq!(
+        (asymmetric.max_sessions, asymmetric.max_sessions_d13),
+        (3, 7),
+        "distinct draft limits must not alias"
+    );
     assert_eq!(s.wt_initial_max_data, 8_388_608);
     assert_eq!(s.wt_initial_max_streams_uni, 100);
     assert_eq!(s.wt_initial_max_streams_bidi, 100);
@@ -211,7 +219,20 @@ fn extra_settings_are_appended_and_round_trip() {
     assert_eq!(s.wt_initial_max_streams_uni, 1 << 60);
     assert_eq!(s.wt_initial_max_streams_bidi, 1 << 59);
     assert_eq!(s.wt_initial_max_data, (1 << 62) - 1);
-    let plain = parse_settings(settings_payload(&encode_control_preamble_with(2, &qpack))).unwrap();
+    // A zero-valued WT_INITIAL setting still breaks Safari. Check wire
+    // presence separately from the receiver's defaults for missing keys.
+    let preamble = encode_control_preamble_with(2, &qpack);
+    let mut rest = settings_payload(&preamble);
+    let plain = parse_settings(rest).unwrap();
+    while !rest.is_empty() {
+        let (key, n) = varint::decode(rest).unwrap();
+        let (_, m) = varint::decode(&rest[n..]).unwrap();
+        assert!(
+            !matches!(key, 0x2b61 | 0x2b64 | 0x2b65),
+            "WT_INITIAL must be absent on wire: {key:#x}"
+        );
+        rest = &rest[n + m..];
+    }
     assert_eq!(plain.wt_initial_max_data, 0);
     assert_eq!(plain.max_sessions, 2);
 }
@@ -378,9 +399,10 @@ fn encode_connect_request_with_indexes_when_capacity_nonzero() {
     let (hdrs, ric) = decode_field_section(section, &dec).unwrap();
     assert_eq!(ric, encoded.ric);
     assert!(hdrs.iter().any(|(n, v)| n == ":method" && v == "CONNECT"));
-    assert!(hdrs
-        .iter()
-        .any(|(n, v)| n == ":protocol" && v == "webtransport"));
+    assert!(
+        hdrs.iter()
+            .any(|(n, v)| n == ":protocol" && v == "webtransport")
+    );
 }
 
 /// Decoder whose table holds one `value_len`-byte entry, and a section of
@@ -453,6 +475,22 @@ fn a_static_only_section_over_the_field_count_cap_is_rejected() {
 #[test]
 fn a_long_literal_value_over_the_budget_is_rejected() {
     let dec = QpackDecoder::disabled();
+    // RFC 9114 §4.2.2 includes the name and 32 bytes per field.
+    let value = "p".repeat(65_536 - 5 - 32);
+    let mut exact = vec![0, 0];
+    qpack_literal(":path", &value, &mut exact);
+    assert_eq!(
+        decode_field_section(&exact, &dec),
+        Ok((vec![(":path".into(), value.clone().into())], 0)),
+        "exact 64 KiB decoded section must fit"
+    );
+    let mut over = vec![0, 0];
+    qpack_literal(":path", &(value + "p"), &mut over);
+    assert_eq!(
+        decode_field_section(&over, &dec),
+        Err(QpackError::TooLarge),
+        "one decoded byte beyond 64 KiB must fail"
+    );
     let mut section = vec![0x00, 0x00];
     qpack_literal(":path", &"p".repeat(MAX_FIELD_SECTION_SIZE), &mut section);
     assert_eq!(
@@ -469,9 +507,10 @@ fn a_large_but_legitimate_connect_request_still_decodes() {
     let (len, n1) = varint::decode(&frame[n0..]).unwrap();
     let hdrs = decode_literal_headers(&frame[n0 + n1..n0 + n1 + len as usize]).unwrap();
     assert_eq!(hdrs.len(), 5);
-    assert!(hdrs
-        .iter()
-        .any(|(name, value)| name == ":path" && value == &path));
+    assert!(
+        hdrs.iter()
+            .any(|(name, value)| name == ":path" && value == &path)
+    );
 }
 
 #[test]
@@ -691,6 +730,12 @@ fn connect_request_headers_roundtrip() {
     assert_eq!(get(":protocol"), Some("webtransport"));
     assert_eq!(get(":authority"), Some("example.com"));
     assert_eq!(get(":path"), Some("/chat"));
+    assert_eq!(get(":scheme"), Some("https"), "literal CONNECT needs HTTPS");
+    assert_eq!(
+        hdrs.len(),
+        5,
+        "literal CONNECT must have exactly five pseudo-fields"
+    );
 }
 
 /// Encode a Huffman string with the 1-bit Huffman flag + N-bit length prefix.
@@ -749,6 +794,11 @@ fn decode_chromium_style_connect_request() {
     assert_eq!(get(":scheme"), Some("https"));
     assert_eq!(get(":authority"), Some("example.com"));
     assert_eq!(get(":path"), Some("/chat"));
+    assert_eq!(
+        hdrs.len(),
+        5,
+        "Chromium fixture must decode exactly five fields"
+    );
 }
 
 #[test]
@@ -884,13 +934,22 @@ fn decode_field_section_post_base_and_s_bit_prefix() {
 
     // Literal name-ref dynamic: base=2, relative 1 → abs = 2-1 = 1 → n1.
     // (Under the RFC-correct `abs = Base - rel`; relative 0 would name n2.)
-    let mut section3 = Vec::new();
-    encode_field_section_prefix(2, 2, 4096, &mut section3).unwrap();
-    qpack_int(0x40, 4, 1, &mut section3);
-    qpack_int(0x00, 7, 1, &mut section3);
-    section3.push(b'x');
-    let (hdrs3, _) = decode_field_section(&section3, &dec).unwrap();
+    // RFC 9204 §§2.1.2 and 4.5.1. Only the first entry is referenced,
+    // so RIC=1 (wire 2), Base=2 (positive delta 1), relative name index 1.
+    let section3 = [0x02, 0x01, 0x41, 0x01, b'x'];
+    let (hdrs3, ric3) = decode_field_section(&section3, &dec).unwrap();
+    assert_eq!(
+        ric3, 1,
+        "relative name RIC must exclude the newer unreferenced insert"
+    );
     assert_eq!(hdrs3, vec![("n1".into(), "x".into())]);
+    // The identical reference must work before ordinal two even arrives.
+    let early = decoder_with_inserts(1);
+    assert_eq!(
+        decode_field_section(&section3, &early),
+        Ok((vec![("n0".into(), "x".into())], 1)),
+        "base may exceed the current insertion count"
+    );
 
     assert_eq!(encode_required_insert_count(0, 0), Some(0));
     assert_eq!(encode_required_insert_count(1, 0), None);
@@ -905,6 +964,7 @@ fn encode_with_scratch_leaves_encoder_unchanged_on_err() {
     enc.set_capacity_instruction(64).unwrap();
     let before_ic = enc.table.insert_count();
     let before_cap = enc.table.max_capacity();
+    assert_eq!(enc.table.capacity(), 64);
     let result = encode_connect_request_with(
         &mut enc,
         0,
@@ -912,11 +972,22 @@ fn encode_with_scratch_leaves_encoder_unchanged_on_err() {
         "/also-a-long-path-that-cannot-fit",
     );
     assert!(
-        result.is_err(),
-        "expected encode failure under tiny capacity"
+        matches!(result, Err(QpackError::Invalid)),
+        "expected protected entry eviction failure under tiny capacity"
     );
     assert_eq!(enc.table.insert_count(), before_ic);
     assert_eq!(enc.table.max_capacity(), before_cap);
+    assert_eq!(
+        enc.table.capacity(),
+        64,
+        "failed staging must preserve active capacity"
+    );
+    assert_eq!(
+        enc.table.size(),
+        0,
+        "failed staging must leave no table charges"
+    );
+    assert_eq!(enc.outstanding_sections(), 0);
 }
 
 /// RFC 9204 Appendix B — the normative encode/decode examples, driven byte
@@ -1076,6 +1147,13 @@ fn wasm_dynamic_qpack_roundtrip_after_rfc_base() {
     assert_eq!(get(":protocol"), Some("webtransport"));
     assert_eq!(get(":authority"), Some("example.com"));
     assert_eq!(get(":path"), Some("/chat"));
+    assert_eq!(get(":scheme"), Some("https"), "dynamic CONNECT needs HTTPS");
+    assert_eq!(
+        hdrs.len(),
+        5,
+        "dynamic CONNECT must have exactly five pseudo-fields"
+    );
+    assert!(ric > 0, "dynamic CONNECT must actually index fields");
 }
 
 /// RFC 9204 §4.5.1.1 — the Required Insert Count is encoded modulo
@@ -1090,7 +1168,7 @@ fn required_insert_count_unwraps_within_the_window_and_rejects_outside_it() {
     assert_eq!(encode_required_insert_count(7, cap), Some(4));
     assert_eq!(decode_required_insert_count(4, cap, 8), Ok(7));
 
-    // Encoded 6 would unwrap to 13, beyond MaxValue + MaxEntries (12).
+    // RFC 9204 §4.5.1.1 rejects 6 above FullRange (4) before unwrapping.
     assert_eq!(
         decode_required_insert_count(6, cap, 8),
         Err(QpackError::Invalid)
@@ -1176,18 +1254,32 @@ fn encoder_evicts_only_acknowledged_entries_and_drops_their_indexes() {
         "a same-name different-value entry is not a hit"
     );
     assert_eq!(enc.find_absolute("zzz", "1"), None);
+    assert_eq!(
+        enc.find_absolute("zzz", "2"),
+        None,
+        "a live value under another name must miss"
+    );
+    assert_eq!(
+        enc.find_absolute("a", "1"),
+        None,
+        "evicted name and value must miss"
+    );
 }
 
 /// An encoder with nothing inserted has no newest entry to reference, so it
 /// must fall back to literals instead of emitting a dangling index.
 #[test]
 fn indexed_newest_section_is_none_before_any_insert() {
-    assert!(QpackEncoder::disabled()
-        .encode_indexed_newest_section()
-        .is_none());
-    assert!(QpackEncoder::new(4096)
-        .encode_indexed_newest_section()
-        .is_none());
+    assert!(
+        QpackEncoder::disabled()
+            .encode_indexed_newest_section()
+            .is_none()
+    );
+    assert!(
+        QpackEncoder::new(4096)
+            .encode_indexed_newest_section()
+            .is_none()
+    );
 }
 
 /// The decoder table is bounded by our advertised SETTINGS capacity, and
@@ -1301,7 +1393,7 @@ fn decoder_with_inserts(count: u64) -> QpackDecoder {
 #[test]
 fn field_section_referencing_a_future_insert_is_blocked_not_invalid() {
     let dec = decoder_with_inserts(130);
-    // RIC 131 encodes as 132; Base = RIC; no field lines needed.
+    // RIC 131 encodes as 132; Base = RIC; 0x80 references that future entry.
     assert_eq!(
         decode_field_section(&[132, 0x00, 0x80], &dec),
         Err(QpackError::Blocked)
@@ -1403,22 +1495,37 @@ fn invalid_value_bytes_on_the_encoder_stream_are_errors() {
             feed_encoder_stream(&mut dec, &wire),
             Err(QpackError::Invalid)
         );
+        let mut dec = qpack_test_decoder();
+        dec.table_mut().set_capacity(4096).unwrap();
         let wire = insert_literal_name_wire(b"a", false, value.clone());
         assert_eq!(
             feed_encoder_stream(&mut dec, &wire),
             Err(QpackError::Invalid)
         );
-        // A dynamic-table name reference reads the value the same way.
+        // Keep the dynamic-name control independent of prior parser failures.
+        let mut dec = qpack_test_decoder();
+        dec.table_mut().set_capacity(4096).unwrap();
         dec.table_mut().insert("x".into(), "y".into()).unwrap();
         let valid = insert_name_ref_wire(false, 0, string_literal(false, b"valid"));
         let mut control = qpack_test_decoder();
         control.table_mut().set_capacity(4096).unwrap();
         control.table_mut().insert("x".into(), "y".into()).unwrap();
         assert_eq!(feed_encoder_stream(&mut control, &valid), Ok(valid.len()));
+        assert_eq!(
+            control.table().get_absolute(2),
+            Some(("x", "valid")),
+            "dynamic-name control must insert the value"
+        );
         let wire = insert_name_ref_wire(false, 0, value);
         assert_eq!(
             feed_encoder_stream(&mut dec, &wire),
-            Err(QpackError::Invalid)
+            Err(QpackError::Invalid),
+            "dynamic-name insert must reject an invalid value"
+        );
+        assert_eq!(
+            dec.table().insert_count(),
+            1,
+            "invalid dynamic value must not commit an insert"
         );
     }
     // An invalid name was already an error and stays one.
@@ -1516,6 +1623,26 @@ fn table_snapshot(dec: &QpackDecoder) -> (u64, usize, Vec<(String, String)>) {
         .map(|(n, v)| (n.to_string(), v.to_string()))
         .collect();
     (t.insert_count(), t.capacity(), entries)
+}
+
+/// A name reference that resolves to nothing is refused on the first call,
+/// even while its value is still incomplete: the index check does not wait
+/// for the value bytes.
+#[test]
+fn an_invalid_name_reference_errors_before_its_value_completes() {
+    for (static_table, index) in [(true, 200), (false, 0), (false, 7)] {
+        let mut dec = qpack_test_decoder();
+        dec.table_mut().set_capacity(4096).unwrap();
+        let mut wire = insert_name_ref_wire(static_table, index, string_literal(false, b"value"));
+        // Keep the length prefix and one value byte of five.
+        wire.truncate(wire.len() - 4);
+        assert_eq!(
+            feed_encoder_stream(&mut dec, &wire),
+            Err(QpackError::Invalid),
+            "an invalid {} index {index} must fail before the value completes",
+            if static_table { "static" } else { "dynamic" }
+        );
+    }
 }
 
 /// Every instruction type, fed one byte at a time, stays unconsumed until
@@ -1656,6 +1783,11 @@ fn outstanding_sections_bound_known_and_blocking_references_without_changing_the
     assert_eq!(enc.table().insert_count(), 1);
     enc.apply_decoder_instruction(DecoderInstruction::SectionAcknowledgement(0))
         .unwrap();
+    assert_eq!(
+        enc.outstanding_sections(),
+        127,
+        "one ACK frees one tracking slot"
+    );
     let next = encode_status_response_with(&mut enc, next, "404").unwrap();
     assert_eq!(next.ric, 2);
     assert_eq!(
@@ -1730,4 +1862,8 @@ fn an_acknowledgement_precedes_a_following_increment_in_the_same_read() {
     feed_decoder_stream(&instructions, |ins| enc.apply_decoder_instruction(ins)).unwrap();
     assert_eq!(enc.known_received_count(), 2);
     assert_eq!(enc.outstanding_sections(), 1);
+    assert!(
+        enc.pending_sections.contains_key(&4),
+        "ICI must leave stream four tracked"
+    );
 }

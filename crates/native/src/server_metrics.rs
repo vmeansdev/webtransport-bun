@@ -1,7 +1,7 @@
 //! Atomic server metrics for Phase 4.3.1. Updated by wtransport accept/session logic.
 
-use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering};
 use tokio::sync::Notify;
 
 use super::histogram::{self, LatencyHistogram};
@@ -51,15 +51,17 @@ until then (counted in streamsAbandoned)";
 #[derive(Default)]
 pub struct ServerMetrics {
     pub sessions_active: AtomicU64,
+    pub session_reservations: AtomicU64,
+    pub session_high_water: AtomicU64,
+    pub session_cap_refusals: AtomicU64,
     pub handshakes_in_flight: AtomicU64,
     pub streams_active: AtomicU64,
     pub session_tasks_active: AtomicU64,
     pub stream_tasks_active: AtomicU64,
     /// The endpoint accept loop, which lives as long as the server does. Kept
     /// separate so per-session drain checks are not permanently offset by it.
-    /// Diagnostic-only by design: it is read into drain-timeout error strings
-    /// but deliberately NOT exported on `MetricsSnapshot` — the idle gate is
-    /// `spawn_tracked::server_task_count`, which already counts this task.
+    /// Abort removes handles before cancellation completes. Shutdown also
+    /// waits for this private owner gauge to drop to zero.
     pub accept_tasks_active: AtomicU64,
     pub datagrams_in: AtomicU64,
     pub datagrams_out: AtomicU64,
@@ -128,6 +130,8 @@ pub struct ServerMetrics {
     pub datagram_reflect_hold: LatencyHistogram,
     /// Wakes datagram senders competing for this server instance's global byte budget.
     pub(crate) datagram_capacity_notify: Arc<Notify>,
+    /// Global stream slots can be released by a different session.
+    pub(crate) stream_capacity_notify: Arc<Notify>,
     /// Sessions whose stream writes wait for the global send half, in the
     /// order they first waited.
     pub(crate) stream_send_line: crate::client_stream::ServerSendLine,
@@ -139,6 +143,8 @@ pub struct ServerMetrics {
     /// Where the first abandoned-stream warning goes; set once at server start.
     // Weak, so this never keeps the log channel open past the server's close.
     abandoned_stream_log: std::sync::OnceLock<tokio::sync::mpsc::WeakSender<crate::LogEvent>>,
+    /// The UDP socket the endpoint wrapped, which `close()` waits for.
+    pub(crate) udp_socket: Arc<crate::socket_witness::SocketWitness>,
     /// Sessions the QUIC idle timeout ended — the peer stopped speaking and
     /// never came back.
     pub sessions_closed_by_idle: AtomicU64,
@@ -161,3 +167,20 @@ mod snapshot;
 #[cfg(test)]
 #[path = "server_metrics_tests.rs"]
 mod tests;
+
+/// Runs between a reservation's charge on the global budget and the one on its
+/// session, where a test can stand in for another session racing it. Nothing
+/// outside tests.
+#[inline]
+pub(crate) fn after_global_charge() {
+    #[cfg(test)]
+    if let Some(race) = AFTER_GLOBAL_CHARGE.take() {
+        race();
+    }
+}
+
+#[cfg(test)]
+thread_local! {
+    pub(crate) static AFTER_GLOBAL_CHARGE: std::cell::Cell<Option<Box<dyn FnOnce()>>> =
+        const { std::cell::Cell::new(None) };
+}

@@ -55,8 +55,8 @@ fn pair(
 ) -> (WtEndpoint, WtEndpoint, u32) {
     let caddr: SocketAddr = CADDR.parse().unwrap();
     let saddr: SocketAddr = SADDR.parse().unwrap();
-    let mut server = WtEndpoint::new(true, saddr, caddr).unwrap();
-    let mut client = WtEndpoint::new(false, caddr, saddr).unwrap();
+    let mut server = WtEndpoint::new(Side::Server, saddr, caddr).unwrap();
+    let mut client = WtEndpoint::new(Side::Client, caddr, saddr).unwrap();
     server.set_wt_max_sessions(4);
     client.set_wt_max_sessions(4);
     if let Some(s) = client_qpack {
@@ -166,7 +166,7 @@ fn an_oversized_field_section_closes_only_its_connection() {
         "{:?}",
         server.events
     );
-    assert!(!server.sessions[&h].established);
+    assert!(!server.sessions[&h].primary.established());
 
     // Another connection on the same endpoint is unaffected.
     let h2 = ConnectionHandle(1);
@@ -183,16 +183,13 @@ fn an_oversized_field_section_closes_only_its_connection() {
         InStream {
             kind: Some(h3::frame::HEADERS),
             is_bidi: true,
-            sid_read: false,
-            wt_session_id: None,
-            handle: None,
-            connect_admitted: false,
-            buf: h3::encode_connect_request("localhost", "/ok"),
+            role: InRole::Unrouted,
+            buf: h3::encode_connect_request("localhost", "/ok").into(),
         },
     );
     server.sessions.insert(h2, sess);
     server.parse_server_connect(h2, sid2);
-    assert!(server.sessions[&h2].established);
+    assert!(server.sessions[&h2].primary.established());
 }
 
 /// Deliver a valid CONNECT section ahead of its encoder-stream instructions;

@@ -1,6 +1,8 @@
 //! Pooled QUIC client endpoint manager and idle eviction.
 
 use super::*;
+use crate::error::{WtCode, WtError};
+use std::sync::MutexGuard;
 
 /// Client pool manager. Global lazy singleton.
 pub struct ClientPoolManager {
@@ -14,6 +16,12 @@ impl ClientPoolManager {
         }
     }
 
+    /// A poisoned lock is used as it is: entries are inserted and removed
+    /// whole, and refusing would fail every pooled connect from then on.
+    fn entries(&self) -> MutexGuard<'_, HashMap<PoolKey, Arc<PoolEntry>>> {
+        self.entries.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
     /// Acquire a connection from the pool, or create a new endpoint and connect.
     /// Returns (Connection, PoolReleaseGuard) when pooling; guard must be held until session closes.
     pub async fn acquire_connect(
@@ -23,7 +31,7 @@ impl ClientPoolManager {
         handshake_timeout_ms: u64,
         create_endpoint: impl FnOnce() -> std::result::Result<
             wtransport::Endpoint<wtransport::endpoint::endpoint_side::Client>,
-            Box<dyn std::error::Error + Send + Sync>,
+            WtError,
         >,
     ) -> std::result::Result<
         (
@@ -31,10 +39,10 @@ impl ClientPoolManager {
             PoolReleaseGuard,
             bool, /* was_pool_hit */
         ),
-        Box<dyn std::error::Error + Send + Sync>,
+        WtError,
     > {
         let (entry, was_hit) = {
-            let mut guard = self.entries.lock().map_err(|_| "pool lock poisoned")?;
+            let mut guard = self.entries();
             self.evict_idle_under_lock(&mut guard);
             // Only a brand-new key needs headroom. If the pool is full and no
             // idle entry can be evicted, reject rather than growing past the cap.
@@ -42,7 +50,10 @@ impl ClientPoolManager {
                 && guard.len() >= MAX_POOL_ENTRIES
                 && !self.evict_one_under_lock(&mut guard)
             {
-                return Err("E_LIMIT_EXCEEDED: connection pool full".into());
+                return Err(WtError::new(
+                    WtCode::ELimitExceeded,
+                    "connection pool full".to_string(),
+                ));
             }
             match guard.get(&key) {
                 Some(ent) => {
@@ -51,12 +62,15 @@ impl ClientPoolManager {
                     // acquirers each pass the cap and overshoot it by N-1.
                     if ent
                         .active_refs
-                        .fetch_update(Ordering::SeqCst, Ordering::SeqCst, |r| {
+                        .try_update(Ordering::SeqCst, Ordering::SeqCst, |r| {
                             (r < MAX_SESSIONS_PER_KEY).then_some(r + 1)
                         })
                         .is_err()
                     {
-                        return Err("E_LIMIT_EXCEEDED: max sessions per pool key".into());
+                        return Err(WtError::new(
+                            WtCode::ELimitExceeded,
+                            "max sessions per pool key".to_string(),
+                        ));
                     }
                     (Arc::clone(ent), true)
                 }
@@ -75,6 +89,14 @@ impl ClientPoolManager {
             }
         };
 
+        // Holds the reference taken above from here on, so a connect that is
+        // dropped or panics gives it back too.
+        let mut release_guard = PoolReleaseGuard {
+            entry: Arc::clone(&entry),
+            _pool: Arc::clone(self),
+            armed: true,
+        };
+
         if was_hit {
             POOL_HITS.fetch_add(1, Ordering::Relaxed);
         } else {
@@ -89,19 +111,15 @@ impl ClientPoolManager {
         let conn = match connect_result {
             Ok(Ok(conn)) => conn,
             Ok(Err(err)) => {
+                release_guard.armed = false;
                 self.release_failed_entry(&key, &entry);
                 return Err(map_connecting_error(err));
             }
             Err(_elapsed) => {
+                release_guard.armed = false;
                 self.release_failed_entry(&key, &entry);
-                return Err("E_HANDSHAKE_TIMEOUT".into());
+                return Err(WtError::bare(WtCode::EHandshakeTimeout));
             }
-        };
-
-        let release_guard = PoolReleaseGuard {
-            entry: Arc::clone(&entry),
-            _pool: Arc::clone(self),
-            _key: key.clone(),
         };
 
         Ok((conn, release_guard, was_hit))
@@ -111,10 +129,7 @@ impl ClientPoolManager {
         entry.active_refs.fetch_sub(1, Ordering::Relaxed);
         entry.last_used_ms.store(now_ms(), Ordering::Relaxed);
 
-        let mut guard = match self.entries.lock() {
-            Ok(guard) => guard,
-            Err(_) => return,
-        };
+        let mut guard = self.entries();
         let should_remove = guard
             .get(key)
             .map(|current| Arc::ptr_eq(current, entry))

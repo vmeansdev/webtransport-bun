@@ -90,11 +90,14 @@ pub struct Driver {
     quic_connection: quinn::Connection,
     qpack_decoder_state: qpack::QpackDecoderState,
     qpack_encoder_state: qpack::QpackEncoderState,
-    ready_settings: Mutex<(mpsc::Receiver<Settings>, Option<Settings>)>,
-    ready_sessions: BiChannelEndpoint<StreamSession>,
-    ready_uni_wt_streams: Mutex<mpsc::Receiver<StreamUniRemoteWT>>,
-    ready_bi_wt_streams: Mutex<mpsc::Receiver<StreamBiRemoteWT>>,
+    ready_settings: Mutex<(mpsc::Receiver<Box<Settings>>, Option<Settings>)>,
+    // A Tokio channel allocates a block of slots even at capacity one.
+    // Keep stream payloads off those idle slots, preserving all permits.
+    ready_sessions: BiChannelEndpoint<Box<StreamSession>>,
+    ready_uni_wt_streams: Mutex<mpsc::Receiver<Box<StreamUniRemoteWT>>>,
+    ready_bi_wt_streams: Mutex<mpsc::Receiver<Box<StreamBiRemoteWT>>>,
     ready_datagrams: Mutex<mpsc::Receiver<Datagram>>,
+    handoff: Arc<Handoff>,
     session_commands: SessionCommands,
     draining: watch::Receiver<bool>,
     peer_goaway_id: watch::Receiver<Option<VarInt>>,
@@ -113,6 +116,7 @@ impl Driver {
         let ready_uni_wt_streams = mpsc::channel(4);
         let ready_bi_wt_streams = mpsc::channel(1);
         let ready_datagrams = mpsc::channel(1);
+        let handoff = Arc::new(Handoff::default());
         let (session_commands, command_receiver, close_deadline) = SessionCommands::channel();
         let draining = Arc::new(watch::channel(false).0);
         let peer_goaway_id = Arc::new(watch::channel(None).0);
@@ -130,6 +134,7 @@ impl Driver {
                     uni_wt_streams: ready_uni_wt_streams.0,
                     bi_wt_streams: ready_bi_wt_streams.0,
                     datagrams: ready_datagrams.0,
+                    handoff: handoff.clone(),
                 },
                 command_receiver,
                 worker::Draining {
@@ -159,6 +164,7 @@ impl Driver {
             ready_uni_wt_streams: Mutex::new(ready_uni_wt_streams.1),
             ready_bi_wt_streams: Mutex::new(ready_bi_wt_streams.1),
             ready_datagrams: Mutex::new(ready_datagrams.1),
+            handoff,
             session_commands,
             draining: draining.subscribe(),
             peer_goaway_id: peer_goaway_id.subscribe(),
@@ -252,6 +258,7 @@ impl Driver {
 
         match lock.0.recv().await {
             Some(settings) => {
+                let settings = *settings;
                 lock.1 = Some(settings.clone());
                 Ok(settings)
             }
@@ -261,7 +268,7 @@ impl Driver {
 
     pub async fn accept_session(&self) -> Result<StreamSession, DriverError> {
         match self.ready_sessions.recv().await {
-            Some(session) => Ok(session),
+            Some(session) => Ok(*session),
             None => Err(self.result().await),
         }
     }
@@ -280,7 +287,7 @@ impl Driver {
     }
 
     pub async fn register_session(&self, stream_session: StreamSession) -> Result<(), DriverError> {
-        match self.ready_sessions.send(stream_session).await {
+        match self.ready_sessions.send(Box::new(stream_session)).await {
             Ok(()) => Ok(()),
             Err(SendError) => Err(self.result().await),
         }
@@ -298,7 +305,7 @@ impl Driver {
             };
 
             if stream.session_id() == session_id {
-                return Ok(stream);
+                return Ok(*stream);
             }
 
             debug!(
@@ -323,7 +330,7 @@ impl Driver {
             };
 
             if stream.session_id() == session_id {
-                return Ok(stream);
+                return Ok(*stream);
             }
 
             debug!(
@@ -344,7 +351,16 @@ impl Driver {
         let mut lock = self.ready_datagrams.lock().await;
 
         loop {
-            let Some(datagram) = lock.recv().await else {
+            // A stream of foreign session IDs must still yield to other tasks.
+            tokio::task::consume_budget().await;
+            let datagram = if let Some(ready) = self
+                .handoff
+                .try_read(&lock, self.quic_connection.read_datagram())
+            {
+                ready
+            } else if let Some(published) = lock.recv().await {
+                published
+            } else {
                 return Err(self.result().await);
             };
 
@@ -412,6 +428,9 @@ impl Driver {
     }
 }
 
+mod datagram_handoff;
+use datagram_handoff::Handoff;
+
 mod worker {
     use super::*;
     use crate::driver::qpack::QpackDecoderState;
@@ -445,12 +464,14 @@ mod worker {
     /// aborts the task, so no reader outlives its driver.
     pub(super) struct DatagramPump {
         handle: JoinHandle<DriverError>,
+        _owner: Arc<()>,
     }
 
     impl DatagramPump {
         fn spawn(
             quic_connection: &quinn::Connection,
             ready_datagrams: &mpsc::Sender<Datagram>,
+            handoff: Arc<Handoff>,
         ) -> Self {
             let quic_connection = quic_connection.clone();
             let ready_datagrams = ready_datagrams.clone();
@@ -459,17 +480,28 @@ mod worker {
             // Owned by the future, so it is dropped (and the gauge decremented) even
             // when the task is aborted before its first poll.
             let live = PumpLiveGuard;
+            // Invalidate direct reads synchronously on drop, even if abort
+            // has not yet been polled by the runtime.
+            let live_owner = Arc::new(());
+            let owner = Arc::downgrade(&live_owner);
             let handle = tokio::spawn(async move {
                 let _live = live;
                 loop {
-                    if let Err(error) =
-                        Worker::accept_datagram(&quic_connection, &ready_datagrams).await
+                    if let Err(error) = Worker::accept_datagram(
+                        &quic_connection,
+                        &ready_datagrams,
+                        Some((&handoff, &owner)),
+                    )
+                    .await
                     {
                         return error;
                     }
                 }
             });
-            Self { handle }
+            Self {
+                handle,
+                _owner: live_owner,
+            }
         }
 
         /// Resolves with the pump's error; never resolves when there is no pump.
@@ -499,6 +531,93 @@ mod worker {
         }
     }
 
+    // Exercise the real mailbox, worker and settings writer. The public watch
+    // stores only the most recent GOAWAY, so it cannot detect duplicate frames.
+    #[cfg(all(test, feature = "self-signed", feature = "dangerous-configuration"))]
+    #[tokio::test]
+    async fn repeated_goaway_writes_one_frame_for_the_next_request() {
+        use streams::test_support::{bounded, pair, session};
+        use wtransport_proto::bytes::BytesReader;
+        use wtransport_proto::frame::Frame;
+
+        let (_server, _client, server, client) = pair().await;
+        bounded(async {
+            // Reserve request 0. Hand already-consumed request 4 to the worker.
+            let _first = client.open_bi().await.unwrap();
+            let (mut request, _response) = client.open_bi().await.unwrap();
+            request.write_all(&[1]).await.unwrap();
+            let _skipped = server.accept_bi().await.unwrap();
+            let (send, mut recv) = server.accept_bi().await.unwrap();
+            recv.read_exact(&mut [0]).await.unwrap();
+            let stream = session(send, recv);
+            assert_eq!(stream.session_id().into_varint().into_inner(), 4);
+
+            let (commands, receiver, _deadline) = SessionCommands::channel();
+            let (decoder_state, decoder_instructions) = QpackDecoderState::new(0);
+            let (encoder_state, encoder_instructions) = QpackEncoderState::new();
+            let mut worker = Worker::new(
+                server.clone(),
+                Ready {
+                    settings: mpsc::channel(1).0,
+                    sessions: bichannel(1).0,
+                    uni_wt_streams: mpsc::channel(1).0,
+                    bi_wt_streams: mpsc::channel(1).0,
+                    datagrams: mpsc::channel(1).0,
+                    handoff: Arc::new(Handoff::default()),
+                },
+                receiver,
+                Draining {
+                    notified: Arc::new(watch::channel(false).0),
+                    goaway_id: Arc::new(watch::channel(None).0),
+                },
+                shared_result().0,
+                ZeroRtt::Off,
+                Qpack {
+                    max_table_capacity: 0,
+                    decoder_state,
+                    decoder_instructions,
+                    encoder_state,
+                    encoder_instructions,
+                },
+            );
+            worker.open_and_send_settings().await.unwrap();
+            worker.connect_stream.set_stream(stream);
+            commands.goaway();
+            commands.goaway();
+            let first = worker.session_commands.recv().await.unwrap();
+            worker.run_session_command(first).await.unwrap();
+            commands.goaway();
+            drop(commands);
+            while let Some(command) = worker.session_commands.recv().await {
+                worker.run_session_command(command).await.unwrap();
+            }
+            // Drop finishes the QUIC send stream. Read through FIN rather than
+            // assuming silence during a short sleep means no duplicate arrived.
+            drop(worker);
+            let mut control = client.accept_uni().await.unwrap();
+            let bytes = control.read_to_end(4096).await.unwrap();
+            let mut frames = bytes.as_slice();
+            assert_eq!(
+                frames.get_varint(),
+                Some(VarInt::from_u32(0)),
+                "control stream type"
+            );
+            let settings = Frame::read(&mut frames).unwrap().unwrap();
+            assert!(matches!(settings.kind(), FrameKind::Settings));
+            let goaway = Frame::read(&mut frames).unwrap().expect("missing GOAWAY");
+            assert!(matches!(goaway.kind(), FrameKind::Goaway));
+            let mut payload = goaway.payload();
+            assert_eq!(
+                payload.get_varint(),
+                Some(VarInt::from_u32(8)),
+                "next request after four"
+            );
+            assert!(payload.is_empty());
+            assert!(frames.is_empty(), "only one GOAWAY may be transmitted");
+        })
+        .await;
+    }
+
     enum ConnectionShutdown {
         LeaveOpen,
         Close(ErrorCode),
@@ -507,11 +626,12 @@ mod worker {
 
     pub struct Worker {
         quic_connection: quinn::Connection,
-        ready_settings: mpsc::Sender<Settings>,
-        ready_sessions: BiChannelEndpoint<StreamSession>,
-        ready_uni_wt_streams: mpsc::Sender<StreamUniRemoteWT>,
-        ready_bi_wt_streams: mpsc::Sender<StreamBiRemoteWT>,
+        ready_settings: mpsc::Sender<Box<Settings>>,
+        ready_sessions: BiChannelEndpoint<Box<StreamSession>>,
+        ready_uni_wt_streams: mpsc::Sender<Box<StreamUniRemoteWT>>,
+        ready_bi_wt_streams: mpsc::Sender<Box<StreamBiRemoteWT>>,
         ready_datagrams: mpsc::Sender<Datagram>,
+        handoff: Arc<Handoff>,
         driver_result: SharedResultSet<DriverError>,
         zero_rtt: ZeroRtt,
         local_settings_stream: LocalSettingsStream,
@@ -537,13 +657,13 @@ mod worker {
         pub decoder_state: QpackDecoderState,
 
         /// Instructions waiting to go out on this endpoint's decoder stream.
-        pub decoder_instructions: mpsc::UnboundedReceiver<Vec<u8>>,
+        pub decoder_instructions: mpsc::UnboundedReceiver<Box<[u8]>>,
 
         /// Encoder state, also used by whoever encodes outside the worker.
         pub encoder_state: QpackEncoderState,
 
         /// Instructions waiting to go out on this endpoint's encoder stream.
-        pub encoder_instructions: mpsc::UnboundedReceiver<Vec<u8>>,
+        pub encoder_instructions: mpsc::UnboundedReceiver<Box<[u8]>>,
     }
 
     /// What the worker publishes about the peer winding the session down.
@@ -557,11 +677,12 @@ mod worker {
 
     /// The sending halves of everything the worker hands back to the [`Driver`].
     pub struct Ready {
-        pub settings: mpsc::Sender<Settings>,
-        pub sessions: BiChannelEndpoint<StreamSession>,
-        pub uni_wt_streams: mpsc::Sender<StreamUniRemoteWT>,
-        pub bi_wt_streams: mpsc::Sender<StreamBiRemoteWT>,
+        pub settings: mpsc::Sender<Box<Settings>>,
+        pub sessions: BiChannelEndpoint<Box<StreamSession>>,
+        pub uni_wt_streams: mpsc::Sender<Box<StreamUniRemoteWT>>,
+        pub bi_wt_streams: mpsc::Sender<Box<StreamBiRemoteWT>>,
         pub datagrams: mpsc::Sender<Datagram>,
+        pub handoff: Arc<Handoff>,
     }
 
     impl Worker {
@@ -581,6 +702,7 @@ mod worker {
                 ready_uni_wt_streams: ready.uni_wt_streams,
                 ready_bi_wt_streams: ready.bi_wt_streams,
                 ready_datagrams: ready.datagrams,
+                handoff: ready.handoff,
                 driver_result,
                 zero_rtt,
                 local_settings_stream: LocalSettingsStream::empty(qpack.max_table_capacity),
@@ -692,8 +814,13 @@ mod worker {
             // every pass re-polls the accept and control-stream futures under the
             // connection lock.
             let pump_enabled = datagram_pump_enabled();
-            let mut datagram_pump = pump_enabled
-                .then(|| DatagramPump::spawn(&self.quic_connection, &self.ready_datagrams));
+            let mut datagram_pump = pump_enabled.then(|| {
+                DatagramPump::spawn(
+                    &self.quic_connection,
+                    &self.ready_datagrams,
+                    self.handoff.clone(),
+                )
+            });
 
             loop {
                 // Registration hands CONNECT to the worker before exposing Connection.
@@ -714,7 +841,7 @@ mod worker {
                     }
 
                     result = Self::accept_datagram(&self.quic_connection,
-                                                   &self.ready_datagrams), if !pump_enabled => {
+                                                   &self.ready_datagrams, None), if !pump_enabled => {
                         result
                     }
 
@@ -722,20 +849,21 @@ mod worker {
                         // The pump ended: hand its error to the same rebuild path the
                         // inline accept uses, and restart it so a recovered connection
                         // keeps reading exactly where the inline accept would retry.
-                        datagram_pump = Some(DatagramPump::spawn(&self.quic_connection, &self.ready_datagrams));
+                        datagram_pump = Some(DatagramPump::spawn(&self.quic_connection, &self.ready_datagrams, self.handoff.clone()));
                         Err(error)
                     }
 
                     uni_h3_stream = ready_uni_h3_streams.1.recv() => {
                         uni_h3_stream
                             .expect("Sender cannot be dropped")
-                            .and_then(|stream| self.handle_uni_h3_stream(stream))
+                            .and_then(|stream| self.handle_uni_h3_stream(*stream))
                     }
 
                     bi_h3_stream = ready_bi_h3_streams.1.recv() => {
                         bi_h3_stream
                             .expect("Sender cannot be dropped")
-                            .and_then(|(stream, first_frame)| {
+                            .and_then(|pair| {
+                                let (stream, first_frame) = *pair;
                                 self.handle_bi_h3_stream(stream, first_frame)
                             })
                     }
@@ -750,7 +878,7 @@ mod worker {
                         match stream_session {
                             Some(stream_session) => {
                                 if self.connect_stream.is_empty() {
-                                    self.connect_stream.set_stream(stream_session);
+                                    self.connect_stream.set_stream(*stream_session);
                                 }
                                 Ok(())
                             }
@@ -802,7 +930,7 @@ mod worker {
             session_command: SessionCommand,
         ) -> Result<(), DriverError> {
             match session_command {
-                SessionCommand::Close(close) => self.close_session(close).await,
+                SessionCommand::Close(close) => self.close_session(*close).await,
                 SessionCommand::Drain => {
                     self.write_capsule(DrainWebTransportSession::new().to_capsule().into_frame())
                         .await;
@@ -856,7 +984,7 @@ mod worker {
         fn collect_registered_session(&mut self) {
             if self.connect_stream.is_empty() {
                 if let Some(stream_session) = self.ready_sessions.try_recv() {
-                    self.connect_stream.set_stream(stream_session);
+                    self.connect_stream.set_stream(*stream_session);
                 }
             }
         }
@@ -970,8 +1098,8 @@ mod worker {
 
         async fn accept_uni(
             quic_connection: &quinn::Connection,
-            ready_uni_h3_streams: &mpsc::Sender<Result<StreamUniRemoteH3, DriverError>>,
-            ready_uni_wt_streams: &mpsc::Sender<StreamUniRemoteWT>,
+            ready_uni_h3_streams: &mpsc::Sender<Result<Box<StreamUniRemoteH3>, DriverError>>,
+            ready_uni_wt_streams: &mpsc::Sender<Box<StreamUniRemoteWT>>,
         ) -> Result<(), DriverError> {
             trace!("H3 uni queue capacity: {}", ready_uni_h3_streams.capacity());
             let h3_slot = ready_uni_h3_streams
@@ -1010,9 +1138,9 @@ mod worker {
 
                     if matches!(stream_kind, StreamKind::WebTransport) {
                         let stream_wt = stream_h3.upgrade();
-                        wt_slot.send(stream_wt);
+                        wt_slot.send(Box::new(stream_wt));
                     } else {
-                        h3_slot.send(Ok(stream_h3));
+                        h3_slot.send(Ok(Box::new(stream_h3)));
                     }
                 }
                 .instrument(debug_span!("Stream", "id={}", stream_id)),
@@ -1025,9 +1153,9 @@ mod worker {
             quic_connection: &quinn::Connection,
             qpack_decoder_state: QpackDecoderState,
             ready_bi_h3_streams: &mpsc::Sender<
-                Result<(StreamBiRemoteH3, Frame<'static>), DriverError>,
+                Result<Box<(StreamBiRemoteH3, Frame<'static>)>, DriverError>,
             >,
-            ready_bi_wt_streams: &mpsc::Sender<StreamBiRemoteWT>,
+            ready_bi_wt_streams: &mpsc::Sender<Box<StreamBiRemoteWT>>,
         ) -> Result<(), DriverError> {
             trace!("H3 bi queue capacity: {}", ready_bi_h3_streams.capacity());
             let h3_slot = ready_bi_h3_streams
@@ -1079,10 +1207,10 @@ mod worker {
                     match frame.session_id() {
                         Some(session_id) => {
                             let stream_wt = stream_h3.upgrade(session_id);
-                            wt_slot.send(stream_wt);
+                            wt_slot.send(Box::new(stream_wt));
                         }
                         None => {
-                            h3_slot.send(Ok((stream_h3, frame)));
+                            h3_slot.send(Ok(Box::new((stream_h3, frame))));
                         }
                     }
                 }
@@ -1095,12 +1223,19 @@ mod worker {
         async fn accept_datagram(
             quic_connection: &quinn::Connection,
             ready_datagrams: &mpsc::Sender<Datagram>,
+            pump: Option<(&Handoff, &std::sync::Weak<()>)>,
         ) -> Result<(), DriverError> {
             let slot = match ready_datagrams.reserve().await {
                 Ok(slot) => slot,
                 Err(mpsc::error::SendError(_)) => return Err(DriverError::NotConnected),
             };
 
+            // Reserve before locking: the consumer may still need to take the
+            // queued item. Hold ownership through publication for FIFO.
+            let mut gate = match pump {
+                Some((handoff, _)) => Some(handoff.acquire().await?),
+                None => None,
+            };
             let quic_dgram = quic_connection
                 .read_datagram()
                 .await
@@ -1116,7 +1251,11 @@ mod worker {
                 datagram.session_id()
             );
 
+            if let (Some(state), Some((_, owner))) = (&mut gate, pump) {
+                state.owner = owner.clone();
+            }
             slot.send(datagram);
+            drop(gate);
 
             Ok(())
         }
@@ -1198,7 +1337,7 @@ mod worker {
                         }
                     };
 
-                    match self.ready_sessions.try_send(stream_session) {
+                    match self.ready_sessions.try_send(Box::new(stream_session)) {
                         Ok(()) => {}
                         Err(TrySendError::Full(mut stream)) => {
                             debug!("Discarding session request: sessions queue is full");
@@ -1259,7 +1398,7 @@ mod worker {
                     .configure(peer_max_table_capacity, MAX_QPACK_TABLE_CAPACITY);
             }
 
-            match self.ready_settings.try_send(settings) {
+            match self.ready_settings.try_send(Box::new(settings)) {
                 Ok(()) => Ok(()),
                 Err(mpsc::error::TrySendError::Closed(_)) => Err(DriverError::NotConnected),
                 Err(mpsc::error::TrySendError::Full(_)) => {
@@ -1279,10 +1418,18 @@ pub(crate) mod utils;
 mod datagram_pump_tests {
     use super::worker::DatagramPump;
     use super::DriverError;
+    use std::time::Duration;
+    use tokio::time::timeout;
+    use wtransport_proto::error::ErrorCode;
 
     #[tokio::test]
     async fn pump_outcome_reraises_a_panic_instead_of_reporting_a_disconnect() {
-        let join = tokio::spawn(async { panic!("pump exploded") }).await;
+        let join = timeout(
+            Duration::from_secs(1),
+            tokio::spawn(async { panic!("pump exploded") }),
+        )
+        .await
+        .expect("pump panic join");
         let caught = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
             let _: DriverError = DatagramPump::outcome(join.map(|()| DriverError::NotConnected));
         }));
@@ -1292,15 +1439,31 @@ mod datagram_pump_tests {
 
     #[tokio::test]
     async fn pump_outcome_passes_errors_through_and_maps_cancellation_to_not_connected() {
-        let ok = tokio::spawn(async { DriverError::NotConnected }).await;
-        assert!(matches!(
-            DatagramPump::outcome(ok),
-            DriverError::NotConnected
-        ));
+        for error in [
+            DriverError::NotConnected,
+            DriverError::Proto(ErrorCode::Datagram),
+        ] {
+            let protocol = matches!(error, DriverError::Proto(_));
+            let ok = timeout(Duration::from_secs(1), tokio::spawn(async move { error }))
+                .await
+                .expect("pump return join");
+            assert!(
+                matches!(
+                    (protocol, DatagramPump::outcome(ok)),
+                    (false, DriverError::NotConnected)
+                        | (true, DriverError::Proto(ErrorCode::Datagram))
+                ),
+                "pump outcome must preserve returned error"
+            );
+        }
         let handle = tokio::spawn(std::future::pending::<DriverError>());
         handle.abort();
         assert!(matches!(
-            DatagramPump::outcome(handle.await),
+            DatagramPump::outcome(
+                timeout(Duration::from_secs(1), handle)
+                    .await
+                    .expect("aborted pump join")
+            ),
             DriverError::NotConnected
         ));
     }
@@ -1308,11 +1471,7 @@ mod datagram_pump_tests {
     #[tokio::test]
     async fn join_without_a_pump_never_resolves() {
         let mut none: Option<DatagramPump> = None;
-        let joined = tokio::time::timeout(
-            std::time::Duration::from_millis(50),
-            DatagramPump::join(&mut none),
-        )
-        .await;
+        let joined = timeout(Duration::from_millis(50), DatagramPump::join(&mut none)).await;
         assert!(joined.is_err());
     }
 }

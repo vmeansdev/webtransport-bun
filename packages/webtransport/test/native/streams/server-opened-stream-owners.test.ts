@@ -1,4 +1,5 @@
 import { expect, test } from "bun:test";
+import { WebTransportError } from "../../../src/index.js";
 import { openReadSink } from "../../../src/native/addon.js";
 import { sessionWebStreams } from "../../../src/native/server/server-internals.js";
 import { ServerSessionStreams } from "../../../src/native/session/server-session-streams.js";
@@ -169,7 +170,15 @@ test("server refuses stream opens before allocation once its session ends", asyn
 		0,
 		() => true,
 	);
-	await expect(open()).rejects.toMatchObject({ code: "E_SESSION_CLOSED" });
+	const refusal = await open().then(
+		() => null,
+		(e) => e,
+	);
+	expect(
+		refusal,
+		"closed server stream opens reject with WebTransportError",
+	).toBeInstanceOf(WebTransportError);
+	expect(refusal).toMatchObject({ code: "E_SESSION_CLOSED" });
 	expect(attempts).toBe(0);
 });
 

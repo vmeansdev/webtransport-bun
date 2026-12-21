@@ -1,4 +1,5 @@
 import { expect, test } from "bun:test";
+import { WebTransportError } from "../../src/shared/errors.js";
 import { sendDatagramMirrorChecked } from "../../src/native/datagrams/datagram-mirror-core.js";
 import { normalizeRingBytes } from "../../src/sink/sink.js";
 import { ServerBidiResource } from "../../src/native/streams/web-streams-server-resource.js";
@@ -32,25 +33,27 @@ test("session routes each probe to the right handle and stops forwarding after c
 	const closed = new Promise<{ code: number; reason: string }>((r) => {
 		resolve = r;
 	});
-	const discard = (name: string) => async (ms: number) => {
-		calls.push(name);
-		return ms;
+	let bidi = true;
+	let uni = 2;
+	const discard = (name: string, count: number) => async (ms: number) => {
+		calls.push(name + ":" + ms);
+		return count;
 	};
 	const handle = {
 		discardDatagram: async (ms?: number) => {
 			calls.push("one");
 			return ms === 31;
 		},
-		discardDatagrams: discard("many"),
-		discardBidiStreams: discard("bidi"),
-		discardUniStreams: discard("uni"),
+		discardDatagrams: discard("many", 2),
+		discardBidiStreams: discard("bidi", 3),
+		discardUniStreams: discard("uni", 4),
 		handleBidiProbe: async () => {
 			calls.push("probe bidi");
-			return true;
+			return bidi;
 		},
 		handleUniProbe: async () => {
 			calls.push("probe uni");
-			return 7;
+			return uni;
 		},
 		enableBidiDiscard() {
 			calls.push("enable bidi");
@@ -65,20 +68,40 @@ test("session routes each probe to the right handle and stops forwarding after c
 	const s = new NativeServerSession(handle as never, closed, 100);
 	expect(() => s.close({ code: 9 })).toThrow("close failed");
 	expect(await s.discardIncomingDatagram(31)).toBe(true);
-	expect(await s.discardIncomingDatagrams(32)).toBe(32);
-	expect(await s.discardIncomingBidiStreams(33)).toBe(33);
-	expect(await s.discardIncomingUniStreams(34)).toBe(34);
+	expect(
+		await s.discardIncomingDatagrams(32),
+		"actual discarded datagram count",
+	).toBe(2);
+	expect(
+		await s.discardIncomingBidiStreams(33),
+		"actual discarded bidi count",
+	).toBe(3);
+	expect(
+		await s.discardIncomingUniStreams(34),
+		"actual discarded uni count",
+	).toBe(4);
 	expect(await s.__handleIncomingBidiProbe()).toBe(true);
-	expect(await s.__handleIncomingUniProbe()).toBe(7);
+	expect(await s.__handleIncomingUniProbe(), "uni echo handled").toBe(2);
+	bidi = false;
+	uni = 1;
+	expect(await s.__handleIncomingBidiProbe(), "live bidi miss").toBe(false);
+	expect(await s.__handleIncomingUniProbe()).toBe(1);
+	uni = 0;
+	expect(await s.__handleIncomingUniProbe()).toBe(0);
+	expect(await s.discardIncomingDatagram(32)).toBe(false);
 	s.__enableIncomingBidiDiscard();
 	s.__enableIncomingUniDiscard();
 	expect(calls).toEqual([
 		"one",
-		"many",
-		"bidi",
-		"uni",
+		"many:32",
+		"bidi:33",
+		"uni:34",
 		"probe bidi",
 		"probe uni",
+		"probe bidi",
+		"probe uni",
+		"probe uni",
+		"one",
 		"enable bidi",
 		"enable uni",
 	]);
@@ -90,7 +113,10 @@ test("session routes each probe to the right handle and stops forwarding after c
 	expect(await s.discardIncomingDatagram(33)).toBeNull();
 	expect(await s.__handleIncomingBidiProbe()).toBe(false);
 	expect(await s.__handleIncomingUniProbe()).toBe(0);
-	expect(calls).toHaveLength(8);
+	expect(await s.discardIncomingDatagrams(32)).toBeNull();
+	expect(await s.discardIncomingBidiStreams(33)).toBeNull();
+	expect(await s.discardIncomingUniStreams(34)).toBeNull();
+	expect(calls).toHaveLength(12);
 });
 
 for (const end of ["dispose", "reset", "stopSending"] as const)
@@ -141,7 +167,8 @@ test("finish and abort preserve failure identity and release after a failed stop
 	);
 	teardownNativeBidiHandle(
 		{
-			stopSending() {
+			stopSending(code: number) {
+				events.push("stop:" + code);
 				throw Error("gone");
 			},
 			reset(code: number) {
@@ -155,7 +182,13 @@ test("finish and abort preserve failure identity and release after a failed stop
 		true,
 		null,
 	);
-	expect(events).toEqual(["finished", failure, 0, "dispose"]);
+	expect(events, "failed stop attempted before reset").toEqual([
+		"finished",
+		failure,
+		"stop:0",
+		0,
+		"dispose",
+	]);
 	expect(events[1]).toBe(failure);
 });
 
@@ -194,15 +227,29 @@ test("queued delivery hands off ownership up to the throwing callback and releas
 test("unsupported registry objects and inconsistent sink descriptors fail immediately", () => {
 	expect(() => serverInternals({})).toThrow(TypeError);
 	expect(() => sessionWebStreams({})).toThrow(TypeError);
-	const sab = new SharedArrayBuffer(1216),
+	const sab = new SharedArrayBuffer(192 + 2048),
 		dv = new DataView(sab);
 	const open = () =>
-		new SinkReader({ dataCapacity: 1024, flags: 0 } as never, sab);
+		new SinkReader(
+			{
+				version: 1,
+				dataCapacity: 1024,
+				flags: 0,
+				clock: "monotonic",
+				monotonicAnchorUs: 0,
+				wallAnchorUs: 0,
+				framing: null,
+			},
+			sab,
+		);
 	expect(open).toThrow(/E_SINK_BAD_BUFFER/);
-	dv.setUint32(0, 0x5754534b, true);
 	dv.setUint32(4, 1, true);
+	dv.setUint32(8, 1024, true);
+	dv.setUint32(16, 192, true);
+	expect(open, "bad sink magic alone").toThrow(/E_SINK_BAD_BUFFER/);
+	dv.setUint32(0, 0x5754534b, true);
 	dv.setUint32(8, 2048, true);
-	expect(open).toThrow(/capacity/);
+	expect(open).toThrow(/E_SINK_BAD_BUFFER: .*capacity/);
 	dv.setUint32(8, 1024, true);
 	expect(open).not.toThrow();
 	dv.setUint32(4, 2, true);
@@ -302,13 +349,27 @@ test("group diagnostics distinguish native backlog, active feeders and held byte
 });
 
 test("paced admission refuses unavailable or inactive native pacers", () => {
+	const diagnostics: string[] = [];
 	for (const handle of [
 		{},
 		{ sendDatagramMirrorPaced: () => ({ paced: false }) },
-	])
-		expect(() =>
-			sendServerMirrorPaced(handle as never, ["a"], Uint8Array.of(7)),
-		).toThrow(/E_UNSUPPORTED_ARGUMENT/);
+	]) {
+		let failure: unknown;
+		try {
+			sendServerMirrorPaced(handle as never, ["a"], Uint8Array.of(7));
+		} catch (e) {
+			failure = e;
+		}
+		expect(failure).toBeInstanceOf(WebTransportError);
+		expect((failure as WebTransportError).code).toBe("E_UNSUPPORTED_ARGUMENT");
+		expect((failure as WebTransportError).message).toContain(
+			"E_UNSUPPORTED_ARGUMENT",
+		);
+		diagnostics.push((failure as WebTransportError).message);
+	}
+	expect(diagnostics[1], "different pacer diagnostics").not.toBe(
+		diagnostics[0],
+	);
 	const sent: unknown[] = [];
 	const handle = {
 		sendDatagramMirrorPaced(ids: string[], bytes: Uint8Array) {

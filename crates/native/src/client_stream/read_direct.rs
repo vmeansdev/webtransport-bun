@@ -47,7 +47,7 @@ pub(super) async fn read_deferred_direct_batch(
         return Err(wt_from_reason("E_STREAM_RESET"));
     }
 
-    let budget = installed_budget(ctx.budget, ctx.deferred_budget)?;
+    let budget = installed_budget(ctx.budget)?;
     let max_bytes = resolve_batch_budget(requested_bytes, budget.as_ref());
 
     let _probe_direct = await_probe::enter(&await_probe::DIRECT_QUINN_READ);
@@ -76,16 +76,26 @@ pub(super) async fn read_deferred_direct_batch(
     };
     let n = chunk_bytes.len();
     if let Some(ref b) = budget {
-        if should_reset_on_oversized_chunk(n as u64, &Some(b.clone())) {
+        if should_reset_on_oversized_chunk(n as u64, Some(b)) {
             recv_stream.stop(0);
             drop(guard);
             ctx.ownership.end_direct_read_consumed();
             return Err(wt_from_reason("E_STREAM_RESET"));
         }
-        if !{
+        let reserved = {
             let _probe = await_probe::enter(&await_probe::DIRECT_BUDGET_WAIT);
-            b.reserve_or_wait(n as u64).await
-        } {
+            tokio::select! {
+                reserved = b.reserve_or_wait(n as u64) => reserved,
+                // A wait dropped here has reserved nothing.
+                _ = &mut notified => {
+                    recv_stream.stop(ctx.stop_code.load(Ordering::Acquire));
+                    drop(guard);
+                    ctx.ownership.end_direct_read_consumed();
+                    return Err(wt_from_reason("E_STREAM_RESET"));
+                }
+            }
+        };
+        if !reserved {
             recv_stream.stop(0);
             drop(guard);
             ctx.ownership.end_direct_read_consumed();
@@ -114,10 +124,10 @@ pub(super) async fn read_deferred_direct_batch(
         // a chunk in hand with nowhere to account it, and parking on the budget
         // mid-batch is exactly the wait this lever exists to remove. The excess
         // over what the read actually yields is given straight back.
-        if let Some(ref b) = budget {
-            if !b.try_reserve(want as u64) {
-                break;
-            }
+        if let Some(ref b) = budget
+            && !b.try_reserve(want as u64)
+        {
+            break;
         }
         let polled = poll_once(recv_stream.quic_stream_mut().read_chunk(want, true));
         // Pending means nothing more is queued, and EOF genuinely is sticky in

@@ -89,6 +89,34 @@ describe("signed IWA browser evidence", () => {
 		).toEqual([]);
 	});
 
+	for (const version of [1, 2]) {
+		it(`IWA v${version} accepts only missing or null executable metadata on either browser`, () => {
+			const c = version === 1 ? chromium : publishedIwaEvidence(chromium);
+			const b = version === 1 ? beta : publishedIwaEvidence(beta);
+			const records = (left: unknown, right: unknown) =>
+				problems(
+					[chromiumName, { ...c, browserExecutable: left }],
+					[betaName, { ...b, browserExecutable: right }],
+				);
+			for (const absent of [undefined, null]) {
+				expect(
+					records(absent, absent),
+					"accept missing and null overrides",
+				).toEqual([]);
+				for (const invalid of ["", false, 0, "/tmp/custom", "[redacted]"]) {
+					expect(
+						records(invalid, absent).join("\n"),
+						"reject Chromium override metadata",
+					).toContain("browserExecutable");
+					expect(
+						records(absent, invalid).join("\n"),
+						"reject Beta override metadata",
+					).toContain("browserExecutable");
+				}
+			}
+		});
+	}
+
 	it("records the executable actually selected for local diagnostics", () => {
 		const executablePath = "/opt/browser/chrome";
 		expect(iwaBrowserEvidence({})).toEqual({

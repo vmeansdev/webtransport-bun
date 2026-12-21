@@ -62,22 +62,32 @@ describe("native Node streams and streamsIdle", () => {
 		);
 		try {
 			const idle = () => session.metricsSnapshot().streamsIdle;
+			const active = () => session.metricsSnapshot().streamsActive;
 			const flowing = await session.createBidirectionalStream();
 			await write(flowing, 1);
 			// A pending read alone cannot be idle, even after the threshold.
 			flowing.on("data", () => {});
 			await Bun.sleep(PAST_MS);
+			expect(flowing.destroyed, "first flowing duplex stays open").toBe(false);
+			expect(active()).toBe(1);
+			expect(flowing.readableFlowing).toBe(true);
 			expect(idle()).toBe(0);
-
 			const unread = await session.createBidirectionalStream();
 			await write(unread, 2);
 			await Bun.sleep(PAST_MS);
+			expect(active()).toBe(2);
+			expect(unread.readableFlowing).not.toBe(true);
 			expect(idle()).toBe(1);
 
 			// Engage that exact stream and keep both reads parked long enough
 			// to distinguish sustained demand from a one-time activity bump.
 			unread.on("data", () => {});
 			await Bun.sleep(PAST_MS);
+			expect(active(), "both pending streams remain active").toBe(2);
+			expect([flowing.readableFlowing, unread.readableFlowing]).toEqual([
+				true,
+				true,
+			]);
 			expect(idle()).toBe(0);
 			flowing.destroy();
 			unread.destroy();

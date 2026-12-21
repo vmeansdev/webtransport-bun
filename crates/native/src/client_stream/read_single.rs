@@ -99,21 +99,28 @@ async fn read_deferred_direct_kept<H: ReadHandle>(
         return Ok(Some(None));
     };
     let n = chunk_bytes.len();
-    let budget = installed_budget(
-        handle.direct_ctx().budget,
-        handle.direct_ctx().deferred_budget,
-    )?;
+    let budget = installed_budget(handle.direct_ctx().budget)?;
     if let Some(ref b) = budget {
-        if should_reset_on_oversized_chunk(n as u64, &Some(b.clone())) {
+        if should_reset_on_oversized_chunk(n as u64, Some(b)) {
             recv_stream.stop(0);
             drop(guard);
             handle.direct_ctx().ownership.end_direct_read_consumed();
             return Err(wt_from_reason("E_STREAM_RESET"));
         }
-        if !{
+        let reserved = {
             let _probe = await_probe::enter(&await_probe::DIRECT_BUDGET_WAIT);
-            b.reserve_or_wait(n as u64).await
-        } {
+            tokio::select! {
+                reserved = b.reserve_or_wait(n as u64) => reserved,
+                // A wait dropped here has reserved nothing.
+                _ = &mut notified => {
+                    recv_stream.stop(handle.direct_ctx().stop_code.load(Ordering::Acquire));
+                    drop(guard);
+                    handle.direct_ctx().ownership.end_direct_read_consumed();
+                    return Err(wt_from_reason("E_STREAM_RESET"));
+                }
+            }
+        };
+        if !reserved {
             recv_stream.stop(0);
             drop(guard);
             handle.direct_ctx().ownership.end_direct_read_consumed();
@@ -213,7 +220,7 @@ async fn read_batch_unheld<H: ReadHandle>(
     }
     handle.ensure_bridge().await?;
     let direct = handle.direct_ctx();
-    let installed = installed_budget(direct.budget, direct.deferred_budget)?;
+    let installed = installed_budget(direct.budget)?;
     read_bridge_batch(
         handle.bridge_ctx(),
         resolve_batch_budget(max_bytes, installed.as_ref()),
@@ -274,12 +281,11 @@ async fn read_single_kept<H: ReadHandle>(handle: &H) -> Result<Option<PayloadBuf
                 .lock()
                 .ok()
                 .and_then(|guard| guard.clone());
-            if let Some(slot) = bridge.read_error_slot.or(deferred_slot.as_ref()) {
-                if let Ok(guard) = slot.lock() {
-                    if let Some(fault) = *guard {
-                        return Err(fault.into_napi());
-                    }
-                }
+            if let Some(slot) = deferred_slot
+                && let Ok(guard) = slot.lock()
+                && let Some(fault) = *guard
+            {
+                return Err(fault.into_napi());
             }
             None
         }

@@ -75,20 +75,60 @@ fn quic_aggregate_sums_every_stage_over_two_sessions() {
 fn latency_histogram_includes_each_bound_and_keeps_overflow_in_total() {
     use crate::histogram::LatencyHistogram;
     use std::time::Duration;
-    // docs/METRICS.md in milliseconds. One sample exactly at each le, then
-    // one nanosecond above. Only the total includes the final overflow.
-    let ms = [1u64, 5, 10, 25, 50, 100, 250, 500, 1000, 2500, 5000, 10000];
+    // Independent METRICS.md contract in microseconds.
+    let us = [
+        1u64, 5, 10, 25, 50, 100, 250, 500, 1000, 5000, 10000, 20000, 25000, 50000, 100000, 250000,
+        300000, 500000, 1000000, 2500000, 5000000, 10000000,
+    ];
+    assert_eq!(crate::histogram::BUCKETS, us.map(|n| n as f64 / 1e6));
     let h = LatencyHistogram::default();
-    for bound in ms {
-        h.observe(Duration::from_millis(bound));
-        h.observe(Duration::from_nanos(bound * 1_000_000 + 1));
+    assert_eq!(h.snapshot(), ([0; 22], 0, 0.0));
+    for bound in us {
+        for ns in [bound * 1000 - 1, bound * 1000, bound * 1000 + 1] {
+            h.observe(Duration::from_nanos(ns));
+        }
     }
+    let sum = us.iter().sum::<u64>() * 3000;
+    let expected = std::array::from_fn(|i| 3 * i as u64 + 2);
+    assert_eq!(h.snapshot(), (expected, 66, sum as f64 / 1e9));
+    assert_eq!(h.count(), 66);
+
+    assert_eq!(h.snapshot().2, sum as f64 / 1e9);
     assert_eq!(
-        h.cumulative_counts(),
-        [1, 3, 5, 7, 9, 11, 13, 15, 17, 19, 21, 23]
+        h.quiescent_sums_ns(),
+        [u128::from(sum); 2],
+        "exact nanoseconds across all histogram bounds"
     );
-    assert_eq!(h.count(), 24);
-    let sum = ms.iter().sum::<u64>() * 2_000_000 + 12;
-    assert_eq!(h.sum_nanos(), sum);
-    assert_eq!(h.sum_secs(), sum as f64 / 1e9);
+}
+
+#[test]
+fn histogram_sum_matches_the_same_population_during_recording() {
+    let h = crate::histogram::LatencyHistogram::default();
+    std::thread::scope(|scope| {
+        for _ in 0..2 {
+            scope.spawn(|| {
+                for _ in 0..5000 {
+                    h.observe(std::time::Duration::from_secs(1));
+                }
+            });
+        }
+        for _ in 0..5000 {
+            let (bins, n, sum) = h.snapshot();
+            assert_eq!(bins[17], 0);
+            assert_eq!(bins[18], n);
+            assert_eq!(n as f64, sum);
+        }
+    });
+    assert_eq!(h.snapshot().2, 10000.0);
+    h.observe(std::time::Duration::from_nanos(123));
+    assert_eq!(h.snapshot().2, 10000.000000123);
+    h.observe(std::time::Duration::from_nanos(u64::MAX));
+    h.observe(std::time::Duration::from_nanos(u64::MAX));
+    assert!(h.snapshot().2 > 36_000_000_000.0);
+    let expected_ns = 10_000_000_000_123u128 + 2 * u128::from(u64::MAX);
+    assert_eq!(
+        h.snapshot().2,
+        expected_ns as f64 / 1e9,
+        "wide histogram sum in seconds"
+    );
 }

@@ -65,6 +65,10 @@ v2 producer to obtain fresh evidence.
 Playwright selects its default Chromium and the `chrome-beta` channel for the
 release pair. Setting `WT_IWA_BROWSER_EXECUTABLE` records a `custom-executable`
 local diagnostic, including when a channel was also supplied.
+For either signed browser record, schemas v1 and v2 allow the
+`browserExecutable` field to be absent or JSON `null`. Both represent
+Playwright selection without an override. Any other value, including an
+empty string or redacted path, invalidates the release pair.
 
 ### Content is allowlisted
 
@@ -326,11 +330,13 @@ Campaign requirements:
    - missing segments
    - non-contiguous indices
    - failed segments
-   - gaps or overlap between segment time bounds
+   - gaps beyond the recorded maximum of at most 300,000 ms or overlaps greater than the 5,000 ms clock-skew allowance
    - commit drift
    - toolchain drift
    - seed/token drift
    - broken `previousFinalHash -> finalStateHash` chaining
+
+Each main load and its enclosing wall interval must cover the entire configured segment duration. The aggregate proof independently checks every wall interval. Extra time in a different segment cannot compensate for a short segment.
 
 Self-hosted runner requirements:
 
@@ -351,7 +357,9 @@ What the long-run harness now proves per segment:
 - certificate rotation followed by fresh reconnect traffic
 - final close/drain cleanup back to queue/task baseline
 
-Attach the segment JSON, CSV, stderr/stdout logs, and aggregate JSON to the candidate pre-release with `bun scripts/release-evidence.ts fetch --run <run-id> --artifact soak-aggregate-<duration>h-<commit> --claim soak-24h` (and likewise for each segment artifact and for `soak-72h`; the default entry id includes the artifact name, so a segment and its aggregate from one run do not collide), then `upload --execute`; the manifest entry is what `release-status.json` cites.
+Choose a short printable non-secret campaign seed, for example `ga1-soak24-a`. Avoid UUIDs and credential-like strings. Keep the seed fixed across segments. The 24h and 72h summaries include the first compiler version line and the SHA-256 digest of the complete banner. Compare the full raw toolchain across segments. Confirm the checkout is clean before starting. Only the numbered sample and heap sidecars are excluded from this source check alongside the existing artifact exclusions.
+
+Retain each segment JSON, CSV and stdout/stderr log in restricted workflow storage for chain verification. Keep raw records out of candidate attachments. Fetch only the validated aggregate using `bun scripts/release-evidence.ts fetch --run <run-id> --artifact soak-aggregate-24h-<commit> --claim soak-24h`. Use the 72h artifact and `soak-72h` claim for the other run. After verification, use `upload --execute` for the allowlisted aggregates. Cite their manifest entries in `release-status.json`.
 
 ## H7 hosted closure lane
 

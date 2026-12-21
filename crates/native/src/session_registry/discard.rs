@@ -1,6 +1,7 @@
 //! Native black-hole stream discard state per session direction.
 
 use super::*;
+use crate::stream_fault::DiscardFault;
 
 /// Shared result state for one native black-hole stream drain direction.
 ///
@@ -10,7 +11,8 @@ use super::*;
 /// short-lived load streams needlessly fragment the process allocator.
 struct StreamDiscardShared {
     completed: AtomicU64,
-    error: StdMutex<Option<String>>,
+    // Publish the cumulative count and the first failure under one lock.
+    error: StdMutex<Option<(u64, DiscardFault)>>,
     notify: Notify,
 }
 
@@ -57,11 +59,20 @@ impl StreamDiscardState {
         self.shared.completed.load(Ordering::Acquire)
     }
 
-    pub fn error(&self) -> Option<String> {
-        self.shared.error.lock().ok().and_then(|slot| slot.clone())
+    pub(crate) fn failures(&self) -> (u64, Option<DiscardFault>) {
+        let slot = self.shared.error.lock().unwrap_or_else(|e| e.into_inner());
+        match *slot {
+            None => (0, None),
+            Some((count, first)) => (count, Some(first)),
+        }
     }
 
-    pub fn record(&self, result: std::result::Result<(), String>) {
+    #[cfg(test)]
+    pub(crate) fn error(&self) -> Option<DiscardFault> {
+        self.failures().1
+    }
+
+    pub(crate) fn record(&self, result: std::result::Result<(), DiscardFault>) {
         self.record_inner(result, true);
     }
 
@@ -69,20 +80,20 @@ impl StreamDiscardState {
     /// parked N-API drain task for every stream. Direct discard callers read
     /// the cumulative counter at their bounded deadline; wrapper drains still
     /// use `record` so their queued-handle waiter remains responsive.
-    pub fn record_direct(&self, result: std::result::Result<(), String>) {
+    pub(crate) fn record_direct(&self, result: std::result::Result<(), DiscardFault>) {
         self.record_inner(result, false);
     }
 
-    fn record_inner(&self, result: std::result::Result<(), String>, notify: bool) {
+    fn record_inner(&self, result: std::result::Result<(), DiscardFault>, notify: bool) {
         match result {
             Ok(()) => {
                 self.shared.completed.fetch_add(1, Ordering::AcqRel);
             }
             Err(error) => {
-                if let Ok(mut slot) = self.shared.error.lock() {
-                    if slot.is_none() {
-                        *slot = Some(error);
-                    }
+                let mut slot = self.shared.error.lock().unwrap_or_else(|e| e.into_inner());
+                match slot.as_mut() {
+                    Some((count, _)) => *count = count.saturating_add(1),
+                    None => *slot = Some((1, error)),
                 }
             }
         }

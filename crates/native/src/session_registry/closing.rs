@@ -21,7 +21,7 @@ pub(crate) fn flush_wait(rtt: Duration) -> Duration {
 }
 
 /// Waits until every close this server's application made is out, each for at
-/// most [`flush_wait`] of its connection's round-trip time.
+/// most `flush_wait` of its connection's round-trip time.
 pub async fn wait_for_owner_closes(owner_server_id: u64) {
     // The shutdown signal wakes the accept loop before the N-API caller finishes
     // its sweep. Claim any remaining live entries before taking the flush snapshot.

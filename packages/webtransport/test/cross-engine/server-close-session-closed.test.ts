@@ -118,13 +118,12 @@ async function openClient(
 const pair = (info: CloseInfo) => ({ code: info.code, reason: info.reason });
 
 async function waitForSessions(sessions: ServerSession[], n: number) {
-	await withTimeout(
-		(async () => {
-			while (sessions.length < n) await Bun.sleep(5);
-		})(),
-		WAIT_MS,
-		`${n} server sessions`,
-	);
+	const deadline = performance.now() + WAIT_MS;
+	while (sessions.length < n) {
+		if (performance.now() >= deadline)
+			throw new Error(`timeout waiting for ${n} server sessions`);
+		await Bun.sleep(5);
+	}
 }
 
 const ENGINES: Engine[] = ["native", "wasm"];
@@ -314,12 +313,21 @@ test("native shutdown schedules only a necessary callback deadline", async () =>
 				},
 				drainTimeoutMs: budget,
 			});
-			await withTimeout(close(), WAIT_MS, "callback drain");
-			const timers = schedule.mock.calls.flatMap((args, index) =>
-				args[1] === budget ? [schedule.mock.results[index]?.value] : [],
+			// Register the harness watchdog before starting close, so every timer
+			// installed during drain counts, including one with the wrong delay.
+			const done = Promise.withResolvers<void>();
+			const guarded = withTimeout(done.promise, WAIT_MS, "callback drain");
+			const start = schedule.mock.calls.length;
+			close().then(done.resolve, done.reject);
+			await guarded;
+			const timers = schedule.mock.calls.slice(start).map((args) => args[1]);
+			expect(timers, `drain timers during ${phase}`).toEqual(
+				phase === "pending" ? [budget] : [],
 			);
-			expect(timers).toHaveLength(phase === "pending" ? 1 : 0);
-			if (phase === "pending") expect(cancel).toHaveBeenCalledWith(timers[0]);
+			if (phase === "pending")
+				expect(cancel).toHaveBeenCalledWith(
+					schedule.mock.results[start]?.value,
+				);
 		}
 	} finally {
 		cancel.mockRestore();

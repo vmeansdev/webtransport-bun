@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { spawnSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -116,6 +117,26 @@ export function npmPublishIdentity(ctx: ProofContext): string[] {
 		problems.push("candidate-identity.json schemaVersion must be 1");
 	if (doc.candidateCommit !== ctx.commit)
 		problems.push("candidate-identity.json is bound to another commit");
+	const producer = ctx.producer;
+	if (!ctx.tag || doc.tag !== ctx.tag)
+		problems.push("candidate-identity.json tag does not match the candidate");
+	if (producer?.kind !== "github-actions")
+		problems.push("candidate-identity.json requires a release producer");
+	else {
+		if (doc.repository !== producer.repository)
+			problems.push("candidate-identity.json repository mismatch");
+		if (doc.releaseRunId !== producer.runId)
+			problems.push("candidate-identity.json release run mismatch");
+		if (doc.releaseRunAttempt !== producer.runAttempt)
+			problems.push("candidate-identity.json release attempt mismatch");
+		if (producer.artifact.name !== `npm-publish-input-${producer.runAttempt}`)
+			problems.push("candidate-identity.json artifact attempt mismatch");
+		if (
+			doc.workflowPath !== producer.workflowPath ||
+			producer.headSha !== ctx.commit
+		)
+			problems.push("candidate-identity.json release source mismatch");
+	}
 	if (doc.workflowPath !== ".github/workflows/release.yml")
 		problems.push(
 			"candidate-identity.json was not produced by the release workflow",
@@ -138,6 +159,17 @@ export function npmPublishIdentity(ctx: ProofContext): string[] {
 			"candidate-identity.json packageVersion is not the version stamped from its tag",
 		);
 	return problems;
+}
+
+// Match the producer's canonical JSON without importing its native addon.
+function canonicalSoakValue(value: unknown): unknown {
+	if (Array.isArray(value)) return value.map(canonicalSoakValue);
+	if (!isObject(value)) return value;
+	return Object.fromEntries(
+		Object.keys(value)
+			.sort((a, b) => a.localeCompare(b))
+			.map((key) => [key, canonicalSoakValue(value[key])]),
+	);
 }
 
 export function soakAggregate(
@@ -167,17 +199,69 @@ export function soakAggregate(
 		segments.some((s) => !isObject(s) || s.status !== "pass")
 	)
 		problems.push("aggregate lists a missing or failed segment");
-	// Segments run their workload for the full planned share of the campaign;
-	// a 2% allowance covers setup/teardown rounding, nothing more.
-	const required = spec.hours * 3600 * 0.98;
+	if (!isObject(doc.source) || doc.source.head !== ctx.commit)
+		problems.push("aggregate source head differs from candidate");
+	else if (doc.source.dirty !== false)
+		problems.push("aggregate source tree is dirty");
+	const seconds = spec.hours * 3600;
+	const count =
+		doc.runnerType === "self-hosted"
+			? 1
+			: doc.runnerType === "github-hosted"
+				? seconds / 17280
+				: 0;
+	if (!count || count !== doc.segmentCount)
+		problems.push("unexpected soak runner or campaign geometry");
+	// Every contributing main load must run for the full configured duration.
+	// Setup and teardown can only increase the enclosing wall interval.
+	if (doc.totalDurationSeconds !== seconds)
+		problems.push("aggregate configured duration differs from claim");
+	const maxGap = isObject(doc.thresholds) ? doc.thresholds.maxGapMs : null;
 	if (
-		typeof doc.totalDurationSeconds !== "number" ||
-		doc.totalDurationSeconds < required
+		typeof maxGap !== "number" ||
+		!Number.isSafeInteger(maxGap) ||
+		maxGap < 0 ||
+		maxGap > 300000
 	)
-		problems.push(`aggregate covers less than ${spec.hours}h of soak`);
+		problems.push("invalid campaign gap policy");
+	let previousEnd = 0;
+	for (const [offset, segment] of segments.entries()) {
+		if (!isObject(segment)) continue;
+		const { startedAtMs: start, endedAtMs: end } = segment;
+		const file = `soak-segment-${String(offset + 1).padStart(2, "0")}-of-${String(count).padStart(2, "0")}.json`;
+		if (segment.index !== offset + 1 || segment.file !== file)
+			problems.push("aggregate segment position or filename differs");
+		if (
+			!positiveInt(start) ||
+			!positiveInt(end) ||
+			end - start < (seconds / count) * 1000
+		)
+			problems.push("insufficient measured segment duration");
+		else {
+			if (
+				offset > 0 &&
+				typeof maxGap === "number" &&
+				(start < previousEnd - 5000 || start > previousEnd + maxGap)
+			)
+				problems.push("aggregate segment gap or overlap exceeds policy");
+			previousEnd = end;
+		}
+	}
 	if (!positiveInt(doc.datagramsSent))
 		problems.push("aggregate sent no datagrams");
-	if (typeof doc.aggregateHash !== "string")
-		problems.push("aggregate has no aggregateHash");
+	else if (
+		typeof doc.datagramsReceived !== "number" ||
+		!Number.isSafeInteger(doc.datagramsReceived) ||
+		doc.datagramsReceived < 0 ||
+		doc.datagramsReceived > doc.datagramsSent
+	)
+		problems.push("invalid aggregate datagram count");
+	else if (doc.deliveryRatio !== doc.datagramsReceived / doc.datagramsSent)
+		problems.push("aggregate delivery ratio differs from counters");
+	const { aggregateHash, ...payload } = doc;
+	const digest = createHash("sha256")
+		.update(JSON.stringify(canonicalSoakValue(payload)))
+		.digest("hex");
+	if (aggregateHash !== digest) problems.push("aggregate hash mismatch");
 	return problems;
 }

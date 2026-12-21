@@ -1302,6 +1302,20 @@ unstable `__TESTING__.serverInternals(server)` accessor (`docs/SPEC.md`,
 
 ### Fixed
 
+- Closing a WASM stream sink now wakes a blocked producer and waits for
+  its active reservation release before reporting exit. Concurrent close
+  calls wait for the same cleanup, including after a reset or session end.
+
+- A WASM stream sink now reports the committed wire position even when a
+  reset, session end or local close follows a write in the same turn.
+  Deliberately dropped records advance the offset once. Blocked writes
+  and unprocessed queued data do not advance it.
+
+- A full native client receive channel used to stall the reader and let
+  traffic accumulate in QUIC. The client now keeps pulling, drops the newest
+  arrival and increments `datagramsDroppedIncoming`. Send backpressure and
+  server admission limits are unchanged.
+
 - Native sessions release tracking records when the garbage collector reclaims
   their streams. A native `/portable` server now releases a stream handle at
   connection close even if the application keeps its read sink. Holding either
@@ -1411,6 +1425,46 @@ unstable `__TESTING__.serverInternals(server)` accessor (`docs/SPEC.md`,
   delivery failed: Closing` to stderr for every torn-down worker with a
   session (set `WEBTRANSPORT_LOG_EXPECTED_CHANNEL_CLOSES=1` to see it); any
   other delivery failure is still printed.
+
+- A worker terminated while it still held native client sessions, or a native
+  server it never closed, no longer leaves them open on Deno, which does not
+  finalize the handles at a worker's teardown: the session kept its
+  connection, and the server kept accepting, until the process exited. The
+  worker's environment teardown now closes the sessions with code 0 and the
+  server as `server.close()` would. A worker terminated while a
+  `server.close()` it started was still draining no longer aborts a Node
+  process: the close's promise settled into the torn-down worker. On Bun, which
+  finalizes the server handle at teardown, the close in flight now ends as
+  promptly as one that was awaited (it used to take about a second).
+
+- A worker (Node `worker_threads`, a Bun or Deno `Worker`) that writes to a
+  native stream no longer crashes the process. Each written chunk held a
+  reference into the worker that the addon released from the main thread
+  (V8 `Check failed: node->IsInUse()`, a segmentation fault, or a Bun trap);
+  the chunk is now copied when the write is made, as it was copied before
+  sending anyway.
+
+- A worker terminated, or a worker that calls `process.exit()`, while one of
+  its native promises is still pending no longer aborts a Node process or
+  crashes Bun. This covers session datagram sends and reads, stream opens and
+  accepts, drain and capacity waits, stream reads, writes and finishes, read
+  group reads and the server's TLS rotations. Each of these promises settled
+  through a napi-rs function that the worker's teardown had already freed,
+  or its operation read a native handle that the teardown had finalized
+  (Node `uv_mutex_lock` abort, a Bun segmentation fault). They now settle
+  through the same guarded path as `server.close()`. Resolve values and
+  rejection errors are unchanged, with one exception: an operation that
+  panics inside the addon now rejects with `E_INTERNAL: … ended unsettled`
+  instead of the napi-rs panic message.
+
+- Datagram sends parked on a full session queue, and the datagram receive
+  loops of sessions whose application is not reading, no longer slow every
+  other stream on the server. Each of them used to wake on every stream
+  receive release of the whole server, so 1024 parked sends made a stream
+  round trip twelve times slower and cut upload throughput from 41 to under
+  1 MiB/s, and a peer could cause the same by filling its own receive queue.
+  A waiter now wakes only for what can free it: its own session's releases,
+  or the server-wide budget while that budget is what holds it.
 
 - A W3C stream a `/portable` native server session opens and the application
   drops is collected and finished, as the SPEC says of every dropped native

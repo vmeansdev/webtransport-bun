@@ -2,28 +2,33 @@
 //! send bytes come back as the transport accepts them, and every failure path
 //! leaves the send counters at zero.
 
-use super::client_stream_tests::{loopback_pair_with, Loopback};
+use super::client_stream_tests::{Loopback, loopback_pair_with};
 use super::*;
-use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
 
 /// `maxQueuedBytesPerStream`: one write of this size fills the stream.
-const CAP: usize = 256 * 1024;
+pub(super) const CAP: usize = 256 * 1024;
 /// The peer's stream receive window: the transport accepts at most this much
 /// beyond what the peer has read, so a cap-sized chunk cannot go in whole.
 const WINDOW: usize = 32 * 1024;
 const STEP: u64 = 16 * 1024;
 const BOUND: Duration = Duration::from_secs(3);
 
-struct Rig {
+pub(super) struct Rig {
     lb: Loopback,
     budget: StreamBudget,
     handle: Arc<ClientUniSendHandle>,
+    pub(super) panic_owner: u64,
 }
 
 impl Rig {
     async fn new() -> Self {
+        Self::on(BridgeRuntime::Server { owner: 0 }, None).await
+    }
+
+    pub(super) async fn on(runtime: BridgeRuntime, guard: Option<StreamGuard>) -> Self {
         let mut transport = wtransport::config::QuicTransportConfig::default();
         transport.stream_receive_window((WINDOW as u32).into());
         let lb = loopback_pair_with(Some(transport)).await;
@@ -46,14 +51,19 @@ impl Rig {
             .expect("open")
             .await
             .expect("uni");
-        let (tx, state) =
-            spawn_uni_send_bridge_on(BridgeRuntime::Server, send, None, Some(budget.clone()));
+        let (tx, state) = spawn_uni_send_bridge_on(runtime, send, guard, Some(budget.clone()));
+        let panic_owner = crate::panic_guard::panic_owner(&**state.as_ref().expect("write state"));
         let handle = Arc::new(ClientUniSendHandle::new_with_budget_and_slot(
             tx,
             Some(budget.clone()),
             state,
         ));
-        Self { lb, budget, handle }
+        Self {
+            lb,
+            budget,
+            handle,
+            panic_owner,
+        }
     }
 
     /// Bytes the send half holds. The session has this one stream, so its
@@ -73,7 +83,7 @@ impl Rig {
         (session, global)
     }
 
-    async fn wait_queued(&self, what: &str, check: impl Fn(u64) -> bool) -> u64 {
+    pub(super) async fn wait_queued(&self, what: &str, check: impl Fn(u64) -> bool) -> u64 {
         let deadline = tokio::time::Instant::now() + BOUND;
         loop {
             let (queued, global) = self.queued();
@@ -88,12 +98,25 @@ impl Rig {
         }
     }
 
-    fn write(&self, bytes: Vec<u8>) -> tokio::task::JoinHandle<std::result::Result<(), String>> {
+    pub(super) fn write(
+        &self,
+        bytes: Vec<u8>,
+    ) -> tokio::task::JoinHandle<std::result::Result<(), String>> {
         let handle = Arc::clone(&self.handle);
         tokio::spawn(async move { handle.write_bytes(bytes).await.map_err(|e| e.reason) })
     }
 
-    async fn accept_peer(&self) -> wtransport::RecvStream {
+    pub(super) async fn wait_for_parked_write(&self) {
+        tokio::time::timeout(BOUND, async {
+            while self.budget.session_metrics.stream_send_line.len() != 1 {
+                tokio::time::sleep(Duration::from_millis(1)).await;
+            }
+        })
+        .await
+        .expect("second write must be waiting before peer termination");
+    }
+
+    pub(super) async fn accept_peer(&self) -> wtransport::RecvStream {
         tokio::time::timeout(BOUND, self.lb.server.accept_uni())
             .await
             .expect("the peer sees the stream in time")
@@ -101,7 +124,7 @@ impl Rig {
     }
 }
 
-fn payload(len: usize, seed: u8) -> Vec<u8> {
+pub(super) fn payload(len: usize, seed: u8) -> Vec<u8> {
     (0..len)
         .map(|i| (i as u8).wrapping_mul(31) ^ seed)
         .collect()
@@ -123,7 +146,7 @@ async fn read_exactly(peer: &mut wtransport::RecvStream, len: usize) -> Vec<u8> 
     got
 }
 
-async fn settled(
+pub(super) async fn settled(
     write: tokio::task::JoinHandle<std::result::Result<(), String>>,
 ) -> std::result::Result<(), String> {
     tokio::time::timeout(BOUND, write)
@@ -195,8 +218,10 @@ async fn a_second_write_is_admitted_once_the_first_16_kib_is_accepted() {
 async fn a_reset_mid_chunk_gives_back_the_rest_once() {
     let rig = Rig::new().await;
     settled(rig.write(payload(CAP, 4))).await.expect("admitted");
-    rig.wait_queued("part of the chunk was accepted", |q| q < CAP as u64)
-        .await;
+    rig.wait_queued("part of the chunk was accepted", |q| {
+        q > 0 && q < CAP as u64
+    })
+    .await;
     rig.handle.reset(7).expect("reset");
     assert_drained_once(&rig).await;
 }
@@ -209,18 +234,25 @@ async fn a_write_error_mid_chunk_records_the_fault_before_freeing_the_rest() {
     let rig = Rig::new().await;
     settled(rig.write(payload(CAP, 5))).await.expect("admitted");
     let mut peer = rig.accept_peer().await;
-    rig.wait_queued("part of the chunk was accepted", |q| q < CAP as u64)
-        .await;
+    rig.wait_queued("part of the chunk was accepted", |q| {
+        q > 0 && q < CAP as u64
+    })
+    .await;
     let parked = rig.write(payload(CAP, 6));
+    rig.wait_for_parked_write().await;
     peer.quic_stream_mut()
-        .stop(9u32.into())
+        .stop(
+            wtransport::quinn::VarInt::from_u64(
+                wtransport::proto::application_error::remap(9).into_inner(),
+            )
+            .unwrap(),
+        )
         .expect("stop sending");
     let outcome = settled(parked).await;
-    assert!(
-        outcome
-            .as_ref()
-            .is_err_and(|reason| reason.starts_with("E_STOP_SENDING")),
-        "{outcome:?}"
+    assert_eq!(
+        outcome,
+        Err("E_STOP_SENDING: stream stopped by peer (code 9)".to_string()),
+        "parked write must preserve peer stop code"
     );
     assert_drained_once(&rig).await;
 }
@@ -229,9 +261,12 @@ async fn a_write_error_mid_chunk_records_the_fault_before_freeing_the_rest() {
 async fn the_sessions_end_mid_chunk_fails_the_parked_write_and_frees_every_byte() {
     let rig = Rig::new().await;
     settled(rig.write(payload(CAP, 7))).await.expect("admitted");
-    rig.wait_queued("part of the chunk was accepted", |q| q < CAP as u64)
-        .await;
+    rig.wait_queued("part of the chunk was accepted", |q| {
+        q > 0 && q < CAP as u64
+    })
+    .await;
     let parked = rig.write(payload(CAP, 8));
+    rig.wait_for_parked_write().await;
     rig.lb.server.close(0u32.into(), b"");
     assert_eq!(settled(parked).await, Err("E_SESSION_CLOSED".to_string()));
     assert!(rig.budget.session_metrics.lifecycle.is_closed());

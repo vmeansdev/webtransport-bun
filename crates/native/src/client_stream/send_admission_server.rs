@@ -2,7 +2,7 @@
 //! one of them has had to wait for them.
 
 use super::send_admission::{
-    another_ready, first_ready, LineInner, LinePlace, Place, StreamRoom, StreamSendLine, Turn,
+    LineInner, LinePlace, Place, StreamRoom, StreamSendLine, Turn, another_ready, first_ready,
 };
 use super::send_budget::Tier;
 use crate::session_registry::SessionMetrics;
@@ -229,11 +229,11 @@ impl StreamSendLine {
         if inner.server_entry != Some(ticket) {
             return Offer::Stale;
         }
-        if let Some(first) = first_ready(&inner.places) {
-            if eligible(first, &session.queued_bytes_send) {
-                first.turn.notify_one();
-                return Offer::Woken;
-            }
+        if let Some(first) = first_ready(&inner.places)
+            && eligible(first, &session.queued_bytes_send)
+        {
+            first.turn.notify_one();
+            return Offer::Woken;
         }
         inner.server_entry = None;
         server.remove(ticket);
@@ -279,11 +279,21 @@ fn offer_front_wakes_only_the_current_ticket() {
         "current ticket must wake the eligible front"
     );
     assert!(woken());
-    assert_eq!(line.offer_front(obsolete, &session, &server), Offer::Stale);
+    {
+        // A broadcast only wakes registered waiters and leaves no permit.
+        let mut waiting = std::pin::pin!(place.turn().notified());
+        assert!(super::poll_once(waiting.as_mut()).is_none());
+        assert_eq!(line.offer_front(obsolete, &session, &server), Offer::Stale);
+        assert!(
+            super::poll_once(waiting.as_mut()).is_none(),
+            "obsolete offer woke a registered replacement"
+        );
+    }
     assert!(!woken(), "obsolete offer must not notify a replacement");
     assert_eq!(line.inner().server_entry, Some(current));
     assert_eq!(server.len(), 1);
     assert_eq!(server.entries().front().map(|e| e.ticket), Some(current));
     drop(place);
     assert!(server.is_empty());
+    assert!(server.entries().is_empty());
 }

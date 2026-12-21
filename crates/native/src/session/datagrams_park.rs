@@ -11,8 +11,8 @@ pub(crate) async fn send_datagram_for_session(id: &str, bytes: &[u8]) -> Result<
 
 /// A server `sendDatagram` from the call to its outcome.
 pub(crate) enum DatagramSend {
-    /// Settled at the call: sent (`None`) or refused with a code.
-    Settled(Option<&'static str>),
+    /// Settled at the call: sent or refused.
+    Settled(std::result::Result<(), SendRefusal>),
     /// Waiting for budget, in its session's send line since the call.
     Parked(Box<ParkedDatagramSend>),
 }
@@ -30,24 +30,35 @@ pub(crate) struct ParkedDatagramSend {
 /// than the order their futures first run in.
 pub(crate) fn begin_datagram_send(id: &str, bytes: &[u8]) -> DatagramSend {
     let Some(state) = session_registry::get_datagram_send_state(id) else {
-        return DatagramSend::Settled(Some("E_SESSION_CLOSED"));
+        return DatagramSend::Settled(Err(SendRefusal::SessionClosed));
     };
     // Counted here rather than at the binding: this is the parking path, so
     // the counter reads as "datagrams that needed an N-API promise", which is
     // the exposure this server has to the host-loop reference class.
-    state.1.datagram_sends_async.fetch_add(1, Ordering::Relaxed);
+    state
+        .metrics
+        .datagram_sends_async
+        .fetch_add(1, Ordering::Relaxed);
+    let started = Instant::now();
     match try_send_datagram_on_state(&state, bytes) {
-        Some(WOULD_BLOCK) => {}
+        Err(SendRefusal::WouldBlock) => {}
         settled => return DatagramSend::Settled(settled),
     }
-    let place = session_registry::SendLinePlace::join(&state.2, &state.4);
+    if !fits_path(&state.conn, bytes.len()) {
+        return DatagramSend::Settled(Err(SendRefusal::QueueFull));
+    }
+    let mut place = session_registry::SendLinePlace::join(&state.session_metrics);
     if place
-        .charge(bytes.len() as u64, state.3.max_queued_bytes_per_session)
+        .park_at_call(
+            &state.metrics,
+            bytes.len() as u64,
+            state.limits.max_queued_bytes_per_session,
+        )
         .is_err()
     {
-        return DatagramSend::Settled(Some("E_QUEUE_FULL"));
+        return DatagramSend::Settled(Err(SendRefusal::QueueFull));
     }
-    let deadline = Instant::now() + Duration::from_millis(state.3.backpressure_timeout_ms);
+    let deadline = started + Duration::from_millis(state.limits.backpressure_timeout_ms);
     DatagramSend::Parked(Box::new(ParkedDatagramSend {
         state,
         place,
@@ -58,8 +69,8 @@ pub(crate) fn begin_datagram_send(id: &str, bytes: &[u8]) -> DatagramSend {
 impl DatagramSend {
     pub(crate) async fn finish(self, bytes: &[u8]) -> Result<()> {
         match self {
-            Self::Settled(None) => Ok(()),
-            Self::Settled(Some(code)) => Err(napi::Error::from_reason(code)),
+            Self::Settled(Ok(())) => Ok(()),
+            Self::Settled(Err(refusal)) => Err(napi::Error::from_reason(refusal.code())),
             Self::Parked(parked) => {
                 let ParkedDatagramSend {
                     state,
@@ -115,28 +126,59 @@ pub(crate) async fn send_datagram_batch_for_session(
     // Every element of a batched send rides one N-API promise, so each one is
     // exposed to the host-loop reference class the single-send path counts.
     state
-        .1
+        .metrics
         .datagram_sends_async
         .fetch_add(prepared.items.len() as u64, Ordering::Relaxed);
     let deadline = Instant::now()
-        + Duration::from_millis(state.3.backpressure_timeout_ms.saturating_sub(elapsed_ms));
+        + Duration::from_millis(
+            state
+                .limits
+                .backpressure_timeout_ms
+                .saturating_sub(elapsed_ms),
+        );
     let place = place.as_ref();
     crate::datagram_batch::send_prepared(prepared, |bytes| {
         let state = &state;
         async move {
             send_datagram_on_state(state, &bytes, deadline, place)
                 .await
-                .map_err(|err| err.reason.clone())
+                .map_err(|err| err.reason)
         }
     })
     .await
 }
 
-/// A batch send's place in its session's send line, taken at the call;
-/// `None` when the session is gone (the batch then reports that itself).
-pub(crate) fn begin_datagram_batch(id: &str) -> Option<session_registry::SendLinePlace> {
-    let (_, _, sm, _, notify, _) = session_registry::get_datagram_send_state(id)?;
-    Some(session_registry::SendLinePlace::join(&sm, &notify))
+/// A batch send's place in its session's send line, taken at the call and
+/// charged with the `charge` bytes the batch will copy, before it copies them.
+/// Each element gives its share back as it takes its queued-byte reservation.
+/// `Ok(None)` when the session is gone (the batch then reports that itself);
+/// `QueueFull` when the charge would take the session's waiting bytes past
+/// `maxQueuedBytesPerSession` while any are charged.
+pub(crate) fn begin_datagram_batch(
+    id: &str,
+    charge: u64,
+) -> std::result::Result<Option<session_registry::SendLinePlace>, SendRefusal> {
+    let Some(session_registry::DatagramSendState {
+        session_metrics: sm,
+        limits,
+        ..
+    }) = session_registry::get_datagram_send_state(id)
+    else {
+        return Ok(None);
+    };
+    session_registry::SendLinePlace::join_charged_batch(
+        &sm,
+        charge,
+        limits.max_queued_bytes_per_session,
+    )
+    .map(Some)
+    .map_err(|_| SendRefusal::QueueFull)
+}
+
+/// Whether the session's path can carry `len` at all. Asked only of a send
+/// about to wait: the transport gives the same answer to one that goes out.
+fn fits_path(conn: &wtransport::Connection, len: usize) -> bool {
+    conn.max_datagram_size().is_none_or(|path| len <= path)
 }
 
 /// One datagram against an already-resolved session state and deadline.
@@ -146,22 +188,21 @@ async fn send_datagram_on_state(
     deadline: Instant,
     place: Option<&session_registry::SendLinePlace>,
 ) -> Result<()> {
-    let (conn, metrics, sm, limits, datagram_capacity_notify, lifecycle_closed) = state;
+    let session_registry::DatagramSendState {
+        conn,
+        metrics,
+        session_metrics: sm,
+        limits,
+        ..
+    } = state;
     let sz = bytes.len();
     if sz > limits.max_datagram_size {
         return Err(napi::Error::from_reason("E_QUEUE_FULL"));
     }
     let sz_u64 = sz as u64;
-    session_registry::reserve_datagram_capacity(
-        metrics,
-        sm,
-        datagram_capacity_notify,
-        lifecycle_closed,
-        limits,
-        sz_u64,
-        deadline,
-        place,
-    )
+    session_registry::reserve_datagram_capacity(state.capacity(), sz_u64, deadline, place, || {
+        fits_path(conn, sz)
+    })
     .await
     .map_err(|err| match err {
         session_registry::DatagramCapacityError::Closed => {
@@ -177,8 +218,8 @@ async fn send_datagram_on_state(
     let start = std::time::Instant::now();
     let result = conn
         .send_datagram(bytes)
-        .map_err(|_| napi::Error::from_reason("E_SESSION_CLOSED"));
-    metrics.release_datagram_capacity(&sm.queued_bytes, datagram_capacity_notify, sz_u64);
+        .map_err(|error| napi::Error::from_reason(SendRefusal::from_transport(&error).code()));
+    metrics.release_datagram_capacity(sm, sz_u64);
     result?;
     metrics.datagram_enqueue_histogram.observe(start.elapsed());
     metrics.datagrams_out.fetch_add(1, Ordering::Relaxed);

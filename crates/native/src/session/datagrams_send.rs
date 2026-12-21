@@ -2,10 +2,39 @@
 
 use super::*;
 
-/// Error code the non-parking send returns when the byte budget cannot fit the
-/// payload right now. Not a failure: the caller is expected to fall back to the
-/// parking send, which is the only path allowed to wait.
-pub(crate) const WOULD_BLOCK: &str = "E_WOULD_BLOCK";
+/// Why a datagram was not sent at the call.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum SendRefusal {
+    /// No byte budget right now, or sends already waiting. Not a failure: the
+    /// caller falls back to the parking send, the only path allowed to wait.
+    WouldBlock,
+    SessionClosed,
+    /// Too large for the session's limit or the path.
+    QueueFull,
+}
+
+impl SendRefusal {
+    /// The code JavaScript sees.
+    pub(crate) const fn code(self) -> &'static str {
+        match self {
+            Self::WouldBlock => "E_WOULD_BLOCK",
+            Self::SessionClosed => "E_SESSION_CLOSED",
+            Self::QueueFull => "E_QUEUE_FULL",
+        }
+    }
+
+    /// A refused transport send: a payload too long for the path is the
+    /// caller's, anything else means the session is over.
+    pub(super) fn from_transport(error: &wtransport::error::SendDatagramError) -> Self {
+        use wtransport::error::SendDatagramError;
+        match error {
+            SendDatagramError::TooLarge => Self::QueueFull,
+            SendDatagramError::NotConnected | SendDatagramError::UnsupportedByPeer => {
+                Self::SessionClosed
+            }
+        }
+    }
+}
 
 /// Send one datagram without ever waiting.
 ///
@@ -19,12 +48,15 @@ pub(crate) const WOULD_BLOCK: &str = "E_WOULD_BLOCK";
 /// synchronous, and the only asynchronous part of the old path was our own
 /// capacity wait.
 ///
-/// Returns `None` when the datagram was queued, `Some(WOULD_BLOCK)` when the
-/// caller should fall back to the parking send, and `Some(code)` for a real
-/// failure. It never rejects and never blocks the JS thread.
-pub(crate) fn try_send_datagram_for_session(id: &str, bytes: &[u8]) -> Option<&'static str> {
+/// `Err(WouldBlock)` means the caller should fall back to the parking send;
+/// any other refusal is final. It never rejects and never blocks the JS
+/// thread.
+pub(crate) fn try_send_datagram_for_session(
+    id: &str,
+    bytes: &[u8],
+) -> std::result::Result<(), SendRefusal> {
     let Some(state) = session_registry::get_datagram_send_state(id) else {
-        return Some("E_SESSION_CLOSED");
+        return Err(SendRefusal::SessionClosed);
     };
     try_send_datagram_on_state(&state, bytes)
 }
@@ -39,14 +71,20 @@ pub(crate) fn try_send_datagram_for_session(id: &str, bytes: &[u8]) -> Option<&'
 pub(crate) fn try_send_datagram_on_state(
     state: &session_registry::DatagramSendState,
     bytes: &[u8],
-) -> Option<&'static str> {
-    let (conn, metrics, sm, limits, datagram_capacity_notify, lifecycle_closed) = state;
+) -> std::result::Result<(), SendRefusal> {
+    let session_registry::DatagramSendState {
+        conn,
+        metrics,
+        session_metrics: sm,
+        limits,
+        lifecycle_closed,
+    } = state;
     let sz = bytes.len();
     if sz > limits.max_datagram_size {
-        return Some("E_QUEUE_FULL");
+        return Err(SendRefusal::QueueFull);
     }
     if lifecycle_closed.load(Ordering::Acquire) {
-        return Some("E_SESSION_CLOSED");
+        return Err(SendRefusal::SessionClosed);
     }
     let sz_u64 = sz as u64;
     // Behind a waiting send this one waits too, so it cannot overtake it.
@@ -60,27 +98,27 @@ pub(crate) fn try_send_datagram_on_state(
             )
             .is_ok()
     {
-        return Some(WOULD_BLOCK);
+        return Err(SendRefusal::WouldBlock);
     }
     let start = std::time::Instant::now();
     // Same order as the parking path: the reservation is released whatever the
     // send does, so a failed send cannot strand budget.
-    let sent = conn.send_datagram(bytes).is_ok();
-    metrics.release_datagram_capacity(&sm.queued_bytes, datagram_capacity_notify, sz_u64);
-    if !sent {
-        return Some("E_SESSION_CLOSED");
+    let sent = conn.send_datagram(bytes);
+    metrics.release_datagram_capacity(sm, sz_u64);
+    if let Err(error) = sent {
+        return Err(SendRefusal::from_transport(&error));
     }
     metrics.datagram_enqueue_histogram.observe(start.elapsed());
     metrics.datagrams_out.fetch_add(1, Ordering::Relaxed);
     sm.datagrams_out.fetch_add(1, Ordering::Relaxed);
-    None
+    Ok(())
 }
 
 /// Send one payload to many sessions across one N-API crossing.
 ///
 /// The whole call is this loop. Nothing awaits, so there is no deadline to
 /// divide and no way for one slow subscriber to hold the other 9,999: a target
-/// with no byte budget right now yields `E_WOULD_BLOCK` in the envelope and the
+/// with no byte budget right now yields `WouldBlock` in the envelope and the
 /// caller retries just that one on the parking send. The peak reservation
 /// across the call is **one payload** — reserving `N × len` would be nonsense
 /// against a per-session budget and a self-inflicted failure against the global
@@ -121,7 +159,7 @@ pub(crate) fn send_datagram_mirror_for_owner(
         let Some(state) =
             session_registry::get_datagram_send_state_for_owner(&targets[index], owner_server_id)
         else {
-            return Some("E_SESSION_CLOSED");
+            return Err(SendRefusal::SessionClosed);
         };
         try_send_datagram_on_state(&state, payload)
     })
@@ -142,8 +180,8 @@ pub(crate) fn send_datagram_mirror_for_owner(
 /// schedule by name and got the burst instead would have no way to tell.
 pub(crate) fn send_datagram_mirror_paced_for_owner(
     owner_server_id: u64,
-    targets: &[String],
-    payload: &[u8],
+    targets: Vec<String>,
+    payload: Vec<u8>,
     metrics: &crate::server_metrics::ServerMetrics,
 ) -> Option<crate::datagram_mirror::MirrorOutcome> {
     let cfg = crate::egress_pacer::config()?;
@@ -162,8 +200,8 @@ pub(crate) fn send_datagram_mirror_paced_for_owner(
 pub(crate) fn send_datagram_mirror_paced_with(
     cfg: &crate::egress_pacer::PacerConfig,
     owner_server_id: u64,
-    targets: &[String],
-    payload: &[u8],
+    targets: Vec<String>,
+    payload: Vec<u8>,
     metrics: &crate::server_metrics::ServerMetrics,
 ) -> crate::datagram_mirror::MirrorOutcome {
     metrics

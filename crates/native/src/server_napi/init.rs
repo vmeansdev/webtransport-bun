@@ -3,7 +3,7 @@
 use super::*;
 
 mod opts;
-use opts::{parse_server_opts, ServerOpts};
+use opts::{ServerOpts, parse_server_opts};
 
 impl ServerHandle {
     /// Test-only constructor that skips NAPI Env / JS callbacks.
@@ -15,18 +15,26 @@ impl ServerHandle {
         state: ServerRuntimeState,
     ) -> Self {
         Self {
-            server_id,
             port,
-            metrics,
-            session_tx: Mutex::new(None),
-            log_tx: Mutex::new(None),
-            state: Mutex::new(state),
+            core: Arc::new(ServerCore {
+                server_id,
+                metrics,
+                session_tx: Mutex::new(None),
+                log_tx: Mutex::new(None),
+                state: Mutex::new(state),
+                runtime: tokio::runtime::Handle::current(),
+                callbacks: Vec::new(),
+                closing: Default::default(),
+            }),
         }
     }
 
-    #[allow(clippy::too_many_arguments)]
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "takes the JS ServerHandle constructor arguments unchanged, as napi passes them"
+    )]
     pub(super) fn new_impl(
-        _env: Env,
+        mut env: Env,
         port: u32,
         host: String,
         debug: bool,
@@ -37,34 +45,35 @@ impl ServerHandle {
         on_session: JsFunction,
         log_fn: JsFunction,
     ) -> Result<Self> {
+        // Before the server exists, so a refused hook refuses the create.
+        let env_key = super::teardown::watch_env(&mut env)?;
         panic_guard::catch_panic(|| {
-            let session_tsfn = create_session_tsfn(on_session)?;
-            let log_tsfn = crate::log_callback_bridge(&log_fn)?;
+            let session_sink = session_callback_bridge(&on_session)?;
+            let log_sink = crate::log_callback_bridge(&log_fn)?;
+            let callbacks = vec![session_sink.abandon_handle(), log_sink.abandon_handle()];
 
             let session_tx = Some(crate::spawn_event_batcher(
                 crate::RUNTIME.handle(),
                 512,
                 64,
                 5,
-                crate::deliver_to_tsfn(session_tsfn),
+                session_sink,
             ));
             let log_tx = Some(crate::spawn_event_batcher(
                 crate::RUNTIME.handle(),
                 512,
                 128,
                 10,
-                crate::deliver_to_tsfn(log_tsfn),
+                log_sink,
             ));
 
             let metrics = Arc::new(ServerMetrics::default());
             let ServerOpts {
                 congestion_control,
-                enable_0rtt,
-                allow_early_session,
+                early_data,
                 qpack_max_table_capacity,
-                reuse_port,
+                sharing,
                 quic_lb,
-                steering,
                 pacer_config,
                 limits,
                 rate_limits,
@@ -90,32 +99,30 @@ impl ServerHandle {
                     .map_err(crate::server_tls::TlsRefusal::material)
             }
             .map_err(|refusal| napi::Error::from_reason(refusal.to_string()))?;
-            let (shutdown_tx, bound_port) = spawn_server_instance(
-                server_id,
-                Arc::clone(&metrics),
-                &limits,
-                &rate_limits,
-                &host,
-                port_u16,
-                &session_tx,
-                &log_tx,
-                Arc::clone(&tls_resolver),
-                congestion_control,
-                debug,
-                enable_0rtt,
-                allow_early_session,
-                qpack_max_table_capacity,
-                crate::server_spawn::BindOptions {
-                    reuse_port,
-                    quic_lb,
-                    steering,
-                    udp_send_buffer_bytes,
-                },
-                1,
-            )
-            .map_err(|msg| {
-                napi::Error::from_reason(format!("E_INTERNAL: server startup failed: {}", msg))
-            })?;
+            let (shutdown_tx, bound_port) =
+                spawn_server_instance(crate::server_spawn::ServerSpawn {
+                    server_id,
+                    metrics: Arc::clone(&metrics),
+                    limits,
+                    rate_limits,
+                    host,
+                    port: port_u16,
+                    session_tx: session_tx.clone(),
+                    log_tx: log_tx.clone(),
+                    tls_resolver: Arc::clone(&tls_resolver),
+                    congestion_control,
+                    debug,
+                    early_data,
+                    qpack_max_table_capacity,
+                    bind: crate::server_spawn::BindOptions {
+                        sharing,
+                        quic_lb,
+                        udp_send_buffer_bytes,
+                    },
+                })
+                .map_err(|msg| {
+                    napi::Error::from_reason(format!("E_INTERNAL: server startup failed: {}", msg))
+                })?;
             if let Some(cfg) = pacer_config {
                 // The server is up; now the configuration is the process's.
                 // Only a concurrent create from another JS thread can make this
@@ -130,10 +137,8 @@ impl ServerHandle {
                 }
             }
 
-            Ok(Self {
+            let core = Arc::new(ServerCore {
                 server_id,
-                // Prefer OS-reported bind port so port:0 surfaces a real listen port to JS.
-                port: u32::from(bound_port),
                 metrics,
                 session_tx: Mutex::new(session_tx),
                 log_tx: Mutex::new(log_tx),
@@ -142,50 +147,42 @@ impl ServerHandle {
                     tls_resolver,
                     explicit_default_cert: !tls_config.default_cert_pem.trim().is_empty()
                         && !tls_config.default_key_pem.trim().is_empty(),
-                    closed: false,
                 }),
+                runtime: crate::RUNTIME.handle().clone(),
+                callbacks,
+                closing: Default::default(),
+            });
+            super::teardown::note_open(&core, env_key);
+            Ok(Self {
+                // Prefer OS-reported bind port so port:0 surfaces a real listen port to JS.
+                port: u32::from(bound_port),
+                core,
             })
         })
     }
 }
 
-fn create_session_tsfn(
-    on_session: JsFunction,
-) -> Result<ThreadsafeFunction<Vec<SessionEvent>, ErrorStrategy::Fatal>> {
-    on_session
-        .create_threadsafe_function(
-            0,
-            |ctx: napi::threadsafe_function::ThreadSafeCallContext<Vec<SessionEvent>>| {
-                let mut arr = ctx.env.create_array_with_length(ctx.value.len())?;
-                for (i, event) in ctx.value.iter().enumerate() {
-                    let mut evt = ctx.env.create_object()?;
-                    match event {
-                        crate::SessionEvent::Accepted(v) => {
-                            evt.set("name", "session")?;
-                            evt.set("id", v.id.as_str())?;
-                            evt.set("peerIp", v.peer_ip.as_str())?;
-                            evt.set("peerPort", v.peer_port)?;
-                        }
-                        crate::SessionEvent::Closed { id, code, reason } => {
-                            evt.set("name", "session_closed")?;
-                            evt.set("id", id.as_str())?;
-                            if let Some(c) = code {
-                                evt.set("code", *c)?;
-                            }
-                            if let Some(r) = reason {
-                                evt.set("reason", r.as_str())?;
-                            }
-                        }
-                    }
-                    arr.set_element(i as u32, evt)?;
+fn session_callback_bridge(on_session: &JsFunction) -> Result<crate::TsfnSink<SessionEvent>> {
+    crate::tsfn_sink(on_session, "onSession", |env, event: &SessionEvent| {
+        let mut evt = env.create_object()?;
+        match event {
+            crate::SessionEvent::Accepted(v) => {
+                evt.set("name", "session")?;
+                evt.set("id", v.id.as_str())?;
+                evt.set("peerIp", v.peer_ip.as_str())?;
+                evt.set("peerPort", v.peer_port)?;
+            }
+            crate::SessionEvent::Closed { id, code, reason } => {
+                evt.set("name", "session_closed")?;
+                evt.set("id", id.as_str())?;
+                if let Some(c) = code {
+                    evt.set("code", *c)?;
                 }
-                Ok(vec![arr])
-            },
-        )
-        .map_err(|e| {
-            napi::Error::from_reason(format!(
-                "E_INTERNAL: failed to create onSession callback bridge: {}",
-                e
-            ))
-        })
+                if let Some(r) = reason {
+                    evt.set("reason", r.as_str())?;
+                }
+            }
+        }
+        Ok(evt)
+    })
 }

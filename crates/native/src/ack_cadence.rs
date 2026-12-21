@@ -13,7 +13,7 @@
 //! the client to relax how often *it* acks the server; nothing here changes
 //! how the server acks the client.
 //!
-//! [`WEBTRANSPORT_NATIVE_ACK_CADENCE`] selects the mode; `default` (also the
+//! `WEBTRANSPORT_NATIVE_ACK_CADENCE` selects the mode; `default` (also the
 //! value when unset) is byte-for-byte today's behaviour, `relaxed` widens
 //! `max_ack_delay` to 100 ms and configures ACK_FREQUENCY with an
 //! ack-eliciting threshold of 10. Registered campaign knob, exactly like
@@ -25,7 +25,7 @@ use wtransport::config::QuicTransportConfig;
 use wtransport::quinn::{AckFrequencyConfig, VarInt};
 
 const RELAXED_MAX_ACK_DELAY: Duration = Duration::from_millis(100);
-const RELAXED_ACK_ELICITING_THRESHOLD: u64 = 10;
+const RELAXED_ACK_ELICITING_THRESHOLD: u32 = 10;
 
 /// Server-side ACK cadence mode.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -93,7 +93,7 @@ pub(crate) fn apply(transport: &mut QuicTransportConfig, mode: AckCadenceMode) {
     }
     let mut ack_frequency_config = AckFrequencyConfig::default();
     ack_frequency_config
-        .ack_eliciting_threshold(VarInt::from_u64(RELAXED_ACK_ELICITING_THRESHOLD).unwrap())
+        .ack_eliciting_threshold(VarInt::from_u32(RELAXED_ACK_ELICITING_THRESHOLD))
         .max_ack_delay(Some(RELAXED_MAX_ACK_DELAY));
     transport.ack_frequency_config(Some(ack_frequency_config));
 }
@@ -120,10 +120,42 @@ mod tests {
 
     #[test]
     fn default_mode_leaves_the_transport_config_untouched() {
+        fn check(transport: &QuicTransportConfig) {
+            let debug = format!("{transport:?}");
+            assert!(
+                debug.contains("max_concurrent_bidi_streams: 17,"),
+                "custom bidi cap"
+            );
+            let ack = debug
+                .split_once("ack_frequency_config: Some(AckFrequencyConfig { ")
+                .and_then(|(_, rest)| rest.split_once(" })"))
+                .map(|(fields, _)| fields)
+                .expect("custom ACK present");
+            let fields: Vec<_> = ack.split(", ").collect();
+            assert!(
+                fields.contains(&"ack_eliciting_threshold: 7"),
+                "custom ACK threshold"
+            );
+            assert!(
+                fields.contains(&"max_ack_delay: Some(42ms)"),
+                "custom ACK delay"
+            );
+        }
         let mut transport = QuicTransportConfig::default();
+        transport.max_concurrent_bidi_streams(VarInt::from_u32(17));
+        let mut ack = AckFrequencyConfig::default();
+        ack.ack_eliciting_threshold(VarInt::from_u32(7))
+            .max_ack_delay(Some(Duration::from_millis(42)));
+        transport.ack_frequency_config(Some(ack));
+        check(&transport);
         let before = format!("{transport:?}");
         apply(&mut transport, AckCadenceMode::Default);
-        assert_eq!(format!("{transport:?}"), before);
+        check(&transport);
+        assert_eq!(
+            format!("{transport:?}"),
+            before,
+            "custom transport unchanged"
+        );
     }
 
     #[test]

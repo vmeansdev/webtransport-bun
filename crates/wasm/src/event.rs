@@ -172,6 +172,17 @@ impl WtEvent {
         }
     }
 
+    /// A session or connection close. The engine queues one past the event
+    /// item cap: dropping it would leave JS waiting on a `closed` that never
+    /// settles. Closes need no cap of their own: they are emitted as sessions
+    /// and connections end, and the limits bound how many exist.
+    pub(crate) fn is_close(&self) -> bool {
+        matches!(
+            self,
+            WtEvent::SessionClosed { .. } | WtEvent::ConnectionClosed { .. }
+        )
+    }
+
     /// Serialize as: tag(1) || conn varint || [event-specific fields].
     pub fn encode(&self) -> Vec<u8> {
         self.encode_with_host_token(None)

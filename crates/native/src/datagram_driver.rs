@@ -11,11 +11,7 @@ pub(crate) fn effective_mode() -> &'static str {
 }
 
 fn mode_name(pump: bool) -> &'static str {
-    if pump {
-        "pump"
-    } else {
-        "legacy"
-    }
+    if pump { "pump" } else { "legacy" }
 }
 
 #[cfg(test)]
@@ -45,26 +41,14 @@ mod tests {
         assert!(name.ends_with("::pump_tasks_end_with_their_connections"));
         for mode in ["pump", "legacy"] {
             let mut command = std::process::Command::new(std::env::current_exe().unwrap());
-            command.args(["--exact", &name]).env(CHILD, mode);
+            command.env(CHILD, mode);
             if mode == "pump" {
                 command.env_remove("WTRANSPORT_DATAGRAM_PUMP");
             } else {
                 command.env("WTRANSPORT_DATAGRAM_PUMP", "0");
             }
-            let mut child = command.spawn().expect("start isolated driver test");
-            let deadline = std::time::Instant::now() + Duration::from_secs(40);
-            loop {
-                if let Some(status) = child.try_wait().expect("poll driver test") {
-                    assert!(status.success(), "datagram driver {mode} failed");
-                    break;
-                }
-                if std::time::Instant::now() >= deadline {
-                    let _ = child.kill();
-                    let _ = child.wait();
-                    panic!("datagram driver {mode} child timed out");
-                }
-                std::thread::sleep(Duration::from_millis(10));
-            }
+            crate::lib_tests::run_exact_child(command, &name, Duration::from_secs(40))
+                .unwrap_or_else(|e| panic!("datagram driver {mode}: {e}"));
         }
     }
 

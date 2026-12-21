@@ -1,18 +1,21 @@
 //! Unidirectional receive stream N-API handle struct, Drop, and thin N-API surface.
 
+use super::bidi_handle::{STREAM_UNSETTLED, read_outcome};
 use super::*;
 use crate::error::WtResult;
+use crate::promise_napi::SpawnSettled;
 use crate::read_ownership::ReadOwnership;
 use crate::stream_sink::{NativeStreamSinkOptions, StreamSinkOpenInfo, StreamSinkStatsSnapshot};
 use napi::bindgen_prelude::Either;
-use napi::{Env, JsTypedArray};
+use napi::{Env, JsObject, JsTypedArray, Result};
 use napi_derive::napi;
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
-use tokio::sync::{mpsc, oneshot, Mutex as TokioMutex, Notify};
+use tokio::sync::{Mutex as TokioMutex, Notify, mpsc, oneshot};
 
-#[napi]
-pub struct ClientUniRecvHandle {
+/// A uni receive stream's state, shared by its N-API handle and every read
+/// or wait the handle started; see [`super::bidi_handle::BidiStreamCore`].
+pub struct UniRecvCore {
     /// Authoritative state of the readable half; see [`ReadOwnership`].
     pub(super) read_ownership: ReadOwnership,
     /// Runtime for the lazily-spawned read bridge (see [`BridgeRuntime`]).
@@ -23,7 +26,6 @@ pub struct ClientUniRecvHandle {
     pub(super) sink: Mutex<Option<Arc<ActiveSink>>>,
     pub(super) read_rx: Mutex<Option<Arc<TokioMutex<mpsc::Receiver<StreamChunk>>>>>,
     pub(super) stop_tx: std::sync::Mutex<Option<oneshot::Sender<u32>>>,
-    pub(super) read_error_slot: Option<ReadErrorSlot>,
     pub(super) deferred_recv: Mutex<Option<(wtransport::RecvStream, StreamGuard)>>,
     /// Terminal event a batch consumed while still holding bytes; see
     /// [`TerminalLatch`].
@@ -33,8 +35,7 @@ pub struct ClientUniRecvHandle {
     pub(super) read_hold: ReadHold,
     /// The STOP_SENDING code, for a direct read that STOP_SENDING aborts.
     pub(super) read_stop_code: AtomicU32,
-    pub(super) budget: Mutex<Option<StreamBudget>>,
-    pub(super) deferred_budget: Mutex<Option<DeferredStreamBudgetConfig>>,
+    pub(super) budget: Mutex<BudgetSlot>,
     pub(super) deferred_read_error_slot: Mutex<Option<ReadErrorSlot>>,
     pub(super) read_abort: Notify,
     pub(super) read_aborted: AtomicBool,
@@ -47,6 +48,34 @@ pub struct ClientUniRecvHandle {
     pub(super) slot_watch: std::sync::OnceLock<Arc<AtomicBool>>,
 }
 
+#[napi]
+pub struct ClientUniRecvHandle {
+    core: Arc<UniRecvCore>,
+}
+
+impl ClientUniRecvHandle {
+    pub(super) fn from_core(core: UniRecvCore) -> Self {
+        Self {
+            core: Arc::new(core),
+        }
+    }
+
+    /// The state a call's future owns, as the N-API methods take it.
+    #[cfg(test)]
+    pub(super) fn core(&self) -> Arc<UniRecvCore> {
+        Arc::clone(&self.core)
+    }
+}
+
+impl std::ops::Deref for ClientUniRecvHandle {
+    type Target = UniRecvCore;
+
+    fn deref(&self) -> &UniRecvCore {
+        &self.core
+    }
+}
+
+/// See `ClientBidiStreamHandle`'s `Drop`.
 impl Drop for ClientUniRecvHandle {
     fn drop(&mut self) {
         mark_abandoned_receive(
@@ -61,29 +90,37 @@ impl Drop for ClientUniRecvHandle {
     }
 }
 
+/// See `ClientBidiStreamHandle`'s methods.
 #[napi]
 impl ClientUniRecvHandle {
-    #[napi]
-    pub async fn read(&self) -> Option<Either<crate::payload_buffer::PayloadBuffer, String>> {
-        match self.read_inner().await {
-            Ok(Some(buf)) => Some(Either::A(buf)),
-            Ok(None) => None,
-            Err(error) => Some(Either::B(error.reason.clone())),
-        }
+    #[napi(ts_return_type = "Promise<Uint8Array | string | null>")]
+    pub fn read(&self, env: Env) -> Result<JsObject> {
+        let core = Arc::clone(&self.core);
+        env.spawn_settled(STREAM_UNSETTLED, async move {
+            Ok(read_outcome(core.read_inner().await))
+        })
     }
 
-    #[napi]
-    pub async fn read_batch(&self, max_bytes: u32) -> Option<Either<CoalescedChunks, String>> {
-        match self.read_batch_inner(max_bytes).await {
-            Ok(Some(batch)) => Some(Either::A(batch)),
-            Ok(None) => None,
-            Err(error) => Some(Either::B(error.reason.clone())),
-        }
+    #[napi(ts_return_type = "Promise<Uint8Array | string | null>")]
+    pub fn read_batch(&self, env: Env, max_bytes: u32) -> Result<JsObject> {
+        let core = Arc::clone(&self.core);
+        env.spawn_settled(STREAM_UNSETTLED, async move {
+            Ok(read_outcome(core.read_batch_inner(max_bytes).await))
+        })
     }
 
-    #[napi]
-    pub async fn feed_read_group(&self, group_id: u32, key: u32, max_bytes: u32) -> Option<String> {
-        self.feed_read_group_inner(group_id, key, max_bytes).await
+    #[napi(ts_return_type = "Promise<string | null>")]
+    pub fn feed_read_group(
+        &self,
+        env: Env,
+        group_id: u32,
+        key: u32,
+        max_bytes: u32,
+    ) -> Result<JsObject> {
+        let core = Arc::clone(&self.core);
+        env.spawn_settled(STREAM_UNSETTLED, async move {
+            Ok(core.feed_read_group_inner(group_id, key, max_bytes).await)
+        })
     }
 
     #[napi]
@@ -101,9 +138,12 @@ impl ClientUniRecvHandle {
         self.sink_close_begin_inner()
     }
 
-    #[napi]
-    pub async fn sink_wait_exit(&self, timeout_ms: f64) -> bool {
-        self.sink_wait_exit_inner(timeout_ms).await
+    #[napi(ts_return_type = "Promise<boolean>")]
+    pub fn sink_wait_exit(&self, env: Env, timeout_ms: f64) -> Result<JsObject> {
+        let core = Arc::clone(&self.core);
+        env.spawn_settled(STREAM_UNSETTLED, async move {
+            Ok(core.sink_wait_exit_inner(timeout_ms).await)
+        })
     }
 
     #[napi]
@@ -123,8 +163,7 @@ impl ClientUniRecvHandle {
 
     #[napi]
     pub fn dispose(&self) -> WtResult<()> {
-        self.dispose_resources();
-        self.release_live_counter();
+        self.dispose_now();
         Ok(())
     }
 }

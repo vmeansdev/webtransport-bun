@@ -1,4 +1,5 @@
 import type { DeclaredFile } from "../../release-evidence-content.ts";
+import type { Producer } from "../lib/types.ts";
 
 export const CLAIM_REGISTRY_RELATIVE_PATH = "docs/release-claims.json";
 
@@ -65,6 +66,8 @@ export type ClaimRegistry = { schemaVersion: 1; claims: RegisteredClaim[] };
 export type ProofMember = { name: string; data: Uint8Array };
 
 export type ProofContext = {
+	producer?: Producer;
+	tag?: string | null;
 	commit: string;
 	producerKind: "github-actions" | "local";
 	members: ProofMember[];

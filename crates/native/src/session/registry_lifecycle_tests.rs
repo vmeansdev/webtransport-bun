@@ -6,14 +6,16 @@ use super::*;
 // The native server's transport watcher still cleans up its own session ID.
 fn register_for_close_test(session: &LoopbackSession, owner: u64) -> String {
     let id = format!("registry-{owner}-{}", session.id);
-    let conn = session_registry::get(&session.id).expect("live session").0;
+    let conn = session_registry::get(&session.id)
+        .expect("live session")
+        .conn;
     session_registry::insert(
         id.clone(),
         owner,
         conn,
         Arc::clone(&session.metrics),
         crate::limits::Limits::default(),
-        false,
+        crate::session_registry::Arrival::Ordinary,
     );
     id
 }
@@ -74,7 +76,7 @@ async fn racing_local_close_and_peer_cleanup_leave_no_registry_owner() {
     tokio::time::timeout(Duration::from_secs(5), async {
         let session = start_loopback_session(unique_registry_owner()).await;
         let id = register_for_close_test(&session, owner);
-        let conn = session_registry::get(&id).unwrap().0;
+        let conn = session_registry::get(&id).unwrap().conn;
         session.conn.close_session(8, "peer done");
         conn.session_ended().await;
 
@@ -152,12 +154,14 @@ async fn closing_during_accepted_dispatch_still_delivers_the_closed_event() {
             accepted: Mutex::new(Some(accepted)),
         });
         let waker = Waker::from(Arc::clone(&observer));
-        assert!(observer
-            .events
-            .lock()
-            .unwrap()
-            .poll_recv(&mut Context::from_waker(&waker))
-            .is_pending());
+        assert!(
+            observer
+                .events
+                .lock()
+                .unwrap()
+                .poll_recv(&mut Context::from_waker(&waker))
+                .is_pending()
+        );
         let (metrics, _shutdown, port) = start_loopback_server(owner, &Default::default(), tx);
         let cfg = crate::client::insecure_loopback_client_config().unwrap();
         let endpoint = wtransport::Endpoint::client(cfg).unwrap();
@@ -210,7 +214,8 @@ async fn close_after_datagram_delivery_stops(peer_closes: bool) {
 
         // A local close drops the delivery receiver while its capsule is still
         // flushing. Stage those two events separately with a datagram in between.
-        let (datagrams, _, _) = session_registry::get_datagram_read_state(&session.id).unwrap();
+        let session_registry::DatagramReadState { rx: datagrams, .. } =
+            session_registry::get_datagram_read_state(&session.id).unwrap();
         datagrams.lock().await.close();
         client.send_datagram(b"one").unwrap();
         while metrics.datagrams_in.load(Ordering::Relaxed) == 0 {
@@ -258,7 +263,7 @@ async fn close_after_datagram_delivery_stops(peer_closes: bool) {
 #[tokio::test]
 async fn panic_watcher_isolates_live_sessions_by_scope() {
     use crate::panic_guard::PanicScope;
-    use crate::spawn_tracked::{spawn_with_watcher, TaskKind};
+    use crate::spawn_tracked::{TaskKind, spawn_with_watcher};
     async fn panic_at(owner: u64, scope: PanicScope) {
         let metrics = Arc::new(crate::server_metrics::ServerMetrics::default());
         spawn_with_watcher(metrics, owner, TaskKind::Stream, scope, async {

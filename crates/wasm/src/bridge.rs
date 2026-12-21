@@ -11,10 +11,11 @@ use std::collections::HashMap;
 use wasm_bindgen::prelude::*;
 use web_time::Instant;
 
-use crate::endpoint::WtEndpoint;
+use crate::endpoint::{EndpointOptions, WtEndpoint, ZeroRttMode};
 use crate::governor::{WasmLimits, WasmRateLimits};
 use crate::h3;
 use crate::handle::HandleAllocator;
+use quinn_proto::Side;
 
 thread_local! {
     static REGISTRY: RefCell<HashMap<u32, WtEndpoint>> = RefCell::new(HashMap::new());
@@ -152,12 +153,14 @@ fn apply_optional_wt_max_sessions(ep: &mut WtEndpoint, parsed: &serde_json::Valu
     }
 }
 
-/// Optional `enable0Rtt` (QUIC TLS 1.3 early data). Default false.
-fn parse_enable_0rtt(parsed: &serde_json::Value) -> bool {
-    parsed
-        .get("enable0Rtt")
-        .and_then(|v| v.as_bool())
-        .unwrap_or(false)
+/// Optional `enable0Rtt` (QUIC TLS 1.3 early data) and opt-in
+/// `shareProcess0RttTicketStore` (loopback). Both default false: no 0-RTT,
+/// and a per-endpoint store when it is on. Sharing without 0-RTT is refused
+/// with the facade's `E_INVALID_ARGUMENT` text.
+fn parse_zero_rtt(parsed: &serde_json::Value) -> Result<ZeroRttMode, String> {
+    let flag = |key| parsed.get(key).and_then(|v| v.as_bool()).unwrap_or(false);
+    ZeroRttMode::from_flags(flag("enable0Rtt"), flag("shareProcess0RttTicketStore"))
+        .map_err(|msg| format!("E_INVALID_ARGUMENT: {msg}"))
 }
 
 fn parse_congestion_control(
@@ -166,14 +169,6 @@ fn parse_congestion_control(
     crate::congestion::CongestionControlMode::parse(
         parsed.get("congestionControl").and_then(|v| v.as_str()),
     )
-}
-
-/// Opt-in process-shared 0-RTT ticket store (loopback). Default false = per-endpoint.
-fn parse_share_process_0rtt_ticket_store(parsed: &serde_json::Value) -> bool {
-    parsed
-        .get("shareProcess0RttTicketStore")
-        .and_then(|v| v.as_bool())
-        .unwrap_or(false)
 }
 
 /// Opt-in dynamic QPACK SETTINGS. Default disabled (0/0).
@@ -224,15 +219,6 @@ mod constructors_endpoint;
 mod constructors_peer;
 mod session_io;
 mod stream_tls_ops;
-
-#[allow(unused_imports)]
-pub use constructors_endpoint::*;
-#[allow(unused_imports)]
-pub use constructors_peer::*;
-#[allow(unused_imports)]
-pub use session_io::*;
-#[allow(unused_imports)]
-pub use stream_tls_ops::*;
 
 #[cfg(test)]
 #[path = "bridge_tests.rs"]

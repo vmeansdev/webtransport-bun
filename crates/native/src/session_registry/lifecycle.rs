@@ -155,7 +155,7 @@ fn mark_state_closed_and_notify(state: &SessionState) {
     // share the lifecycle's flag and notifier.
     state.session_metrics.lifecycle.close();
     state.stream_capacity_notify.notify_waiters();
-    state.datagram_capacity_notify.notify_waiters();
+    state.session_metrics.capacity_notify.notify_waiters();
     state.metrics.datagram_capacity_notify.notify_waiters();
     state.bidi_discard.wake();
     state.uni_discard.wake();

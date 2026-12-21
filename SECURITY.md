@@ -142,9 +142,6 @@ Each reviewed result is bound to its rule, numerical severity, path, source rang
 | Alert | Reviewed expression and justification |
 |---|---|
 | 49, 64–69 | The seven named `#[napi]` handle declarations use the pinned napi-rs implementation to recover their wrapped native object. The reported null value initializes an out-parameter. The generated wrapper checks the status of `napi_unwrap` before using the pointer returned for the heap-backed object. Each declaration has its own entry. |
-| 63 | The native diagnostic stderr hook includes a generated session correlation ID when `WEBTRANSPORT_NATIVE_STDERR_WARNINGS=1`. Its default is off. This review covers the recorded flow from that identifier. |
-| 70, 71 | The two Quinn debug assertions interpolate a minimum MTU and the numeric packet length required for a header protection sample. Both assertions format integers. |
-| 72 | The local test runner applies a developer-supplied `--ignore` glob with `Bun.Glob.match` to an enumerated test filename. The reported call implements the advertised CLI file selection. |
 
 Any suppression needs a justification, exact scope and a revisit date. Track temporarily accepted risk in an issue with an owner and target fix release. Broad rule or directory exclusions are prohibited.
 

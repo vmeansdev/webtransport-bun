@@ -45,11 +45,12 @@ fn a_session_opens_streams_up_to_its_cap_past_quinns_default_of_100() {
             .values()
             .next()
             .unwrap()
-            .connect_stream
+            .primary
+            .stream()
             .unwrap(),
     );
     for i in 0..150 {
-        let s = client.open_stream(cid, session, true);
+        let s = client.open_stream(cid, session, StreamKind::Bidi);
         assert!(s > 0, "stream {i}: {:?}", client.take_last_error());
         assert_eq!(client.stream_write(s as u32, b"x"), 1);
     }
@@ -84,10 +85,11 @@ fn quic_windows_follow_the_byte_budgets_as_on_native() {
                 .values()
                 .next()
                 .unwrap()
-                .connect_stream
+                .primary
+                .stream()
                 .unwrap(),
         );
-        let s = client.open_stream(cid, session, false) as u32;
+        let s = client.open_stream(cid, session, StreamKind::Uni) as u32;
         let mut written = 0;
         let mut drive = |server: &mut WtEndpoint, client: &mut WtEndpoint| {
             for _ in 0..400 {
@@ -143,37 +145,47 @@ fn every_client_config_applies_the_transport_derived_from_its_limits() {
         ..WasmLimits::default()
     };
     let rates = WasmRateLimits::default();
-    let accept_any = |enable_0rtt, share| {
-        WtEndpoint::new_with_limits_rate_limits_0rtt_and_ticket_share(
-            false,
+    let accept_any = |zero_rtt| {
+        WtEndpoint::with_options(
+            Side::Client,
             caddr,
             saddr,
-            limits.clone(),
-            rates.clone(),
-            enable_0rtt,
-            share,
+            EndpointOptions {
+                limits: limits.clone(),
+                rate_limits: rates.clone(),
+                zero_rtt,
+                ..EndpointOptions::default()
+            },
         )
     };
-    let pinned = |enable_0rtt, share| {
-        WtEndpoint::new_client_pinned_with_limits_rate_limits_0rtt_and_ticket_share(
+    let pinned = |zero_rtt| {
+        WtEndpoint::new_client_pinned_with_options(
             saddr,
             vec![[7u8; 32]],
-            limits.clone(),
-            rates.clone(),
-            enable_0rtt,
-            share,
+            EndpointOptions {
+                limits: limits.clone(),
+                rate_limits: rates.clone(),
+                zero_rtt,
+                ..EndpointOptions::default()
+            },
         )
     };
     type Build<'a> = Box<dyn Fn() -> Result<WtEndpoint, String> + 'a>;
     let clients: [(&str, Build); 5] = [
-        ("accept-any", Box::new(|| accept_any(false, false))),
-        ("accept-any 0-RTT", Box::new(|| accept_any(true, false))),
+        ("accept-any", Box::new(|| accept_any(ZeroRttMode::Off))),
+        (
+            "accept-any 0-RTT",
+            Box::new(|| accept_any(ZeroRttMode::Private)),
+        ),
         (
             "accept-any shared 0-RTT",
-            Box::new(|| accept_any(true, true)),
+            Box::new(|| accept_any(ZeroRttMode::SharedProcess)),
         ),
-        ("pinned", Box::new(|| pinned(false, false))),
-        ("pinned shared 0-RTT", Box::new(|| pinned(true, true))),
+        ("pinned", Box::new(|| pinned(ZeroRttMode::Off))),
+        (
+            "pinned shared 0-RTT",
+            Box::new(|| pinned(ZeroRttMode::SharedProcess)),
+        ),
     ];
     for (name, build) in &clients {
         for sessions in [1u64, 2] {
@@ -252,5 +264,51 @@ fn a_server_idle_timeout_closes_a_quiet_session_whose_client_pings_slower() {
     assert!(
         closed_at <= Duration::from_millis(2_000),
         "closed after {closed_at:?}, not at the 1.5 s idle timeout"
+    );
+}
+
+#[test]
+fn every_packet_of_one_drain_leaves_as_its_own_datagram() {
+    let (_server, mut client, cid) = establish_pair(1);
+    let session = u64::from(
+        client
+            .sessions
+            .values()
+            .next()
+            .unwrap()
+            .primary
+            .stream()
+            .unwrap(),
+    );
+    let s = client.open_stream(cid, session, StreamKind::Uni);
+    assert!(s > 0, "{:?}", client.take_last_error());
+    assert_eq!(client.stream_write(s as u32, &[7; 6000]), 6000);
+    let mut out = Vec::new();
+    client.poll_transmits(Instant::now(), &mut out);
+    assert!(out.len() >= 3, "6000 bytes left in {} datagrams", out.len());
+    // A scratch left dirty between polls would carry each packet into the
+    // next datagram as its prefix.
+    for pair in out.windows(2) {
+        assert!(
+            !pair[1].0.starts_with(&pair[0].0),
+            "a datagram carried the packet before it"
+        );
+    }
+}
+
+#[test]
+fn polling_transmits_reuses_the_endpoint_scratch() {
+    let (_server, mut client, _cid) = establish_pair(1);
+    // Sized past any MTU, so a correct drain never needs to grow it.
+    client.transmit_scratch.reserve(1 << 16);
+    let before = client.transmit_scratch.as_ptr();
+    let mut out = Vec::new();
+    for _ in 0..3 {
+        client.poll_transmits(Instant::now(), &mut out);
+    }
+    assert_eq!(
+        client.transmit_scratch.as_ptr(),
+        before,
+        "a poll replaced the transmit scratch"
     );
 }

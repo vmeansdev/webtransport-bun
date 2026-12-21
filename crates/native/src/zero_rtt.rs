@@ -19,7 +19,7 @@ use rustls::client::ClientSessionStore;
 use rustls::pki_types::ServerName;
 use sha2::{Digest, Sha256};
 use std::collections::{HashMap, VecDeque};
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
 
 /// Sizing for the shared resumption store (set on the shared config's
@@ -35,9 +35,6 @@ pub(super) type TicketQueue = VecDeque<rustls::client::Tls13ClientSessionValue>;
 pub(super) struct StoreInner {
     pub(super) kx_hints: HashMap<ServerName<'static>, rustls::NamedGroup>,
     pub(super) tickets: HashMap<ServerName<'static>, TicketQueue>,
-    /// Count of tickets taken that carried an early-data allowance, per
-    /// server. A delta across a connect means that connect offered 0-RTT.
-    pub(super) early_takes: HashMap<ServerName<'static>, u64>,
 }
 
 /// Take-once in-memory ticket store shared by every connect of one client
@@ -57,11 +54,6 @@ impl ZeroRttTicketStore {
             .unwrap_or_else(|poisoned| poisoned.into_inner())
     }
 
-    /// How many early-data-capable tickets have been taken for `server`.
-    pub fn early_take_count(&self, server: &ServerName<'static>) -> u64 {
-        *self.lock().early_takes.get(server).unwrap_or(&0)
-    }
-
     /// Move tickets out of this store (all servers, or one) for vault export.
     pub(super) fn drain_tickets(
         &self,
@@ -69,18 +61,12 @@ impl ZeroRttTicketStore {
     ) -> Vec<(ServerName<'static>, TicketQueue)> {
         let mut inner = self.lock();
         match server {
-            Some(name) => {
-                inner.early_takes.remove(name);
-                inner
-                    .tickets
-                    .remove(name)
-                    .map(|q| vec![(name.clone(), q)])
-                    .unwrap_or_default()
-            }
-            None => {
-                inner.early_takes.clear();
-                inner.tickets.drain().collect()
-            }
+            Some(name) => inner
+                .tickets
+                .remove(name)
+                .map(|q| vec![(name.clone(), q)])
+                .unwrap_or_default(),
+            None => inner.tickets.drain().collect(),
         }
     }
 
@@ -101,9 +87,13 @@ impl ZeroRttTicketStore {
         }
     }
 
+    /// Drops all but the newest ticket; false when there is none.
     #[cfg(test)]
-    pub(super) fn early_take_entries(&self) -> usize {
-        self.lock().early_takes.len()
+    pub(crate) fn keep_one_ticket(&self, server: &ServerName<'static>) -> bool {
+        self.lock().tickets.get_mut(server).is_some_and(|queue| {
+            queue.drain(..queue.len().saturating_sub(1));
+            !queue.is_empty()
+        })
     }
 
     #[cfg(test)]
@@ -150,12 +140,9 @@ impl ClientSessionStore for ZeroRttTicketStore {
         let mut inner = self.lock();
         if inner.tickets.len() >= MAX_SERVERS && !inner.tickets.contains_key(&server_name) {
             // Evict an arbitrary server rather than refusing new ones; new
-            // connectivity is worth more than a stale resumption entry. Its
-            // early-take counter goes with it so the map cannot outlive the
-            // tickets it describes.
+            // connectivity is worth more than a stale resumption entry.
             if let Some(evict) = inner.tickets.keys().next().cloned() {
                 inner.tickets.remove(&evict);
-                inner.early_takes.remove(&evict);
             }
         }
         let queue = inner.tickets.entry(server_name).or_default();
@@ -172,26 +159,25 @@ impl ClientSessionStore for ZeroRttTicketStore {
         &self,
         server_name: &ServerName<'_>,
     ) -> Option<rustls::client::Tls13ClientSessionValue> {
-        let owned = server_name.to_owned();
-        let mut inner = self.lock();
-        let value = inner.tickets.get_mut(&owned)?.pop_back()?;
-        if value.max_early_data_size() > 0 {
-            *inner.early_takes.entry(owned).or_insert(0) += 1;
-        }
-        Some(value)
+        self.lock()
+            .tickets
+            .get_mut(&server_name.to_owned())?
+            .pop_back()
     }
 }
 
+mod connect_tickets;
 mod shared_cache;
 mod vault;
-use shared_cache::{existing_store_for_identity, LruMap};
-pub use shared_cache::{shared_tls_for_identity, TlsIdentityKey, ZeroRttHandleState};
+pub use connect_tickets::ConnectTickets;
+use shared_cache::{LruMap, existing_store_for_identity};
 #[cfg(test)]
-use shared_cache::{shared_tls_in, SharedTlsCache};
+use shared_cache::{SharedTlsCache, shared_tls_in, shared_tls_with};
+pub use shared_cache::{TlsIdentityKey, ZeroRttHandleState, shared_tls_for_identity};
 #[cfg(test)]
 use vault::{
-    export_vault_inner, identity_from_opts_json, import_vault_inner, parse_vault_server_name,
-    stash_vault, take_vault, VaultCache,
+    VaultCache, export_vault_inner, identity_from_opts_json, import_vault_inner,
+    parse_vault_server_name, stash_vault, take_vault,
 };
 pub use vault::{export_zero_rtt_vault, import_zero_rtt_vault};
 

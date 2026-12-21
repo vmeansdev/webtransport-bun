@@ -6,22 +6,42 @@
 //! reaching into Quinn's private configuration fields.
 
 use crate::limits::Limits;
+use wtransport::quinn::VarInt;
 
-pub(crate) const QUIC_VARINT_MAX: u64 = (1u64 << 62) - 1;
 pub(crate) const DATAGRAM_CHANNEL_CAPACITY_CEILING: usize = 2048;
 pub(crate) const H1B_DATAGRAM_SEND_BUFFER_BYTES: usize = 64 * 1024;
 /// Per-connection cap on buffered inbound datagrams: at 30k sessions the 64 KiB
 /// cap dropped the oldest datagrams under read-task contention.
 pub(crate) const H1B_DATAGRAM_RECEIVE_BUFFER_BYTES: usize = 256 * 1024;
 
+/// A QUIC flow-control window, clamped once to `1..=VarInt::MAX`.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) struct QuicWindow(VarInt);
+
+impl QuicWindow {
+    pub(crate) fn clamped(value: u64) -> Self {
+        // from_u64 refuses exactly the values above VarInt::MAX, so the
+        // fallback is the upper clamp.
+        Self(VarInt::from_u64(value.max(1)).unwrap_or(VarInt::MAX))
+    }
+
+    pub(crate) fn get(self) -> u64 {
+        self.0.into_inner()
+    }
+
+    pub(crate) fn varint(self) -> VarInt {
+        self.0
+    }
+}
+
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) struct TransportMemoryPolicy {
     /// Maximum peer bytes advertised for one incoming stream.
-    pub(crate) stream_receive_window: u64,
+    pub(crate) stream_receive_window: QuicWindow,
     /// Maximum peer bytes advertised across all incoming streams.
-    pub(crate) receive_window: u64,
+    pub(crate) receive_window: QuicWindow,
     /// Maximum unacknowledged outgoing stream bytes.
-    pub(crate) send_window: u64,
+    pub(crate) send_window: QuicWindow,
     /// H1b-owned transport datagram setting. `None` means keep Quinn's default.
     pub(crate) datagram_receive_buffer_size: Option<usize>,
     /// H1b-owned transport datagram setting. `None` means keep Quinn's default.
@@ -37,7 +57,7 @@ impl TransportMemoryPolicy {
         // else: the byte governors, and with them the datagram channel below,
         // keep whatever the caller configured. The payload floor still applies
         // so a window can never be smaller than one datagram.
-        let stream_receive_window = clamp_quic_window(
+        let stream_receive_window = QuicWindow::clamped(
             limits
                 .stream_receive_window
                 .unwrap_or(limits.max_queued_bytes_per_stream)
@@ -47,9 +67,9 @@ impl TransportMemoryPolicy {
         // cover one stream — the invariant the derived path has always held.
         let session_window = limits
             .max_queued_bytes_per_session
-            .max(stream_receive_window);
-        let receive_window = clamp_quic_window(limits.receive_window.unwrap_or(session_window));
-        let send_window = clamp_quic_window(limits.send_window.unwrap_or(session_window));
+            .max(stream_receive_window.get());
+        let receive_window = QuicWindow::clamped(limits.receive_window.unwrap_or(session_window));
+        let send_window = QuicWindow::clamped(limits.send_window.unwrap_or(session_window));
         let datagram_channel_capacity = ceil_div(
             limits.max_queued_bytes_per_session.max(1),
             max_datagram_size,
@@ -102,20 +122,11 @@ impl TransportMemoryPolicy {
     }
 
     pub(crate) fn apply_flow_control(&self, config: &mut wtransport::config::QuicTransportConfig) {
-        let stream =
-            wtransport::quinn::VarInt::from_u64(clamp_quic_window(self.stream_receive_window))
-                .unwrap_or(wtransport::quinn::VarInt::MAX);
-        let receive = wtransport::quinn::VarInt::from_u64(clamp_quic_window(self.receive_window))
-            .unwrap_or(wtransport::quinn::VarInt::MAX);
         config
-            .stream_receive_window(stream)
-            .receive_window(receive)
-            .send_window(clamp_quic_window(self.send_window));
+            .stream_receive_window(self.stream_receive_window.varint())
+            .receive_window(self.receive_window.varint())
+            .send_window(self.send_window.get());
     }
-}
-
-fn clamp_quic_window(value: u64) -> u64 {
-    value.clamp(1, QUIC_VARINT_MAX)
 }
 
 fn ceil_div(numerator: u64, denominator: u64) -> u64 {

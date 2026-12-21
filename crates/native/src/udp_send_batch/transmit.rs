@@ -139,14 +139,12 @@ impl std::ops::Deref for QueuedTransmit {
 pub(crate) fn wrap(
     inner: Arc<dyn AsyncUdpSocket>,
     flusher_socket: std::net::UdpSocket,
+    witness: &crate::socket_witness::SocketWitness,
 ) -> io::Result<Arc<dyn AsyncUdpSocket>> {
     let batch = configured_batch().unwrap_or(MIN_BATCH);
-    Ok(Arc::new(BatchedUdpSocket::spawn(
-        inner,
-        flusher_socket,
-        batch,
-        configured_wait(),
-    )?))
+    let socket = BatchedUdpSocket::spawn(inner, flusher_socket, batch, configured_wait())?;
+    witness.record_token(&socket.release);
+    Ok(Arc::new(socket))
 }
 
 /// A quinn runtime that batches the sockets it wraps; everything else is
@@ -155,11 +153,12 @@ pub(crate) fn wrap(
 /// path wraps inside `SplitRuntime::wrap_udp_socket`).
 pub(crate) struct BatchedRuntime<R> {
     inner: R,
+    socket: Arc<crate::socket_witness::SocketWitness>,
 }
 
 impl<R> BatchedRuntime<R> {
-    pub(crate) fn new(inner: R) -> Self {
-        Self { inner }
+    pub(crate) fn new(inner: R, socket: Arc<crate::socket_witness::SocketWitness>) -> Self {
+        Self { inner, socket }
     }
 }
 
@@ -189,8 +188,9 @@ impl<R: wtransport::quinn::Runtime> wtransport::quinn::Runtime for BatchedRuntim
             None => None,
         };
         let inner = self.inner.wrap_udp_socket(sock)?;
+        self.socket.record_socket(&inner);
         match flusher_socket {
-            Some(raw) => wrap(inner, raw),
+            Some(raw) => wrap(inner, raw, &self.socket),
             None => Ok(inner),
         }
     }
