@@ -6714,7 +6714,7 @@
     "sha256": "e89fd465ea438d557905a63fce379b58406fe24f17fac0ab649e224433a15394"
   },
   "tools/bench/bench-lib.test.ts": {
-    "sha256": "880e4647398f63d46d2bff8eceb73fb7ce09fa186ec293d97c52cefa0dee6aa9",
+    "sha256": "ea376bc8ae542ff9bc3b599f99cb69036b381935c85e15a4a937b4a538a70a3e",
     "candidates": [
       "const ROOT = resolve(import.meta.dir, \"../..\");",
       "const TEMP_ROOTS: string[] = [];",
@@ -7127,7 +7127,7 @@
     ]
   },
   "tools/bench/stream-throughput.ts": {
-    "sha256": "3d65f20198400c7d84e925b986082a47a73816913babdd34aac8c5761131f471",
+    "sha256": "9db78a923974fe3baaf7a01c95be34042e59e42f04cd40be4472af771fe2e762",
     "candidates": [
       "const PORT = Number(process.env.BENCH_PORT ?? 0);",
       "const ROUNDS = Number(process.env.BENCH_ROUNDS ?? 50);",

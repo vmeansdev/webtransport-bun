@@ -1036,8 +1036,8 @@
   },
   "file/tools/bench/bench-lib.test.ts": {
     "decision": "no-default",
-    "digest": "78b945cac0df16545f0b5e70d85af0160db436691db7ef330145b667b14398db",
-    "reason": "Baseline toolchain fixtures and both toolchainHash sides moved consistently to 1.100.1; hash stays self-consistent."
+    "digest": "626ec83221a7e9da0979ae93305a097e7d00f62fc933967a86721df5e95f568f",
+    "reason": "tools/bench/bench-lib.test.ts: Exercise the fast stream echo race with a delayed callback, without changing production options."
   },
   "file/crates/native/src/client_pool/manager.rs": {
     "decision": "no-default",
@@ -2698,5 +2698,10 @@
     "decision": "no-default",
     "digest": "e76dd7104bcb6ebbd9859d650910b488cd90800f72d05b15f294d02b9fe59927",
     "reason": "vendor/wtransport-fork/wtransport/examples/full.rs: Bound the example connection log counter at u64::MAX."
+  },
+  "file/tools/bench/stream-throughput.ts": {
+    "decision": "no-default",
+    "digest": "6816f03949d9025e772389e31cbcabaf8e5b0f5488a8847804709ed059fd6191",
+    "reason": "tools/bench/stream-throughput.ts: Register the receive listener before each echo write while retaining the same rounds, bytes and deadlines."
   }
 }

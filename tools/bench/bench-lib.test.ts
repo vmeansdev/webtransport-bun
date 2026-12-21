@@ -3,6 +3,7 @@ import { createHash } from "node:crypto";
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { resolve } from "node:path";
+import { Duplex } from "node:stream";
 import {
 	type ApprovedBaselines,
 	type BenchmarkRun,
@@ -18,6 +19,7 @@ import {
 	validateApprovedBaselineContext,
 	validateBenchmarkRuns,
 } from "./bench-lib.ts";
+import { echoRound } from "./stream-throughput.ts";
 
 const ROOT = resolve(import.meta.dir, "../..");
 const TEMP_ROOTS: string[] = [];
@@ -536,3 +538,23 @@ describe("Task 14 scale proof contract", () => {
 		expect(source).not.toContain('tls: { certPem: "", keyPem: "" }');
 	});
 });
+
+test("stream benchmark receives a fast echo before the write callback", async () => {
+	const readers: number[] = [];
+	const stream = new Duplex({
+		read() {},
+		write(chunk, _encoding, done) {
+			readers.push(this.listenerCount("data"));
+			this.push(chunk);
+			setImmediate(done);
+		},
+	});
+	try {
+		for (let i = 0; i < 2; i++) await echoRound(stream, Buffer.from("echo"));
+		expect(readers).toEqual([1, 1]);
+		expect(stream.listenerCount("data")).toBe(0);
+		expect(stream.listenerCount("error")).toBe(0);
+	} finally {
+		stream.destroy();
+	}
+}, 2000);
