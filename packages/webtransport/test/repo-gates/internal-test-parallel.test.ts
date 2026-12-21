@@ -4,7 +4,7 @@ import {
 	type ChildProcessByStdio,
 	spawnSync,
 } from "node:child_process";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { PassThrough } from "node:stream";
@@ -292,3 +292,40 @@ test("R5E32 cleanup requires proven absence despite errors and wall clock change
 	expect(report.expired).toBe(false);
 	expect(report.reads, "bounded cleanup uses monotonic elapsed time").toBe(0);
 });
+
+test("the immediate UDP rebind runs before other pool listeners", () => {
+	const dir = mkdtempSync(join(tmpdir(), "pool-rebind-"));
+	try {
+		const server = join(dir, "packages/webtransport/test/native/server");
+		mkdirSync(server, { recursive: true });
+		// With one worker lexical order puts the competing listener first
+		// unless the runner actually places the rebind in its own phase.
+		writeFileSync(
+			join(dir, "packages/a.test.ts"),
+			`
+			import {test, expect} from "bun:test";
+			test("listener", () => expect(require("node:fs").readFileSync("order","utf8")).toBe("closed"));
+		`,
+		);
+		writeFileSync(
+			join(server, "server-close-socket-release.test.ts"),
+			`
+			import {test} from "bun:test";
+			test("rebind", () => require("node:fs").writeFileSync("order","closed",{flag:"wx"}));
+		`,
+		);
+		const result = spawnSync(
+			process.execPath,
+			[runner, "packages", "--workers", "1"],
+			{
+				cwd: dir,
+				encoding: "utf8",
+				timeout: 14000,
+			},
+		);
+		expect(result.status, result.stdout + result.stderr).toBe(0);
+		expect(result.stdout).toContain("test-parallel: 2 passed");
+	} finally {
+		rmSync(dir, { recursive: true, force: true });
+	}
+}, 16000);

@@ -31,7 +31,7 @@ for (let round = 0; round < ${ROUNDS}; round += 1) {
 			onSession: (s) => accepted.resolve(s),
 		});
 	} catch (error) {
-		console.log("round=" + round + " rebind=" + (error?.code ?? error?.message));
+		console.log("round=" + round + " rebind=" + (error?.code ?? "unknown") + " port=" + port + " cause=" + error?.message);
 		process.exit(0);
 	}
 	port = server.address.port;

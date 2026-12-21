@@ -195,7 +195,13 @@ const smoke =
 	"packages/webtransport/test/repo-gates/internal-package-artifact.test.ts";
 // Git Bash starts several processes even for one H7 capacity decision.
 // On Windows avoid starting it alongside a full pool of nested CLI suites.
-const isolated = new Set([smoke]);
+// After close, the kernel can assign the released port to any concurrent
+// port-zero bind before the next synchronous createServer. Preserve the
+// one-shot assertion and keep competing pool listeners out of that interval.
+const isolated = new Set([
+	smoke,
+	"packages/webtransport/test/native/server/server-close-socket-release.test.ts",
+]);
 if (process.platform === "win32") {
 	isolated.add(
 		"packages/webtransport/test/repo-gates/internal-actions-policy-workflows.test.ts",
