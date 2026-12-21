@@ -12,6 +12,7 @@ compiles this tree, not the pinned rev.
 
 | Commit | Change | Files |
 |---|---|---|
+| Local | Report the failing echo index, endpoint statistics and pump state on the original five-second timeout. | `wtransport/tests/datagram_driver/mod.rs` |
 | Local | Bound connection identifiers at u64::MAX in both server examples to avoid the implicit i32 counter overflow. | `wtransport/examples/{server,full}.rs` |
 | Local | Consume unsupported extension bodies before continuing, reject reserved HTTP/2 types and enforce initial control SETTINGS. Synchronous and async paths retain the 4,096-byte resource limit. | `wtransport-proto/src/{frame,stream,frame/reader,frame/cancellation_tests}.rs` |
 | Local | Store queued CONNECT, H3 and WebTransport streams by pointer so unused Tokio channel slots no longer contain space for the entire stream. Settings and close messages use boxed payloads. Queued QPACK instructions use boxed slices instead of growable buffers. Channel capacities and datagram paths are unchanged. | `wtransport/src/driver/{mod,session_commands,qpack,streams/qpack}.rs` |

@@ -10736,7 +10736,7 @@
     "sha256": "a9721013249c7d2bb4c950d90f8d85de8ce645e003a816b7a295dc4552710fec"
   },
   "vendor/wtransport-fork/VENDORED.md": {
-    "sha256": "3f0a5aa7a3f11cc8bf690adc14b63ed8049644d8fff132653200ed694446894a"
+    "sha256": "5b53f3e08018dd75a69e53ce7d48f856a191d30b7a52293f6047749bf3541213"
   },
   "vendor/wtransport-fork/clippy.toml": {
     "sha256": "172029cebfe934f3ddde4b29fa0a411bed15e2e7eb6a9a10def5308c7bf952f0"
@@ -11214,9 +11214,11 @@
     ]
   },
   "vendor/wtransport-fork/wtransport/tests/datagram_driver/mod.rs": {
-    "sha256": "1e8e75d0b8244482a0f264f52176111c7c0a06f38021b0f19ec7046bd1613f5a",
+    "sha256": "4dba090b9768a480b4aa800b3ef87bda5453dbb4c65f3a47350432022738154f",
     "candidates": [
-      "const H3_DATAGRAM_ERROR: u32 = 0x33;"
+      "const H3_DATAGRAM_ERROR: u32 = 0x33;",
+      "})??;",
+      "})??;"
     ]
   },
   "vendor/wtransport-fork/wtransport/tests/datagram_legacy.rs": {
