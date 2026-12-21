@@ -194,7 +194,7 @@ pub(super) async fn run_session(
                 if let Some(stats) = &counters.soak { stats.streams.begin(); }
                 let is_uni = stream_sequence.is_multiple_of(2);
                 diagnostic.stream_begin(due, start + stream_phase, stream_interval, now, is_uni);
-                let result = super::stream_deadline::complete(stream_deadline, conn.closed(), async { if is_uni {
+                let result = super::stream_deadline::complete(stream_deadline, counters, conn.closed(), async { if is_uni {
                     let payload = format!("{LOAD_UNI_PREFIX}{}", next_probe_id()).into_bytes();
                     mark(join_diagnostics::UNI_OPEN);
                     match conn.open_uni().await {

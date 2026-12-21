@@ -84,7 +84,16 @@ pub(super) async fn run(options: RunOptions<'_>) -> Result<(), Box<dyn std::erro
                     if let Some(stats) = &counters.soak {
                         stats.sessions.fetch_add(1, Ordering::Relaxed);
                     }
-                    match endpoint.connect(&url).await {
+                    let Some(result) = super::stream_deadline::connect(
+                        stream_deadline,
+                        &counters,
+                        endpoint.connect(&url),
+                    )
+                    .await
+                    else {
+                        return;
+                    };
+                    match result {
                         Ok(conn) => {
                             counters.sessions_ok.fetch_add(1, Ordering::Relaxed);
                             if let Some(record) = &record {
@@ -250,7 +259,8 @@ pub(super) async fn run(options: RunOptions<'_>) -> Result<(), Box<dyn std::erro
     if let Some(stats) = &counters.soak {
         println!("{}", stats.report());
     }
-    let pass = ok > 0
+    let pass = super::stream_deadline::within_budget(&counters)
+        && ok > 0
         && err <= budgets.max_session_errors
         && dg_err <= budgets.max_datagram_errors
         && st_err <= budgets.max_stream_errors;
