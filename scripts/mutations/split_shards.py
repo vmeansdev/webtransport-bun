@@ -4,6 +4,12 @@ Intervals include process overhead and are estimates, not deadlines.
 """
 
 SPLITS = {
+    'rust-wasm': frozenset([1893, 1895, 1907, 1909, 1941, 1943, 1945, 1947, 2151, 2153, 2155, 2157, 2159, 2402, 2404, 2406, 2408]),
+    'rust-wasm-b': frozenset([1894, 1906, 1908, 1910, 1942, 1944, 1946, 1948, 2152, 2154, 2156, 2158, 2401, 2403, 2405, 2407]),
+
+    'rust-line': frozenset([4760, 4762, 4764]),
+    'rust-line-b': frozenset([4761, 4763, 4765]),
+
     'rust-snapshot': frozenset([4400, 4402, 4404]),
     'rust-snapshot-b': frozenset([4401, 4403, 4405]),
 
