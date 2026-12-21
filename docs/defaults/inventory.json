@@ -76,7 +76,7 @@
     "sha256": "6adbaa9d7b32c2b4f29c20fab2c0f48d128a26cb7a4ea11efe1b16ba7c63c05a"
   },
   "crates/native/src/client/client_tests.rs": {
-    "sha256": "dcb7f10d04c220dcce54b2ab6e7661d1db6a41111d9e834d3603eded9f30a9ab",
+    "sha256": "18a25fba02635597bdf312503847ac056d853b1853e31bb9db7c73f73fed5689",
     "candidates": [
       "const BOUND: Duration = Duration::from_secs(1);",
       "const TEARDOWN_BOUND: Duration = Duration::from_secs(5);",
@@ -165,7 +165,9 @@
       "transport: Arc::default(),",
       "send_line: Arc::default(),",
       "let (_ended_tx, ended) = tokio::sync::watch::channel(false);",
-      ".unwrap_or_else(|reason| panic!(\"{reason}\"));"
+      ".unwrap_or_else(|reason| panic!(\"{reason}\"));",
+      "let (entered, waiting) = oneshot::channel();",
+      "let (release, blocked) = mpsc::channel();"
     ]
   },
   "crates/native/src/client/close_flush.rs": {
@@ -656,7 +658,7 @@
     ]
   },
   "crates/native/src/client_stream/send_admission_server_tests.rs": {
-    "sha256": "a24b974294eee7e07f0f13db077f94d0a91f83c6bd581e805a3a71490cfdf457",
+    "sha256": "0c8e8d870cb107ebb6fd07c5ae33c39ddaf2a9fdb6f4623fe4cc3c2ff5a69bf9",
     "candidates": [
       "const STEP: u64 = 16 * 1024;",
       "const CAP: u64 = 256 * 1024;",
@@ -689,11 +691,13 @@
       "const SESSIONS: usize = 500;",
       "const SESSIONS: usize = 4;",
       "const ROUNDS: u32 = 3000;",
-      "const RACE_ROUNDS: u32 = 2000;"
+      "const RACE_ROUNDS: u32 = 2000;",
+      "signal: Arc::default(),",
+      "let metrics = ServerMetrics::default();"
     ]
   },
   "crates/native/src/client_stream/send_admission_tests.rs": {
-    "sha256": "fb0b2759656531d6e265e3d38efcc4d8ce583cfb0d1ba14e1b63ddf883c0df3d",
+    "sha256": "78131f214a30e12e784beb5041f49883ed8496d2cc2fb32af4aeaa050236a478",
     "candidates": [
       "const STEP: u64 = 16 * 1024;",
       "const CAP: u64 = 256 * 1024;",
@@ -812,7 +816,7 @@
     ]
   },
   "crates/native/src/client_stream/write_admit_tests.rs": {
-    "sha256": "1ad38533f5dbb5056ddaef3bb40a1091807350d5135a23421cb8d514e4729528",
+    "sha256": "829bd2b10e40c2927bc24eb29723e64b0cfd9ef13b944cb900c23906428dc55c",
     "candidates": [
       "const KIB: u64 = 1024;",
       "const STEP: u64 = 16 * KIB;",
@@ -836,7 +840,8 @@
       "let (_read_tx, read_rx) = mpsc::channel(1);",
       "let (stop_tx, _stop_rx) = oneshot::channel();",
       "let (done, outcome) = std::sync::mpsc::channel();",
-      "rx: mpsc::channel(1).1,"
+      "rx: mpsc::channel(1).1,",
+      "let (tx, mut rx) = mpsc::channel(1);"
     ]
   },
   "crates/native/src/client_stream/write_chunk.rs": {
@@ -1034,7 +1039,7 @@
     ]
   },
   "crates/native/src/egress_pacer_tests.rs": {
-    "sha256": "001eeb1c5069091a9c18679af6891ab978cdb37d0b51df667ba5589b3cbd5ab2",
+    "sha256": "67e8b660b6b7ede763d0e5a0ebee9e425c5a75b78544158d5b4d776b4e5d8c89",
     "candidates": [
       "let _serial = SUBMIT_TESTS.lock().unwrap_or_else(|p| p.into_inner());",
       "let _serial = SUBMIT_TESTS.lock().unwrap_or_else(|p| p.into_inner());",
@@ -1112,13 +1117,14 @@
     ]
   },
   "crates/native/src/event_batcher_tests.rs": {
-    "sha256": "0f757d28138ceb2a32e1f0c5bd5187a5ff5d2fbef52b75f77b0d2e96f7bacd17",
+    "sha256": "010fda63fda7fcb606859e0514ed1ffc0797f4c3d579e9c998b91010c2d0947b",
     "candidates": [
       "let delivered: Delivered = Arc::default();",
       ".unwrap_or_else(|_| panic!(\"timed out waiting for {what}\"));",
       "const CAPACITY: usize = 8;",
       "const MAX_BATCH: usize = 2;",
       "const EVENTS: u32 = 100;",
+      "let queue = Arc::<Mutex<VecDeque<Vec<u32>>>>::default();",
       "let queue = Arc::<Mutex<VecDeque<Vec<u32>>>>::default();",
       "let queue = Arc::<Mutex<VecDeque<Vec<u32>>>>::default();",
       "let queue = Arc::<Mutex<VecDeque<Vec<u32>>>>::default();"
@@ -1410,7 +1416,7 @@
     "sha256": "5beb881ee2ed60d031b261044a3fac658575ca1eaec0dfc00af4cce644a0b8cc"
   },
   "crates/native/src/registry_relief_tests.rs": {
-    "sha256": "56fce833fa0c62d0c57abd0abd5ea293334d2b085473a5bb713f33df0dfd5d47",
+    "sha256": "e8b7875a97529e9bf3ed898d070f226da656f0291dd7692933af5711b8865c8d",
     "candidates": [
       "let (done, finished) = mpsc::channel();"
     ]
@@ -1826,7 +1832,7 @@
     ]
   },
   "crates/native/src/server_tests.rs": {
-    "sha256": "13c7c99607150649e5e4523c18d5d5dac743feab18dc76c2a0d623aa85f57177",
+    "sha256": "ee9e33511d8e6b60679728c87749fd7ba68146ff6dc264540b7456338707a900",
     "candidates": [
       "shutdown_tx: Some(tokio::sync::watch::channel(()).0),",
       "let (shutdown_tx, _shutdown_rx) = watch::channel(());",
@@ -1846,6 +1852,7 @@
       "let metrics = ServerMetrics::default();",
       "let metrics = ServerMetrics::default();",
       "let metrics = ServerMetrics::default();",
+      "let metrics = Arc::new(ServerMetrics::default());",
       "let metrics = Arc::new(ServerMetrics::default());"
     ]
   },
@@ -2403,7 +2410,7 @@
     "sha256": "fd003760fea8b53ac237cc9de55e19dd95b1e2844d838ff2008fe914e133c0d0"
   },
   "crates/native/src/stream_sink_tests.rs": {
-    "sha256": "0134017669772de1e8f5c28543343946792ac8f9294d96886b8d868ee127d0f7",
+    "sha256": "27b39723136d3a7bbdfd4ace359cf8bed4fed10ee67c274ff376be9a7c51b555",
     "candidates": [
       "aux: 0,",
       "const CAP: u32 = 1024;",
@@ -2465,7 +2472,10 @@
       "std::sync::Arc::new(SinkCounters::default()),",
       "aux: 42,",
       "const CHILD: &str = \"WT_TEST_SLOT_CHILD\";",
-      ".unwrap_or_else(|e| panic!(\"sink slots: {e}\"));"
+      ".unwrap_or_else(|e| panic!(\"sink slots: {e}\"));",
+      "let (tx, rx) = tokio::sync::mpsc::channel(2);",
+      "let (observed, mut stopped) = tokio::sync::oneshot::channel();",
+      "let counters = Arc::new(SinkCounters::default());"
     ]
   },
   "crates/native/src/transport_memory.rs": {

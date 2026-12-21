@@ -1188,3 +1188,52 @@ async fn a_client_stream_write_that_times_out_on_its_budget_is_logged_once() {
         assert_eq!(s.queued(), 0);
     }
 }
+
+#[tokio::test(start_paused = true)]
+async fn writers_racing_single_releases_never_wait_to_their_deadline_safety() {
+    let s = Session::new();
+    let mut halves: Vec<_> = (0..4)
+        .map(|_| {
+            s.half_with(StreamBudget {
+                max_session: HALF,
+                ..s.budget(2_000)
+            })
+        })
+        .collect();
+    for _ in 0..2 {
+        let mut writes = Vec::new();
+        for (i, h) in halves.iter().enumerate() {
+            let w = h.write(STEP);
+            for _ in 0..16 {
+                if (i == 0 && w.is_finished()) || (i > 0 && s.line().len() == i) {
+                    break;
+                }
+                tokio::task::yield_now().await;
+            }
+            assert_eq!(s.line().len(), i);
+            assert_eq!(w.is_finished(), i == 0);
+            writes.push(w);
+        }
+        for (i, (w, h)) in writes.into_iter().zip(&mut halves).enumerate() {
+            w.await.unwrap().unwrap();
+            assert_eq!(s.line().len(), 3 - i);
+            assert_eq!(s.queued(), STEP);
+            let chunk = h.chunk();
+            std::thread::spawn(move || drop(chunk)).join().unwrap();
+        }
+        assert_eq!(s.queued(), 0);
+        halves.rotate_left(1);
+    }
+
+    // Force the complementary order. The previous bridge refunds its
+    // only credit before the next writer can join the line.
+    for h in &mut halves {
+        assert_eq!(s.queued(), 0);
+        h.write(STEP).await.unwrap().unwrap();
+        assert_eq!(s.line().len(), 0);
+        assert_eq!(s.queued(), STEP);
+        let chunk = h.chunk();
+        std::thread::spawn(move || drop(chunk)).join().unwrap();
+    }
+    assert_eq!(s.queued(), 0);
+}

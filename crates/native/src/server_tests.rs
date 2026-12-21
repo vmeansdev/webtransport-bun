@@ -1505,3 +1505,38 @@ async fn handshake_deadline_bound_succeeds_before_expiry() {
     assert_eq!(val, 42);
     assert!(deadline.elapsed() < Duration::from_secs(5));
 }
+
+#[tokio::test(start_paused = true)]
+async fn after_an_abort_close_returns_at_the_first_idle_poll_without_the_socket_wait_safety() {
+    use crate::spawn_tracked::{TaskKind, server_task_count, spawn_tracked};
+    let server_id = u64::MAX - 43001;
+    let metrics = Arc::new(ServerMetrics::default());
+    let held = hold_socket(&metrics);
+    spawn_tracked(
+        Arc::clone(&metrics),
+        server_id,
+        TaskKind::Session,
+        crate::panic_guard::PanicScope::Server(server_id),
+        std::future::pending::<()>(),
+    );
+    assert_eq!(server_task_count(server_id), 1);
+    let started = tokio::time::Instant::now();
+    let poll_interval = Duration::from_millis(1);
+    let result = wait_for_server_drain(
+        &metrics,
+        server_id,
+        CloseDrainTiming {
+            grace_period: Duration::ZERO,
+            abort_period: Duration::from_secs(5),
+            poll_interval,
+            socket_release: Duration::from_secs(1),
+        },
+        &None,
+    )
+    .await;
+    assert_eq!(result, None);
+    assert_eq!(started.elapsed(), poll_interval);
+    assert_eq!(server_task_count(server_id), 0);
+    assert_eq!(metrics.session_tasks_active.load(Ordering::Relaxed), 0);
+    drop(held);
+}

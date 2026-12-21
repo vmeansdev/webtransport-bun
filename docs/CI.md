@@ -317,3 +317,29 @@ The Linux Rust job also lints the wasm32 library and all targets in the
 standalone mirror-send fanout benchmark. Only the two existing nonshipping
 fanout functions may use `spawn_future`. The policy checks their names,
 call sites and count. The shipping addon must use settled promises throughout.
+
+### Native timing and interpreter safety checks
+
+Manual qualification runs the 21 entries in `scripts/miri-deadlines.txt` under
+stable Rust with the original workloads, deadlines and performance assertions.
+Each also has an exact-name Miri check. The gate-timeout counter and parked
+datagram budget cases run unchanged in both environments. For the other 19,
+the interpreter runs the sibling test ending in `_safety`. These siblings also
+run in the native workspace suite.
+
+| Native scenario | Interpreter check |
+| --- | --- |
+| First trust store read | Block the loader until another task makes progress, then verify initialization |
+| Session and writer admission | Stage queue joins, credit release, cancellation and close, verify ordering, progress and byte accounting |
+| Concurrent relief and cross-session wakes | Synchronize real threads, join them and check surviving entries or returned credit |
+| Write gate and FIN | Poll parked writes, advance Tokio time at known boundaries, verify data, errors, counters and cleanup |
+| Pacer microbenchmark | Feed 2,000 instants through the production scheduler, including debt and reset boundaries |
+| Stalled event consumer | Saturate the backlog, acknowledge batches and check ordered delivery and cleanup |
+| Server abort | Hold the socket through the first idle poll on a paused runtime |
+| Sink overflow | Fill the ring before driving drops and idle shutdown |
+
+The pinned inventory and `plan.json` bind each pair to the workflow revision.
+Each invocation must report exactly one passing test under its expected name.
+A missing test, timeout, panic, leak or unsupported operation fails the lane.
+The three focused allocator and rate-limit checks run separately. Interpreter
+checks do not establish native throughput or replace native race stress.

@@ -1141,3 +1141,45 @@ fn priority_uses_the_returned_parameter_only_when_the_query_succeeds() {
         assert_eq!(priority_json()["achieved"]["rtPriority"], expected);
     }
 }
+
+/// Replay the schedule without measuring the interpreter's execution time.
+/// The native microbenchmark separately checks wall cost and achieved cadence.
+#[test]
+fn microbench_schedule_overhead_and_smoothness_safety() {
+    let config = cfg(75_000, 32);
+    let step = config.interval();
+    let mut core = PacerCore::new(&config);
+    let start = Instant::now();
+    let mut cursor = start;
+    let mut previous = start;
+    let mut tight = 0;
+    for i in 0..2_000 {
+        // Exactly two clumps of debt must be repaid. One nanosecond
+        // beyond that boundary must reset the cursor instead.
+        let now = match i {
+            500 => cursor + step * 2,
+            501 | 502 => previous,
+            1_000 => cursor + step * 2 + Duration::from_nanos(1),
+            _ => cursor,
+        };
+        if i == 1_000 {
+            cursor = now;
+        }
+        let scheduled = core.next_txtime(now);
+        assert_eq!(scheduled, cursor);
+        let departure = scheduled.max(now);
+        if i > 0 {
+            assert!(departure >= previous);
+            if departure - previous < step / 2 {
+                tight += 1;
+                assert!(tight <= CATCHUP_CLUMPS + 1);
+            } else {
+                tight = 0;
+            }
+        }
+        previous = departure;
+        cursor += step;
+    }
+    assert_eq!(core.resets, 1);
+    assert_eq!(previous - start, step * 2_001 + Duration::from_nanos(1));
+}

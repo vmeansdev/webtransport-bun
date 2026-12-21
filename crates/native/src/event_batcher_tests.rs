@@ -293,3 +293,53 @@ fn a_batch_napi_refuses_leaves_the_backlog() {
         "an accepted batch waits for the JS side"
     );
 }
+
+#[tokio::test(start_paused = true)]
+async fn a_stalled_js_loop_holds_the_backlog_at_its_limit_and_then_gets_every_event_in_order_safety()
+ {
+    let backlog = TsfnBacklog::new();
+    let taker = BacklogTaker(Arc::clone(&backlog));
+    let queue = Arc::<Mutex<VecDeque<Vec<u32>>>>::default();
+    let tx = spawn_event_batcher(
+        &tokio::runtime::Handle::current(),
+        8,
+        2,
+        1,
+        StalledJs {
+            backlog: Arc::clone(&backlog),
+            queue: Arc::clone(&queue),
+        },
+    );
+    let limit = tsfn_backlog_limit(8, 2);
+    // Four queued batches, one waiting for room, and eight channel slots.
+    for n in 0..18 {
+        tokio::time::timeout(Duration::from_secs(1), tx.send(n))
+            .await
+            .unwrap()
+            .unwrap();
+    }
+    assert_eq!(backlog.pending(), limit);
+    assert_eq!(queue.lock().unwrap().len(), limit);
+    assert!(matches!(
+        tx.try_send(18),
+        Err(tokio::sync::mpsc::error::TrySendError::Full(18))
+    ));
+    drop(tx);
+
+    let mut received = Vec::new();
+    for _ in 0..64 {
+        tokio::task::yield_now().await;
+        assert!(backlog.pending() <= limit);
+        if let Some(batch) = queue.lock().unwrap().pop_front() {
+            assert_eq!(batch.len(), 2);
+            taker.0.taken();
+            received.extend(batch);
+        }
+        if Arc::strong_count(&queue) == 1 && queue.lock().unwrap().is_empty() {
+            break;
+        }
+    }
+    assert_eq!(Arc::strong_count(&queue), 1, "batcher released the sink");
+    assert_eq!(backlog.pending(), 0);
+    assert_eq!(received, (0..18).collect::<Vec<_>>());
+}

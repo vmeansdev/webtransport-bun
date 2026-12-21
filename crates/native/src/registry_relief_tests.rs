@@ -79,3 +79,33 @@ fn concurrent_relief_preserves_live_entries() {
     release_empty_shards(&map);
     assert_eq!(map.capacity(), 0);
 }
+
+#[test]
+fn concurrent_relief_preserves_live_entries_safety() {
+    let map = registry();
+    map.insert(0, 91);
+    let start = std::sync::Barrier::new(4);
+    thread::scope(|scope| {
+        for id in 0..4 {
+            let map = &map;
+            let start = &start;
+            scope.spawn(move || {
+                start.wait();
+                for value in 0..8 {
+                    if id == 0 {
+                        release_empty_shards(map);
+                    } else {
+                        assert_eq!(map.insert(id, value), None);
+                        assert_eq!(map.get(&id).map(|v| *v), Some(value));
+                        assert_eq!(map.remove(&id), Some((id, value)));
+                    }
+                    assert_eq!(map.get(&0).map(|v| *v), Some(91));
+                }
+            });
+        }
+    });
+    assert_eq!(map.len(), 1);
+    assert_eq!(map.remove(&0), Some((0, 91)));
+    release_empty_shards(&map);
+    assert_eq!(map.capacity(), 0);
+}

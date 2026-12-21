@@ -1201,3 +1201,338 @@ async fn raced_two_sessions_that_both_saw_an_empty_server_line() {
     })
     .await;
 }
+
+// A paused current-thread runtime keeps the deadline fixed while we arrange
+// the queues. Awaiting a parked write still fails on a lost wake via timeout.
+fn controlled_write(
+    h: &Half,
+    len: u64,
+) -> impl Future<Output = std::result::Result<(), String>> + use<> {
+    let handle = h.handle.clone();
+    async move {
+        handle
+            .write_bytes(vec![7; len as usize])
+            .await
+            .map_err(|e| e.reason)
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn five_hundred_sessions_parked_on_the_global_half_are_all_admitted_safety() {
+    let rig = Rig::new(500 * STEP);
+    let (_holder, _h, mut held) = rig.filled().await;
+    let halves: Vec<_> = (0..500).map(|_| rig.session(MIB).half(LONG_MS)).collect();
+    let writes: Vec<_> = halves.iter().map(|h| h.write(STEP)).collect();
+    for _ in 0..500 {
+        if rig.line().len() == 500 {
+            break;
+        }
+        tokio::task::yield_now().await;
+    }
+    assert_eq!(rig.line().len(), 500);
+    for _ in 0..500 {
+        held.release_part(STEP as usize);
+    }
+    for w in writes {
+        w.await.unwrap().unwrap();
+    }
+    assert_eq!(rig.line().len(), 0);
+    assert_eq!(rig.global_queued(), 500 * STEP);
+    drop(halves);
+    assert_eq!(rig.global_queued(), 0);
+}
+
+#[derive(Default)]
+struct AdmissionWake(std::sync::atomic::AtomicBool);
+
+impl std::task::Wake for AdmissionWake {
+    fn wake(self: Arc<Self>) {
+        self.0.store(true, Ordering::SeqCst);
+    }
+}
+
+struct ParkedWrite {
+    signal: Arc<AdmissionWake>,
+    write: std::pin::Pin<Box<dyn Future<Output = std::result::Result<(), String>>>>,
+}
+
+impl ParkedWrite {
+    fn new(h: &Half, len: u64) -> Self {
+        Self {
+            signal: Arc::default(),
+            write: Box::pin(controlled_write(h, len)),
+        }
+    }
+
+    fn park(&mut self) {
+        let waker = std::task::Waker::from(self.signal.clone());
+        let mut cx = std::task::Context::from_waker(&waker);
+        assert!(self.write.as_mut().poll(&mut cx).is_pending());
+    }
+
+    fn check_wake(&self) {
+        assert!(
+            self.signal.0.load(Ordering::SeqCst),
+            "parked write was never scheduled"
+        );
+    }
+
+    // Consume a notification (including the one from joining behind a
+    // front) before testing whether the next transition wakes us again.
+    fn repark(&mut self) {
+        self.check_wake();
+        self.signal.0.store(false, Ordering::SeqCst);
+        self.park();
+    }
+
+    async fn finish(self) -> std::result::Result<(), String> {
+        self.check_wake();
+        self.write.await
+    }
+}
+
+async fn remove_front(close: bool) {
+    for release_first in [false, true] {
+        let rig = Rig::new(2 * STEP);
+        let (_holder, _h, held) = rig.filled().await;
+        let (a, b) = (rig.session(MIB), rig.session(MIB));
+        let (ha, mut hb) = (a.half(LONG_MS), b.half(LONG_MS));
+        let mut wa = ParkedWrite::new(&ha, STEP);
+        let mut wb = ParkedWrite::new(&hb, STEP);
+        wa.park();
+        wb.park();
+        wa.repark();
+        assert_eq!(rig.line().len(), 2);
+        let mut credit = Some(held);
+        if release_first {
+            drop(credit.take());
+            wa.check_wake();
+        }
+        if close {
+            a.session.lifecycle.close();
+            assert_eq!(wa.finish().await.unwrap_err(), "E_SESSION_CLOSED");
+        } else {
+            drop(wa);
+        }
+        assert!(!a.entry());
+        if !release_first {
+            wb.repark();
+        }
+        drop(credit);
+        wb.finish().await.unwrap();
+        assert_eq!(rig.line().len(), 0);
+        drop(hb.chunk());
+        assert_eq!(rig.global_queued(), 0);
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn raced_the_front_closed_against_its_wake_safety() {
+    remove_front(true).await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn raced_the_front_dropped_against_its_wake_safety() {
+    remove_front(false).await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn raced_a_front_filling_its_half_against_the_next_release_safety() {
+    for early in [false, true] {
+        let rig = Rig::new(3 * STEP);
+        let (_holder, _h, mut held) = rig.filled().await;
+        let (a, b) = (rig.session(STEP), rig.session(MIB));
+        let (mut ha, mut hb) = (a.half(LONG_MS), b.half(LONG_MS));
+        let mut wa = ParkedWrite::new(&ha, 2 * STEP);
+        let mut wb = ParkedWrite::new(&hb, STEP);
+        wa.park();
+        wb.park();
+        wa.repark();
+        assert_eq!(rig.line().len(), 2);
+        held.release_part(STEP as usize);
+        if early {
+            held.release_part(STEP as usize);
+        }
+        wa.repark();
+        assert!(!a.entry());
+        if !early {
+            wb.repark();
+            held.release_part(STEP as usize);
+        }
+        wb.finish().await.unwrap();
+        assert_eq!(a.places(), 1);
+        drop(ha.chunk());
+        wa.finish().await.unwrap();
+        drop((ha.chunk(), hb.chunk(), held));
+        assert_eq!(rig.line().len(), 0);
+        assert_eq!(rig.global_queued(), 0);
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn raced_a_release_against_a_refused_write_joining_the_server_line_safety() {
+    a_release_between_the_refused_attempt_and_the_join_is_not_lost_s4();
+    let rig = Rig::new(STEP);
+    let (_holder, _h, held) = rig.filled().await;
+    let mut h = rig.session(MIB).half(LONG_MS);
+    let mut w = ParkedWrite::new(&h, STEP);
+    w.park();
+    assert_eq!(rig.line().len(), 1);
+    drop(held);
+    w.finish().await.unwrap();
+    drop(h.chunk());
+    assert_eq!(rig.line().len(), 0);
+    assert_eq!(rig.global_queued(), 0);
+}
+
+#[tokio::test(start_paused = true)]
+async fn raced_a_session_leaving_against_the_fronts_growing_ask_safety() {
+    for early in [false, true] {
+        let rig = Rig::new(4 * STEP);
+        let (_holder, _h, mut held) = rig.filled().await;
+        let (mut a, b, mut c) = (
+            rig.session(MIB).half(LONG_MS),
+            rig.session(MIB).half(LONG_MS),
+            rig.session(MIB).half(LONG_MS),
+        );
+        let mut wa = ParkedWrite::new(&a, 4 * STEP);
+        let mut wb = ParkedWrite::new(&b, STEP);
+        wa.park();
+        wb.park();
+        wa.repark();
+        assert_eq!(rig.line().len(), 2);
+        if early {
+            held.release_part((2 * STEP) as usize);
+        }
+        drop(wb);
+        if !early {
+            held.release_part((2 * STEP) as usize);
+        }
+        wa.repark();
+        let alone = a.chunk();
+        assert_eq!(alone.as_bytes().len() as u64, 2 * STEP);
+        let mut wc = ParkedWrite::new(&c, STEP);
+        wc.park();
+        wa.repark();
+        assert_eq!(rig.line().len(), 2);
+        drop(held);
+        wa.repark();
+        let shared = a.chunk();
+        assert_eq!(shared.as_bytes().len() as u64, STEP);
+        wc.finish().await.unwrap();
+        wa.repark();
+        drop((alone, shared, c.chunk()));
+        wa.finish().await.unwrap();
+        drop(a.chunk());
+        assert_eq!(rig.line().len(), 0);
+        assert_eq!(rig.global_queued(), 0);
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn raced_two_sessions_that_both_saw_an_empty_server_line_safety() {
+    two_sessions_that_both_saw_an_empty_line_end_up_one_behind_the_other();
+    for both_released in [false, true] {
+        let rig = Rig::new(2 * STEP);
+        let (_holder, _h, mut held) = rig.filled().await;
+        let halves = [
+            rig.session(MIB).half(LONG_MS),
+            rig.session(MIB).half(LONG_MS),
+        ];
+        let mut a = ParkedWrite::new(&halves[0], STEP);
+        let mut b = ParkedWrite::new(&halves[1], STEP);
+        a.park();
+        b.park();
+        a.repark();
+        assert_eq!(rig.line().len(), 2);
+        held.release_part(STEP as usize);
+        if both_released {
+            held.release_part(STEP as usize);
+        }
+        a.finish().await.unwrap();
+        assert_eq!(rig.line().len(), 1);
+        if !both_released {
+            b.repark();
+        }
+        drop(held);
+        b.finish().await.unwrap();
+        drop(halves);
+        assert_eq!(rig.global_queued(), 0);
+        assert_eq!(rig.line().len(), 0);
+    }
+}
+
+#[test]
+fn sessions_waking_each_others_front_take_no_lock_cycle_safety() {
+    let metrics = ServerMetrics::default();
+    let server = &metrics.stream_send_line;
+    let global = Global::new(STEP);
+    let sessions: Vec<_> = (0..4).map(|_| session()).collect();
+    let start = &std::sync::Barrier::new(8);
+    std::thread::scope(|scope| {
+        for s in sessions.iter().chain(&sessions) {
+            let global = &global;
+            scope.spawn(move || {
+                for round in 0..4u32 {
+                    let place = join(s, server);
+                    start.wait();
+                    if let Turn::Granted(n) = attempt(&place, global) {
+                        drop(place);
+                        global.free(n);
+                        server.wake_front();
+                    } else if round % 3 == 0 {
+                        server.wake_front();
+                    }
+                }
+            });
+        }
+    });
+    assert_eq!(global.room(), STEP);
+    assert_eq!(server.len(), 0);
+    for s in &sessions {
+        assert!(!has_entry(s));
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn sessions_racing_single_releases_never_wait_to_their_deadline_safety() {
+    let rig = Rig::new(STEP);
+    let sessions: Vec<_> = (0..4).map(|_| rig.session(MIB)).collect();
+    let mut halves: Vec<_> = sessions.iter().map(|s| s.half(LONG_MS)).collect();
+    for _ in 0..2 {
+        let mut writes = Vec::new();
+        for (i, h) in halves.iter().enumerate() {
+            let w = h.write(STEP);
+            for _ in 0..16 {
+                if (i == 0 && w.is_finished()) || (i > 0 && rig.line().len() == i) {
+                    break;
+                }
+                tokio::task::yield_now().await;
+            }
+            assert_eq!(rig.line().len(), i);
+            assert_eq!(w.is_finished(), i == 0);
+            writes.push(w);
+        }
+        for (i, (w, h)) in writes.into_iter().zip(&mut halves).enumerate() {
+            w.await.unwrap().unwrap();
+            assert_eq!(rig.line().len(), 3 - i);
+            assert_eq!(rig.global_queued(), STEP);
+            let chunk = h.chunk();
+            std::thread::spawn(move || drop(chunk)).join().unwrap();
+        }
+        assert_eq!(rig.global_queued(), 0);
+        halves.rotate_left(1);
+    }
+
+    // Force the complementary order. The previous bridge refunds its
+    // only credit before the next writer can join the line.
+    for h in &mut halves {
+        assert_eq!(rig.global_queued(), 0);
+        h.write(STEP).await.unwrap().unwrap();
+        assert_eq!(rig.line().len(), 0);
+        assert_eq!(rig.global_queued(), STEP);
+        let chunk = h.chunk();
+        std::thread::spawn(move || drop(chunk)).join().unwrap();
+    }
+    assert_eq!(rig.global_queued(), 0);
+}

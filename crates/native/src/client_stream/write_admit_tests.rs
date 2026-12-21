@@ -1579,3 +1579,161 @@ fn polling_send_counters_requires_both_observations_to_agree() {
     s.server.queued_bytes_global_send.store(0, Ordering::SeqCst);
     assert_eq!(s.matching_queued(), Some(0));
 }
+
+#[tokio::test(start_paused = true)]
+async fn a1_finish_between_holder_and_waiter_the_waiter_past_its_deadline_safety() {
+    let s = Session::new();
+    let mut state = WriteState::new(BridgeRuntime::Server { owner: 0 });
+    Arc::get_mut(&mut state).unwrap().fixture_runtime = Some(tokio::runtime::Handle::current());
+    let (tx, mut rx) = mpsc::channel(1);
+    let handle = ClientUniSendHandle::new_with_budget_and_slot(
+        tx,
+        Some(s.budget(1024, 1024, 50)),
+        Some(Arc::clone(&state)),
+    );
+    handle.write_bytes(vec![0]).await.unwrap();
+    let mut holder = Box::pin(handle.write_bytes(vec![1; 10]));
+    assert!(poll_once(holder.as_mut()).is_none());
+    let mut waiter = Box::pin(handle.write_bytes(vec![2; 10]));
+    assert!(poll_once(waiter.as_mut()).is_none());
+    assert_eq!(s.write_counts(), (2, 0));
+    assert!(matches!(rx.try_recv(), Ok(StreamCmd::Data(c)) if c.as_bytes() == [0]));
+    poll_once(holder.as_mut()).expect("holder exits").unwrap();
+    drop(holder);
+    tokio::time::advance(Duration::from_millis(100)).await;
+    handle.finish().unwrap();
+    // The biased gate select observes finish before the already elapsed timer.
+    assert_eq!(
+        poll_once(waiter.as_mut())
+            .expect("ended")
+            .unwrap_err()
+            .reason,
+        "E_STREAM_RESET"
+    );
+    drop(waiter);
+    drop(handle);
+    assert!(matches!(rx.try_recv(), Ok(StreamCmd::Data(c)) if c.as_bytes() == [1; 10]));
+    assert!(matches!(
+        tokio::time::timeout(BOUND, rx.recv()).await.unwrap(),
+        Some(StreamCmd::Finish)
+    ));
+    assert!(
+        tokio::time::timeout(BOUND, rx.recv())
+            .await
+            .unwrap()
+            .is_none()
+    );
+    assert_eq!(state.abort.code(), None);
+    assert!(state.gate.is_free());
+    assert_eq!(s.queued(), 0);
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_gate_waiter_fails_at_its_own_deadline_safety() {
+    let s = Session::new();
+    let Gated {
+        handle,
+        mut rx,
+        state,
+    } = Gated::new(&s, s.budget(STEP, 256 * KIB, 300));
+    let mut holder = Box::pin(handle.write_bytes(vec![1; 8 * STEP as usize]));
+    assert!(poll_once(holder.as_mut()).is_none());
+    assert_eq!(s.line_len(), 1);
+    let mut waiter = Box::pin(handle.write_bytes(vec![2; 10]));
+    for _ in 0..2 {
+        assert!(poll_once(waiter.as_mut()).is_none());
+        tokio::time::advance(Duration::from_millis(100)).await;
+        assert!(
+            matches!(rx.try_recv(), Ok(StreamCmd::Data(c)) if c.as_bytes().len() == STEP as usize && c.as_bytes().iter().all(|&byte| byte == 1))
+        );
+        assert!(poll_once(holder.as_mut()).is_none());
+    }
+    assert!(poll_once(waiter.as_mut()).is_none());
+    assert_eq!(s.write_counts(), (2, 0));
+    tokio::time::advance(Duration::from_millis(101)).await;
+    assert_eq!(
+        tokio::time::timeout(BOUND, waiter)
+            .await
+            .unwrap()
+            .unwrap_err()
+            .reason,
+        "E_BACKPRESSURE_TIMEOUT"
+    );
+    assert!(!state.gate.is_free());
+    for piece in 3..=8 {
+        assert!(
+            matches!(rx.try_recv(), Ok(StreamCmd::Data(c)) if c.as_bytes().len() == STEP as usize && c.as_bytes().iter().all(|&byte| byte == 1))
+        );
+        if piece < 7 {
+            assert!(poll_once(holder.as_mut()).is_none());
+        } else if piece == 7 {
+            poll_once(holder.as_mut()).expect("last piece").unwrap();
+        }
+    }
+    drop(holder);
+    drop(handle);
+    assert!(matches!(
+        rx.try_recv(),
+        Err(mpsc::error::TryRecvError::Disconnected)
+    ));
+    assert_eq!(s.write_counts(), (2, 1));
+    assert_eq!(state.abort.code(), None);
+    assert!(state.gate.is_free());
+    assert_eq!((s.queued(), s.line_len()), (0, 0));
+}
+
+#[tokio::test(start_paused = true)]
+async fn writes_racing_for_one_gate_never_interleave_or_stall_safety() {
+    let s = Session::new();
+    let Gated {
+        handle,
+        mut rx,
+        state,
+    } = Gated::new(&s, s.budget(STEP, 256 * KIB, 2000));
+    let size = (STEP + 100) as usize;
+    for order in [[1, 2, 3, 4], [4, 3, 2, 1]] {
+        let mut writes = Vec::new();
+        for fill in order {
+            let writer = Arc::clone(&handle);
+            let mut write = Box::pin(async move {
+                writer
+                    .write_bytes(vec![fill; size])
+                    .await
+                    .map_err(|e| e.reason)
+            });
+            assert!(poll_once(write.as_mut()).is_none());
+            writes.push(tokio::spawn(write));
+        }
+        assert!(!state.gate.is_free());
+        assert_eq!(s.line_len(), 1);
+        assert_eq!(rx.len(), 1);
+        let mut bytes = Vec::new();
+        while bytes.len() < 4 * size {
+            let Some(StreamCmd::Data(chunk)) =
+                tokio::time::timeout(BOUND, rx.recv()).await.unwrap()
+            else {
+                panic!("expected data");
+            };
+            assert!(!chunk.as_bytes().is_empty());
+            bytes.extend_from_slice(chunk.as_bytes());
+        }
+        for write in writes {
+            settled(write).await.unwrap();
+        }
+        assert_eq!(bytes.len(), 4 * size);
+        let mut ids = Vec::new();
+        for write in bytes.chunks_exact(size) {
+            assert!(write.iter().all(|&b| b == write[0]));
+            ids.push(write[0]);
+        }
+        ids.sort_unstable();
+        assert_eq!(ids, [1, 2, 3, 4]);
+        assert!(state.gate.is_free());
+        assert_eq!((s.queued(), s.line_len()), (0, 0));
+    }
+    drop(handle);
+    assert!(matches!(
+        rx.try_recv(),
+        Err(mpsc::error::TryRecvError::Disconnected)
+    ));
+}

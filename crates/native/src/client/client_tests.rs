@@ -2961,3 +2961,38 @@ fn the_platform_preload_leaves_the_parsed_store_ready() {
         "platform store unparsed after the preload"
     );
 }
+
+#[tokio::test]
+async fn the_first_trust_store_read_leaves_the_client_worker_running_safety() {
+    use std::sync::{Mutex, OnceLock, mpsc};
+    use tokio::sync::oneshot;
+    static ROOTS: OnceLock<super::tls::Roots> = OnceLock::new();
+    type Gate = (
+        std::thread::ThreadId,
+        oneshot::Sender<()>,
+        mpsc::Receiver<()>,
+    );
+    static GATE: Mutex<Option<Gate>> = Mutex::new(None);
+    fn load() -> super::tls::Roots {
+        let (worker, entered, release) = GATE.lock().unwrap().take().expect("only one load");
+        assert_ne!(worker, std::thread::current().id());
+        entered.send(()).unwrap();
+        release.recv().unwrap();
+        Vec::new()
+    }
+    let (entered, waiting) = oneshot::channel();
+    let (release, blocked) = mpsc::channel();
+    *GATE.lock().unwrap() = Some((std::thread::current().id(), entered, blocked));
+    let progress = tokio::spawn(async move {
+        waiting.await.unwrap();
+        assert!(ROOTS.get().is_none());
+        release.send(()).unwrap();
+    });
+    let (a, b) = tokio::join!(
+        super::tls::preload_roots(&ROOTS, load),
+        super::tls::preload_roots(&ROOTS, load)
+    );
+    progress.await.unwrap();
+    a.and(b).unwrap();
+    assert!(ROOTS.get().unwrap().is_empty());
+}

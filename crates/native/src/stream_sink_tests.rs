@@ -1930,3 +1930,66 @@ fn layout_validation_is_numeric_and_precedes_all_memory_access() {
         Some(&Stmt::Expr(parse_quote!(Ok(())), None))
     );
 }
+
+#[tokio::test]
+async fn task_drop_newest_survives_full_ring_and_idle_deadline_ends_it_safety() {
+    use std::{sync::Arc, task::Context, time::Duration};
+    let cap = MIN_DATA_CAPACITY;
+    let mut buffer = TestBuffer::new(cap);
+    // SAFETY: the writer is the sole producer and is dropped before buffer inspection.
+    let mut ring = unsafe {
+        SinkRing::init(
+            buffer.base(),
+            buffer.len(),
+            cap,
+            FLAG_DROP_NEWEST,
+            OverflowMode::DropNewest,
+        )
+        .unwrap()
+    };
+    // Three quarter-ring records leave less than one record after terminal reserve.
+    let payload = bytes::Bytes::from(vec![7; max_payload_bytes(cap)]);
+    let mut offset = 0;
+    for _ in 0..3 {
+        assert!(matches!(
+            ring.push(RecordType::Data, 0, offset, &payload),
+            PushOutcome::Written
+        ));
+        offset += payload.len() as u64;
+    }
+    let (tx, rx) = tokio::sync::mpsc::channel(2);
+    let (observed, mut stopped) = tokio::sync::oneshot::channel();
+    let counters = Arc::new(SinkCounters::default());
+    let exited = Arc::new(SinkStop::new());
+    let before = SINK_DROPPED_RECORDS_TOTAL.load(Ordering::Relaxed);
+    {
+        let mut writer = std::pin::pin!(run_sink_task(
+            SinkSource::Test(rx, Some(observed)),
+            ring,
+            SinkTaskConfig {
+                clock: SinkClock::Monotonic,
+                framing: None,
+                backpressure_timeout: Duration::from_secs(5),
+                idle_timeout: Some(Duration::ZERO),
+                base_offset: offset,
+            },
+            Arc::clone(&counters),
+            Arc::new(SinkStop::new()),
+            SinkExitGuard::new(Arc::clone(&exited), || {}),
+            (),
+        ));
+        let mut cx = Context::from_waker(std::task::Waker::noop());
+        // The first drop establishes the heartbeat. The next unchanged sample expires it.
+        tx.try_send(Ok(payload.clone())).unwrap();
+        assert!(writer.as_mut().poll(&mut cx).is_pending());
+        assert!(SINK_DROPPED_RECORDS_TOTAL.load(Ordering::Relaxed) > before);
+        assert!(!exited.fired());
+        tx.try_send(Ok(payload)).unwrap();
+        assert!(writer.as_mut().poll(&mut cx).is_ready());
+    }
+    assert_eq!(buffer.0[OFF_DROPPED_RECORDS / 8], 2);
+    assert_eq!(counters.task_state.load(Ordering::Acquire), TASK_STALLED);
+    assert_eq!(stopped.try_recv().unwrap(), 0);
+    assert!(tx.is_closed());
+    assert!(exited.fired());
+}
