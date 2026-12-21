@@ -1568,6 +1568,16 @@ unstable `__TESTING__.serverInternals(server)` accessor (`docs/SPEC.md`,
   session up in a registry it had already left. The addon session handle now
   keeps its 0-RTT state, so the JavaScript latch is gone.
 
+- Raw wasm streams (`WasmStream`) no longer deliver or buffer data after
+  `stop()`. An event the engine had queued before the call still reached
+  `onData`, or stayed charged to the session's budget until it closed. A
+  throwing `onIncomingStream` callback no longer strands the queued streams
+  behind it, or hands the same stream out twice on a second subscribe: every
+  queued stream is delivered once and the error (an `AggregateError` when
+  several calls threw) is rethrown. A FIN dropped unread at session end now
+  raises the stream's internal session-ended signal
+  (`test/wasm/endpoint/wasm-stream-raw-delivery.test.ts`).
+
 - The wasm engine opens a peer stream paused: its bytes stay in the QUIC
   receive window, charged to no budget, until the application takes the
   stream (from `incomingBidirectionalStreams` /
