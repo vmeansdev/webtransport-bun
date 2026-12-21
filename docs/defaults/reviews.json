@@ -90,14 +90,14 @@
     "reason": "Keep the successful reader slot limit alongside timer eligibility logic without changing quota or deadlines.; phase 6 edition 2024 — 33de5328 Reformat reference and adversary under rustfmt style edition 2024. No shipped default is added or changed."
   },
   "file/crates/reference/src/load_client/run.rs": {
-    "decision": "no-default",
-    "digest": "8c87ec589d5f470246da37ad1fe7544faa8a386458fc6ff7ddc7d32137269b48",
-    "reason": "crates/reference/src/load_client/run.rs: phase 8 audit — c424befb Validate load-client schedule diagnostics against RunOptions instead of ten loose arguments. No shipped default is added or changed."
+    "decision": "registered",
+    "digest": "c2a0fe0e1331153a1c9cb89e611c29f93b160c595c88d74649307bd2b60c006c",
+    "reason": "The load campaign derives one absolute deadline from existing join and teardown budgets. Expiry now fails the verdict regardless of error allowances."
   },
   "file/crates/reference/src/load_client_tests.rs": {
     "decision": "no-default",
-    "digest": "fd87cb2027c0d01f8b01a3accf1e623e7b6ce10c25c46790af9b0586a78c17fd",
-    "reason": "crates/reference/src/load_client_tests.rs: phase 8 audit — 157e756f Refuse unknown load-client flags and stream rates whose timer period rounds to zero. No shipped default is added or changed."
+    "digest": "3f68dc7fd4a616a52ff7678f36b8d4cf25d479be55ff9ade5859b627106f6e56",
+    "reason": "The idle and soak test sessions provide their own eight-second fixture deadline independently of campaign timing."
   },
   "file/crates/reference/src/main.rs": {
     "decision": "no-default",
@@ -501,8 +501,8 @@
   },
   "file/crates/reference/src/load_client/session.rs": {
     "decision": "no-default",
-    "digest": "14a7661f5fe35b35e28d489cad07710b50eca7e58a4d69cb4b097dc5a7ff2aa0",
-    "reason": "crates/reference/src/load_client/session.rs: phase 8 audit — cb594236 Share load-client's reused-buffer datagram helpers so session.rs fits the 300-line structure cap; 5f5c3db9 Reuse one buffer per load-client session for datagram payload text. No shipped default is added or changed."
+    "digest": "04952982ef4e072ce3a38d37856dc29373af53296161ce7a53f06e514875657d",
+    "reason": "Both uni and bidi operations share the supplied cutoff through acknowledgement. Neither path grants a new interval."
   },
   "file/vendor/quinn-proto-fork/src/congestion/bbr/bw_estimation.rs": {
     "decision": "no-default",
@@ -736,8 +736,8 @@
   },
   "file/crates/reference/src/load_client/stats.rs": {
     "decision": "no-default",
-    "digest": "13c7c70e93467b6bffbe41d06fd74e05a9963b99e732c0c124c2a01da6df2fee",
-    "reason": "Store optional diagnostic state alongside existing load counters.; phase 6 edition 2024 — 33de5328 Reformat reference and adversary under rustfmt style edition 2024. No shipped default is added or changed."
+    "digest": "597be9f2a105d1ed4756d17b6be5de44ce37858ff7d9cc9691e142c026428db3",
+    "reason": "The atomic counter records deadline violations independently of budgeted errors and has no configurable limit."
   },
   "file/vendor/quinn-proto-fork/src/connection/spaces.rs": {
     "decision": "no-default",
@@ -866,8 +866,8 @@
   },
   "file/crates/reference/src/load_client.rs": {
     "decision": "no-default",
-    "digest": "48247d0d9d5ee54cf655462c1a94b0f3a3fb356382d9ffd9fd3508b77a031355",
-    "reason": "crates/reference/src/load_client.rs: phase 8 audit — 157e756f Refuse unknown load-client flags and stream rates whose timer period rounds to zero. The 1e9 streams/s ceiling is the stream timer's nanosecond resolution in the reference load client, not a shipped default. No shipped default is added or changed."
+    "digest": "7eae72b656e5901763721e55ab2a154b268e1a3efd6aa44998f5b3c3e40b0735",
+    "reason": "The module declaration links the deadline helper into the reference binary without selecting a timeout."
   },
   "file/crates/reference/src/load_client/stream_timer.rs": {
     "decision": "no-default",
@@ -1021,8 +1021,8 @@
   },
   "file/crates/reference/src/load_client/schedule_diagnostics_tests.rs": {
     "decision": "no-default",
-    "digest": "989d518a335b00d4b51d806d83b3fc4ba25d993c24a0f27cb908ca1d12ee89ee",
-    "reason": "crates/reference/src/load_client/schedule_diagnostics_tests.rs: phase 8 audit — c424befb Validate load-client schedule diagnostics against RunOptions instead of ten loose arguments. No shipped default is added or changed."
+    "digest": "1532bb8f5871aad1934c8f08101c74fa337491d90b57e409db33efb586f537b4",
+    "reason": "The diagnostic fixtures supply a synthetic eight-second deadline for controlled test sessions only."
   },
   "file/rust-toolchain.toml": {
     "decision": "no-default",
@@ -1081,8 +1081,8 @@
   },
   "file/crates/reference/src/load_client/session_load.rs": {
     "decision": "no-default",
-    "digest": "2eafc8b01f8e61eff101a9ac3f606c947704876211886af121b40534cb9ff4f5",
-    "reason": "Carry session inputs and mark direct registration and drain, close and wait boundaries. Verify the same grace and close limits under contention."
+    "digest": "6ec5a0cd8cc54831193aeb9238aa3ec462946f8eda0c3172f62bebb3853cfe5f",
+    "reason": "SessionLoad carries the run-wide Instant supplied by the coordinator. It does not derive another deadline."
   },
   "file/tools/load/host-counters.py": {
     "decision": "no-default",
@@ -2708,5 +2708,15 @@
     "decision": "no-default",
     "digest": "ac7981525b76b0b1f852a002320cd8ec12be3b16fa169196cdcb23d24d70d897",
     "reason": "vendor/wtransport-fork/wtransport/tests/datagram_driver/mod.rs: Report endpoint counters only on datagram test timeout without changing the five second bound or retrying."
+  },
+  "file/crates/reference/src/load_client/stream_deadline.rs": {
+    "decision": "no-default",
+    "digest": "4e74b3fba12b99a02f180ded8fd39585f9cb690579b47c12250f8c2951ae8308",
+    "reason": "Connection and stream helpers enforce the caller deadline, preserve peer errors and count expiry. Durations inside the unit tests are fixture controls."
+  },
+  "id/reference.loadWorkloadCutoff": {
+    "decision": "registered",
+    "digest": "1f99a26fcd696b04674b561c3ae1a67e9dd023000fd5f95b8faa9593b1fb3aac",
+    "reason": "Register the derived load-only cutoff and its teardown reservations separately from production transport liveness defaults."
   }
 }

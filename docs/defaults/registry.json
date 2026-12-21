@@ -2366,5 +2366,45 @@
       ]
     ],
     "class": "resource"
+  },
+  {
+    "id": "reference.loadWorkloadCutoff",
+    "scope": "Reference load-client load mode only, including connection attempts and stream completion",
+    "units": "milliseconds after nominal workload end",
+    "effective": "3750 ms after anchor + ramp + duration (10000 join minus 5000 close, 250 drain, 500 refusal classification and 500 scheduling margin)",
+    "kind": "derived",
+    "origin": "eccf0308468e6bb6c0ad073e3362585115b3cae4",
+    "motivation": "A stalled stream acknowledgement could outlive the producer join budget and suppress the client report.",
+    "justification": "One absolute cutoff reserves the remaining join budget for teardown. Connection attempts use the same cutoff since d6398cae. Expiry fails the run even with permissive error budgets.",
+    "tradeoff": "A late operation can fail before the transport idle timeout. No additional traffic time or retry credit is granted.",
+    "trigger": "Review after changes to ramp timing, join, close, drain, refusal classification or client scheduling.",
+    "workload": "Reference load campaigns with stalled handshakes or acknowledgements",
+    "environment": "Source arithmetic and Rust control tests only. No platform-specific calibration.",
+    "network": "Independent of path configuration. No WAN deadline calibration.",
+    "confidence": "uncalibrated",
+    "evidence": "crates/reference/src/load_client/run.rs",
+    "anchors": [
+      [
+        "crates/reference/src/load_client/run.rs",
+        "let stream_deadline = anchor + ramp + duration + JOIN_TIMEOUT\n        - CLOSE_TIMEOUT\n        - LOAD_DRAIN_GRACE\n        - Duration::from_secs(1);"
+      ],
+      [
+        "crates/reference/src/load_client/config.rs",
+        "const JOIN_TIMEOUT: Duration = Duration::from_secs(10);"
+      ],
+      [
+        "crates/reference/src/load_client/config.rs",
+        "const CLOSE_TIMEOUT: Duration = Duration::from_secs(5);"
+      ],
+      [
+        "crates/reference/src/load_client/config.rs",
+        "const LOAD_DRAIN_GRACE: Duration = Duration::from_millis(250);"
+      ],
+      [
+        "crates/reference/src/load_client/session_admission.rs",
+        "tokio::time::timeout(Duration::from_millis(500), conn.closed())"
+      ]
+    ],
+    "class": "resource"
   }
 ]
