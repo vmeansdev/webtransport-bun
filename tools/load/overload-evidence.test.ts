@@ -70,6 +70,23 @@ test("overload refuses a crashed client despite passing traffic counters", () =>
 test("overload validates the entire emitted transcript", () => {
 	const verify = (stdout: string, stderr = "") =>
 		checkClient({ ...valid, stdout, stderr }, "addon", 1, url, 2);
+	const active = valid.stdout.replace(
+		"maxLagNs=0 maxSubmitNs=0",
+		"maxLagNs=51880 maxSubmitNs=10442",
+	);
+	expect(verify(active).received).toBe(20);
+	expect(
+		() => verify(active.replace("expired=0", "expired=1")),
+		"expiry exceeds skipped ticks",
+	).toThrow("unexpected overload deadline clock");
+	expect(
+		() => verify(active.replace("late=0", "late=1")),
+		"early slot reported late",
+	).toThrow("unexpected overload deadline clock");
+	expect(
+		verify(active.replace("late=0 maxLagNs=51880", "late=1 maxLagNs=100000000"))
+			.received,
+	).toBe(20);
 	expect(verify(`${valid.stdout.replaceAll("\n", "\r\n")}\r\n`).received).toBe(
 		20,
 	);
@@ -130,7 +147,7 @@ test("overload validates the entire emitted transcript", () => {
 		["tick_hz=64", "tick_hz=63"],
 		["clock expired=0", "clock expired=0 thread panicked"],
 		["skipped ticks=0", "skipped ticks=01"],
-		["maxLagNs=0", "maxLagNs=1"],
+		["maxLagNs=0", "maxLagNs=100000000"],
 		["skipped ticks=0", "skipped ticks=9007199254740992"],
 		['"observedReconnects":0', '"observedReconnects":1,"observedReconnects":0'],
 		['"datagram-echo",', ""],

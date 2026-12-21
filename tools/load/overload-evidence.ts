@@ -66,11 +66,15 @@ export function checkClient(
 			return n;
 		};
 	}
-	counters(4, /^load-client: skipped ticks=(\d+)$/);
-	// The separate high-rate deadline clock is disabled at ten datagrams/s.
-	if (
-		lines[5] !== "load-client: clock expired=0 late=0 maxLagNs=0 maxSubmitNs=0"
-	)
+	const skipped = counters(4, /^load-client: skipped ticks=(\d+)$/)();
+	// The fixed 10 Hz + 1 stream/s shape uses the independent clock.
+	const clock = counters(
+		5,
+		/^load-client: clock expired=(\d+) late=(\d+) maxLagNs=(\d+) maxSubmitNs=(\d+)$/,
+	);
+	const late = clock(1) > 0;
+	const fullPeriodElapsed = clock(2) >= 100_000_000;
+	if (clock(0) > skipped || late !== fullPeriodElapsed)
 		throw Error("unexpected overload deadline clock");
 	const sent = counters(6, /^load-client: datagrams sent=(\d+) err=0$/)();
 	const traffic = counters(

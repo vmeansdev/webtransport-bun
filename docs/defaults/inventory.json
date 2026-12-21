@@ -8439,7 +8439,7 @@
     ]
   },
   "tools/load/overload-evidence.test.ts": {
-    "sha256": "222520d9a7b40a87f90737c1358c814fa223914cfb225ecada12f2b213bd9a08",
+    "sha256": "1320d4761ffcc5e0bcefdd86d6e56bc1d105b359904efe80dffe2352703f4eee",
     "candidates": [
       "observedReconnects: 0,",
       "datagramsReceived: 20,",
@@ -8463,7 +8463,7 @@
     ]
   },
   "tools/load/overload-evidence.ts": {
-    "sha256": "e5aec90ddb9a73296e25f36af2a7fb8afbbee0475f7d488d853205b7711a4181",
+    "sha256": "ed14862dfd5fe2f79390b760bfcaa2fe6b43b0559f646dbc47ca00cbdc8a5c5f",
     "candidates": [
       "const match = pattern.exec(lines[index] ?? \"\");",
       "observedReconnects: 0,",

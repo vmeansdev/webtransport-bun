@@ -20934,5 +20934,21 @@
     "tools/load/load-profiles-addon.test.ts",
     "A04 binds the complete",
     "unexpected deadline clock"
+  ],
+  "5950": [
+    "tools/load/overload-evidence.ts",
+    "clock(0) > skipped",
+    "false",
+    "tools/load/overload-evidence.test.ts",
+    "overload validates the entire emitted transcript",
+    "expiry exceeds skipped ticks"
+  ],
+  "5951": [
+    "tools/load/overload-evidence.ts",
+    "late !== fullPeriodElapsed",
+    "false",
+    "tools/load/overload-evidence.test.ts",
+    "overload validates the entire emitted transcript",
+    "early slot reported late"
   ]
 }

@@ -161,13 +161,13 @@
   },
   "file/tools/load/overload-evidence.test.ts": {
     "decision": "no-default",
-    "digest": "c7c3fb7c80b3d296353f5690be221ddd4cff47d3ef820517a9ad5e47d8b58dc5",
-    "reason": "Reject contradictory payload counts, duplicate metadata, malformed numeric output and panics in successful-exit fixtures."
+    "digest": "77d922bc80ee400017ad12dda89279475f4144eb8348cb3d799f92eeb60f460d",
+    "reason": "Cover nonzero scheduling timings, exact-period lateness, excess expiry and invalid lag in overload evidence. Existing workload and thresholds are unchanged."
   },
   "file/tools/load/overload-evidence.ts": {
     "decision": "no-default",
-    "digest": "4281335d786352cbc4329a0950314f61bb7384821ea43118fc7924480396ffc4",
-    "reason": "Validate exact invocation, canonical client output and attributed refusals. The five-slot overload fixture and service canary are unchanged."
+    "digest": "23f29a18b831b98db3c4a7b52d2c4b6b50150e81846122c7076a6ba9de3b154f",
+    "reason": "Parse the mixed 10 Hz clock and check expiry against skips and late sends against the 100 ms period. Existing workload and thresholds are unchanged."
   },
   "file/tools/load/overload-session.ts": {
     "decision": "no-default",
