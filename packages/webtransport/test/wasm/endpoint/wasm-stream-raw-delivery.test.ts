@@ -181,4 +181,53 @@ describe("wasm raw stream delivery on the real engine", () => {
 			expect(calls.toSorted()).toEqual([0, 1]);
 		},
 	);
+
+	test.skipIf(!wasmAvailable)(
+		"a throwing onIncomingStream callback still gets every queued stream once",
+		async () => {
+			const { client, peer } = await openPair();
+			for (let i = 0; i < 3; i += 1)
+				client.createBidirectionalStream().write(Uint8Array.of(i));
+			await Bun.sleep(200);
+			const seen: WasmStream[] = [];
+			expect(() =>
+				peer.onIncomingStream((stream) => {
+					seen.push(stream);
+					if (seen.length === 1) throw new Error("app callback");
+				}),
+			).toThrow("app callback");
+			expect(seen.length).toBe(3);
+			expect(new Set(seen).size).toBe(3);
+
+			const again: WasmStream[] = [];
+			peer.onIncomingStream((stream) => {
+				again.push(stream);
+			});
+			expect(again).toEqual([]);
+		},
+	);
+
+	test.skipIf(!wasmAvailable)(
+		"every error of a repeatedly throwing onIncomingStream callback is reported",
+		async () => {
+			const { client, peer } = await openPair();
+			for (let i = 0; i < 2; i += 1)
+				client.createBidirectionalStream().write(Uint8Array.of(i));
+			await Bun.sleep(200);
+			let calls = 0;
+			let caught: unknown;
+			try {
+				peer.onIncomingStream(() => {
+					calls += 1;
+					throw new Error(`app ${calls}`);
+				});
+			} catch (error) {
+				caught = error;
+			}
+			expect(caught).toBeInstanceOf(AggregateError);
+			expect(
+				(caught as AggregateError).errors.map((e: Error) => e.message),
+			).toEqual(["app 1", "app 2"]);
+		},
+	);
 });
