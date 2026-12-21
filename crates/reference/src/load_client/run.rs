@@ -40,6 +40,11 @@ pub(super) async fn run(options: RunOptions<'_>) -> Result<(), Box<dyn std::erro
     // mode every session lands on this same grid — that is the thundering herd.
     // In uniform mode each session is phase-offset off it, so arrivals spread.
     let anchor = Instant::now();
+    // Reserve close, drain, 500 ms refusal classification and 500 ms scheduling slack.
+    let stream_deadline = anchor + ramp + duration + JOIN_TIMEOUT
+        - CLOSE_TIMEOUT
+        - LOAD_DRAIN_GRACE
+        - Duration::from_secs(1);
     let anchor_ns = monotonic_ns();
     // One bounded join-diagnostic record per producer task when opted in;
     // record order matches handle order so the reaper can align them.
@@ -99,6 +104,7 @@ pub(super) async fn run(options: RunOptions<'_>) -> Result<(), Box<dyn std::erro
                                 conn,
                                 duration,
                                 SessionLoad {
+                                    stream_deadline,
                                     diagnostic_index: i,
                                     clock,
                                     datagrams_per_sec,

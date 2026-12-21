@@ -342,6 +342,7 @@ async fn actual_session_hooks_reconcile_and_report_window_end() {
             conn.unwrap(),
             Duration::from_secs(1),
             super::super::SessionLoad {
+                stream_deadline: std::time::Instant::now() + std::time::Duration::from_secs(8),
                 diagnostic_index: 0,
                 stream_phase: Duration::ZERO,
                 clock: None,
@@ -411,6 +412,7 @@ async fn connected() -> (wtransport::Connection, wtransport::Connection) {
 }
 fn load(schedule: DatagramSchedule) -> super::super::SessionLoad {
     super::super::SessionLoad {
+        stream_deadline: std::time::Instant::now() + std::time::Duration::from_secs(8),
         diagnostic_index: 0,
         stream_phase: Duration::ZERO,
         clock: None,

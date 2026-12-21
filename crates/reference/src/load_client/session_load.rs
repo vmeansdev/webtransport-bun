@@ -6,6 +6,7 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 pub(super) struct SessionLoad {
+    pub(super) stream_deadline: Instant,
     pub(super) diagnostic_index: usize,
     pub(super) stream_phase: Duration,
     pub(super) clock: Option<deadline::Clock>,

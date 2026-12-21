@@ -257,6 +257,7 @@ async fn idle_load_opens_no_stream_and_sends_no_datagram_even_at_the_first_tick(
             conn.unwrap(),
             Duration::from_millis(50),
             super::SessionLoad {
+                stream_deadline: std::time::Instant::now() + std::time::Duration::from_secs(8),
                 diagnostic_index: 0,
                 stream_phase: Duration::ZERO,
                 clock: None,
@@ -380,7 +381,7 @@ async fn soak_probe_and_workload_terminal_outcomes() {
         let (conn,peer)=dial().await;
         let mut grid=schedule(1_000_000, Instant::now());
         grid.burst=0;
-        tokio::join!(super::run_session(conn, Duration::from_secs(1), super::SessionLoad { diagnostic_index: 0,
+        tokio::join!(super::run_session(conn, Duration::from_secs(1), super::SessionLoad { stream_deadline: std::time::Instant::now() + std::time::Duration::from_secs(8), diagnostic_index: 0,
             stream_phase:Duration::ZERO, clock:None, datagrams_per_sec:0, reader:None, schedule:grid,
             streams_per_sec:2, payload_bytes:0, latency:None, join:None,
         }, &counters),async {

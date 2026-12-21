@@ -37,6 +37,8 @@ mod session_receive;
 mod socket;
 #[path = "load_client/stats.rs"]
 mod stats;
+#[path = "load_client/stream_deadline.rs"]
+mod stream_deadline;
 #[path = "load_client/stream_timer.rs"]
 mod stream_timer;
 #[cfg(test)]

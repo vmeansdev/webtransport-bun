@@ -18,6 +18,7 @@ pub(super) async fn run_session(
     counters: &Counters,
 ) {
     let SessionLoad {
+        stream_deadline,
         diagnostic_index,
         stream_phase,
         clock,
@@ -193,7 +194,7 @@ pub(super) async fn run_session(
                 if let Some(stats) = &counters.soak { stats.streams.begin(); }
                 let is_uni = stream_sequence.is_multiple_of(2);
                 diagnostic.stream_begin(due, start + stream_phase, stream_interval, now, is_uni);
-                let result = if is_uni {
+                let result = super::stream_deadline::complete(stream_deadline, conn.closed(), async { if is_uni {
                     let payload = format!("{LOAD_UNI_PREFIX}{}", next_probe_id()).into_bytes();
                     mark(join_diagnostics::UNI_OPEN);
                     match conn.open_uni().await {
@@ -261,7 +262,7 @@ pub(super) async fn run_session(
                         }
                         Err(e) => Err(Box::new(e) as Box<dyn std::error::Error + Send + Sync>),
                     }
-                };
+                } }).await;
                 diagnostic.stream_result(result.is_ok());
                 if let Some(stats) = &counters.soak { stats.streams.finish(result.is_ok()); }
                 stream_sequence = stream_sequence.wrapping_add(1);
