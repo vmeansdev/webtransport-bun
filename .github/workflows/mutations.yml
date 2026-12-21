@@ -206,10 +206,19 @@ jobs:
           rustup target add wasm32-unknown-unknown
           bash scripts/install-wasm-ubuntu.sh
           cargo install wasm-bindgen-cli --version 0.2.121 --locked
-      - if: runner.os == 'Linux' && matrix.shard == 'core'
+      - if: runner.os == 'Linux' && (matrix.shard == 'core' || matrix.shard == 'repo-policy')
         uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
         with:
           node-version: "24.17.0"
+      - name: Check offline npm startup before timed package probes
+        if: matrix.shard == 'repo-policy'
+        run: |
+          set -eu
+          cd "$(mktemp -d "$RUNNER_TEMP/npm-preflight.XXXXXXXX")"
+          printf '%s\n' '{"private":true}' > package.json
+          node --version
+          timeout 5s npm install --offline --ignore-scripts --no-audit --no-fund --no-package-lock --no-update-notifier --no-progress --timing
+          echo "WEBTRANSPORT_FIXTURE_LIFECYCLE=1" >> "$GITHUB_ENV"
       - name: Run supported probes against the PR head
         run: python -B scripts/mutations/run.py --shard ${{ matrix.shard }} --output mutation-results
       - if: always()
