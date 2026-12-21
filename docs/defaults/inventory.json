@@ -3027,10 +3027,26 @@
     "sha256": "0c3da2f3f7959412ae36108feeb8acb30f498e5dca641cf102acff551a0308ee"
   },
   "crates/reference/src/load_client.rs": {
-    "sha256": "6433dc8942393a905cc8f66f7e8d776beff6045287553562ea666375d6af2284",
+    "sha256": "31afa31e900b3e80d1286c1fb03834c4e13ef4f1b4f4a8be457cdb43c592df38",
     "candidates": [
       "const MAX_STREAMS_PER_SEC: u64 = 1_000_000_000;",
       "\"--url\" => url = args.next().unwrap_or_else(|| DEFAULT_URL.to_string()),"
+    ]
+  },
+  "crates/reference/src/load_client/close_outcome.rs": {
+    "sha256": "3529c7ee651ddc2011f1a123baa3e48dc0e6b47351f6cd96644b11e1d8c5d52d",
+    "candidates": [
+      "const CLOSE_OUTCOMES_ENV: &str = \"LOAD_CLOSE_OUTCOMES_DIR\";",
+      "const PEER_READ_CLOSE: u64 = 0x100;",
+      "..Default::default()"
+    ]
+  },
+  "crates/reference/src/load_client/close_outcome_tests.rs": {
+    "sha256": "6231654e13e26e4f1c9fcc9da3447b5ecf8aace71d59351a57838171c7712a68",
+    "candidates": [
+      "let link = Arc::new(Link::default());",
+      "let closes = CloseOutcomes::default();",
+      "..Default::default()"
     ]
   },
   "crates/reference/src/load_client/config.rs": {
@@ -3212,7 +3228,7 @@
     "sha256": "78c2513f50a2e538ec3d97deb1cc3bcc4b59c60bdecb7ed0d97a1dcd743cb02f"
   },
   "crates/reference/src/load_client/run.rs": {
-    "sha256": "c679adcffc56ebac267910532b2707c17c7f869f2dc430142af48d6c6a317b38",
+    "sha256": "fc401563f8dc6a0acd7dcc2d3c1157dac7fc6422f6f0600f4052b8cff8343447",
     "candidates": [
       "let latency = latency_stamp.then(|| Arc::new(LatencyProbe::default()));",
       "let mut handles = Vec::with_capacity(num_sessions);",
@@ -3227,7 +3243,7 @@
     ]
   },
   "crates/reference/src/load_client/schedule_diagnostics_tests.rs": {
-    "sha256": "16d89ace66f692477d89f1079c3cd604421c311cb9b9ce0df394c8b00fa8a1dc",
+    "sha256": "d6f403a80e4342316d28df83e98e1ba2b7806589e7722571e9dccdd56343bf90",
     "candidates": [
       "anchor_ns: 0,",
       "period_ns: 10_000_000,",
@@ -3247,6 +3263,7 @@
       "datagrams_per_sec: 100,",
       "streams_per_sec: 2,",
       "payload_bytes: 0,",
+      "crate::close_outcome::CloseOutcomes::default().json(),",
       "diagnostic_index: 0,",
       "datagrams_per_sec: 100,",
       "streams_per_sec: 2,",
@@ -3295,7 +3312,7 @@
     ]
   },
   "crates/reference/src/load_client/session.rs": {
-    "sha256": "6a8617fd02f2d196c63c1450d521943c05ba23dcf119ec9ef95f73609e0c5268"
+    "sha256": "8db4c405c8c9b45a3c158fae4b5724bdcec00422894e73f6b28fdfa07f542f6e"
   },
   "crates/reference/src/load_client/session_admission.rs": {
     "sha256": "f8b475ab2213275a0d5991e848636d212d7ab106266cac839378dbc5a77f14f7",
@@ -3304,7 +3321,7 @@
     ]
   },
   "crates/reference/src/load_client/session_load.rs": {
-    "sha256": "7a11e8e1f05a124942569d5fbd1934c8086eaf969a24915015f9b3d7f15c3819"
+    "sha256": "693c9d029958f42e61977c39e217e578f625941b16f929037ffc6765903c9531"
   },
   "crates/reference/src/load_client/session_receive.rs": {
     "sha256": "531be811afc292717948afb050d9fd5a1297917293e05cfc2587c4d7adbb89cf"
@@ -3313,7 +3330,7 @@
     "sha256": "66cee44d521d73be520059ef3837e4a6d149d1a45845d513b1088ef032e20d02"
   },
   "crates/reference/src/load_client/stats.rs": {
-    "sha256": "cd311b321b742980c711ca7a1bb5b95bbc6273c8cae06b9414a2a795dc264d2c",
+    "sha256": "8dbb9aeb45dbc7ace2ed4c024a6c22cee534213c663b036ddee17eb9ab7fef94",
     "candidates": [
       "..Default::default()",
       "soak: Some(SoakStats::default()),",

@@ -91,8 +91,8 @@
   },
   "file/crates/reference/src/load_client/run.rs": {
     "decision": "no-default",
-    "digest": "6b3baacc6727cf4dda8c42fdc704157a21283304e872a8587aa244bf29202cb5",
-    "reason": "Load harness driver selection shared with tests. Reference generator only. No shipped setting changes."
+    "digest": "7c2dadbc877ed21e82745e01a563ca67c62c2fbf109c7aab40bfb0ed90674159",
+    "reason": "Write the opt-in close outcome file once all producers have joined. Reference generator only. No shipped setting changes."
   },
   "file/crates/reference/src/load_client_tests.rs": {
     "decision": "no-default",
@@ -501,8 +501,8 @@
   },
   "file/crates/reference/src/load_client/session.rs": {
     "decision": "no-default",
-    "digest": "a609b98d9effaa8b43cfccec693e42950e4928139c931337cf66d896858be275",
-    "reason": "Preserve timer start for low-rate registrations. Reference generator only. No shipped setting changes."
+    "digest": "c538f341d4d152293f93804be7e744e9d0d8cc4ca45e8359d3c66282bfeb96a8",
+    "reason": "Pass the shared close counters to the session teardown. Reference generator only. No shipped setting changes."
   },
   "file/vendor/quinn-proto-fork/src/congestion/bbr/bw_estimation.rs": {
     "decision": "no-default",
@@ -736,8 +736,8 @@
   },
   "file/crates/reference/src/load_client/stats.rs": {
     "decision": "no-default",
-    "digest": "597be9f2a105d1ed4756d17b6be5de44ce37858ff7d9cc9691e142c026428db3",
-    "reason": "The atomic counter records deadline violations independently of budgeted errors and has no configurable limit."
+    "digest": "899d1f533d659c59f44b6ff546acd41dded3c3874e8a8696f7171589a960a766",
+    "reason": "Hold the close outcome counters, whose output directory is unset by default. Reference generator only. No shipped setting changes."
   },
   "file/vendor/quinn-proto-fork/src/connection/spaces.rs": {
     "decision": "no-default",
@@ -866,8 +866,8 @@
   },
   "file/crates/reference/src/load_client.rs": {
     "decision": "no-default",
-    "digest": "7eae72b656e5901763721e55ab2a154b268e1a3efd6aa44998f5b3c3e40b0735",
-    "reason": "The module declaration links the deadline helper into the reference binary without selecting a timeout."
+    "digest": "539fd449f9c70217710488af44fa4459e38f51ec7e684d51f7d9ef728ecccc70",
+    "reason": "Declare the module that ends load sessions and counts how each close was observed. Reference generator only. No shipped setting changes."
   },
   "file/crates/reference/src/load_client/stream_timer.rs": {
     "decision": "no-default",
@@ -1021,8 +1021,8 @@
   },
   "file/crates/reference/src/load_client/schedule_diagnostics_tests.rs": {
     "decision": "no-default",
-    "digest": "3e54d4812443c9d1276d543ee60b861080889ef5b87d5eaa85c21e378eb91e1a",
-    "reason": "Real QUIC stream stall and cancellation control. Reference generator only. No shipped setting changes."
+    "digest": "9cd46d00a7d96e4adddbba8eb1a307956a17cb39235a1210af340c522db4a094",
+    "reason": "Require a finished session to record its close outcome. Reference generator only. No shipped setting changes."
   },
   "file/rust-toolchain.toml": {
     "decision": "no-default",
@@ -1081,8 +1081,8 @@
   },
   "file/crates/reference/src/load_client/session_load.rs": {
     "decision": "no-default",
-    "digest": "aa4ac2daa3c75fecbdd49c40d0dc2b5985ec467c4f1d7d354601e6eb4932ffe7",
-    "reason": "Select independent clock only for compatible load profiles. Reference generator only. No shipped setting changes."
+    "digest": "fc3ca07db4e1b95a5d4c8e4f4cc4015e943c6860faf5927724bbaa82d9c2ca8d",
+    "reason": "End sessions with a retransmitted session close under the existing close timeout. Reference generator only. No shipped setting changes."
   },
   "file/tools/load/host-counters.py": {
     "decision": "no-default",
@@ -2728,5 +2728,15 @@
     "decision": "no-default",
     "digest": "e86ad988f2df74bfa5f78e73b9fc495a1f4c4f6125970922b982845f0a7c3d2a",
     "reason": "Move payload reservation ownership and release into a receive queue that respects stop during replay. WASM lifecycle behavior only. Queue limits are unchanged."
+  },
+  "file/crates/reference/src/load_client/close_outcome.rs": {
+    "decision": "no-default",
+    "digest": "06f61a56ab59411a1acf036b00790306865d0c56915f85be42424ede7a67e6de",
+    "reason": "The outcome counters start at zero and the peer code is the protocol constant H3_NO_ERROR. The directory comes only from an opt-in variable."
+  },
+  "file/crates/reference/src/load_client/close_outcome_tests.rs": {
+    "decision": "no-default",
+    "digest": "3fd452808079cd430f575c61e7aedd3fdda8cbfb3c578a7ed6307ccfc2fc5207",
+    "reason": "Lossy loopback relay controls for session closes. Every duration is a fixture watchdog."
   }
 }

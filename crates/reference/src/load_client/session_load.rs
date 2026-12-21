@@ -32,6 +32,7 @@ pub(super) struct SessionFinish<'a> {
     pub(super) latency: Option<Arc<LatencyProbe>>,
     pub(super) reader: Option<String>,
     pub(super) mark: PhaseMark<'a>,
+    pub(super) closes: &'a close_outcome::CloseOutcomes,
 }
 
 pub(super) async fn finish_session(
@@ -49,6 +50,7 @@ pub(super) async fn finish_session(
         latency,
         reader,
         mark,
+        closes,
     } = finish;
     mark(join_diagnostics::WORKLOAD_END);
     diagnostic.finish(end_reason, schedule, start.elapsed());
@@ -66,11 +68,7 @@ pub(super) async fn finish_session(
     tokio::time::sleep(LOAD_DRAIN_GRACE).await;
     // Shutdown state machine: stop (loop exited) → close → wait-for-closed (timeout).
     mark(join_diagnostics::CLOSE);
-    conn.close(0u32.into(), b"load test done");
-    if tokio::time::timeout(CLOSE_TIMEOUT, conn.closed())
-        .await
-        .is_ok()
-    {
+    if closes.close(&conn).await {
         diagnostic.cleanup_complete();
     }
 }

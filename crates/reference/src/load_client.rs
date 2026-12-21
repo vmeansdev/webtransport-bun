@@ -7,6 +7,8 @@
     reason = "CLI output is the tool's interface; tests/stdout_contract.rs pins which stream each line uses"
 )]
 
+#[path = "load_client/close_outcome.rs"]
+mod close_outcome;
 #[path = "load_client/config.rs"]
 mod config;
 #[path = "load_client/deadline.rs"]

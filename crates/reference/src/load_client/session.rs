@@ -294,6 +294,7 @@ pub(super) async fn run_session(
             latency,
             reader,
             mark: &mark,
+            closes: &counters.closes,
         },
     )
     .await;

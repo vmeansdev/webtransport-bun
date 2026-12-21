@@ -162,6 +162,7 @@ pub(super) async fn run(options: RunOptions<'_>) -> Result<(), Box<dyn std::erro
             }
             tokio::time::sleep(duration).await;
             let joined = wait_for_handles(handles, join.as_deref()).await;
+            counters.closes.write();
             // Cleanup always runs, but a failed join stays primary: neither
             // driver.finish nor the schedule diagnostics write may mask it.
             let mut cleanup: Option<String> = None;

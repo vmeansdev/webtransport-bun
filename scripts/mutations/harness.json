@@ -20950,5 +20950,53 @@
     "tools/load/overload-evidence.test.ts",
     "overload validates the entire emitted transcript",
     "early slot reported late"
+  ],
+  "5952": [
+    "crates/reference/src/load_client/close_outcome.rs",
+    "conn.close_session(0, \"load test done\");",
+    "conn.close(0u32.into(), b\"load test done\");",
+    "load-client",
+    "close_outcome::tests::a_lost_first_close_flight_still_ends_the_server_session",
+    "the server learns about the close although its first flight was lost"
+  ],
+  "5953": [
+    "crates/reference/src/load_client/close_outcome.rs",
+    "close.code().into_inner() == PEER_READ_CLOSE && close.reason().is_empty()",
+    "close.reason().is_empty()",
+    "load-client",
+    "close_outcome::tests::only_an_empty_h3_no_error_close_confirms",
+    "right: OtherPeerClose"
+  ],
+  "5954": [
+    "crates/reference/src/load_client/close_outcome.rs",
+    " && close.reason().is_empty()",
+    "",
+    "load-client",
+    "close_outcome::tests::only_an_empty_h3_no_error_close_confirms",
+    "right: OtherPeerClose"
+  ],
+  "5955": [
+    "crates/reference/src/load_client/close_outcome.rs",
+    "_ => CloseOutcome::Unobserved,",
+    "_ => CloseOutcome::Confirmed,",
+    "load-client",
+    "close_outcome::tests::a_lost_server_reply_is_unobserved_although_the_server_session_ended",
+    "left: [1, 0, 0, 0]"
+  ],
+  "5956": [
+    "crates/reference/src/load_client/close_outcome.rs",
+    "conn.quic_connection().close_reason().is_some();",
+    "false;",
+    "load-client",
+    "close_outcome::tests::a_session_closed_before_the_drain_is_already_closed",
+    "right: (true, [0, 1, 0, 0])"
+  ],
+  "5957": [
+    "crates/reference/src/load_client/session_load.rs",
+    "if closes.close(&conn).await {",
+    "let _ = closes;\n    conn.close(0u32.into(), b\"load test done\");\n    if tokio::time::timeout(CLOSE_TIMEOUT, conn.closed()).await.is_ok() {",
+    "load-client",
+    "schedule_diagnostics::tests::actual_session_hooks_reconcile_and_report_window_end",
+    "a finished session records how its close ended"
   ]
 }

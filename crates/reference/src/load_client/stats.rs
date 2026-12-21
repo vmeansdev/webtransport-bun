@@ -9,6 +9,7 @@ pub(super) struct Counters {
         Option<std::sync::Arc<super::schedule_diagnostics::TestStreamGate>>,
     pub(super) diagnostics: Option<super::schedule_diagnostics::Diagnostics>,
     pub(super) soak: Option<SoakStats>,
+    pub(super) closes: super::close_outcome::CloseOutcomes,
     pub(super) sessions_ok: AtomicU64,
     pub(super) sessions_err: AtomicU64,
     pub(super) expired: AtomicU64,
@@ -38,6 +39,7 @@ impl Counters {
             diagnostics: super::schedule_diagnostics::Diagnostics::from_env(),
             soak: (std::env::var("LOAD_SOAK_ACCOUNTING").as_deref() == Ok("1"))
                 .then(SoakStats::default),
+            closes: super::close_outcome::CloseOutcomes::from_env(),
             ..Default::default()
         }
     }

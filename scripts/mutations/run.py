@@ -174,7 +174,7 @@ def kind(number):
     # Share native rebuilds with the shorter owner shard.
     if number in (3405, 5564):
         return "rust-owner-d"
-    if 5597 <= number <= 5607 or 5612 <= number <= 5616:
+    if 5597 <= number <= 5607 or 5612 <= number <= 5616 or 5952 <= number <= 5957:
         return "rust-load-open"
     if 5617 <= number <= 5804 and number in harness.CASES:
         return guide_shard(number)

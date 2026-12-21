@@ -473,7 +473,7 @@ cannot split a result line. A diagnostic must follow a panic in either stream,
 or libtest's note that a `should_panic` test returned. The fixture shard
 requires the repository WASM build prerequisites. Timeouts fail the run.
 
-The manifest in `scripts/mutations/targets.py` selects 2743 probes from the
+The manifest in `scripts/mutations/targets.py` selects 2749 probes from the
 release audit. The JSON Lines ledger records the commit, ID, test, source
 file, three phase results and disposition. The adjacent logs and activation
 traces include subprocess results. Rust test identity and outcome come from
@@ -718,6 +718,7 @@ failure fails the suite.
 | 5597–5607 | Timer diagnostic hook omission and duplication, terminal reason, elapsed time and cleanup witness. |
 | 5608–5611 | Preserve the primary command outcome through capture and removal failures, bound stalled capture cleanup with its own deadline, keep lifecycle observers diagnostic-only, and reject substituted Linux npm CLI manifest layouts. |
 | 5612–5616 | Join diagnostics wiring controls detected one at a time across a real blocked write await and abort: reap capture vectors and suffix emission, WRITE phase marking, cutoff subtraction, per-task waitedNs rendering and unknown attribution. |
+| 5952–5957 | Load-client session close: a bare one-shot close, over-credited peer or local closes, a missed earlier close, and teardown that skips outcome accounting. |
 | 5617–5621 | Bound stream sink ring indices read from shared words, refuse coalesced chunks that leave engine memory unwritten, and steer only through a reuseport socket array whose key and value fit (5620 and 5621 run on Linux only). |
 | 5622–5625 | A panicking connection ends alone at every accept stage, closes its peer and reports the end to JavaScript; panic containment and teardown survive a broken stderr. |
 | 5626–5630 | Client and server datagrams over the path maximum are refused at the call without parking, and later sends still go out. |
@@ -820,7 +821,7 @@ returns `None`. Falling through reaches the next `!st.sid_read` check with
 no intervening write and returns the same value. Inverting `!finished`
 therefore changes neither state nor result. The runner requires both inputs
 in each phase and invalidates this proof when the source file changes.
-The combined expected result is 2742 detected mutations and this one equivalent case.
+The combined expected result is 2748 detected mutations and this one equivalent case.
 This focused suite supplements the broader audit inventory.
 
 ### Warmup traffic and latency evidence
@@ -862,6 +863,17 @@ The evidence covers the decision and its tested observable effects.
 It does not require allowing an invalid memory access or double release.
 
 ## Optional timer diagnostics
+
+Load sessions end with a WebTransport session close, which QUIC retransmits.
+A bare CONNECTION_CLOSE is sent once and can be lost when thousands of sessions
+end together, leaving their server sessions open past the reporting deadline.
+This corrects the generator only and does not change how the server's receive
+queue behaves. Set LOAD_CLOSE_OUTCOMES_DIR to an existing directory to
+write one `closes-<pid>.json` per process with `confirmed`, `alreadyClosed`,
+`otherPeerClose` and `unobserved` counts. `unobserved` does not mean a lost
+close: the client transport often ends before the answer is visible. Only the
+server's timely count proves delivery. A write failure leaves the transcript and exit
+status unchanged, so the reader must reject a missing or malformed file.
 
 Set LOAD_SCHEDULE_DIAGNOSTICS to a new output file to record per-session JSON lines for the uniform, one-datagram-per-wake timer arm. The diagnostic requires whole seconds, exact nanosecond periods, streams enabled, no ramp, probes, reader token, payload padding or latency stamps. Unsupported modes fail. Each row distinguishes pre-window skips, nominal and actual window slots, consumed and late ticks, API attempts, accepted and failed submissions, in-window skips and remaining slots. Stream rows separate opens, writes, FIN outcomes, intended and actual kinds, cancellations and skipped ticks. API acceptance does not prove wire delivery. The report is written after joins and reconciled with independent counters and terminal slot state. Compare server receipt independently. The opt-in arm has instrumentation overhead and does not change stock scoring or establish full JS capacity. Direct-clock and burst arms require separate accounting.
 

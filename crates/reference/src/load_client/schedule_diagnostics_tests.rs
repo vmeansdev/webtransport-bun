@@ -370,6 +370,11 @@ async fn actual_session_hooks_reconcile_and_report_window_end() {
         assert!(r.consistent(), "timer report must reconcile: {}", r.json());
         assert!(r.dg_accepted > 0 && r.stream_completed > 0);
         assert!(Diagnostics::matches_counters(&reports, &counters));
+        assert_ne!(
+            counters.closes.json(),
+            crate::close_outcome::CloseOutcomes::default().json(),
+            "a finished session records how its close ended"
+        );
         drop(peer);
     })
     .await
