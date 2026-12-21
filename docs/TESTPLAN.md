@@ -310,6 +310,14 @@ native discard. Each selected reader must receive at least 95% of its scheduled
 datagrams (rate × duration). The per-port `readerCounts` records report that
 target, JS deliveries and completed native discards separately. The client
 skips missed ticks, so the scheduled rate is distinct from the offered rate.
+The load client must bound connection establishment and stream completion
+by the shared absolute workload cutoff. Cancel stalled work at expiry.
+Preserve an explicit peer refusal or close reason. A timeout is never a
+capacity refusal and fails the run even with a permissive error budget.
+Opening a stream alone is insufficient. Require completion through the
+acknowledgement before connection closure or expiry, without renewing
+the deadline for a later operation.
+
 For uniform unpadded workloads without latency stamps, the independent clock
 applies at 1,000 datagrams/s per session, or 200/s when streams also run.
 Stream acknowledgements cannot pause that clock. Failed registration counts
