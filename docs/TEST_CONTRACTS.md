@@ -643,6 +643,9 @@ initial limits fill only previously unspecified dimensions.
 
 ### Reference latency measurements and soak tools
 
+- Mixed unpadded uniform sends without stamps must progress while stream
+  acknowledgement stalls at 1, 5, 10 and 15 Hz. Below 200 Hz preserve
+  readiness and phase, skip stale slots and account once for the cutoff.
 - The direct uniform clock assigns exactly rate × duration opportunities
   per session for integer seconds. A truncated nanosecond period cannot add
   a final slot. Missed opportunities remain visible in skipped work.

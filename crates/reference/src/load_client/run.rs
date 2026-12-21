@@ -46,23 +46,22 @@ pub(super) async fn run(options: RunOptions<'_>) -> Result<(), Box<dyn std::erro
         - LOAD_DRAIN_GRACE
         - Duration::from_secs(1);
     let anchor_ns = monotonic_ns();
-    // One bounded join-diagnostic record per producer task when opted in;
-    // record order matches handle order so the reaper can align them.
+    // Join diagnostics use handle order so the reaper can align records.
     let join = join_diagnostics::JoinTasks::from_env(num_sessions);
     let (period_ns, burst) = arrival_grid(arrival, datagrams_per_sec, tick_hz, latency_stamp);
     let effective_rate = burst as f64 * (1e9 / period_ns.max(1) as f64);
 
     match mode {
         ClientMode::Load => {
-            let driver = deadline::eligible(
+            let driver = super::session_load::start_driver(
+                &counters,
+                num_sessions,
                 arrival,
                 latency_stamp,
                 payload_bytes,
                 datagrams_per_sec,
                 streams_per_sec,
-            )
-            .then(|| deadline::Driver::start(num_sessions, counters.clone()))
-            .transpose()?;
+            )?;
             let mut handles = Vec::with_capacity(num_sessions);
             for i in 0..num_sessions {
                 let url = url.to_string();

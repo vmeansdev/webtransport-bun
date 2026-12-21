@@ -319,11 +319,14 @@ acknowledgement before connection closure or expiry, without renewing
 the deadline for a later operation.
 
 For uniform unpadded workloads without latency stamps, the independent clock
-applies at 1,000 datagrams/s per session, or 200/s when streams also run.
+applies at 1,000 datagrams/s per session, or any positive rate when streams also run.
+The explicit LOAD_SCHEDULE_DIAGNOSTICS timer probe remains timer-only.
 Stream acknowledgements cannot pause that clock. Failed registration counts
 an error and all omitted slots. Cancellation also charges the unsent tail
 exactly once. One dedicated thread per load-client process
-starts the session window on its next assigned phase. The clock parks while
+handles submissions. At 200/s and above the window starts at the next
+assigned phase. Lower mixed rates retain the timer's readiness window and
+first slot. Skip complete stale periods and charge each skipped slot once. The clock parks while
 idle, yields during sub-millisecond waits and can spin for the final 150
 microseconds. On macOS, for waits above 1 ms, park for half the time
 remaining before that spin window and recheck the absolute deadline.
@@ -470,7 +473,7 @@ cannot split a result line. A diagnostic must follow a panic in either stream,
 or libtest's note that a `should_panic` test returned. The fixture shard
 requires the repository WASM build prerequisites. Timeouts fail the run.
 
-The manifest in `scripts/mutations/targets.py` selects 2736 probes from the
+The manifest in `scripts/mutations/targets.py` selects 2740 probes from the
 release audit. The JSON Lines ledger records the commit, ID, test, source
 file, three phase results and disposition. The adjacent logs and activation
 traces include subprocess results. Rust test identity and outcome come from
@@ -817,7 +820,7 @@ returns `None`. Falling through reaches the next `!st.sid_read` check with
 no intervening write and returns the same value. Inverting `!finished`
 therefore changes neither state nor result. The runner requires both inputs
 in each phase and invalidates this proof when the source file changes.
-The combined expected result is 2735 detected mutations and this one equivalent case.
+The combined expected result is 2739 detected mutations and this one equivalent case.
 This focused suite supplements the broader audit inventory.
 
 ### Warmup traffic and latency evidence

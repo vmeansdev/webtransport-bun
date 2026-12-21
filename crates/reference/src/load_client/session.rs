@@ -37,7 +37,8 @@ pub(super) async fn run_session(
     };
     mark(join_diagnostics::WORKLOAD_START);
     let initial_index = schedule.index;
-    let start = schedule.window_start(Instant::now(), clock.is_some());
+    let aligned = deadline::align_window(clock.is_some(), datagrams_per_sec);
+    let start = schedule.window_start(Instant::now(), aligned);
     let mut diagnostic = super::schedule_diagnostics::SessionDiagnostic::new(
         counters.diagnostics.as_ref(),
         diagnostic_index,
@@ -58,7 +59,6 @@ pub(super) async fn run_session(
     let stream_interval = st_ticker.period();
     // Reuse the payload buffer, stamping each datagram's unique prefix.
     let mut padded = vec![b'x'; payload_bytes];
-    // Reused for every text payload this session sends.
     let mut line = String::new();
     let end = start + duration;
     let mut last_slot = final_stream_slot(start + stream_phase, stream_interval, end);

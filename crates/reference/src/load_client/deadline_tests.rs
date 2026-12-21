@@ -43,6 +43,7 @@ fn late_send_skips_only_the_slot_that_cannot_fit_before_end() {
     reg.0.lock().unwrap().outstanding = 5;
     let (tx, sequences) = mpsc::channel();
     let mut lane = Lane {
+        skip_stale: false,
         schedule: schedule(start),
         eligible: schedule(start).deadline(),
         end: start + Duration::from_millis(6),
@@ -80,6 +81,7 @@ fn failure_reuses_sequence_and_dropped_registration_prevents_more_sends() {
     let mut retry = false;
     reg.0.lock().unwrap().outstanding = 5;
     let mut lane = Lane {
+        skip_stale: false,
         schedule: schedule(start),
         eligible: schedule(start).deadline(),
         end: start + Duration::from_millis(6),
@@ -134,6 +136,7 @@ fn short_stalls_recover_gradually_with_no_early_or_extra_send() {
     reg.0.lock().unwrap().outstanding = 20;
     let counters = Counters::default();
     let mut lane = Lane {
+        skip_stale: false,
         schedule: schedule(start),
         eligible: schedule(start).deadline(),
         end: start + Duration::from_millis(21),
@@ -208,7 +211,11 @@ fn mixed_clock_preserves_other_arrival_contracts() {
     use ArrivalProfile::*;
     assert!(eligible(Uniform, false, 0, 200, 2));
     assert!(eligible(Uniform, false, 0, 1000, 0));
-    assert!(!eligible(Uniform, false, 0, 199, 2));
+    for rate in [1, 5, 10, 15, 199] {
+        assert!(eligible(Uniform, false, 0, rate, 2));
+        assert!(!eligible(Uniform, false, 0, rate, 0));
+    }
+    assert!(!eligible(Uniform, false, 0, 0, 2));
     assert!(!eligible(Uniform, false, 0, 200, 0));
     assert!(!eligible(Uniform, true, 0, 200, 2));
     assert!(!eligible(Uniform, false, 32, 200, 2));
@@ -324,7 +331,7 @@ impl Clock {
     ) -> Option<Registration> {
         assert_eq!(1_000_000_000 % schedule.period_ns, 0);
         let rate = 1_000_000_000 / schedule.period_ns;
-        self.register_rate(schedule, end, rate, send)
+        self.register_rate(schedule, schedule.deadline(), end, rate, send)
     }
 }
 
@@ -338,7 +345,7 @@ fn truncated_period_cannot_create_a_phantom_datagram() {
         let (tx, rx) = mpsc::sync_channel(1);
         let counters = Arc::new(Counters::default());
         let reg = Clock(tx, 0, counters.clone())
-            .register_rate(grid, end, rate, |_| true)
+            .register_rate(grid, grid.deadline(), end, rate, |_| true)
             .unwrap();
         let (_, mut lane) = rx.try_recv().unwrap().unwrap();
         let count = rate * 60;
@@ -372,11 +379,17 @@ fn phased_clock_stops_at_assigned_slots_even_after_a_failed_submission() {
         let attempts = Arc::new(Mutex::new(Vec::new()));
         let log = attempts.clone();
         let reg = Clock(tx, 0, counters.clone())
-            .register_rate(grid, start + Duration::from_secs(1), 3, move |seq| {
-                let mut ids = log.lock().unwrap();
-                ids.push(seq);
-                ids.len() != 1
-            })
+            .register_rate(
+                grid,
+                grid.deadline(),
+                start + Duration::from_secs(1),
+                3,
+                move |seq| {
+                    let mut ids = log.lock().unwrap();
+                    ids.push(seq);
+                    ids.len() != 1
+                },
+            )
             .unwrap();
         let (_, mut lane) = rx.try_recv().unwrap().unwrap();
         assert_eq!(
@@ -430,4 +443,64 @@ fn a_poisoned_lane_still_stops_and_charges_its_tail() {
     drop(reg);
     assert_eq!(counters.skipped.load(Ordering::Relaxed), 3);
     assert_eq!(counters.expired.load(Ordering::Relaxed), 3);
+}
+
+#[test]
+fn low_rates_preserve_readiness_phase_and_period_count() {
+    let now = Instant::now();
+    for rate in [1, 5, 10, 15, 199] {
+        let period = 1_000_000_000 / rate;
+        for offset in [0, 1, period - 1, period, period + 1] {
+            let ready = now + Duration::from_nanos(offset);
+            let mut original = schedule(now + Duration::from_nanos(1));
+            original.period_ns = period;
+            let mut assigned = original;
+            assert_eq!(original.window_start(ready, false), ready);
+            let start = assigned.window_start(ready, align_window(true, rate));
+            assert_eq!(start, ready, "low-rate readiness shifted");
+            assert_eq!(assigned.deadline(), original.deadline());
+            let end = ready + Duration::from_secs(60);
+            let (tx, _rx) = mpsc::sync_channel(1);
+            let reg = Clock(tx, 0, Arc::default())
+                .register_rate(assigned, start, end, rate, |_| true)
+                .unwrap();
+            assert_eq!(
+                lock(&reg.0).outstanding,
+                60 * rate,
+                "phase changed assigned slots"
+            );
+        }
+    }
+    assert!(align_window(true, 200));
+    assert!(align_window(true, 1000));
+    assert!(!align_window(false, 200));
+}
+
+#[test]
+fn low_rate_stall_discards_past_slots_and_accounts_the_cutoff_once() {
+    let start = Instant::now();
+    let mut grid = schedule(start);
+    grid.index = 0;
+    grid.period_ns = 100_000_000;
+    let end = start + Duration::from_secs(1);
+    let (tx, rx) = mpsc::sync_channel(1);
+    let counters = Arc::new(Counters::default());
+    let reg = Clock(tx, 0, counters.clone())
+        .register_rate(grid, start, end, 10, |_| true)
+        .unwrap();
+    let (_, mut lane) = rx.try_recv().unwrap().unwrap();
+    let at = start + Duration::from_millis(310);
+    assert!(lane.drive(&counters, || at));
+    assert_eq!(reg.sent(), 1);
+    assert_eq!(
+        counters.skipped.load(Ordering::Acquire),
+        3,
+        "missing stale slots"
+    );
+    assert_eq!(lane.eligible, start + Duration::from_millis(400));
+    assert!(lane.drive(&counters, || at));
+    assert!(!lane.drive(&counters, || end));
+    assert_eq!(reg.complete(), 1);
+    assert_eq!(counters.skipped.load(Ordering::Acquire), 9);
+    assert_eq!(counters.expired.load(Ordering::Acquire), 6);
 }

@@ -20894,5 +20894,37 @@
     "native",
     "session::tests::one_parked_receive_loop_counts_one_skip_however_often_it_wakes",
     "wakes without room are the same park"
+  ],
+  "5945": [
+    "crates/reference/src/load_client/deadline.rs",
+    "rate > 0 && streams > 0",
+    "rate >= 200 && streams > 0",
+    "load-client",
+    "schedule_diagnostics::tests::mixed_datagrams_progress_while_stream_finish_is_blocked",
+    "no progress while awaiting finish"
+  ],
+  "5946": [
+    "crates/reference/src/load_client/deadline.rs",
+    "skip_stale: rate < 200",
+    "skip_stale: false",
+    "load-client",
+    "deadline::tests::low_rate_stall_discards_past_slots_and_accounts_the_cutoff_once",
+    "missing stale slots"
+  ],
+  "5947": [
+    "crates/reference/src/load_client/deadline.rs",
+    "direct && rate >= 200",
+    "direct && rate > 0",
+    "load-client",
+    "deadline::tests::low_rates_preserve_readiness_phase_and_period_count",
+    "low-rate readiness shifted"
+  ],
+  "5948": [
+    "crates/reference/src/load_client/deadline.rs",
+    "end.saturating_duration_since(start)",
+    "end.saturating_duration_since(start + Duration::from_secs(1))",
+    "load-client",
+    "deadline::tests::low_rates_preserve_readiness_phase_and_period_count",
+    "phase changed assigned slots"
   ]
 }

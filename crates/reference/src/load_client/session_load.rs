@@ -111,6 +111,7 @@ pub(super) fn start_direct(
     if let Some(clock) = clock {
         let Some(reg) = clock.start_session(
             schedule,
+            start,
             end,
             datagrams_per_sec,
             conn.clone(),
@@ -130,4 +131,18 @@ pub(super) fn start_direct(
     } else {
         Ok(None)
     }
+}
+
+pub(super) fn start_driver(
+    counters: &Arc<Counters>,
+    sessions: usize,
+    arrival: ArrivalProfile,
+    stamped: bool,
+    payload: usize,
+    rate: u64,
+    streams: u64,
+) -> std::io::Result<Option<deadline::Driver>> {
+    (counters.diagnostics.is_none() && deadline::eligible(arrival, stamped, payload, rate, streams))
+        .then(|| deadline::Driver::start(sessions, counters.clone()))
+        .transpose()
 }

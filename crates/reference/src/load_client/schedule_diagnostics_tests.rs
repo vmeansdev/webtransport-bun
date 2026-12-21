@@ -784,3 +784,72 @@ async fn disabled_join_wiring_leaves_primary_error_verbatim() {
     gate.release.notify_one();
     drop(peer);
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn mixed_datagrams_progress_while_stream_finish_is_blocked() {
+    use std::sync::Arc;
+    tokio::time::timeout(Duration::from_secs(14), async {
+        let mut stalled = Vec::new();
+        for rate in [1, 5, 10, 15] {
+            let (conn, peer) = connected().await;
+            let gate = Arc::new(TestStreamGate {
+                point: GatePoint::AfterWrite,
+                reached: tokio::sync::Notify::new(),
+                release: tokio::sync::Notify::new(),
+            });
+            let counters = Arc::new(Counters {
+                test_stream_gate: Some(gate.clone()),
+                ..Default::default()
+            });
+            let driver = super::super::session_load::start_driver(
+                &counters,
+                1,
+                ArrivalProfile::Uniform,
+                false,
+                0,
+                rate,
+                2,
+            )
+            .unwrap();
+            let mut work = load(grid(Instant::now() + Duration::from_millis(100)));
+            work.schedule.period_ns = 1_000_000_000 / rate;
+            work.datagrams_per_sec = rate;
+            work.clock = driver.as_ref().map(|d| d.clock(0));
+            let counts = counters.clone();
+            let task = tokio::spawn(async move {
+                super::super::run_session(conn, Duration::from_secs(3), work, &counts).await;
+            });
+            gate.reached.notified().await;
+            let before = counters.datagrams_sent.load(Ordering::Acquire);
+            let progress = tokio::time::timeout(Duration::from_millis(1500), async {
+                loop {
+                    let packet = peer.receive_datagram().await.unwrap();
+                    assert!(packet.payload().starts_with(b"load:datagram:"));
+                    if counters.datagrams_sent.load(Ordering::Acquire) > before {
+                        break;
+                    }
+                }
+            })
+            .await;
+            if progress.is_err() {
+                stalled.push(rate);
+            }
+            task.abort();
+            assert!(task.await.unwrap_err().is_cancelled());
+            if let Some(driver) = driver {
+                driver.finish().unwrap();
+                assert_eq!(
+                    counters.datagrams_sent.load(Ordering::Acquire)
+                        + counters.skipped.load(Ordering::Acquire),
+                    3 * rate
+                );
+            }
+        }
+        assert!(
+            stalled.is_empty(),
+            "no progress while awaiting finish at {stalled:?} Hz"
+        );
+    })
+    .await
+    .expect("held stream watchdog");
+}

@@ -76,8 +76,8 @@
   },
   "file/crates/reference/src/load_client/deadline_tests.rs": {
     "decision": "no-default",
-    "digest": "03342ba06df432249042d0caab25d9b76bec314cb1822f1d9d65a757b4e05459",
-    "reason": "crates/reference/src/load_client/deadline_tests.rs: Test-only change; no shipped default. Commits: Recover load-client lane and report locks instead of cascading a panic; phase 6 edition 2024 — 33de5328 Reformat reference and adversary under rustfmt style edition 2024. No shipped default is added or changed."
+    "digest": "4c4da92ba1e9d8a7cf7b18421672ce9f963e7d3754cdf28e72f4ba67c02942cb",
+    "reason": "Deterministic readiness and expiry controls. Reference generator only. No shipped setting changes."
   },
   "file/crates/reference/src/load_client/join_tests.rs": {
     "decision": "no-default",
@@ -90,9 +90,9 @@
     "reason": "Keep the successful reader slot limit alongside timer eligibility logic without changing quota or deadlines.; phase 6 edition 2024 — 33de5328 Reformat reference and adversary under rustfmt style edition 2024. No shipped default is added or changed."
   },
   "file/crates/reference/src/load_client/run.rs": {
-    "decision": "registered",
-    "digest": "c2a0fe0e1331153a1c9cb89e611c29f93b160c595c88d74649307bd2b60c006c",
-    "reason": "The load campaign derives one absolute deadline from existing join and teardown budgets. Expiry now fails the verdict regardless of error allowances."
+    "decision": "no-default",
+    "digest": "6b3baacc6727cf4dda8c42fdc704157a21283304e872a8587aa244bf29202cb5",
+    "reason": "Load harness driver selection shared with tests. Reference generator only. No shipped setting changes."
   },
   "file/crates/reference/src/load_client_tests.rs": {
     "decision": "no-default",
@@ -271,8 +271,8 @@
   },
   "file/crates/reference/src/load_client/deadline.rs": {
     "decision": "no-default",
-    "digest": "ead6096313c5a28ae170cead9306ed82a56715c10fca647f242396d2879dd362",
-    "reason": "crates/reference/src/load_client/deadline.rs: phase 8 audit — cb594236 Share load-client's reused-buffer datagram helpers so session.rs fits the 300-line structure cap; 5f5c3db9 Reuse one buffer per load-client session for datagram payload text. No shipped default is added or changed."
+    "digest": "1eaf12ad94a457166968e07b8dd0996b60a8eac0b531912e63eb30c59b05c344",
+    "reason": "Bounded low-rate dispatch skips stale periods. Reference generator only. No shipped setting changes."
   },
   "file/crates/wasm/src/endpoint/classify.rs": {
     "decision": "no-default",
@@ -501,8 +501,8 @@
   },
   "file/crates/reference/src/load_client/session.rs": {
     "decision": "no-default",
-    "digest": "04952982ef4e072ce3a38d37856dc29373af53296161ce7a53f06e514875657d",
-    "reason": "Both uni and bidi operations share the supplied cutoff through acknowledgement. Neither path grants a new interval."
+    "digest": "a609b98d9effaa8b43cfccec693e42950e4928139c931337cf66d896858be275",
+    "reason": "Preserve timer start for low-rate registrations. Reference generator only. No shipped setting changes."
   },
   "file/vendor/quinn-proto-fork/src/congestion/bbr/bw_estimation.rs": {
     "decision": "no-default",
@@ -1021,8 +1021,8 @@
   },
   "file/crates/reference/src/load_client/schedule_diagnostics_tests.rs": {
     "decision": "no-default",
-    "digest": "1532bb8f5871aad1934c8f08101c74fa337491d90b57e409db33efb586f537b4",
-    "reason": "The diagnostic fixtures supply a synthetic eight-second deadline for controlled test sessions only."
+    "digest": "3e54d4812443c9d1276d543ee60b861080889ef5b87d5eaa85c21e378eb91e1a",
+    "reason": "Real QUIC stream stall and cancellation control. Reference generator only. No shipped setting changes."
   },
   "file/rust-toolchain.toml": {
     "decision": "no-default",
@@ -1081,8 +1081,8 @@
   },
   "file/crates/reference/src/load_client/session_load.rs": {
     "decision": "no-default",
-    "digest": "6ec5a0cd8cc54831193aeb9238aa3ec462946f8eda0c3172f62bebb3853cfe5f",
-    "reason": "SessionLoad carries the run-wide Instant supplied by the coordinator. It does not derive another deadline."
+    "digest": "aa4ac2daa3c75fecbdd49c40d0dc2b5985ec467c4f1d7d354601e6eb4932ffe7",
+    "reason": "Select independent clock only for compatible load profiles. Reference generator only. No shipped setting changes."
   },
   "file/tools/load/host-counters.py": {
     "decision": "no-default",

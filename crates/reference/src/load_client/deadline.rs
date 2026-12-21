@@ -1,4 +1,4 @@
-//! One clock per generator for tiny, high-rate uniform datagrams. Tokio's
+//! One clock per generator for mixed or high-rate uniform datagrams. Tokio's
 //! millisecond timers cannot reliably deliver a 1 ms period. Only nonblocking
 //! datagram submission runs here. Stream and receive work stays on Tokio.
 use super::{ArrivalProfile, Counters, DatagramSchedule, record_datagram};
@@ -20,7 +20,12 @@ pub(super) fn eligible(
     arrival == ArrivalProfile::Uniform
         && !stamped
         && payload == 0
-        && (rate >= 1000 || (rate >= 200 && streams > 0))
+        && (rate >= 1000 || (rate > 0 && streams > 0))
+}
+
+// Keep the original timer window for newly independent low-rate sends.
+pub(super) fn align_window(direct: bool, rate: u64) -> bool {
+    direct && rate >= 200
 }
 
 #[derive(Default)]
@@ -67,6 +72,7 @@ impl Drop for Registration {
 }
 
 struct Lane {
+    skip_stale: bool,
     schedule: DatagramSchedule,
     end: Instant,
     eligible: Instant,
@@ -87,6 +93,17 @@ impl Lane {
             counters.max_lag_ns.fetch_max(lag, Ordering::Relaxed);
             if lag >= period {
                 counters.late_sends.fetch_add(1, Ordering::Relaxed);
+                if self.skip_stale {
+                    // A stalled low-rate clock owes only the current slot.
+                    // Never replay prior periods or extend the session.
+                    let stale = (lag / period).min(state.outstanding);
+                    self.schedule.index += stale;
+                    state.outstanding -= stale;
+                    counters.skipped.fetch_add(stale, Ordering::Relaxed);
+                    if state.outstanding == 0 {
+                        return false;
+                    }
+                }
             }
             let success = (self.send)(state.sent);
             record_datagram(counters, &mut state.sent, 0, success);
@@ -148,6 +165,7 @@ impl Clock {
     pub(super) fn start_session(
         self,
         schedule: DatagramSchedule,
+        start: Instant,
         end: Instant,
         rate: u64,
         sender: wtransport::Connection,
@@ -156,7 +174,7 @@ impl Clock {
         // One buffer for the session's datagrams: this runs on the load clock's
         // thread once per datagram.
         let mut payload = String::new();
-        self.register_rate(schedule, end, rate, move |sequence| {
+        self.register_rate(schedule, start, end, rate, move |sequence| {
             let bytes = match &token {
                 Some(id) => super::text_payload(&mut payload, format_args!("{id}:{sequence}")),
                 None => super::text_payload(
@@ -171,6 +189,7 @@ impl Clock {
     fn register_rate(
         self,
         schedule: DatagramSchedule,
+        start: Instant,
         end: Instant,
         rate: u64,
         send: impl FnMut(u64) -> bool + Send + 'static,
@@ -178,9 +197,10 @@ impl Clock {
         let reg = Registration(Default::default(), self.2.clone());
         let first = schedule.deadline();
         // A truncated period can add an extra slot before cutoff.
-        let window_ns = end.saturating_duration_since(first).as_nanos();
+        let window_ns = end.saturating_duration_since(start).as_nanos();
         lock(&reg.0).outstanding = (window_ns * u128::from(rate)).div_ceil(1_000_000_000) as u64;
         let lane = Lane {
+            skip_stale: rate < 200,
             eligible: first,
             schedule,
             end,

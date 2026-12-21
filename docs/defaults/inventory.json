@@ -3065,14 +3065,14 @@
     ]
   },
   "crates/reference/src/load_client/deadline.rs": {
-    "sha256": "08edb403b73fc6f3246f5e32bc8fa89faac26d69926a7d595d1747630fc50281",
+    "sha256": "6ef2e188b56619e19b0d2f41aab22114108aef9d179c2c6816c23fa3d1272d3c",
     "candidates": [
       "state.lock().unwrap_or_else(PoisonError::into_inner)",
       "let reg = Registration(Default::default(), self.2.clone());"
     ]
   },
   "crates/reference/src/load_client/deadline_tests.rs": {
-    "sha256": "5394e832dfc47c0643371c1382ff6474310eb7fcee79f291bed5ede9c4eb3634",
+    "sha256": "f43d3ad605a67fd99568ca822b7f03f407ea90ce45f9cb8f0afea1b1fd9b67f2",
     "candidates": [
       "anchor_ns: 0,",
       "period_ns: 1_000_000,",
@@ -3081,13 +3081,16 @@
       "let reg = Registration::default();",
       "let counters = Counters::default();",
       "let (tx, sequences) = mpsc::channel();",
+      "skip_stale: false,",
       "let reg = Registration::default();",
       "let counters = Counters::default();",
       "let (tx, sequences) = mpsc::channel();",
+      "skip_stale: false,",
       "let driver = Driver::start(1, Arc::new(Counters::default())).unwrap();",
       "let (done, completion) = mpsc::channel();",
       "let reg = Registration::default();",
       "let counters = Counters::default();",
+      "skip_stale: false,",
       "let counters = Arc::new(Counters::default());",
       "let counters = Arc::new(Counters::default());",
       "let counters = Arc::new(Counters::default());",
@@ -3098,7 +3101,9 @@
       "let counters = Arc::new(Counters::default());",
       "let counters = Arc::new(Counters::default());",
       "let counters = Arc::new(Counters::default());",
-      "let reg = Registration(Default::default(), counters.clone());"
+      "let reg = Registration(Default::default(), counters.clone());",
+      "let reg = Clock(tx, 0, Arc::default())",
+      "let counters = Arc::new(Counters::default());"
     ]
   },
   "crates/reference/src/load_client/join_diagnostics.rs": {
@@ -3207,7 +3212,7 @@
     "sha256": "78c2513f50a2e538ec3d97deb1cc3bcc4b59c60bdecb7ed0d97a1dcd743cb02f"
   },
   "crates/reference/src/load_client/run.rs": {
-    "sha256": "6093efc0002723cb7806c0f1cd3a8442340b62bb21bb025ab8e61bc852bad131",
+    "sha256": "c679adcffc56ebac267910532b2707c17c7f869f2dc430142af48d6c6a317b38",
     "candidates": [
       "let latency = latency_stamp.then(|| Arc::new(LatencyProbe::default()));",
       "let mut handles = Vec::with_capacity(num_sessions);",
@@ -3222,7 +3227,7 @@
     ]
   },
   "crates/reference/src/load_client/schedule_diagnostics_tests.rs": {
-    "sha256": "9bbd22958ce027a4bfc155dae75d826197e12928a555059b12d0e7d15e23a98f",
+    "sha256": "16d89ace66f692477d89f1079c3cd604421c311cb9b9ce0df394c8b00fa8a1dc",
     "candidates": [
       "anchor_ns: 0,",
       "period_ns: 10_000_000,",
@@ -3249,6 +3254,7 @@
       "..Default::default()",
       "..Default::default()",
       "let counters = Counters::default();",
+      "..Default::default()",
       "..Default::default()",
       "..Default::default()",
       "..Default::default()"
@@ -3289,7 +3295,7 @@
     ]
   },
   "crates/reference/src/load_client/session.rs": {
-    "sha256": "a768814d76514782a4b0edb5692ed72e25fb62c44387fc4283033fed6baddba6"
+    "sha256": "6a8617fd02f2d196c63c1450d521943c05ba23dcf119ec9ef95f73609e0c5268"
   },
   "crates/reference/src/load_client/session_admission.rs": {
     "sha256": "f8b475ab2213275a0d5991e848636d212d7ab106266cac839378dbc5a77f14f7",
@@ -3298,7 +3304,7 @@
     ]
   },
   "crates/reference/src/load_client/session_load.rs": {
-    "sha256": "90f22ae992965af03ee73edad00159446661ef3f1422f87981d5666c9e7edd91"
+    "sha256": "7a11e8e1f05a124942569d5fbd1934c8086eaf969a24915015f9b3d7f15c3819"
   },
   "crates/reference/src/load_client/session_receive.rs": {
     "sha256": "531be811afc292717948afb050d9fd5a1297917293e05cfc2587c4d7adbb89cf"
@@ -6916,7 +6922,7 @@
       "candidate: externalCandidate ?? head,",
       "const shuffleSeed = Number(process.env.H7_FLOOR_SEED ?? \"20260815\");",
       "summarizeArm(arm.name, arm.batchSize, samples.get(arm.name) ?? []),",
-      "`\u2014 measured ${condition.measured ?? \"nothing\"}`,"
+      "`— measured ${condition.measured ?? \"nothing\"}`,"
     ]
   },
   "tools/bench/datagram-throughput.ts": {
@@ -8129,7 +8135,7 @@
     "candidates": [
       "const SUB_BITS = 8;",
       "const SUB = 1 << SUB_BITS; // 256",
-      "const MAX_OCTAVE = 45; // 2^45 ns \u2248 9.8 hours",
+      "const MAX_OCTAVE = 45; // 2^45 ns ≈ 9.8 hours",
       "const BUCKETS = (MAX_OCTAVE - SUB_BITS + 1) * SUB + SUB;",
       "version: 2;",
       "this.counts[i] = (this.counts[i] ?? 0) + 1;",
