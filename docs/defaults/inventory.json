@@ -6639,7 +6639,7 @@
     "sha256": "5edb3ebfd5640180580b4f3d96438ac5340cea7e940df2cb79639ec6375f133e"
   },
   "packages/webtransport/src/wasm/session/session-inbound.ts": {
-    "sha256": "68d28d4fb06c8f21b117bf19a195b853ecf080fc947473d71518f7b49dd48abb"
+    "sha256": "4394db9f67294a900e5dd0f240c1a9502d051b6c823896c31e2ee3c74c0bc717"
   },
   "packages/webtransport/src/wasm/session/session-signals.ts": {
     "sha256": "51895a597786c6328c3e15ac960055624c31601ec80ad50bc951e69d4a35103e",
@@ -6666,6 +6666,9 @@
       "this.localCloseInfo = info ?? {};"
     ]
   },
+  "packages/webtransport/src/wasm/session/stream-recv-queue.ts": {
+    "sha256": "fe338c50ff3d6a3876ef3bc11acc1c014cacc539183a6f232bcb37ed13db72de"
+  },
   "packages/webtransport/src/wasm/session/stream-send-half.ts": {
     "sha256": "bbc0d740b3214c3886a406cb64e28dc37c7d885f4a4339ecfcfe071bc22ca12c",
     "candidates": [
@@ -6679,7 +6682,7 @@
     "sha256": "c0f8fd5691a63b517cb11a698a0840051a121bdb972708d5451121321a64cf05"
   },
   "packages/webtransport/src/wasm/session/stream.ts": {
-    "sha256": "147d0e34b385ae5719c8608d235c73deb61fae12dce80ec18d869f3f278f06c2"
+    "sha256": "cd8bd20a54f7f2364ba66a0b6d80651b16fd4d939f4e46690c3067b36e343f08"
   },
   "packages/webtransport/src/wasm/transport/bun-udp.ts": {
     "sha256": "5fff6e45fe5b1ff54f17e95559bb911e10505fb8bd2538093135ee3bf2848cf7"

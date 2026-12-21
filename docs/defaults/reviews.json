@@ -926,8 +926,8 @@
   },
   "file/packages/webtransport/src/wasm/session/stream.ts": {
     "decision": "no-default",
-    "digest": "6d48d8b02800a56ed28335ffa718b6cf314a4b6ff6b267c66b5b81138e5d6edf",
-    "reason": "Notify held wasm client uni writers of session termination without changing stream limits or queue sizing."
+    "digest": "c0acb9f8ffa33a8a45e087623596e8c141fc9889deefaa2fbc8eee5cfee6178b",
+    "reason": "Record discarded unread FIN on session end and preserve delivered FIN settlement. WASM lifecycle behavior only. Queue limits are unchanged."
   },
   "file/packages/webtransport/src/shared/session-writable.ts": {
     "decision": "no-default",
@@ -2718,5 +2718,15 @@
     "decision": "registered",
     "digest": "1f99a26fcd696b04674b561c3ae1a67e9dd023000fd5f95b8faa9593b1fb3aac",
     "reason": "Register the derived load-only cutoff and its teardown reservations separately from production transport liveness defaults."
+  },
+  "file/packages/webtransport/src/wasm/session/session-inbound.ts": {
+    "decision": "no-default",
+    "digest": "36ea514077c173672b67b700a64e1df7f13aa1831f2648d0350a245b1da25beb",
+    "reason": "Drain every queued stream once and collect callback failures before rethrowing. WASM lifecycle behavior only. Queue limits are unchanged."
+  },
+  "file/packages/webtransport/src/wasm/session/stream-recv-queue.ts": {
+    "decision": "no-default",
+    "digest": "e86ad988f2df74bfa5f78e73b9fc495a1f4c4f6125970922b982845f0a7c3d2a",
+    "reason": "Move payload reservation ownership and release into a receive queue that respects stop during replay. WASM lifecycle behavior only. Queue limits are unchanged."
   }
 }
