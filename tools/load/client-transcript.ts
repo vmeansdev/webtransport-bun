@@ -108,7 +108,7 @@ export function readLoadTranscript(
 		"client admission mismatch",
 	);
 	requireEvidence(errors <= maxStreamErrors, "client operation errors");
-	const direct = !bandwidth && (dg >= 1000 || (dg >= 200 && st > 0));
+	const direct = !bandwidth && (dg >= 1000 || (dg > 0 && st > 0));
 	requireEvidence(
 		expired <= skipped && (direct || !(expired || late || lag || submit)),
 		"unexpected deadline clock",

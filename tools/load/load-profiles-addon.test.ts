@@ -1,4 +1,5 @@
 import { expect, test } from "bun:test";
+import { readLoadTranscript } from "./client-transcript.ts";
 import {
 	capture,
 	evaluate,
@@ -318,8 +319,25 @@ test("A04 binds the complete client transcript to the serving endpoint", () => {
 			),
 		),
 	).toThrow("inconsistent client summary");
+	const timed = valid.stdout.replace("late=0", "late=1");
+	expect(parse(timed).dg).toBe(1920);
+	const datagramsOnly = timed
+		.replace("streams/s=15", "streams/s=0")
+		.replaceAll("streams opened=480", "streams opened=0");
+	const shape = {
+		url,
+		sessions: 12,
+		duration: 8,
+		dg: 60,
+		st: 0,
+		maxErr: 8,
+		skipProbes: true,
+	};
+	expect(() =>
+		readLoadTranscript(datagramsOnly.replace("late=1", "late=0"), shape),
+	).not.toThrow();
 	expect(
-		() => parse(valid.stdout.replace("late=0", "late=1")),
+		() => readLoadTranscript(datagramsOnly, shape),
 		"A04 inactive clock",
 	).toThrow("unexpected deadline clock");
 	expect(() =>

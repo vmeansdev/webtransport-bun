@@ -7270,7 +7270,7 @@
     ]
   },
   "tools/load/client-transcript.ts": {
-    "sha256": "a2dfdb19fb8471f8749be1e41bb1e48490f6f6d85d34fcbe0d543d8c80835fe1",
+    "sha256": "94238ea009ab813ca9f472241c58048448728dbc0b255266c1abeda22ca38561",
     "candidates": [
       "`load-client: mode=load url=${url} sessions=${sessions} duration=${duration}s datagrams/s=${dg} streams/s=${st} payload_bytes=${bandwidth?.payload ?? 0} hold_ms=1000 skip_probes=${skipProbes} budgets(session=${maxErr}, datagram=${bandwidth?.maxDatagramErrors ?? 0}, stream=${maxStreamErrors})`,",
       "const match = pattern.exec(lines[index] ?? \"\");",
@@ -8270,7 +8270,7 @@
     ]
   },
   "tools/load/load-profiles-addon.test.ts": {
-    "sha256": "4f464c6c7d5c67af115b0b76038c10396916d2597356ffd90fcbcb23855526c2",
+    "sha256": "0309ad1b2178b1032b90964870c33a4b8cd0c62f63d838fd0009445a011de30f",
     "candidates": [
       "dg: 480,",
       "uni: 60,",
@@ -8332,7 +8332,13 @@
       "datagramsIn: 40000,",
       "datagramsDropped: 16000,",
       "datagramsDroppedRateLimited: 16000,",
-      "rateLimitedCount: 16000,"
+      "rateLimitedCount: 16000,",
+      "sessions: 12,",
+      "duration: 8,",
+      "dg: 60,",
+      "st: 0,",
+      "maxErr: 8,",
+      "skipProbes: true,"
     ]
   },
   "tools/load/load-profiles-addon.ts": {

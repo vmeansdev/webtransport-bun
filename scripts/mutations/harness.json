@@ -20926,5 +20926,13 @@
     "load-client",
     "deadline::tests::low_rates_preserve_readiness_phase_and_period_count",
     "phase changed assigned slots"
+  ],
+  "5949": [
+    "tools/load/client-transcript.ts",
+    "dg > 0 && st > 0",
+    "dg >= 200 && st > 0",
+    "tools/load/load-profiles-addon.test.ts",
+    "A04 binds the complete",
+    "unexpected deadline clock"
   ]
 }

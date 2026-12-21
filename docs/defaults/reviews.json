@@ -146,8 +146,8 @@
   },
   "file/tools/load/load-profiles-addon.test.ts": {
     "decision": "no-default",
-    "digest": "c79ab632af1fd824de039a0159dd53ef67821652dfbfca6e38822c0f3d91d941",
-    "reason": "Verify output contents on both pipes to catch exchanged or corrupted outputs even at equal lengths."
+    "digest": "4a2388728a576bc47b4f025027207e7c6626011da7bc612a3beffe3df37baf32",
+    "reason": "Fixture exercises active mixed clock and rejects invented low-rate datagram-only timing. No production default changes."
   },
   "file/tools/load/load-profiles-addon.ts": {
     "decision": "no-default",
@@ -386,8 +386,8 @@
   },
   "file/tools/load/client-transcript.ts": {
     "decision": "no-default",
-    "digest": "9fa13ef52b1951d722436ccd141db8dbf92236272528d7f1c2f236bd2da45875",
-    "reason": "Expose the identical diagnostic predicate for a direct rejection test. Incomplete results still fail acceptance."
+    "digest": "437ca031b2e0af685ffaa452faaaa2a0de376a7baf2ce3d1bcfb9ce152b96f72",
+    "reason": "Mixed generator clock transcript validation and negative controls. No shipped setting changes."
   },
   "file/crates/native/src/client_stream/client_stream_tests.rs": {
     "decision": "no-default",
