@@ -22,12 +22,13 @@ test("concurrent connects against maxSessions 1 admit exactly one", async () => 
 	const outcomes = new Map<string, number>();
 	let mostSessions = 0;
 	for (let round = 0; round < ROUNDS; round++) {
+		const admitted = Promise.withResolvers<void>();
 		const server = createServer({
 			host: "127.0.0.1",
 			port: 0,
 			tls: { certPem: cert.certPem, keyPem: cert.keyPem },
 			limits: { maxSessions: 1 },
-			onSession: () => {},
+			onSession: () => admitted.resolve(),
 		});
 		const clients = Array.from(
 			{ length: CLIENTS },
@@ -37,17 +38,20 @@ test("concurrent connects against maxSessions 1 admit exactly one", async () => 
 				}),
 		);
 		try {
-			const results = await Promise.all(
+			// The CONNECT response can reach the client before the server
+			// finishes registration and records the successful handshake.
+			const outcomesReady = Promise.all(
 				clients.map((client) =>
-					withTimeout(
-						client.ready.then(
-							() => "ready",
-							(error: { code?: string }) => error.code ?? "error",
-						),
-						5000,
-						"ready",
+					client.ready.then(
+						() => "ready",
+						(error: { code?: string }) => error.code ?? "error",
 					),
 				),
+			);
+			const [results] = await withTimeout(
+				Promise.all([outcomesReady, admitted.promise]),
+				5000,
+				"client outcomes and server admission",
 			);
 			// A second early ready in one round cannot be offset by zero in another.
 			const wave = server.metricsSnapshot();
