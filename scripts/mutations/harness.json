@@ -20457,14 +20457,14 @@
   ],
   "5868": [
     "crates/native/src/event_batcher.rs",
-    "            sink.room(backlog_limit).await;\n            sink.deliver(std::mem::take(&mut batch));\n            batch = Vec::with_capacity(max_batch);",
+    "            sink.room(limit).await;\n            sink.deliver(std::mem::take(&mut batch));\n            batch = Vec::with_capacity(max_batch);",
     "            sink.deliver(std::mem::take(&mut batch));\n            batch = Vec::with_capacity(max_batch);",
     "native",
     "event_batcher::tests::a_stalled_js_loop_holds_the_backlog_at_its_limit_and_then_gets_every_event_in_order",
     "a stalled loop gets no more"
   ],
   "5869": [
-    "crates/native/src/event_batcher.rs",
+    "crates/native/src/event_batcher/backlog.rs",
     "        self.0.close();",
     "        let _ = &self.0;",
     "native",
@@ -20472,11 +20472,11 @@
     "timed out waiting for the batcher to flush"
   ],
   "5870": [
-    "crates/native/src/event_batcher.rs",
-    "    if status != napi::Status::Ok {\n        backlog.taken();",
-    "    if status != napi::Status::Ok {\n        let _ = backlog;",
+    "crates/native/src/event_batcher/backlog.rs",
+    "        if !call() {\n            self.taken();",
+    "        if !call() {\n            let _ = self;",
     "native",
-    "event_batcher::tests::a_batch_napi_refuses_leaves_the_backlog",
+    "event_batcher::tests::a_batch_the_host_refuses_leaves_the_backlog",
     "a refused batch is never taken"
   ],
   "5871": [
@@ -20617,7 +20617,7 @@
   ],
   "5888": [
     "crates/native/src/event_batcher.rs",
-    "                            None => {\n                                sink.room(backlog_limit).await;\n                                sink.deliver(std::mem::take(&mut batch));",
+    "                            None => {\n                                sink.room(limit).await;\n                                sink.deliver(std::mem::take(&mut batch));",
     "                            None => {\n                                sink.deliver(std::mem::take(&mut batch));",
     "native",
     "event_batcher::tests::the_final_batch_waits_for_room_in_a_full_backlog",

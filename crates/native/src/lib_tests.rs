@@ -1,11 +1,10 @@
-//! Unit tests for crate-root runtimes, knobs, TSFN/channel reporting, discard drains, and session counters.
+//! Unit tests for crate-root runtimes, knobs, channel reporting, discard drains, and session counters.
 
 use super::{
     CHANNEL_DELIVERY_FAILURE_COUNT, CLIENT_RUNTIME, DEFAULT_SERVER_WORKER_THREADS,
-    DISCARD_DRAIN_CONCURRENCY, RUNTIME, SessionCounters, TSFN_DELIVERY_FAILURE_COUNT,
-    parse_server_udp_send_buffer_bytes, parse_server_worker_threads, parse_stderr_warnings,
-    report_channel_failure, report_tsfn_status, run_bounded_discard, runtime_worker_count,
-    send_startup_result,
+    DISCARD_DRAIN_CONCURRENCY, RUNTIME, SessionCounters, parse_server_udp_send_buffer_bytes,
+    parse_server_worker_threads, parse_stderr_warnings, report_channel_failure,
+    run_bounded_discard, runtime_worker_count, send_startup_result,
 };
 use crate::server_metrics::ServerMetrics;
 use crate::session_registry::StreamDiscardState;
@@ -96,42 +95,6 @@ fn server_runtime_runs_tasks_on_two_wt_server_threads() {
 #[test]
 fn client_runtime_stays_single_worker() {
     assert_eq!(CLIENT_RUNTIME.metrics().num_workers(), 1);
-}
-
-#[test]
-fn report_tsfn_status_counts_failures_only() {
-    TSFN_DELIVERY_FAILURE_COUNT.store(0, Ordering::Relaxed);
-    report_tsfn_status("test", napi::Status::Ok);
-    assert_eq!(TSFN_DELIVERY_FAILURE_COUNT.load(Ordering::Relaxed), 0);
-    report_tsfn_status("test", napi::Status::QueueFull);
-    assert_eq!(TSFN_DELIVERY_FAILURE_COUNT.load(Ordering::Relaxed), 1);
-    report_tsfn_status("test", napi::Status::Closing);
-    assert_eq!(TSFN_DELIVERY_FAILURE_COUNT.load(Ordering::Relaxed), 2);
-}
-
-#[test]
-fn a_callback_refused_because_its_environment_is_closing_is_reported_only_on_request() {
-    // A worker torn down with a live session refuses every queued callback
-    // with Closing: an expected teardown, so the application's stderr stays
-    // quiet unless expected closes are asked for. Any other status is printed.
-    assert_eq!(
-        crate::tsfn_status_message("on_closed", napi::Status::Closing, false),
-        None
-    );
-    assert_eq!(
-        crate::tsfn_status_message("on_closed", napi::Status::Closing, true).as_deref(),
-        Some(
-            "webtransport-native: on_closed callback not delivered: environment closing (expected)"
-        )
-    );
-    assert_eq!(
-        crate::tsfn_status_message("on_closed", napi::Status::QueueFull, false).as_deref(),
-        Some("webtransport-native: on_closed callback delivery failed: QueueFull")
-    );
-    assert_eq!(
-        crate::tsfn_status_message("on_closed", napi::Status::Ok, true),
-        None
-    );
 }
 
 static CHANNEL_COUNTER_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());

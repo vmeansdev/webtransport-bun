@@ -122,7 +122,7 @@ fn connect_inner(
     let mut callbacks: Vec<Arc<dyn Abandon>> = vec![Arc::clone(&on_closed) as Arc<dyn Abandon>];
     let log_channel = match log {
         Some(log_fn) => {
-            let sink = crate::log_callback_bridge(&log_fn)?;
+            let sink = crate::event_sink_napi::log_callback_bridge(&log_fn)?;
             callbacks.push(sink.abandon_handle());
             crate::client_log::open_client_log_channel(CLIENT_RUNTIME.handle(), Some(sink), debug)
         }

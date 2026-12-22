@@ -129,11 +129,11 @@ impl ServerHandle {
 impl ServerHandle {
     pub(super) fn set_datagram_reflector_impl(
         &self,
-        rule: Option<crate::datagram_reflector::DatagramReflectorRuleInput>,
+        rule: Option<crate::datagram_reflector_napi::DatagramReflectorRuleInput>,
     ) -> Result<()> {
         let compiled = match rule {
             None => None,
-            Some(input) => match crate::datagram_reflector::compile(&input) {
+            Some(input) => match crate::datagram_reflector_napi::compile_input(input) {
                 Ok(rule) => Some(std::sync::Arc::new(rule)),
                 Err(crate::datagram_reflector::RuleError::Shape(message)) => {
                     return Err(napi::Error::new(

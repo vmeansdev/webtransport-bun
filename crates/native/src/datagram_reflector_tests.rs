@@ -103,49 +103,35 @@ fn shared_peer_hints_coalesce_and_cancellation_is_not_connection_owned() {
     );
 }
 
-fn g6_rule() -> DatagramReflectorRuleInput {
-    DatagramReflectorRuleInput {
+fn g6_rule() -> ReflectorRule {
+    ReflectorRule {
         min_length: 48,
         reply_length: 48,
         matches: vec![
-            ReflectorMatchInput {
+            ReflectorMatch {
                 offset: 0,
                 bytes: vec![0x54, 0x4c],
             },
-            ReflectorMatchInput {
+            ReflectorMatch {
                 offset: 2,
                 bytes: vec![3, 0],
             },
-            ReflectorMatchInput {
+            ReflectorMatch {
                 offset: 44,
                 bytes: vec![1],
             },
         ],
         rewrite: vec![
-            op("copy", None, Some(12), Some(28), Some(8), None),
-            op("zero", Some(4), None, None, Some(8), None),
-            op("nowNs", Some(12), None, None, None, None),
-            op("holdNs", Some(36), None, None, None, None),
-            op("set", Some(44), None, None, None, Some(2)),
+            ReflectorOp::Copy {
+                from: 12,
+                to: 28,
+                length: 8,
+            },
+            ReflectorOp::Zero { at: 4, length: 8 },
+            ReflectorOp::NowNs { at: 12 },
+            ReflectorOp::HoldNs { at: 36 },
+            ReflectorOp::Set { at: 44, value: 2 },
         ],
-    }
-}
-
-fn op(
-    name: &str,
-    at: Option<u32>,
-    from: Option<u32>,
-    to: Option<u32>,
-    length: Option<u32>,
-    value: Option<u32>,
-) -> ReflectorOpInput {
-    ReflectorOpInput {
-        op: name.to_string(),
-        at,
-        from,
-        to,
-        length,
-        value,
     }
 }
 
@@ -222,7 +208,7 @@ fn validation_refuses_every_out_of_bound_shape() {
     assert!(matches!(compile(&too_long), Err(RuleError::Range(_))));
 
     let mut match_past_min = g6_rule();
-    match_past_min.matches.push(ReflectorMatchInput {
+    match_past_min.matches.push(ReflectorMatch {
         offset: 47,
         bytes: vec![1, 2],
     });
@@ -234,7 +220,7 @@ fn validation_refuses_every_out_of_bound_shape() {
 
     let mut too_many_matches = g6_rule();
     for _ in 0..MAX_MATCHES {
-        too_many_matches.matches.push(ReflectorMatchInput {
+        too_many_matches.matches.push(ReflectorMatch {
             offset: 0,
             bytes: vec![0x54],
         });
@@ -245,24 +231,26 @@ fn validation_refuses_every_out_of_bound_shape() {
     ));
 
     let mut op_past_reply = g6_rule();
-    op_past_reply
-        .rewrite
-        .push(op("nowNs", Some(41), None, None, None, None));
+    op_past_reply.rewrite.push(ReflectorOp::NowNs { at: 41 });
     assert!(matches!(compile(&op_past_reply), Err(RuleError::Range(_))));
 
     let mut copy_past_reply = g6_rule();
-    copy_past_reply
-        .rewrite
-        .push(op("copy", None, Some(44), Some(0), Some(8), None));
+    copy_past_reply.rewrite.push(ReflectorOp::Copy {
+        from: 44,
+        to: 0,
+        length: 8,
+    });
     assert!(matches!(
         compile(&copy_past_reply),
         Err(RuleError::Range(_))
     ));
 
     let mut zero_length_copy = g6_rule();
-    zero_length_copy
-        .rewrite
-        .push(op("copy", None, Some(0), Some(8), Some(0), None));
+    zero_length_copy.rewrite.push(ReflectorOp::Copy {
+        from: 0,
+        to: 8,
+        length: 0,
+    });
     assert!(matches!(
         compile(&zero_length_copy),
         Err(RuleError::Range(_))
@@ -271,40 +259,32 @@ fn validation_refuses_every_out_of_bound_shape() {
     let mut bad_value = g6_rule();
     bad_value
         .rewrite
-        .push(op("set", Some(0), None, None, None, Some(256)));
+        .push(ReflectorOp::Set { at: 0, value: 256 });
     assert!(matches!(compile(&bad_value), Err(RuleError::Range(_))));
-
-    let mut unknown_op = g6_rule();
-    unknown_op
-        .rewrite
-        .push(op("xor", Some(0), None, None, None, Some(1)));
-    assert!(matches!(compile(&unknown_op), Err(RuleError::Shape(_))));
-
-    let mut missing_field = g6_rule();
-    missing_field
-        .rewrite
-        .push(op("set", Some(0), None, None, None, None));
-    assert!(matches!(compile(&missing_field), Err(RuleError::Shape(_))));
 
     let mut too_many_ops = g6_rule();
     for _ in 0..MAX_OPS {
         too_many_ops
             .rewrite
-            .push(op("set", Some(0), None, None, None, Some(0)));
+            .push(ReflectorOp::Set { at: 0, value: 0 });
     }
     assert!(matches!(compile(&too_many_ops), Err(RuleError::Shape(_))));
 }
 
 #[test]
 fn overlapping_copy_behaves_like_memmove() {
-    let input = DatagramReflectorRuleInput {
+    let input = ReflectorRule {
         min_length: 8,
         reply_length: 8,
-        matches: vec![ReflectorMatchInput {
+        matches: vec![ReflectorMatch {
             offset: 0,
             bytes: vec![1],
         }],
-        rewrite: vec![op("copy", None, Some(0), Some(2), Some(4), None)],
+        rewrite: vec![ReflectorOp::Copy {
+            from: 0,
+            to: 2,
+            length: 4,
+        }],
     };
     let rule = compile(&input).expect("valid rule");
     let reply = rule.apply(&[1, 2, 3, 4, 5, 6, 7, 8], 0, 0);

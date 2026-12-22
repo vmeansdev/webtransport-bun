@@ -81,7 +81,7 @@ impl<T: ToNapiValue + Send + 'static> Settle<T> {
                 );
             }
         }
-        crate::report_tsfn_status("promise", status);
+        crate::tsfn_status::report_tsfn_status("promise", status);
     }
 }
 

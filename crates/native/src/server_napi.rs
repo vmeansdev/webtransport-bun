@@ -98,7 +98,7 @@ impl ServerHandle {
         &self,
         targets: Vec<String>,
         payload: Uint8Array,
-    ) -> crate::datagram_mirror::DatagramMirrorResult {
+    ) -> crate::datagram_mirror_napi::DatagramMirrorResult {
         // One snapshot per call, shared by reference with every target: N
         // copies out of JavaScript become one, and a writer to a shared buffer
         // (a SharedArrayBuffer view from a Worker) cannot hand targets
@@ -110,13 +110,13 @@ impl ServerHandle {
             &payload,
             &self.core.metrics,
         )
-        .into_napi()
+        .into()
     }
 
     #[napi(js_name = "setDatagramReflector")]
     pub fn set_datagram_reflector(
         &self,
-        rule: Option<crate::datagram_reflector::DatagramReflectorRuleInput>,
+        rule: Option<crate::datagram_reflector_napi::DatagramReflectorRuleInput>,
     ) -> Result<()> {
         self.set_datagram_reflector_impl(rule)
     }
@@ -126,26 +126,26 @@ impl ServerHandle {
         &self,
         targets: Vec<String>,
         payload: Uint8Array,
-    ) -> crate::datagram_mirror::DatagramMirrorAdmission {
+    ) -> crate::datagram_mirror_napi::DatagramMirrorAdmission {
         crate::session::send_datagram_mirror_paced_for_owner(
             self.core.server_id,
             targets,
             payload.to_vec(),
             &self.core.metrics,
         )
-        .map(crate::datagram_mirror::MirrorOutcome::into_admission_napi)
-        .unwrap_or_else(crate::datagram_mirror::DatagramMirrorAdmission::unpaced)
+        .map(Into::into)
+        .unwrap_or_else(crate::datagram_mirror_napi::DatagramMirrorAdmission::unpaced)
     }
 
     #[napi(js_name = "readMirrorReports")]
     pub fn read_mirror_reports(
         &self,
         max: Option<u32>,
-    ) -> Vec<crate::datagram_mirror::MirrorReportEntry> {
+    ) -> Vec<crate::datagram_mirror_napi::MirrorReportEntry> {
         let max = max.unwrap_or(u32::MAX) as usize;
         crate::egress_pacer::drain_reports(self.core.server_id, max)
             .into_iter()
-            .map(|(target, code)| crate::datagram_mirror::MirrorReportEntry { target, code })
+            .map(|(target, code)| crate::datagram_mirror_napi::MirrorReportEntry { target, code })
             .collect()
     }
 

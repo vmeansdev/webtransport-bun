@@ -93,7 +93,7 @@ pub(super) fn deliver_session_closed(
         .with(|tsfn| tsfn.call(closed, ThreadsafeFunctionCallMode::NonBlocking))
         .unwrap_or(napi::Status::Closing);
     on_closed.release();
-    crate::report_tsfn_status("on_closed", status);
+    crate::tsfn_status::report_tsfn_status("on_closed", status);
 }
 
 /// The session's ended flag is set. Taken, its environment no longer has to
@@ -135,7 +135,7 @@ pub(super) async fn connect_outcome(
 }
 
 pub(super) fn handle_connect_callback_status(success_id: Option<&str>, status: napi::Status) {
-    crate::report_tsfn_status("connect", status);
+    crate::tsfn_status::report_tsfn_status("connect", status);
     if status == napi::Status::Ok {
         return;
     }

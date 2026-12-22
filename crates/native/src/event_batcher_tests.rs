@@ -1,6 +1,4 @@
-use super::{
-    BacklogTaker, EventSink, TsfnBacklog, hand_over, spawn_event_batcher, tsfn_backlog_limit,
-};
+use super::{Backlog, BacklogTaker, EventSink, backlog_limit, spawn_event_batcher};
 use std::collections::VecDeque;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
@@ -108,27 +106,26 @@ async fn closing_an_empty_event_batcher_never_delivers_an_empty_batch() {
 
 #[test]
 fn the_backlog_limit_is_one_channel_of_full_batches() {
-    assert_eq!(tsfn_backlog_limit(512, 64), 8, "server sessions");
-    assert_eq!(tsfn_backlog_limit(512, 128), 4, "server log");
-    assert_eq!(tsfn_backlog_limit(64, 32), 2, "client log");
-    assert_eq!(tsfn_backlog_limit(3, 32), 1, "never zero");
+    assert_eq!(backlog_limit(512, 64), 8, "server sessions");
+    assert_eq!(backlog_limit(512, 128), 4, "server log");
+    assert_eq!(backlog_limit(64, 32), 2, "client log");
+    assert_eq!(backlog_limit(3, 32), 1, "never zero");
 }
 
 /// A JS callback whose event loop runs only when the test says so: batches
 /// wait in `queue`, as in napi's queue, until `take_one` converts them.
 struct StalledJs {
-    backlog: Arc<TsfnBacklog>,
+    backlog: Arc<Backlog>,
     queue: Arc<Mutex<VecDeque<Vec<u32>>>>,
 }
 
 impl EventSink<u32> for StalledJs {
     fn deliver(&mut self, batch: Vec<u32>) {
         let queue = Arc::clone(&self.queue);
-        let status = hand_over(&self.backlog, move || {
+        self.backlog.hand_over(move || {
             queue.lock().unwrap().push_back(batch);
-            napi::Status::Ok
+            true
         });
-        assert_eq!(status, napi::Status::Ok);
     }
 
     fn room(&self, limit: usize) -> impl std::future::Future<Output = ()> + Send + '_ {
@@ -151,9 +148,9 @@ async fn a_stalled_js_loop_holds_the_backlog_at_its_limit_and_then_gets_every_ev
     const CAPACITY: usize = 8;
     const MAX_BATCH: usize = 2;
     const EVENTS: u32 = 100;
-    let limit = tsfn_backlog_limit(CAPACITY, MAX_BATCH);
-    let backlog = TsfnBacklog::new();
-    let taker = BacklogTaker(Arc::clone(&backlog));
+    let limit = backlog_limit(CAPACITY, MAX_BATCH);
+    let backlog = Backlog::new();
+    let taker = BacklogTaker::new(Arc::clone(&backlog));
     let queue = Arc::<Mutex<VecDeque<Vec<u32>>>>::default();
     let sink = StalledJs {
         backlog: Arc::clone(&backlog),
@@ -193,7 +190,7 @@ async fn a_stalled_js_loop_holds_the_backlog_at_its_limit_and_then_gets_every_ev
     until("every event", || {
         peak = peak.max(backlog.pending());
         if let Some(batch) = queue.lock().unwrap().pop_front() {
-            taker.0.taken();
+            taker.taken();
             received.extend(batch);
         }
         received.len() == EVENTS as usize
@@ -208,8 +205,8 @@ async fn a_stalled_js_loop_holds_the_backlog_at_its_limit_and_then_gets_every_ev
 /// one, and it waits for room like any other.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn the_final_batch_waits_for_room_in_a_full_backlog() {
-    let backlog = TsfnBacklog::new();
-    let taker = BacklogTaker(Arc::clone(&backlog));
+    let backlog = Backlog::new();
+    let taker = BacklogTaker::new(Arc::clone(&backlog));
     let queue = Arc::<Mutex<VecDeque<Vec<u32>>>>::default();
     // Full batches of two fill a backlog of two; the flush interval is far
     // away, so a fifth event is still being collected when the channel closes.
@@ -237,7 +234,7 @@ async fn the_final_batch_waits_for_room_in_a_full_backlog() {
     );
 
     queue.lock().unwrap().pop_front();
-    taker.0.taken();
+    taker.taken();
     until("the final batch", || {
         queue.lock().unwrap().back() == Some(&vec![4])
     })
@@ -248,8 +245,8 @@ async fn the_final_batch_waits_for_room_in_a_full_backlog() {
 /// batcher must not wait for it: it flushes and ends.
 #[tokio::test]
 async fn a_finalized_callback_never_holds_the_batcher() {
-    let backlog = TsfnBacklog::new();
-    let taker = BacklogTaker(Arc::clone(&backlog));
+    let backlog = Backlog::new();
+    let taker = BacklogTaker::new(Arc::clone(&backlog));
     let queue = Arc::<Mutex<VecDeque<Vec<u32>>>>::default();
     let tx = spawn_event_batcher(
         &tokio::runtime::Handle::current(),
@@ -279,26 +276,19 @@ async fn a_finalized_callback_never_holds_the_batcher() {
 }
 
 #[test]
-fn a_batch_napi_refuses_leaves_the_backlog() {
-    let backlog = TsfnBacklog::new();
-    assert_eq!(
-        hand_over(&backlog, || napi::Status::Closing),
-        napi::Status::Closing
-    );
+fn a_batch_the_host_refuses_leaves_the_backlog() {
+    let backlog = Backlog::new();
+    backlog.hand_over(|| false);
     assert_eq!(backlog.pending(), 0, "a refused batch is never taken");
-    hand_over(&backlog, || napi::Status::Ok);
-    assert_eq!(
-        backlog.pending(),
-        1,
-        "an accepted batch waits for the JS side"
-    );
+    backlog.hand_over(|| true);
+    assert_eq!(backlog.pending(), 1, "an accepted batch waits for the host");
 }
 
 #[tokio::test(start_paused = true)]
 async fn a_stalled_js_loop_holds_the_backlog_at_its_limit_and_then_gets_every_event_in_order_safety()
  {
-    let backlog = TsfnBacklog::new();
-    let taker = BacklogTaker(Arc::clone(&backlog));
+    let backlog = Backlog::new();
+    let taker = BacklogTaker::new(Arc::clone(&backlog));
     let queue = Arc::<Mutex<VecDeque<Vec<u32>>>>::default();
     let tx = spawn_event_batcher(
         &tokio::runtime::Handle::current(),
@@ -310,7 +300,7 @@ async fn a_stalled_js_loop_holds_the_backlog_at_its_limit_and_then_gets_every_ev
             queue: Arc::clone(&queue),
         },
     );
-    let limit = tsfn_backlog_limit(8, 2);
+    let limit = backlog_limit(8, 2);
     // Four queued batches, one waiting for room, and eight channel slots.
     for n in 0..18 {
         tokio::time::timeout(Duration::from_secs(1), tx.send(n))
@@ -332,7 +322,7 @@ async fn a_stalled_js_loop_holds_the_backlog_at_its_limit_and_then_gets_every_ev
         assert!(backlog.pending() <= limit);
         if let Some(batch) = queue.lock().unwrap().pop_front() {
             assert_eq!(batch.len(), 2);
-            taker.0.taken();
+            taker.taken();
             received.extend(batch);
         }
         if Arc::strong_count(&queue) == 1 && queue.lock().unwrap().is_empty() {

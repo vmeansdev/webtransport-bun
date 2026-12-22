@@ -49,8 +49,8 @@ impl ServerHandle {
         // Before the server exists, so a refused hook refuses the create.
         let env_key = super::teardown::watch_env(&mut env)?;
         crate::napi_error::catch_panic(|| {
-            let session_sink = session_callback_bridge(&on_session)?;
-            let log_sink = crate::log_callback_bridge(&log_fn)?;
+            let session_sink = crate::event_sink_napi::session_callback_bridge(&on_session)?;
+            let log_sink = crate::event_sink_napi::log_callback_bridge(&log_fn)?;
             let callbacks = vec![session_sink.abandon_handle(), log_sink.abandon_handle()];
 
             let session_tx = Some(crate::spawn_event_batcher(
@@ -163,29 +163,4 @@ impl ServerHandle {
             })
         })
     }
-}
-
-fn session_callback_bridge(on_session: &JsFunction) -> Result<crate::TsfnSink<SessionEvent>> {
-    crate::tsfn_sink(on_session, "onSession", |env, event: &SessionEvent| {
-        let mut evt = env.create_object()?;
-        match event {
-            crate::SessionEvent::Accepted(v) => {
-                evt.set("name", "session")?;
-                evt.set("id", v.id.as_str())?;
-                evt.set("peerIp", v.peer_ip.as_str())?;
-                evt.set("peerPort", v.peer_port)?;
-            }
-            crate::SessionEvent::Closed { id, code, reason } => {
-                evt.set("name", "session_closed")?;
-                evt.set("id", id.as_str())?;
-                if let Some(c) = code {
-                    evt.set("code", *c)?;
-                }
-                if let Some(r) = reason {
-                    evt.set("reason", r.as_str())?;
-                }
-            }
-        }
-        Ok(evt)
-    })
 }

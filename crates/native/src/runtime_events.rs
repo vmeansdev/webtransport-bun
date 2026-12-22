@@ -1,4 +1,4 @@
-//! Runtime logging, TSFN event batching, startup reporting, and UDP buffer knob.
+//! Runtime logging, startup reporting, and UDP buffer knob.
 
 use crate::warn_invalid_knob;
 use once_cell::sync::Lazy;
@@ -33,9 +33,6 @@ pub(crate) static SESSION_ID_SEED: Lazy<u64> = Lazy::new(|| {
     h.finish()
 });
 pub(crate) static RATE_LIMIT_CLEANUP_ONCE: std::sync::Once = std::sync::Once::new();
-#[cfg(test)]
-pub(crate) static TSFN_DELIVERY_FAILURE_COUNT: std::sync::atomic::AtomicUsize =
-    std::sync::atomic::AtomicUsize::new(0);
 #[cfg(test)]
 pub(crate) static CHANNEL_DELIVERY_FAILURE_COUNT: std::sync::atomic::AtomicUsize =
     std::sync::atomic::AtomicUsize::new(0);
@@ -89,45 +86,12 @@ pub(crate) fn server_udp_send_buffer_bytes() -> Option<usize> {
     })
 }
 
-pub(crate) fn report_tsfn_status(context: &str, status: napi::Status) {
-    if status == napi::Status::Ok {
-        return;
-    }
-    #[cfg(test)]
-    {
-        TSFN_DELIVERY_FAILURE_COUNT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-    }
-    if let Some(message) = tsfn_status_message(context, status, log_expected_closes()) {
-        report_stderr!("{message}");
-    }
-}
-
-/// What a failed callback delivery prints. `Closing` means the callback's
-/// JavaScript environment is being torn down (a worker terminated with a live
-/// session): expected, so it prints only when expected closes are asked for.
-pub(crate) fn tsfn_status_message(
-    context: &str,
-    status: napi::Status,
-    log_expected: bool,
-) -> Option<String> {
-    match status {
-        napi::Status::Ok => None,
-        napi::Status::Closing if !log_expected => None,
-        napi::Status::Closing => Some(format!(
-            "webtransport-native: {context} callback not delivered: environment closing (expected)"
-        )),
-        _ => Some(format!(
-            "webtransport-native: {context} callback delivery failed: {status:?}"
-        )),
-    }
-}
-
 // Exception (A5, 4.9 sibling): read by whichever thread failed to deliver
 // a callback, so it can race a JavaScript setenv. It runs only on that
 // failure path, and memoizing it would change when the knob takes effect.
 // Expiry: when the addon snapshots its environment knobs on the JavaScript
 // thread at module load.
-fn log_expected_closes() -> bool {
+pub(crate) fn log_expected_closes() -> bool {
     std::env::var("WEBTRANSPORT_LOG_EXPECTED_CHANNEL_CLOSES")
         .ok()
         .as_deref()

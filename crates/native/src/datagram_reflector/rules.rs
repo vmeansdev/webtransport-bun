@@ -2,31 +2,45 @@
 
 use super::*;
 
-#[napi(object)]
-pub struct ReflectorMatchInput {
+/// Bytes a datagram must carry at `offset` for the rule to apply.
+#[derive(Debug, Clone)]
+pub struct ReflectorMatch {
     pub offset: u32,
     pub bytes: Vec<u8>,
 }
 
-/// One rewrite. `op` selects which of the optional fields are read:
-/// `copy` uses `from`, `to`, `length`; `nowNs` and `holdNs` use `at`;
-/// `zero` uses `at`, `length`; `set` uses `at`, `value`.
-#[napi(object)]
-pub struct ReflectorOpInput {
-    pub op: String,
-    pub at: Option<u32>,
-    pub from: Option<u32>,
-    pub to: Option<u32>,
-    pub length: Option<u32>,
-    pub value: Option<u32>,
+/// One rewrite of the reply, applied in order.
+#[derive(Debug, Clone, Copy)]
+pub enum ReflectorOp {
+    Copy {
+        from: u32,
+        to: u32,
+        length: u32,
+    },
+    /// The send time, 8 little-endian bytes.
+    NowNs {
+        at: u32,
+    },
+    /// Time since the datagram arrived, 8 little-endian bytes.
+    HoldNs {
+        at: u32,
+    },
+    Zero {
+        at: u32,
+        length: u32,
+    },
+    Set {
+        at: u32,
+        value: u32,
+    },
 }
 
-#[napi(object)]
-pub struct DatagramReflectorRuleInput {
+#[derive(Debug, Clone)]
+pub struct ReflectorRule {
     pub min_length: u32,
     pub reply_length: u32,
-    pub matches: Vec<ReflectorMatchInput>,
-    pub rewrite: Vec<ReflectorOpInput>,
+    pub matches: Vec<ReflectorMatch>,
+    pub rewrite: Vec<ReflectorOp>,
 }
 
 #[derive(Debug)]
@@ -106,11 +120,7 @@ fn range_in(
     }
 }
 
-fn required(field: Option<u32>, op: &str, name: &str) -> Result<u32, RuleError> {
-    field.ok_or_else(|| RuleError::Shape(format!("op {op} requires {name}")))
-}
-
-pub fn compile(input: &DatagramReflectorRuleInput) -> Result<CompiledRule, RuleError> {
+pub fn compile(input: &ReflectorRule) -> Result<CompiledRule, RuleError> {
     if input.reply_length == 0 {
         return Err(RuleError::Range(
             "replyLength must be at least 1".to_string(),
@@ -148,53 +158,30 @@ pub fn compile(input: &DatagramReflectorRuleInput) -> Result<CompiledRule, RuleE
     }
     let mut ops = Vec::with_capacity(input.rewrite.len());
     for op in &input.rewrite {
-        let compiled = match op.op.as_str() {
-            "copy" => {
-                let length = required(op.length, "copy", "length")?;
-                let (from, _) = range_in(
-                    "copy.from",
-                    required(op.from, "copy", "from")?,
-                    length,
-                    reply_length,
-                )?;
-                let (to, length) = range_in(
-                    "copy.to",
-                    required(op.to, "copy", "to")?,
-                    length,
-                    reply_length,
-                )?;
+        let compiled = match *op {
+            ReflectorOp::Copy { from, to, length } => {
+                let (from, _) = range_in("copy.from", from, length, reply_length)?;
+                let (to, length) = range_in("copy.to", to, length, reply_length)?;
                 Op::Copy { from, to, length }
             }
-            "nowNs" => {
-                let (at, _) = range_in("nowNs", required(op.at, "nowNs", "at")?, 8, reply_length)?;
+            ReflectorOp::NowNs { at } => {
+                let (at, _) = range_in("nowNs", at, 8, reply_length)?;
                 Op::NowNs { at }
             }
-            "holdNs" => {
-                let (at, _) =
-                    range_in("holdNs", required(op.at, "holdNs", "at")?, 8, reply_length)?;
+            ReflectorOp::HoldNs { at } => {
+                let (at, _) = range_in("holdNs", at, 8, reply_length)?;
                 Op::HoldNs { at }
             }
-            "zero" => {
-                let (at, length) = range_in(
-                    "zero",
-                    required(op.at, "zero", "at")?,
-                    required(op.length, "zero", "length")?,
-                    reply_length,
-                )?;
+            ReflectorOp::Zero { at, length } => {
+                let (at, length) = range_in("zero", at, length, reply_length)?;
                 Op::Zero { at, length }
             }
-            "set" => {
-                let value = required(op.value, "set", "value")?;
-                if value > 255 {
-                    return Err(RuleError::Range("set.value must be 0..=255".to_string()));
-                }
-                let (at, _) = range_in("set", required(op.at, "set", "at")?, 1, reply_length)?;
-                Op::Set {
-                    at,
-                    value: value as u8,
-                }
+            ReflectorOp::Set { at, value } => {
+                let value = u8::try_from(value)
+                    .map_err(|_| RuleError::Range("set.value must be 0..=255".to_string()))?;
+                let (at, _) = range_in("set", at, 1, reply_length)?;
+                Op::Set { at, value }
             }
-            other => return Err(RuleError::Shape(format!("unknown op {other}"))),
         };
         ops.push(compiled);
     }

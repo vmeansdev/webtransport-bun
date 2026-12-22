@@ -8,7 +8,6 @@
 //! task, which at 30k sessions let quinn's per-connection receive buffer
 //! overflow and silently drop the oldest inbound datagrams.
 
-use napi_derive::napi;
 use std::collections::HashMap;
 use std::net::SocketAddr;
 use std::panic::AssertUnwindSafe;
@@ -275,8 +274,8 @@ pub use queue::{
     ReflectJob, ReflectQueueError, any_installed, clear_owner, enqueue, rule_for, set_rule,
 };
 pub use rules::{
-    CompiledRule, DatagramReflectorRuleInput, ReflectorMatchInput, ReflectorOpInput, RuleError,
-    compile, monotonic_ns, reason_for,
+    CompiledRule, ReflectorMatch, ReflectorOp, ReflectorRule, RuleError, compile, monotonic_ns,
+    reason_for,
 };
 
 #[cfg(test)]

@@ -114,12 +114,15 @@ mod datagram_batch;
 pub mod datagram_batch_napi;
 mod datagram_driver;
 pub mod datagram_mirror;
+pub mod datagram_mirror_napi;
 pub mod datagram_reflector;
+pub mod datagram_reflector_napi;
 pub mod egress_pacer;
 mod endpoint_cut;
 mod env_teardown;
 pub mod error;
 mod event_batcher;
+mod event_sink_napi;
 pub mod histogram;
 pub mod limits;
 pub mod metrics;
@@ -156,6 +159,7 @@ pub(crate) mod stream_fault;
 pub mod stream_sink;
 pub mod transport_memory;
 mod tsfn_slot;
+mod tsfn_status;
 pub mod udp_send_batch;
 pub mod zero_rtt;
 pub mod zero_rtt_napi;
@@ -167,21 +171,18 @@ pub(crate) use close_info::{IDLE_TIMEOUT_CLOSE_CODE, resolve_close_info};
 pub use close_info::{
     LogEvent, SERVER_CLOSING_CLOSE_CODE, SERVER_CLOSING_CLOSE_REASON, SessionAccepted, SessionEvent,
 };
-pub(crate) use event_batcher::{
-    EventSink, TsfnSink, live_event_batchers, log_callback_bridge, spawn_event_batcher, tsfn_sink,
-};
+pub(crate) use event_batcher::{EventSink, live_event_batchers, spawn_event_batcher};
 pub use napi_diagnostics::*;
 pub(crate) use runtime_events::{
-    LogLevel, LogText, emit_log, report_channel_closed, report_channel_failure, report_tsfn_status,
+    LogLevel, LogText, emit_log, report_channel_closed, report_channel_failure,
     server_udp_send_buffer_bytes,
 };
 pub(crate) use server_accept::spawn_wtransport_server;
 
 #[cfg(test)]
 use runtime_events::{
-    CHANNEL_DELIVERY_FAILURE_COUNT, TSFN_DELIVERY_FAILURE_COUNT,
-    parse_server_udp_send_buffer_bytes, parse_stderr_warnings, send_startup_result,
-    tsfn_status_message,
+    CHANNEL_DELIVERY_FAILURE_COUNT, parse_server_udp_send_buffer_bytes, parse_stderr_warnings,
+    send_startup_result,
 };
 #[cfg(test)]
 use server_accept::{DISCARD_DRAIN_CONCURRENCY, SessionCounters, run_bounded_discard};
