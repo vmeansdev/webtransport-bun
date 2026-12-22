@@ -1,0 +1,498 @@
+# RFC: Generic Rust core with a C ABI and UniFFI bindings
+
+Status: **approved, phase 0 in progress** (2026-12-22).
+Maintainer decisions: start before 1.0.0, ship 1.0.0 on the generic core with a stable C ABI, and
+cover every feature in that ABI.
+Baseline: `4150284d` (tip of `codex/10k-recovery`), branch `feature/core-generic-ffi`.
+
+## 1. Goal
+
+One Rust WebTransport client and server that any language with an FFI can use, with the
+Bun/Node/Deno package as one consumer among several.
+
+Done means:
+
+1. `webtransport-core` builds with no N-API crate in its dependency tree.
+2. The published TypeScript API, its error codes and its performance are unchanged.
+3. 1.0.0 ships a stable C ABI that covers every feature of the native engine.
+4. A C program, a Swift app and a Python program can each run a client and a server, and all
+   pass the same conformance scenarios. C is part of 1.0.0; Swift and Python follow it.
+
+Non-goals:
+
+- Rewriting the transport, or merging `crates/wasm` into the core.
+- Moving the W3C facade, Node streams or Web Streams into Rust. Each language keeps its own
+  idiomatic stream types.
+- Shipping every language at once (§8).
+- Publishing the core to crates.io. The vendored forks have to be resolved first.
+
+## 2. Where the code stands
+
+`crates/native` has about 33.3k non-test lines in 183 files:
+
+| Coupling | Files | Lines |
+|---|---|---|
+| No N-API reference | 117 | ~20.4k |
+| Only `napi::Error` / `napi::Result` | 24 | ~4.6k |
+| Only `#[napi]` attributes on plain functions and structs | 9 | ~2.0k |
+| JS runtime types | 33 | ~6.3k |
+
+Only about 4k lines can move today without dragging N-API along, because the rest reaches it
+through a few hubs:
+
+- `error.rs`: `WtResult<T>` is `Result<T, napi::Error>`.
+- `session_registry.rs`, `server_accept/`: queues carry the N-API stream classes.
+- `metrics.rs`: the snapshots are `#[napi(object)]` structs.
+- `client/session_handle.rs`: the client session and its JS class are one struct.
+
+The stream handles are partly separated already: `BidiStreamCore`, `UniSendCore` and
+`UniRecvCore` hold the state behind an `Arc`.
+
+Tooling pins 140 distinct `crates/native/src` paths: coverage floors, mutation cases, structure
+checks and CodeQL findings. 98 files contain `cfg(test)`. Both shape the plan below.
+
+## 3. Decisions
+
+| # | Decision | Reason |
+|---|---|---|
+| D1 | **Decouple in place first, then move files once.** | Moving modules piecemeal is blocked by the hubs above, and every move breaks path-pinned gates. Decoupling in place keeps all gates valid while behaviour can change. |
+| D2 | N-API calls the Rust core directly, not through the C ABI. | Keeps batching, the promise-settling rules and the current buffer path. |
+| D3 | UniFFI and the C ABI are siblings over the core. Neither wraps the other. | UniFFI generates its own boundary from Rust. |
+| D4 | The C ABI is pull-only: bounded completion queues, no payload callbacks. | Architecture invariant 3, and foreign runtimes dislike callbacks on unknown threads. |
+| D5 | C handles are generation-checked `uint64_t` values, not pointers. | A late finalizer in a garbage-collected language gets `INVALID_HANDLE`, not a use-after-free. |
+| D6 | Configuration is typed. JSON parsing stays in the N-API adapter. | Removes the silent fallbacks in §6.1 for every other caller. |
+| D7 | Every feature is in the first ABI, in two headers: stable and experimental. | The C promise matches the one `docs/SPEC.md` makes for the same feature in TypeScript. See §5.7. |
+| D8 | 1.0.0 waits for phases 0–6. UniFFI wrappers come after it as `0.x`. | The ABI is the part that cannot change later, so it gets the release gates. |
+| D9 | The C headers carry Safe C annotations, and Safe C checks our C code in CI. It never builds what we ship. | It finds ownership and bounds mistakes that a C compiler accepts, and other compilers see plain C. See §5.8. |
+| D10 | Local Rust builds use Forge. Released binaries, sanitizers, coverage and fuzzing stay on LLVM. | Forge builds faster, but it has no sanitizers and its Windows support is experimental. See `docs/AGENT_WORKFLOW.md`. |
+
+## 4. Target structure
+
+```text
+crates/core      webtransport-core     rlib; sessions, streams, limits, TLS, pooling, metrics
+crates/native    native                cdylib; N-API classes, promises, payload buffers, env teardown
+crates/ffi       webtransport-ffi      cdylib + staticlib; C ABI, generated header
+crates/uniffi    webtransport-uniffi   cdylib + staticlib; Swift, Kotlin, Python
+```
+
+Dependency rules, enforced by a check script:
+
+- `core` depends on none of the other three, and never on `napi`, `napi-derive` or `uniffi`.
+- Adapters use only `core`'s public API. Diagnostics that need more go through a
+  `#[doc(hidden)] internals` module behind a cargo feature.
+- The global allocator is declared only in final artifacts, never in `core`.
+- `core` does not read environment variables, write to stderr or abort the process. Adapters
+  pass in tuning values and a log sink.
+
+### 4.1 Core objects
+
+- **`Engine`** owns the server and client runtimes and everything that is process-global today
+  but belongs to one user of the library: session registry, connection pool, ticket vaults,
+  tracked tasks and closing connections. `Engine::shutdown` leaves no task, socket or waiter.
+- **`Server`, `IncomingRequest`, `Session`, `SendStream`, `RecvStream`, `BidiStream`**: owned
+  Rust types. The shared state stays behind an `Arc`. The owner's `Drop` keeps today's meaning,
+  "the application let go of this stream".
+- **`WtError { code, stream_code, session_close, detail }`**: callers never parse `detail`.
+- **`EventSink`** receives log events. Session events are pulled with `accept` and `closed`.
+
+The N-API adapter uses one process-wide `Engine`, so the current two-runtime contract
+(`wt-server` with 2 workers, `wt-client` with 1) is unchanged.
+
+Some state stays process-wide on purpose: the platform root cache, monotonic counters, and
+BPF steering maps. Step 2.1 classifies every `static` as engine, process or adapter state, and
+the list is reviewed before any of it moves.
+
+### 4.2 Execution rule for datagrams
+
+Datagram operations must not be spawned onto the server or client runtime for each call.
+`docs/ARCHITECTURE.md` ("Datagram delivery must not hop between runtimes") records why: tasks
+spawned from outside landed in Tokio's injection queue and delivery fell to about 5,000/s.
+
+C callers always arrive from outside, so this applies to every new adapter:
+
+- Core datagram operations are futures that spawn nothing and need only a Tokio timer context.
+- N-API keeps polling them on its own runtime.
+- The C and UniFFI layers use a separate current-thread runtime, plus synchronous `try_` and
+  batch calls that complete on the calling thread when no waiting is needed.
+
+## 5. C ABI contract
+
+Names are illustrative. Phase 5 freezes them.
+
+### 5.1 Calls and versions
+
+- Every function returns a `wt_status` and never unwinds. Panics are caught and become
+  `WT_E_INTERNAL`.
+- Every function may be called from any thread. Only `wt_cq_wait` blocks.
+- Config structs start with `struct_size` and are filled by a `_init` function, so fields can be
+  added without breaking old callers. `wt_abi_version()` reports major and minor.
+- Strings are pointer plus length, UTF-8. Input memory is borrowed only for the call.
+- Unknown enum values, bad UTF-8 and out-of-range numbers are refused, never defaulted.
+
+### 5.2 Operations and completions
+
+```c
+wt_status wt_cq_new(wt_engine e, uint32_t capacity, wt_cq *out);
+wt_status wt_stream_read(wt_stream s, wt_cq q, uint64_t user_data, wt_op *out);
+int32_t   wt_cq_wait(wt_cq q, wt_completion *out, uint32_t max, int32_t timeout_ms);
+wt_status wt_op_cancel(wt_op op);
+```
+
+- Submitting reserves a slot in the queue. If the queue is full the submit fails at once with
+  `WT_E_QUEUE_FULL`, so an accepted operation always has room to complete.
+- Every accepted operation completes **exactly once**: result, error or `WT_E_CANCELLED`.
+  Closing a session, server or engine completes everything pending on it.
+- Cancelling races with completion. The caller gets one of the two, never both or neither.
+- Cancelling a partly sent write resets the stream, because a truncated write must not look
+  complete to the peer.
+- An optional wake function tells an event loop that the queue has entries. It carries no data
+  and must not block.
+
+### 5.3 Buffers and memory
+
+- Reads return a `wt_buf` that the caller releases. It keeps its receive-budget reservation
+  until then, so a caller that hoards buffers slows its peer instead of growing memory.
+- Writes copy during the call. A stream accepts one write at a time; a second submit returns
+  `WT_E_BUSY`. Without this, unfinished writes could hold unbounded copies.
+- Datagram batches use one buffer plus an array of offsets.
+
+### 5.4 Server requests
+
+`wt_server_accept` completes with a request that exposes path, authority, origin, headers and
+peer address, before the session is accepted. The caller accepts it or rejects it with
+403, 404 or 429, the refusals the vendored fork offers today.
+
+- Rate limits and session caps run before the application sees the request.
+- An undecided request holds its `maxHandshakesInFlight` slot and is refused when the
+  handshake deadline passes.
+- N-API accepts automatically, as it does today. Exposing this in TypeScript is a separate change.
+
+### 5.5 Errors
+
+```c
+typedef struct {
+  uint32_t struct_size;
+  wt_status code;          /* stable; one value per E_* code */
+  uint32_t flags;          /* which optional fields are set */
+  uint32_t stream_code;    /* the peer's RESET or STOP_SENDING code */
+  uint32_t session_code;   /* session close code */
+  char     detail[256];    /* for logs only */
+} wt_error;
+```
+
+The number for each code is assigned once and never reused.
+
+### 5.6 TLS
+
+- A server without a certificate is an error. A self-signed development certificate needs an
+  explicit option.
+- Client trust is one of: platform, CA bundle, pinned hashes, or insecure. Setting two is refused.
+- iOS and Android need a platform verifier. `rustls-native-certs` has no code for iOS, so
+  platform trust cannot be assumed to work there today.
+
+### 5.7 Scope of the 1.0.0 ABI
+
+Everything the native engine does, in one library with two headers:
+
+| Header | Promise | Features |
+|---|---|---|
+| `webtransport.h` | Stable: no breaking change within major version 1 | Engine, client, server, request accept/reject, datagrams and batches, datagram mirror, streams, close and drain, limits, rate limits, certificates, SNI and rotation, pinning, pooling, congestion control, 0-RTT and ticket vaults, QUIC-LB, reuse-port and steering, statistics, Prometheus text, logging |
+| `webtransport_experimental.h` | May change in a minor version | Stream sink, egress pacer and paced mirror, datagram reflector, UDP send batching, send-path diagnostics |
+
+The second group is marked experimental, internal or unsupported today. Calling it stable in C
+while it is experimental in TypeScript would freeze a design that is still moving. A feature moves
+to the stable header when its TypeScript status changes.
+
+Features that need more than a direct mapping:
+
+- **Stream sink.** The library allocates the ring and frees it only after the producer has
+  stopped. Callers never pass in ring memory, which removes the unsafe contract the
+  `SharedArrayBuffer` path relies on. C gets read and wait functions, not the raw layout.
+- **0-RTT.** Off by default on both sides. A request that arrived as early data is marked as
+  replayable, and sessions are held until the handshake confirms unless the server opts out.
+  Vaults belong to an engine and are not durable, as today.
+- **Reuse-port and steering.** Unsupported platforms return `WT_E_UNSUPPORTED_ARGUMENT`. The
+  symbols exist everywhere, so one header serves all platforms.
+- **Pacer, reflector and send batching.** Each runs one process-wide thread today. Step 2.1 decides
+  whether it becomes engine state or stays shared; the header documents the result.
+
+### 5.8 Safe C
+
+[Safe C](https://safe-c-project.github.io/docs/install/) is a Clang fork that checks ownership,
+bounds and null handling at compile time. A trial on 2026-12-22 used v0.5.26 and a four-function
+sample of this ABI:
+
+- It rejected a leaked `wt_buffer`, a use after free and a length larger than the array.
+- The same header compiled without warnings as C99, C11 and C++17 with Apple Clang.
+- Linking failed. Safe C expects checked symbols on the other side, and a Rust library has none.
+
+The rules that follow from this:
+
+- Annotations go through our own macros (`WT_OWNED`, `WT_NULLABLE`, `WT_NOESCAPE`,
+  `WT_COUNTED_BY`), which are empty for other compilers. Redefining Safe C's own names is an
+  error in Safe C, and `__counted_by` clashes with Apple's SDK.
+- CI runs `safecc -fsyntax-only` on the headers, the C conformance program and the C examples.
+  The shipped library and the test binaries are built with ordinary compilers.
+- Files that must fail are part of the check: one leak, one use after free, one overrun.
+- The version and the archive's SHA-256 are pinned. Safe C is alpha and releases often break
+  source, so an upgrade is its own change.
+- AddressSanitizer and ThreadSanitizer stay. Safe C cannot see into the Rust side.
+
+It does nothing for UniFFI. Its generated Swift, Kotlin and Python code calls UniFFI's own
+low-level interface, not these headers.
+
+## 6. Behaviour that has to change or move
+
+### 6.1 Fail closed
+
+Each gets a failing test first. TypeScript already refuses most of these inputs, so its public
+behaviour stays the same.
+
+| Today, for a direct caller | After |
+|---|---|
+| Empty certificate and key: serves a self-signed certificate (`server_napi/init.rs`) | Refused unless explicitly requested. The TS adapter requests it where it allows it now. |
+| Malformed server options JSON becomes defaults (`server_napi/init/opts.rs`) | `E_INVALID_ARGUMENT` |
+| Port above 65535 is clamped | `E_INVALID_ARGUMENT` |
+| Non-array `serverCertificateHashes` falls back to platform trust (`client/tls_pinning.rs`) | `E_INVALID_ARGUMENT` |
+| Wrong-typed booleans read as absent | `E_INVALID_ARGUMENT` |
+
+### 6.2 Rules moving from TypeScript to the core
+
+| Rule | Today | In the core |
+|---|---|---|
+| Error decoding | `native/error-helpers.ts` parses message text | `WtError` fields; TS maps codes to classes |
+| Waiting to open a stream | `native/streams/stream-open.ts` polls every 2–64 ms after matching message text | `open(wait_until)` with one deadline, woken by local capacity; peer credit waits in Rust |
+| Streams when a session ends | `session-streams.ts`, `stream-bidi.ts` | Writes fail, buffered reads drain, then the handle is released |
+| FIN or reset on early close | `stream-send.ts` | Closing with unsent data resets |
+| Late connect and close-before-connect | `client-connect.ts` | A dropped or cancelled connect closes the session it produced |
+| Server close | `server-close.ts`, `server-dispatcher.ts` | Repeated close calls share one result; late sessions close with 3993 |
+| Prometheus text | `native/server/prometheus.ts` | Optional function over the snapshot |
+
+Staying in TypeScript: the W3C facade, the idle-stream warning and the `sendOrder` scheduler.
+The warning depends on whether the application is waiting on a JS stream. The scheduler orders writes
+made in one JS turn and is not transport priority. Real priority would use the fork's
+`set_priority`, and is a separate feature.
+
+`packages/webtransport/src/shared/` also serves the WASM backend. A rule leaves that directory
+only when the WASM side no longer imports it; otherwise only the native path changes.
+
+## 7. Phases
+
+Rules for every phase:
+
+- A step touches at most five files and is one commit. The single exception is step 3.2.
+- A phase ends green on the gates in §9 and lands as its own PR into `development`.
+- No 1.0.0 candidate is frozen until phase 6. Release fixes found meanwhile land first and are
+  merged into this work, not the other way round.
+- Until phase 4, `index.d.ts`, the addon's runtime exports and error strings stay byte-identical.
+- Test first where behaviour changes. Never delete a test to make a move pass.
+
+### Phase 0: Preconditions and baseline
+
+| Step | Work |
+|---|---|
+| 0.1 | Land `codex/10k-recovery` on `development` by PR, then rebase this branch onto it. Phase 1 may start before that merge, but no phase PR opens until it is done. |
+| 0.2 | Mark 1.0.0 as held in `docs/RELEASE_1.0_STATUS.md`, and list the other branches that touch `crates/native` with a decision for each: land first or rebase later. |
+| 0.3 | Record the baseline: generated `index.d.ts`, `Object.keys()` of the loaded addon, test counts, floored lines and `bench:regress` results. |
+| 0.4 | Remove dead code from the files phase 1 touches. Separate commit. |
+| 0.5 | Add a core boundary rule to `scripts/check-structure.ts`, with a list of every file that references N-API (`scripts/checks/structure/napi-files.json`). It fails on a new entry, and on one that is no longer needed. |
+
+Exit: baseline recorded, boundary check green in CI.
+
+Baseline at `4150284d` on macOS arm64, Rust 1.100.1:
+
+| Item | Value |
+|---|---|
+| Generated `index.d.ts` | the committed file, unchanged by a build |
+| Addon runtime exports | 27 |
+| `cargo test --workspace` | 1,316 passed, 0 failed, 0 ignored |
+| Production files that reference N-API | 66 |
+| Compiler dead-code warnings | none, so 0.4 has nothing to remove |
+| `bench:regress` | not recorded: `tools/bench/approved-baselines.json` has status `blocked`. Phase 3 compares the old and new addon side by side instead |
+
+No other branch has unmerged work in `crates/native`. `audit/2026-11-21` differs, but only by two merge
+commits, so nothing has to land first.
+
+### Phase 1: Decouple in place
+
+No files change crate. The allowlist shrinks from 66 files to the adapter files.
+
+| Step | Work |
+|---|---|
+| 1.1 | **Errors.** `WtResult` returns `WtError`. Conversion to `napi::Error` happens only in adapter files. A table test pins every code to its string. |
+| 1.2 | Convert the 24 error-only files, five at a time. |
+| 1.3 | **Metrics.** Plain snapshot structs in the core, `#[napi(object)]` mirrors in the adapter. |
+| 1.4 | **Config.** Typed `ServerConfig` and `ClientConfig` with one `validate()`. JSON parsing moves to the adapter. Includes §6.1. |
+| 1.5 | **Payloads.** Core reads return `Bytes` and a core chunk type. `PayloadBuffer` is built only in the adapter, with no added copy. |
+| 1.6 | **Streams.** Add owner types around the three existing cores and move the `Drop` rules to them. The registry and accept loops carry owners. The N-API classes wrap an owner. |
+| 1.7 | **Client session.** Split `ClientSessionHandle` into a core `ClientSession` and an N-API class. Connect returns a session and the adapter does the callbacks and registry. |
+| 1.8 | **Events.** The core sends to a sink trait. The threadsafe-function batcher, `tsfn_slot`, `promise_napi` and `env_teardown` are adapter-only. |
+
+Order matters: 1.1 before everything, 1.5 before 1.6, 1.6 before 1.7.
+
+Exit: only adapter files on the allowlist. A 2-hour soak on the dedicated Linux runner after 1.8.
+
+### Phase 2: Engine ownership
+
+| Step | Work |
+|---|---|
+| 2.1 | Classify every `static` (§4.1), including the pacer, reflector and send-batch threads. Reviewed before 2.2. |
+| 2.2 | Introduce `Engine` with the two runtimes. The adapter holds one process-wide instance. |
+| 2.3 | Move engine state into it, one group per commit: registry and tracked tasks, pool and closing connections, vaults and shared TLS cache, rate-limit tables. |
+| 2.4 | Replace environment reads, stderr writes and the abort on runtime failure with config, the log sink and an error. The adapter reads the variables and keeps their documented effect. |
+| 2.5 | `Engine::shutdown`, with tests that create and destroy engines repeatedly and count tasks, sockets and waiters. |
+
+Exit: two engines in one process are isolated, and destroying one leaves nothing behind.
+
+### Phase 3: Move into `crates/core`
+
+| Step | Work |
+|---|---|
+| 3.1 | Replace the `cfg(test)` seams that adapter tests rely on with a `test-seams` cargo feature. `cfg(test)` is off in a dependency, so those tests would otherwise silently use production paths. CI builds the shipped artifact without the feature and checks that. |
+| 3.2 | Create the crate and move the files with one script: `git mv` plus path updates in coverage floors, mutation cases, structure checks, lints and CodeQL findings. No other edits in this commit. |
+| 3.3 | Tighten visibility, then document the public API. |
+| 3.4 | Extend the boundary check to `cargo tree`: N-API must be absent from the core. |
+
+The crate split can stop inlining on hot paths. If `bench:regress` shows it, enable thin LTO for
+the release profile before touching code. Linux arm64 already uses fat LTO.
+
+No other PR that touches `crates/native` merges between 3.1 and 3.4.
+
+Exit: all gates green and floored line count not lower than the baseline. A 24-hour soak runs here to
+find problems early; the release soaks in phase 6 are separate.
+
+### Phase 4: Move shared rules into the core
+
+| Step | Work |
+|---|---|
+| 4.1 | Stream open with a deadline. |
+| 4.2 | Session-end and FIN/reset rules. |
+| 4.3 | Cancel-safe connect, and shared server close. |
+| 4.4 | Request metadata and accept/reject (§5.4), automatic in N-API. |
+| 4.5 | Prometheus text. |
+| 4.6 | Delete the replaced TypeScript, including text matching in `error-helpers.ts`. |
+
+Each step adds core tests, switches the TypeScript caller, and only then removes the old code.
+
+Exit: native TypeScript reads no Rust message text to make a decision, and the public API is unchanged.
+
+### Phase 5: C ABI
+
+| Step | Work |
+|---|---|
+| 5.1 | **Spike, thrown away after.** Completion queue plus datagrams only. Measure against a pure-Rust client on the same machine. Decides §5.2 and §4.2 before anything is frozen. |
+| 5.2 | Handle table, engine, errors, config structs. |
+| 5.3 | Completion queue with exactly-once, cancel and shutdown tests, including a loom or shuttle model of cancel against complete. |
+| 5.4 | Client: connect, datagrams, streams, close. |
+| 5.5 | Server: listen, accept/reject, rotation, drain. |
+| 5.6 | Deployment: SNI, QUIC-LB, reuse-port, steering, pooling. |
+| 5.7 | 0-RTT and ticket vaults. Datagram mirror. |
+| 5.8 | Experimental header: sink, pacer and paced mirror, reflector, send batching, diagnostics. |
+| 5.9 | Generated headers committed, with a CI check that they are current, an ABI diff check and the Safe C check (§5.8). |
+| 5.10 | C conformance program (§9), run under AddressSanitizer and ThreadSanitizer on Linux. |
+| 5.11 | **Freeze review.** Small Swift and Python programs use the C headers directly: async loop integration, garbage-collected handles, cancellation. Problems they find are fixed before the freeze, not after. |
+
+Every public native option is matched to a C function or field by a coverage table that CI checks,
+so "everything" stays true as options are added.
+
+Exit: C client and server pass every scenario against each other and against the Bun package, the
+coverage table has no gaps, and the maintainer signs off the stable header.
+
+### Phase 6: Release 1.0.0
+
+| Step | Work |
+|---|---|
+| 6.1 | C archives with both headers, dynamic and static libraries, pkg-config and CMake files for macOS, Linux and Windows, built by the existing prebuild matrix. |
+| 6.2 | Add required release claims for the C ABI to `docs/release-claims.json`: conformance, sanitizers, ABI baseline, C artifacts. Update `docs/SPEC.md`, `docs/ARCHITECTURE.md`, `SECURITY.md` and `docs/CI.md`. |
+| 6.3 | C fuzz target for config parsing, handles and call order. |
+| 6.4 | Freeze a new candidate and produce all release evidence at it, including the full 24-hour and 72-hour soaks and the independent review. Evidence from earlier candidates does not count. |
+| 6.5 | Tag and publish npm and C artifacts from the same commit. |
+
+Exit: `v1.0.0` with a stable C ABI.
+
+### Phase 7: UniFFI and the first wrappers
+
+Starts after the freeze review and does not block 1.0.0.
+
+| Step | Work |
+|---|---|
+| 7.1 | **Spike.** Swift and Python: async calls, timer context, receive batches. Decides whether receives go through UniFFI or the C ABI. |
+| 7.2 | Export the core API. Every waiting call takes a deadline or a cancel token, because UniFFI has no built-in cancellation. |
+| 7.3 | Swift package: `AsyncSequence` for incoming data, task cancellation mapped to cancel. |
+| 7.4 | Python package: `asyncio`, async iterators, wheels. |
+| 7.5 | Platform trust on iOS, tested with a real certificate chain and with a pinned one. |
+| 7.6 | XCFramework and wheels through the release pipeline, versioned as `0.x`. |
+
+Exit: both wrappers pass the conformance scenarios, and the Swift client works on a simulator
+and one physical device.
+
+## 8. Languages
+
+| Language | Route | When |
+|---|---|---|
+| C, C++ | C ABI | 1.0.0 (phase 6) |
+| Swift, Python | UniFFI | After 1.0.0 (phase 7) |
+| Kotlin on Android | UniFFI | Next: needs NDK builds, an AAR and platform trust |
+| Java, C# | Trial of the third-party UniFFI generators, otherwise the C ABI | After Kotlin |
+| OCaml, Go, others | C ABI | On demand |
+
+## 9. Gates
+
+Every PR:
+
+- `bun run typecheck`, `bun test packages/`, `bun run test:scripts`, `bun run test:wasm`
+- `cargo test --workspace`, `cargo clippy --workspace -- -D clippy::all`
+- `bun run check:rust`, `scripts/check-structure.ts` (includes the core boundary),
+  `scripts/check-doc-truth.ts`, `scripts/check-tracked-hygiene.sh`
+- API baseline from 0.3 unchanged, except where the phase says otherwise
+
+Every phase:
+
+- `bun run bench:regress` against the 0.3 baseline, for datagrams, streams and handshakes
+- mutation suite, coverage floors, and the Node, Deno and Bun runtime matrices
+- soaks only on the dedicated Linux runner. macOS memory readings are not evidence.
+
+Conformance scenarios, one manifest shared by C, Swift and Python: connect with platform trust,
+CA and pin; refused certificate; 403, 404 and 429; datagram echo and oversize; stream echo at
+0 bytes, 1 byte and 64 MiB; FIN, RESET and STOP codes both ways; slow reader stays within budget;
+SNI selection and rotation; 0-RTT accepted, rejected and marked replayable; mirror to many sessions;
+QUIC-LB identifiers decode; reuse-port on Linux; sink overflow in both modes; cancel for each operation; close with operations
+pending; server drain; idle timeout; engine create and destroy 100 times.
+
+## 10. Risks
+
+| Risk | Handling |
+|---|---|
+| Shutdown order breaks when callbacks and env teardown leave the core | 1.8 lands alone; the existing worker-teardown tests must pass in Node, Deno and Bun |
+| `server.close()` hangs or returns early, because it counts pending N-API promises | The core exposes an operation guard and each adapter holds one per pending operation |
+| Dropping an undelivered stream behaves differently once owners replace classes | Port the `Drop` tests to the owner types before changing the registry |
+| Tests pass on production paths by accident after the move | Step 3.1, plus one test per seam that fails when the seam is inactive |
+| Datagram throughput collapses in new adapters | §4.2, measured in 5.1 before the ABI is frozen |
+| The two binding layers drift apart | No behaviour in either; one scenario manifest |
+| 1.0.0 waits for the whole refactor | Accepted by the maintainer. Channels keep publishing canary and nightly builds from `development` after each phase |
+| Existing 1.0.0 evidence becomes invalid | Expected. All of it is produced again at the phase 6 candidate |
+| A mistake in the stable header lasts for all of 1.x | Spike 5.1, freeze review 5.11, extensible structs, experimental header |
+| Release fixes and this refactor collide in `crates/native` | Step 0.2, a rebase at every phase boundary, and the merge freeze in phase 3 |
+| Safe C or Forge changes or stops being maintained | Both are pinned and neither builds what ships. Removing Safe C leaves empty macros; removing Forge means using `cargo` |
+| Two Rust static libraries in one app clash | Ship dynamic frameworks by default |
+
+Each phase can be reverted on its own. If the C ABI is not ready, the fallback is to release
+1.0.0 after phase 4 with the TypeScript package only and add the ABI in 1.1.0.
+
+## 11. Decisions for the maintainer
+
+| # | Question | Answer |
+|---|---|---|
+| Q1 | Start before 1.0.0 ships? | **Yes, decided.** 1.0.0 ships after phase 6 |
+| Q2 | What goes in the first C ABI? | **Everything, decided.** Proposed: experimental features in their own header (§5.7) |
+| Q3 | Where does the core live? | Proposed: `crates/core` |
+| Q4 | First wrappers | Proposed: Swift and Python, after 1.0.0 |
+| Q5 | Expose path, origin and reject to TypeScript servers? | Proposed: yes, in 1.0.0, as a separate PR after 4.4 |
+
+## 12. Not verified
+
+- Linking for iOS. `cargo check -p native --target aarch64-apple-ios` passes.
+- Anything on Android.
+- Third-party UniFFI generators: neither their quality nor which UniFFI versions they support.
+- The split of TypeScript rules in §6.2 comes from a code audit. Each row is re-read in its phase
+  before code moves.
