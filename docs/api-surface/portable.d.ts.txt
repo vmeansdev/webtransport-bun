@@ -1237,7 +1237,7 @@ export declare class WasmSession {
 
 // wasm/session/stream.d.ts
 import type { WasmTransportManager } from "../manager/manager.js";
-import { type ReservationDeliveryOptions, type WasmPayloadReservation } from "../manager/reservations.js";
+import type { ReservationDeliveryOptions, WasmPayloadReservation } from "../manager/reservations.js";
 import type { WasmSession } from "./session.js";
 export declare class WasmStream {
     private mgr;
@@ -1247,13 +1247,9 @@ export declare class WasmStream {
     readonly handle: number;
     readonly bidi: boolean;
     private session;
-    private dataCb;
-    private dataCbRetainsReservation;
-    private dataCbWrapped;
     private readonly signals;
     private sessionEnded;
-    private buffered;
-    private bufferedBytes;
+    private readonly recv;
     private recvDone;
     private readonly send;
     /** @experimental */
@@ -1274,7 +1270,6 @@ export declare class WasmStream {
     onReset(cb: (code: number) => void): void;
     onStopped(cb: (code: number) => void): void;
     private _isSessionEnded;
-    private _deliverData;
 }
 
 // wasm/transport/wasm-relay.d.ts
