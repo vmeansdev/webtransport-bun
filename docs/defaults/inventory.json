@@ -1070,6 +1070,29 @@
       "let achieved = apply_priority(&PriorityRequest::default());"
     ]
   },
+  "crates/native/src/endpoint_cut.rs": {
+    "sha256": "0865ceae5dc97fe2bb955db57eb41fc76ac2826690fd3ade8a6a61aee89373e7",
+    "candidates": [
+      "fn default() -> Self {"
+    ]
+  },
+  "crates/native/src/endpoint_cut_tests.rs": {
+    "sha256": "2eac4cf39707287ca75e5200817cf780d6e4601a025ecd53fc4411e3b0d71e30",
+    "candidates": [
+      "const SECOND: Duration = Duration::from_secs(1);",
+      "let cut = EndpointCut::default();",
+      "let cut = EndpointCut::default();",
+      "let cut = EndpointCut::default();",
+      "let cut = EndpointCut::default();",
+      "let cut = EndpointCut::default();",
+      "let cut = Arc::<EndpointCut>::default();",
+      "let runtime = BatchedRuntime::new(TokioRuntime, Arc::default(), Arc::clone(&cut));",
+      "let cut = Arc::<EndpointCut>::default();",
+      "let runtime = SplitRuntime::new(0xc07, Arc::default(), Arc::clone(&cut)).expect(\"runtime\");",
+      "const TIMING: CloseDrainTiming = CloseDrainTiming::production();",
+      "let metrics = Arc::new(ServerMetrics::default());"
+    ]
+  },
   "crates/native/src/env_teardown.rs": {
     "sha256": "4aae38759bb3192d792e1aa0382073782dc6acb8f12190afac1487dcfbf2da1b",
     "candidates": [
@@ -1144,7 +1167,7 @@
     ]
   },
   "crates/native/src/lib.rs": {
-    "sha256": "424c6bd45d22ed3188897cda5715ac8e80cb1a18b7bcc6b8e3f0e9e6abac875f",
+    "sha256": "40f818a9545d65e0aba9c90cedbe58dabfb85d41273b6d06868b7744b4cb0d5e",
     "candidates": [
       "pub(crate) const DEFAULT_SERVER_WORKER_THREADS: usize = 2;",
       "\"webtransport-native: warning: {message}; ignoring it and using the default ({default})\"",
@@ -1310,21 +1333,21 @@
     "sha256": "25db505cd4d9364f1c901f189b252f16514dcbbcb445d855eb3f52719e846de0"
   },
   "crates/native/src/quic_runtime.rs": {
-    "sha256": "146059faf6355007e7dfda671d78c6b28681a859477a8e103715ab38cbd9dad7",
+    "sha256": "4ab308aa54fbbc5859e44572156fee26d71ddeb12e49b4a2ccf570784d291a12",
     "candidates": [
       "raw.unwrap_or_default()",
       "})??;"
     ]
   },
   "crates/native/src/quic_runtime_tests.rs": {
-    "sha256": "f66b99f5256eb1966357b4bf9df2830833b2d94e5fc99b7707cf9c7022b15d7b",
+    "sha256": "f21b7f0e4d35544df69f3e59ce9c76d898b81b5a24ac0f84fd426e71d243e2a1",
     "candidates": [
-      "let split = SplitRuntime::new(7, Arc::default()).expect(\"reader runtime\");",
+      "let split = SplitRuntime::new(7, Arc::default(), Arc::default()).expect(\"reader runtime\");",
       "let name = || std::thread::current().name().unwrap_or(\"\").to_string();",
-      "SplitRuntime::new(11, Arc::default())",
-      "let split = SplitRuntime::new(id, Arc::default()).expect(\"reader runtime\");",
+      "SplitRuntime::new(11, Arc::default(), Arc::default())",
+      "SplitRuntime::new(id, Arc::default(), Arc::default()).expect(\"reader runtime\");",
       "let name = std::thread::current().name().unwrap_or(\"\").to_string();",
-      "let split = SplitRuntime::new(9, Arc::default()).expect(\"reader runtime\");",
+      "let split = SplitRuntime::new(9, Arc::default(), Arc::default()).expect(\"reader runtime\");",
       "let (ready_tx, ready_rx) = std::sync::mpsc::channel();",
       "let (exit_tx, exit_rx) = std::sync::mpsc::channel();"
     ]
@@ -1558,9 +1581,32 @@
     ]
   },
   "crates/native/src/server/drain.rs": {
-    "sha256": "aeade1754e13054fee204bba2a6b850492d132a7a3a8fa944881472c4bd43caf",
+    "sha256": "65761be4902cdf106da55b562c678f6434b6de8bce9ca4e2f596e5aa10a6945e",
     "candidates": [
       "pub(crate) const SOCKET_HELD_LOG: &str ="
+    ]
+  },
+  "crates/native/src/server/socket_release_tests.rs": {
+    "sha256": "38ef048bc7d1548b0a970fb67345dc2f6afb5c750e2534dcd111bca15b7c8f01",
+    "candidates": [
+      "const TIMING: CloseDrainTiming = CloseDrainTiming::production();",
+      "const BOUND: Duration = Duration::from_secs(20);",
+      "const SLACK: Duration = Duration::from_millis(400);",
+      "let metrics = Arc::new(ServerMetrics::default());",
+      "let (session_tx, events) = mpsc::channel(1024);",
+      "handshakes_burst_per_ip: 1024,",
+      "handshakes_burst_per_prefix: 1024,",
+      "handshakes_per_sec: 1024.0,",
+      "handshakes_burst: 1024.0,",
+      "..Default::default()",
+      "let (log_tx, mut log_rx) = mpsc::channel(8);",
+      ".unwrap_or_else(|_| panic!(\"within {bound:?}: {what}\"));",
+      "let mut peers = Vec::with_capacity(count);",
+      "const CHILD: &str = \"WT_TEST_SOCKET_RELEASE_CHILD\";",
+      ".worker_threads(2)",
+      ".unwrap_or_else(|e| panic!(\"recv runtime {recv_runtime}, batch {batch}: {e}\"));",
+      "const SLOW_PATH: Duration = Duration::from_millis(300);",
+      "const LOSSY_PATH: Duration = Duration::from_millis(100);"
     ]
   },
   "crates/native/src/server/tls_rotation.rs": {
@@ -1571,7 +1617,7 @@
     ]
   },
   "crates/native/src/server_accept.rs": {
-    "sha256": "b08537d7b92647af68b24050078723c1e3fd3fcb513d9bfd29fff5eb49716166",
+    "sha256": "4a3ee8b16381e08d4bb98abd2f0cc8223a604e1e03c51e0d9d4fbbb469fae424",
     "candidates": [
       "let mut transport = wtransport::config::QuicTransportConfig::default();",
       ".unwrap_or(wtransport::quinn::VarInt::MAX)"
@@ -1651,7 +1697,7 @@
     ]
   },
   "crates/native/src/server_metrics.rs": {
-    "sha256": "630226a974480f9b58d4d61743526c1318aa0fcd2ddcc3bd6d233506f04f8b79",
+    "sha256": "dac6e787743849dcc2d7c814716b8387bc48584cf3406debf2daea6cafe2e911",
     "candidates": [
       "pub(crate) const ABANDONED_STREAM_WARNING: &str = \"a stream was released by garbage collection: \\"
     ]
@@ -2619,7 +2665,7 @@
     ]
   },
   "crates/native/src/udp_send_batch/transmit.rs": {
-    "sha256": "28587fe4012e06ba77e817ef5cb746cf20197bbba2da07ad969e94cba9bdeb0b",
+    "sha256": "3714e3de22553d4dc4d6b1aaea38ad9a1649b0169700774524a6a056f49d184b",
     "candidates": [
       "max_count: 2 * batch,",
       "max_bytes: 2 * batch * MAX_TRANSMIT_BYTES,",
@@ -2629,7 +2675,7 @@
     ]
   },
   "crates/native/src/udp_send_batch_tests.rs": {
-    "sha256": "f32ea7b74781d3c728a97fe8f9f766108013c73ffc0c05f913a18e824ac017ac",
+    "sha256": "847868f0929971d1e28b59928c4b999a0b8e187dc097a529a5a2c361979c8112",
     "candidates": [
       "let backpressure = Arc::new(Backpressure::default());",
       "let old_socket = Arc::new(Backpressure::default());",
@@ -2650,7 +2696,8 @@
       "let mut meta = [RecvMeta::default()];",
       ".unwrap_or_else(|e| panic!(\"batch={batch}, mode={mode}: {e}\"));",
       "const CHILD: &str = \"WT_TEST_STOCK_SOCKET_CHILD\";",
-      "&BatchedRuntime::new(wtransport::quinn::TokioRuntime, Arc::default()),",
+      "Arc::default(),",
+      "Arc::default(),",
       "let backpressure = Arc::new(Backpressure::default());",
       "..Backpressure::default()",
       "sent: 0,",
@@ -2671,6 +2718,7 @@
       "flush(&sender, &state, &pending, &Backpressure::default()).expect(\"the socket stays usable\");",
       "const CHILD: &str = \"WT_TEST_RUNTIME_REBIND\";",
       "let witness = Arc::<crate::socket_witness::SocketWitness>::default();",
+      "Arc::default(),",
       "const CHILD: &str = \"WT_TEST_BATCH_REBIND\";",
       "let witness = crate::socket_witness::SocketWitness::default();"
     ]
@@ -3312,7 +3360,7 @@
     ]
   },
   "crates/reference/src/load_client/session.rs": {
-    "sha256": "8db4c405c8c9b45a3c158fae4b5724bdcec00422894e73f6b28fdfa07f542f6e"
+    "sha256": "babfe6e6a8ce90002760ae5be7afde7b0b91a898c223c778675f1c6562f1b736"
   },
   "crates/reference/src/load_client/session_admission.rs": {
     "sha256": "f8b475ab2213275a0d5991e848636d212d7ab106266cac839378dbc5a77f14f7",

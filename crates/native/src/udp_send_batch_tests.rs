@@ -778,7 +778,11 @@ fn batch_zero_runtime_returns_the_stock_quinn_socket_and_poller() {
     let guard = runtime.enter();
     let raw = std::net::UdpSocket::bind("127.0.0.1:0").unwrap();
     let socket = wtransport::quinn::Runtime::wrap_udp_socket(
-        &BatchedRuntime::new(wtransport::quinn::TokioRuntime, Arc::default()),
+        &BatchedRuntime::new(
+            wtransport::quinn::TokioRuntime,
+            Arc::default(),
+            Arc::default(),
+        ),
         raw,
     )
     .unwrap();
@@ -1982,7 +1986,11 @@ fn the_runtime_wrapper_records_its_socket_and_sees_it_closed() {
     let raw = rebind_fixture(21000);
     let addr = raw.local_addr().unwrap();
     let socket = wtransport::quinn::Runtime::wrap_udp_socket(
-        &BatchedRuntime::new(wtransport::quinn::TokioRuntime, Arc::clone(&witness)),
+        &BatchedRuntime::new(
+            wtransport::quinn::TokioRuntime,
+            Arc::clone(&witness),
+            Arc::default(),
+        ),
         raw,
     )
     .unwrap();

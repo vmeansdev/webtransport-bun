@@ -53,8 +53,7 @@ pub(super) async fn run_session(
     let mut end_reason = super::schedule_diagnostics::EndReason::WindowElapsed;
     let mut sent = 0u64;
     let mut selected = false;
-    let mut stream_sequence = 0u64;
-    let mut datagram_sequence = 0u64;
+    let (mut stream_sequence, mut datagram_sequence) = (0u64, 0u64);
     let mut st_ticker = super::stream_timer::interval(start + stream_phase, streams_per_sec);
     let stream_interval = st_ticker.period();
     // Reuse the payload buffer, stamping each datagram's unique prefix.

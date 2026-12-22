@@ -1302,6 +1302,13 @@ unstable `__TESTING__.serverInternals(server)` accessor (`docs/SPEC.md`,
 
 ### Fixed
 
+- A native server's UDP socket no longer outlives `server.close()` by as long
+  as its slowest peer takes to finish closing (52.7 and 62.9 s were measured
+  under stress). The server now ends its QUIC endpoint 1 s after it is idle, or
+  after a close that had to abort sessions, so the port is free by then unless
+  something inside the server still holds a connection. `close()` still waits
+  about 1 s at most: 1 s plus one 50 ms poll. See `docs/OPERATIONS.md`.
+
 - Closing a WASM stream sink now wakes a blocked producer and waits for
   its active reservation release before reporting exit. Concurrent close
   calls wait for the same cleanup, including after a reset or session end.

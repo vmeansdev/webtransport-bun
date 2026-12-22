@@ -20998,5 +20998,53 @@
     "load-client",
     "schedule_diagnostics::tests::actual_session_hooks_reconcile_and_report_window_end",
     "a finished session records how its close ended"
+  ],
+  "5958": [
+    "crates/native/src/server/drain.rs",
+    "    metrics\n        .endpoint_cut\n        .arm(tokio::time::Instant::now() + timing.socket_release);\n    let limit",
+    "    let limit",
+    "native",
+    "endpoint_cut::tests::a_clean_close_cuts_the_driver_at_the_limit_and_looks_once_more",
+    "the driver was cut"
+  ],
+  "5959": [
+    "crates/native/src/server/drain.rs",
+    "        .arm(tokio::time::Instant::now() + timing.socket_release);\n    let limit",
+    "        .arm(tokio::time::Instant::now());\n    let limit",
+    "native",
+    "endpoint_cut::tests::a_clean_close_cuts_the_driver_at_the_limit_and_looks_once_more",
+    "the driver is cut at its limit"
+  ],
+  "5960": [
+    "crates/native/src/server/drain.rs",
+    "        .arm(tokio::time::Instant::now() + timing.socket_release);\n    let limit",
+    "        .arm(phase_deadline.min(tokio::time::Instant::now() + timing.socket_release));\n    let limit",
+    "native",
+    "endpoint_cut::tests::the_phase_deadline_caps_the_wait_but_never_the_cut",
+    "the phase deadline leaves the cut alone"
+  ],
+  "5961": [
+    "crates/native/src/server/drain.rs",
+    "        .arm(tokio::time::Instant::now() + timing.socket_release);\n    let limit",
+    "        .arm(tokio::time::Instant::now() + timing.socket_release * 2);\n    let limit",
+    "native",
+    "endpoint_cut::tests::a_clean_close_cuts_the_driver_at_the_limit_and_looks_once_more",
+    "the driver is cut at its limit"
+  ],
+  "5962": [
+    "crates/native/src/server/drain.rs",
+    "                    .arm(tokio::time::Instant::now() + timing.socket_release);\n                abort_attempted",
+    "                    .arm(tokio::time::Instant::now());\n                abort_attempted",
+    "native",
+    "endpoint_cut::tests::an_aborting_close_cuts_the_driver_only_after_the_limit",
+    "cut at"
+  ],
+  "5963": [
+    "crates/native/src/udp_send_batch/transmit.rs",
+    "        if self.driver_spawned.swap(true, Ordering::Relaxed) {",
+    "        if !self.driver_spawned.swap(true, Ordering::Relaxed) {",
+    "native",
+    "endpoint_cut::tests::the_shared_runtime_cuts_only_the_endpoint_driver",
+    "the endpoint driver is cut"
   ]
 }
