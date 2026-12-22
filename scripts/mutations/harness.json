@@ -21118,5 +21118,53 @@
     "native",
     "server::drain::socket_release_tests::a_slow_peer_neither_holds_the_socket_past_the_linger_nor_loses_its_close_code",
     "the socket is released"
+  ],
+  "5973": [
+    "vendor/quinn-proto-fork/src/connection/mod.rs",
+    "is_none_or(|at| at > limit)",
+    "is_none_or(|_| false)",
+    "quinn-proto",
+    "tests::draining_is_short_after_an_established_peer_closed",
+    "drained after"
+  ],
+  "5974": [
+    "vendor/quinn-proto-fork/src/connection/mod.rs",
+    "            && self.spaces[SpaceId::Initial].crypto.is_none()\n        {\n            let limit",
+    "        {\n            let limit",
+    "quinn-proto",
+    "tests::abandoned_handshake_opens_no_second_connection",
+    "one way"
+  ],
+  "5975": [
+    "vendor/quinn-proto-fork/src/connection/mod.rs",
+    "        if !was_draining\n            && matches!(self.state, State::Draining)\n            && self",
+    "        let _ = was_draining;\n        if self.state.is_closed()\n            && self",
+    "quinn-proto",
+    "tests::closing_keeps_three_ptos_until_the_peer_confirms",
+    "after 2000 ms"
+  ],
+  "5976": [
+    "vendor/quinn-proto-fork/src/connection/mod.rs",
+    "is_none_or(|at| at > limit)",
+    "is_none_or(|at| at != limit)",
+    "quinn-proto",
+    "tests::draining_is_short_after_an_established_peer_closed",
+    "drained after"
+  ],
+  "5977": [
+    "vendor/quinn-proto-fork/src/connection/mod.rs",
+    "MAX_DRAINING: Duration = Duration::from_secs(1);",
+    "MAX_DRAINING: Duration = Duration::ZERO;",
+    "quinn-proto",
+    "tests::draining_is_short_after_an_established_peer_closed",
+    "drained after"
+  ],
+  "5978": [
+    "vendor/quinn-proto-fork/src/connection/mod.rs",
+    "        if self.state.is_closed() {\n            self.close_common();\n            self.set_close_timer(now);\n        }\n        if let Some(data)",
+    "        if let Some(data)",
+    "quinn-proto",
+    "tests::close_in_the_first_packet_ends_the_connection",
+    "left"
   ]
 }
