@@ -47,6 +47,8 @@ fn annotation(method: &ImplItemFn, exported: bool) -> Result<Option<String>, Str
 fn receiver_name(call: &ExprMethodCall) -> String {
     let receiver = match call.receiver.as_ref() {
         Expr::Path(p) => p.path.get_ident().map(ToString::to_string),
+        // The core session a client handle wraps.
+        field if field == &parse_quote!(self.session) => Some("self.session".to_string()),
         _ => None,
     };
     format!("{}.{}", receiver.as_deref().unwrap_or("?"), call.method)
@@ -264,7 +266,17 @@ pub(super) fn inspect(
     let file = syn::parse_file(source).map_err(|e| e.to_string())?;
     let mut impls = Impls::default();
     impls.visit_file(&file);
+    let wrap: syn::ItemImpl = parse_quote! {
+        impl From<ClientSession> for ClientSessionHandle {
+            fn from(session: ClientSession) -> Self {
+                Self { session }
+            }
+        }
+    };
     for block in impls.0 {
+        if client && *block == wrap {
+            continue;
+        }
         if *block.self_ty != handle || block.trait_.is_some() {
             return Err("missing method or changed impl receiver".into());
         }

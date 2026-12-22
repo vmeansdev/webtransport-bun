@@ -103,11 +103,6 @@ impl ClientMetrics {
     }
 }
 
-pub(super) enum ConnectResult {
-    Ok(String),
-    Err(String),
-}
-
 /// Client session closed event for JS callback.
 #[derive(Clone, Debug)]
 pub struct ClientSessionClosed {

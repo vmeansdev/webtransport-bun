@@ -60,7 +60,7 @@ pub(super) fn release_env(env_key: usize) {
             report_client_registry_recovery("environment teardown", &id);
         }
         if let Some(handle) = removal.value {
-            handle.initiate_close(0, String::new());
+            handle.close(0, String::new());
         } else if let Some(close) = session.close.upgrade() {
             let _ = close.send((0, String::new()));
         }

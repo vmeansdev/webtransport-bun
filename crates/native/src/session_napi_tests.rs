@@ -91,10 +91,10 @@ const CLIENT_DATAGRAMS: &[Contract] = &[
 
 #[rustfmt::skip]
 const CLIENT_HELPERS: &[Contract] = &[
-    ("send_datagram_inner", OBJECT, "env.spawn_settled", "self.datagram_send_state Err Err state.try_send_one join_charged data.len Err Err Err { return settled.err refusal.code now ?.err await state.send_one }"),
-    ("send_datagram_batch_inner", OBJECT, "env.spawn_settled", "self.datagram_send_state Err E_SESSION_CLOSED join_charged batch_charge data.iter item.len prepare_batch Err E_QUEUE_FULL { return new now ?.saturating_sub await send_prepared { await state.send_one } }"),
-    ("read_datagram_inner", OBJECT, "env.spawn_settled", "self.datagram_read_state { await state.read_one }"),
-    ("read_datagram_batch_inner", OBJECT, "env.spawn_settled", "self.datagram_read_state { await state.read_batch }"),
+    ("send_datagram_inner", OBJECT, "env.spawn_settled", "self.session.datagram_send_state Err Err state.try_send_one join_charged data.len Err Err Err { return settled.err refusal.code now ?.err await state.send_one }"),
+    ("send_datagram_batch_inner", OBJECT, "env.spawn_settled", "self.session.datagram_send_state Err E_SESSION_CLOSED join_charged batch_charge data.iter item.len prepare_batch Err E_QUEUE_FULL { return new now ?.saturating_sub await send_prepared { await state.send_one } }"),
+    ("read_datagram_inner", OBJECT, "env.spawn_settled", "self.session.datagram_read_state { await state.read_one }"),
+    ("read_datagram_batch_inner", OBJECT, "env.spawn_settled", "self.session.datagram_read_state { await state.read_batch }"),
 ];
 
 #[test]

@@ -18681,7 +18681,7 @@
   ],
   "5642": [
     "crates/native/src/client/registry.rs",
-    "            handle.initiate_close(0, reason.clone());\n",
+    "            handle.close(0, reason.clone());\n",
     "            std::mem::forget(handle);\n",
     "native",
     "client::terminal_tests::a_connect_that_panics_after_registering_takes_its_session_back",
@@ -19240,7 +19240,7 @@
     "E_INTERNAL: codeless: CIDs exhausted"
   ],
   "5713": [
-    "crates/native/src/client/registry.rs",
+    "crates/native/src/client/connect_error.rs",
     "            WtCode::ERateLimited,\n",
     "            WtCode::EInternal,\n",
     "native",

@@ -1,7 +1,6 @@
 //! In-flight client CONNECTION_CLOSE drain tracking for clean process exit.
 
 use crate::CLIENT_RUNTIME;
-use napi_derive::napi;
 use once_cell::sync::Lazy;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
@@ -133,15 +132,10 @@ pub(super) fn wait_until_drained(pending: impl Fn() -> usize, timeout: Duration)
 }
 
 /// Blocks the calling thread until every client session this process closed
-/// has sent its CONNECTION_CLOSE, or `timeout_ms` passes. Returns how many had
-/// not. Called from a process `exit` handler, where nothing can await.
-#[napi]
-pub fn flush_client_closes(timeout_ms: u32) -> u32 {
-    let left = wait_until_drained(
-        prune_closing_connections,
-        Duration::from_millis(u64::from(timeout_ms)),
-    );
-    u32::try_from(left).unwrap_or(u32::MAX)
+/// has sent its CONNECTION_CLOSE, or `timeout` passes. Returns how many had
+/// not. For a process on its way out, where nothing can await.
+pub(super) fn flush_closes(timeout: Duration) -> usize {
+    wait_until_drained(prune_closing_connections, timeout)
 }
 
 #[cfg(test)]

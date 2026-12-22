@@ -2,7 +2,7 @@
 
 use super::{
     CLIENT_DATAGRAM_RECV_CAPACITY, CLIENT_HANDLE_REGISTRY, ClientDatagramReadState, ClientMetrics,
-    ClientSessionHandle, CongestionControlMode, DATAGRAM_BATCH_MAX, ForwarderDoneGuard,
+    ClientSession, CongestionControlMode, DATAGRAM_BATCH_MAX, ForwarderDoneGuard,
     build_client_tls_config, build_quic_transport_config, build_root_cert_store,
     build_wtransport_client_config, clamp_client_batch_max, client_bind_config,
     config::ClientTransportOptions, congestion_controller_label, handle_connect_callback_status,
@@ -158,7 +158,7 @@ const PAYLOAD: usize = 8;
 /// here have no transport, so `initiate_close` exercises exactly the local
 /// close origin: sticky flag, lifecycle notify, close watch.
 struct DatagramTestHarness {
-    handle: ClientSessionHandle,
+    handle: ClientSession,
     /// `Option` so a test can drop every sender and turn the empty queue
     /// into a genuine EOF.
     dgram_recv_tx: Option<mpsc::Sender<bytes::Bytes>>,
@@ -183,7 +183,7 @@ impl DatagramTestHarness {
         let metrics = Arc::new(ClientMetrics::default());
         let closed = Arc::new(AtomicBool::new(false));
         let lifecycle_notify = Arc::new(Notify::new());
-        let handle = ClientSessionHandle {
+        let handle = ClientSession {
             id: id.to_string(),
             peer_ip: "127.0.0.1".to_string(),
             peer_port: 4433,
@@ -793,7 +793,7 @@ async fn failed_callback_close(status: napi::Status) -> (u32, String) {
     let (accept_uni_tx, _accept_uni_rx) = mpsc::channel(1);
     let (close_tx, mut close_rx) = watch::channel((0u32, String::new()));
     let closed_flag = Arc::new(AtomicBool::new(false));
-    let handle = ClientSessionHandle {
+    let handle = ClientSession {
         id: handle_id.clone(),
         peer_ip: "127.0.0.1".to_string(),
         peer_port: 4433,
@@ -853,7 +853,7 @@ async fn a_connect_callback_that_fails_for_another_reason_closes_with_e_internal
 
 #[test]
 fn remove_registry_entry_recovers_poison_and_removes_entry() {
-    let local_registry = Mutex::new(HashMap::<String, ClientSessionHandle>::new());
+    let local_registry = Mutex::new(HashMap::<String, ClientSession>::new());
     let handle_id = "poisoned-entry".to_string();
     let (dgram_send_tx, _dgram_send_rx) = mpsc::channel::<Vec<u8>>(1);
     let (_dgram_recv_tx, dgram_recv_rx) = mpsc::channel::<bytes::Bytes>(1);
@@ -864,7 +864,7 @@ fn remove_registry_entry_recovers_poison_and_removes_entry() {
     let (close_tx, _close_rx) = watch::channel((0u32, String::new()));
     local_registry.lock().expect("seed local registry").insert(
         handle_id.clone(),
-        ClientSessionHandle {
+        ClientSession {
             id: handle_id.clone(),
             peer_ip: "127.0.0.1".to_string(),
             peer_port: 4433,
@@ -1148,7 +1148,7 @@ async fn a_close_drops_queued_datagrams_instead_of_draining_them() {
             }
             assert_eq!(h.queued_bytes(), 3 * PAYLOAD as u64);
             match origin {
-                "local" => h.handle.initiate_close(0, "test".to_string()),
+                "local" => h.handle.close(0, "test".to_string()),
                 _ => mark_client_closed_and_notify(&h.closed, &h.lifecycle_notify),
             }
 
@@ -1173,7 +1173,7 @@ async fn a_read_entered_after_a_close_reports_eof_and_settles_the_remainder() {
     for tag in 0..4u8 {
         h.charge_and_enqueue(payload(tag));
     }
-    h.handle.initiate_close(0, "test".to_string());
+    h.handle.close(0, "test".to_string());
 
     assert!(
         timeout(BOUND, h.read_state().read_batch(8))
@@ -2289,7 +2289,6 @@ fn an_environment_teardown_closes_every_session_it_still_holds() {
     let taken_callback = note_session(&taken, env_key);
     let other_callback = note_session(&other, 0x5eee);
     let held = super::connect_napi::take_client_session_inner("teardown-taken".into())
-        .expect("take")
         .expect("the taken handle");
     assert!(
         is_noted("teardown-taken"),
@@ -2415,7 +2414,7 @@ fn disconnected_client_close_reports_the_lost_signal() {
     }
     let (tx, rx) = watch::channel((0u32, String::new()));
     drop(rx);
-    let handle = ClientSessionHandle {
+    let handle = ClientSession {
         id: "detached".into(),
         peer_ip: "127.0.0.1".into(),
         peer_port: 4433,
@@ -2436,7 +2435,7 @@ fn disconnected_client_close_reports_the_lost_signal() {
         send_line: Arc::default(),
         zero_rtt: None,
     };
-    handle.initiate_close(5, "bye".into());
+    handle.close(5, "bye".into());
     assert!(handle.closed.load(Ordering::SeqCst));
 }
 

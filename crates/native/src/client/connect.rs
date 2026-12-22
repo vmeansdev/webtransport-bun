@@ -1,13 +1,14 @@
 //! Client connect orchestration, pooling compatibility, and 1-RTT connection driver.
 
 use super::{
-    CLIENT_POOL, CLIENT_SESSION_ID_COUNTER, CLIENT_SESSION_ID_SEED, ClientConfig,
-    build_wtransport_client_config, connect_url_and_resolver, map_connecting_error,
-    run_connect_0rtt,
+    ClientConfig, ClientSession, ClientSessionClosed, build_wtransport_client_config,
+    connect_url_and_resolver, map_connecting_error, run_connect_0rtt,
 };
+use crate::client_log::{ClientLogChannel, ClientLogEvent, connect_target};
 use crate::client_pool::{self, PoolKey, PoolReleaseGuard};
-use crate::error::{WtCode, WtError};
-use std::sync::atomic::Ordering;
+use crate::error::{WtCode, WtError, WtResult};
+use once_cell::sync::Lazy;
+use std::sync::atomic::{AtomicU64, Ordering};
 
 /// An established client connection, ready for its session task.
 pub struct ConnectedSession {
@@ -24,6 +25,24 @@ pub struct ConnectedSession {
 pub type RunConnectResult = ConnectedSession;
 
 type ConnectResult<T> = std::result::Result<T, WtError>;
+
+static CLIENT_SESSION_ID_COUNTER: AtomicU64 = AtomicU64::new(0);
+static CLIENT_SESSION_ID_SEED: Lazy<u64> = Lazy::new(|| {
+    use std::collections::hash_map::DefaultHasher;
+    use std::hash::{Hash, Hasher};
+    let mut h = DefaultHasher::new();
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_nanos()
+        .hash(&mut h);
+    std::process::id().hash(&mut h);
+    // Mix in a client-specific discriminator so client and server seeds differ
+    "client".hash(&mut h);
+    h.finish()
+});
+static CLIENT_POOL: Lazy<std::sync::Arc<client_pool::ClientPoolManager>> =
+    Lazy::new(|| std::sync::Arc::new(client_pool::ClientPoolManager::new()));
 
 /// The pool entry a connect may share: every option applied at endpoint
 /// creation, with the congestion controller as parsed.
@@ -159,4 +178,39 @@ pub(super) async fn run_connect(url: &str, o: &ClientConfig) -> ConnectResult<Ru
         release_guard: None,
         zero_rtt: None,
     })
+}
+
+impl ClientSession {
+    /// Connect and start the session. `on_closed` runs once, when the session
+    /// ends. The log hears of a connect that failed.
+    pub(super) async fn connect(
+        url: &str,
+        config: WtResult<&ClientConfig>,
+        limits: crate::limits::Limits,
+        log: Option<ClientLogChannel>,
+        on_closed: impl FnOnce(ClientSessionClosed) + Send + 'static,
+    ) -> WtResult<Self> {
+        let connected = match config {
+            Ok(config) => run_connect(url, config).await,
+            Err(refusal) => Err(refusal),
+        };
+        match connected {
+            Ok(connected) => Ok(Self::spawn_session_task(
+                connected,
+                on_closed,
+                limits.backpressure_timeout_ms,
+                limits,
+                log,
+            )),
+            Err(error) => {
+                if let Some(log) = &log {
+                    log.for_connect(&connect_target(url))
+                        .emit(ClientLogEvent::ConnectFailed {
+                            message: &error.to_string(),
+                        });
+                }
+                Err(error)
+            }
+        }
+    }
 }

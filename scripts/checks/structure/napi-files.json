@@ -1,5 +1,4 @@
 [
-	"crates/native/src/client/close_flush.rs",
 	"crates/native/src/client/connect_napi.rs",
 	"crates/native/src/client/env_teardown.rs",
 	"crates/native/src/client/registry.rs",

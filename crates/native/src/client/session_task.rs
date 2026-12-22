@@ -3,8 +3,8 @@
 use super::session_streams::{StreamRequests, spawn_client_stream_tasks};
 use super::terminal::ClientTerminal;
 use super::{
-    AcceptBiReq, AcceptUniReq, CLIENT_DATAGRAM_RECV_CAPACITY, ClientMetrics, ClientSessionClosed,
-    ClientSessionHandle, ForwarderDoneGuard, OpenBiReq, OpenUniReq, SessionTransport,
+    AcceptBiReq, AcceptUniReq, CLIENT_DATAGRAM_RECV_CAPACITY, ClientMetrics, ClientSession,
+    ClientSessionClosed, ForwarderDoneGuard, OpenBiReq, OpenUniReq, SessionTransport,
     client_recv_payload, run_client_datagram_forwarder, run_client_datagram_sender,
 };
 use crate::CLIENT_RUNTIME;
@@ -15,7 +15,7 @@ use std::sync::Arc;
 use std::sync::atomic::AtomicU64;
 use tokio::sync::{Mutex as TokioMutex, mpsc, watch};
 
-impl ClientSessionHandle {
+impl ClientSession {
     pub(crate) fn spawn_session_task(
         connected: super::ConnectedSession,
         on_closed: impl FnOnce(ClientSessionClosed) + Send + 'static,

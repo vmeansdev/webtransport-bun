@@ -3,8 +3,8 @@
 
 use super::client_tests::loopback_client_connection;
 use super::{
-    CLIENT_HANDLE_REGISTRY, ClientSessionClosed, ClientSessionHandle, ConnectResult,
-    connect_outcome, insert_registry_entry, remove_registry_entry,
+    CLIENT_HANDLE_REGISTRY, ClientSession, ClientSessionClosed, ConnectResult, connect_outcome,
+    insert_registry_entry, remove_registry_entry,
 };
 use crate::panic_guard::{PANIC_POINTS, panic_owner};
 use std::future::Future;
@@ -18,7 +18,7 @@ async fn bounded<T>(what: &str, wait: impl Future<Output = T>) -> T {
 }
 
 struct Session {
-    handle: ClientSessionHandle,
+    handle: ClientSession,
     server: wtransport::Connection,
     closes: mpsc::UnboundedReceiver<ClientSessionClosed>,
     _server_endpoint: wtransport::Endpoint<wtransport::endpoint::endpoint_side::Server>,
@@ -37,7 +37,7 @@ async fn session(id: &str) -> Session {
         release_guard: None,
         zero_rtt: None,
     };
-    let handle = ClientSessionHandle::spawn_session_task(
+    let handle = ClientSession::spawn_session_task(
         connected,
         move |closed| {
             let _ = report.send(closed);

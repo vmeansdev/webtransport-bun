@@ -1,9 +1,9 @@
 //! N-API connect and take_client_session entrypoints.
 
 use super::{
-    CLIENT_HANDLE_REGISTRY, ClientConfig, ClientSessionClosed, ClientSessionHandle, ConnectResult,
-    connect_outcome, deliver_session_closed, handle_connect_callback_status, insert_registry_entry,
-    remove_client_registry_entry, report_client_registry_recovery, run_connect,
+    CLIENT_HANDLE_REGISTRY, ClientConfig, ClientSession, ClientSessionClosed, ClientSessionHandle,
+    ConnectResult, connect_outcome, deliver_session_closed, handle_connect_callback_status,
+    insert_registry_entry, remove_client_registry_entry, report_client_registry_recovery,
 };
 use crate::CLIENT_RUNTIME;
 use crate::error::WtResult;
@@ -118,7 +118,6 @@ fn connect_inner(
         debug,
         config,
     } = parse_connect_request(&opts_json).into_napi()?;
-    let bp_timeout_ms = limits.backpressure_timeout_ms;
     let on_closed = Arc::new(TsfnSlot::new(on_closed_tsfn));
     let mut callbacks: Vec<Arc<dyn Abandon>> = vec![Arc::clone(&on_closed) as Arc<dyn Abandon>];
     let log_channel = match log {
@@ -133,45 +132,30 @@ fn connect_inner(
     CLIENT_RUNTIME.spawn(async move {
         let registered = std::sync::OnceLock::new();
         let connect = async {
-            let connected = match &config {
-                Ok(config) => run_connect(&url, config).await,
-                Err(refusal) => Err(refusal.clone()),
+            let connected = ClientSession::connect(
+                &url,
+                config.as_ref().map_err(Clone::clone),
+                limits,
+                log_channel,
+                move |closed| deliver_session_closed(&on_closed, closed),
+            )
+            .await;
+            let handle = match connected {
+                Ok(handle) => handle,
+                Err(error) => return ConnectResult::Err(error.to_string()),
             };
-            match connected
-                .map_err(|error| {
-                    let error = error.to_string();
-                    if let Some(chan) = &log_channel {
-                        chan.for_connect(&crate::client_log::connect_target(&url))
-                            .emit(crate::client_log::ClientLogEvent::ConnectFailed {
-                                message: &error,
-                            });
-                    }
-                    error
-                })
-                .map(|connected| {
-                    let id = connected.id.clone();
-                    let handle = ClientSessionHandle::spawn_session_task(
-                        connected,
-                        move |closed| deliver_session_closed(&on_closed, closed),
-                        bp_timeout_ms,
-                        limits,
-                        log_channel,
-                    );
-                    let teardown = super::env_teardown::SessionTeardown {
-                        close: Arc::downgrade(&handle.close_tx),
-                        callbacks,
-                    };
-                    let _ = registered.set(id.clone());
-                    let insertion = insert_registry_entry(&CLIENT_HANDLE_REGISTRY, handle);
-                    if insertion.poison_recovered {
-                        report_client_registry_recovery("connect registry insert", &id);
-                    }
-                    super::env_teardown::note_open(&id, env_key, teardown);
-                    id
-                }) {
-                std::result::Result::Ok(id) => ConnectResult::Ok(id),
-                std::result::Result::Err(msg) => ConnectResult::Err(msg),
+            let id = handle.id.clone();
+            let teardown = super::env_teardown::SessionTeardown {
+                close: Arc::downgrade(&handle.close_tx),
+                callbacks,
+            };
+            let _ = registered.set(id.clone());
+            let insertion = insert_registry_entry(&CLIENT_HANDLE_REGISTRY, handle);
+            if insertion.poison_recovered {
+                report_client_registry_recovery("connect registry insert", &id);
             }
+            super::env_teardown::note_open(&id, env_key, teardown);
+            ConnectResult::Ok(id)
         };
         let result = connect_outcome(&registered, connect).await;
         let success_id = match &result {
@@ -188,12 +172,14 @@ fn connect_inner(
 /// Take the client session handle from the registry. Call after connect callback succeeds.
 #[napi]
 pub fn take_client_session(handle_id: String) -> Result<Option<ClientSessionHandle>> {
-    crate::napi_error::catch_panic(|| take_client_session_inner(handle_id))
+    crate::napi_error::catch_panic(|| {
+        Ok(take_client_session_inner(handle_id).map(ClientSessionHandle::from))
+    })
 }
 
 /// A taken session stays noted under its environment until it ends; one that
 /// ended before its take is forgotten here, as its end found it untaken.
-pub(super) fn take_client_session_inner(handle_id: String) -> Result<Option<ClientSessionHandle>> {
+pub(super) fn take_client_session_inner(handle_id: String) -> Option<ClientSession> {
     let removal = remove_client_registry_entry(&handle_id);
     if removal.poison_recovered {
         report_client_registry_recovery("take client session", &handle_id);
@@ -205,5 +191,15 @@ pub(super) fn take_client_session_inner(handle_id: String) -> Result<Option<Clie
     if ended {
         super::env_teardown::forget(&handle_id);
     }
-    Ok(removal.value)
+    removal.value
+}
+
+/// Blocks the calling thread until every client session this process closed
+/// has sent its CONNECTION_CLOSE, or `timeout_ms` passes. Returns how many had
+/// not. Called from a process `exit` handler, where nothing can await.
+#[napi]
+pub fn flush_client_closes(timeout_ms: u32) -> u32 {
+    let left =
+        super::close_flush::flush_closes(std::time::Duration::from_millis(u64::from(timeout_ms)));
+    u32::try_from(left).unwrap_or(u32::MAX)
 }
