@@ -70,7 +70,8 @@ pub use budget::{BudgetDirection, BudgetSlot, DeferredStreamBudgetConfig, Stream
 pub(crate) use chunk::STREAM_BATCH_MAX_BYTES;
 pub use chunk::{CoalescedChunks, StreamChunk};
 pub(crate) use discard::{
-    STREAM_READ_BUFFER_BYTES, await_probe, discard_recv_stream, discard_recv_stream_zero_copy,
+    DEFERRED_READ_BRIDGE_CAPACITY, STREAM_READ_BUFFER_BYTES, await_probe, discard_recv_stream,
+    discard_recv_stream_zero_copy,
 };
 pub use guard::{StreamGuard, StreamKind};
 pub(crate) use guard::{open_with_credit, refuse_peer_bidi};
@@ -133,6 +134,12 @@ impl BridgeRuntime {
         match self {
             Self::Server { engine, .. } => engine.server_runtime(),
             Self::Client { engine } => engine.client_runtime(),
+        }
+    }
+
+    pub(super) fn engine(&self) -> &EngineRef {
+        match self {
+            Self::Server { engine, .. } | Self::Client { engine } => engine,
         }
     }
 

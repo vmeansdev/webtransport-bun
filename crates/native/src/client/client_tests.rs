@@ -1867,7 +1867,7 @@ async fn a_flush_returns_once_the_close_is_out_rather_than_at_the_age_limit() {
     let started = std::time::Instant::now();
     let left = tokio::task::spawn_blocking(|| {
         super::wait_until_drained(
-            super::prune_closing_connections,
+            || crate::engine::for_tests().closing.prune(),
             super::CLOSE_IN_FLIGHT_LIMIT,
         )
     })

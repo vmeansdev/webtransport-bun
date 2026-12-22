@@ -136,7 +136,7 @@ pub fn max_payload_bytes(data_capacity: u32) -> usize {
 
 /// Process-wide bound on concurrently active sink tasks (RFC §6): a sink has
 /// no channel or scratch buffer to bound, so this is a runaway-open backstop,
-/// deliberately not the DEFERRED_READ_BRIDGES semaphore — latency-critical
+/// deliberately not the deferred-read semaphore — latency-critical
 /// opens must never park behind bulk readers' permits. Fail-fast, no parking.
 pub const SINK_TASK_LIMIT: usize = 1024;
 pub static SINKS_ACTIVE: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);

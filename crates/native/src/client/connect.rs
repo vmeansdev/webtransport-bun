@@ -42,8 +42,6 @@ static CLIENT_SESSION_ID_SEED: Lazy<u64> = Lazy::new(|| {
     "client".hash(&mut h);
     h.finish()
 });
-static CLIENT_POOL: Lazy<std::sync::Arc<client_pool::ClientPoolManager>> =
-    Lazy::new(|| std::sync::Arc::new(client_pool::ClientPoolManager::new()));
 
 /// The pool entry a connect may share: every option applied at endpoint
 /// creation, with the congestion controller as parsed.
@@ -68,6 +66,7 @@ pub(super) fn pool_key(parsed: &url::Url, o: &ClientConfig) -> PoolKey {
 }
 
 async fn connect_pooled(
+    engine: &EngineRef,
     id: String,
     o: &ClientConfig,
     target: super::resolver::ConnectTarget,
@@ -90,7 +89,8 @@ async fn connect_pooled(
         wtransport::Endpoint::client(config).map_err(|e| WtError::foreign(e.to_string()))
     };
 
-    let (conn, release_guard, _was_hit) = CLIENT_POOL
+    let (conn, release_guard, _was_hit) = engine
+        .client_pool
         .acquire_connect(
             pool_key,
             &connect_url,
@@ -133,7 +133,7 @@ pub(super) async fn run_connect(
     );
 
     if o.allow_pooling {
-        return connect_pooled(id, o, target).await;
+        return connect_pooled(engine, id, o, target).await;
     }
     let super::resolver::ConnectTarget {
         connect_url,

@@ -18769,15 +18769,15 @@
   ],
   "5653": [
     "crates/native/src/zero_rtt/vault.rs",
-    "    if !holds_vault(&VAULTS, token) {\n        return Ok(false);\n    }\n",
-    "    let Some(contents) = take_vault(&VAULTS, token) else {\n        return Ok(false);\n    };\n    stash_vault(&VAULTS, contents);\n",
+    "    if !holds_vault(&state.vaults, token) {\n        return Ok(false);\n    }\n",
+    "    let Some(contents) = take_vault(&state.vaults, token) else {\n        return Ok(false);\n    };\n    stash_vault(&state.vaults, contents);\n",
     "native",
     "zero_rtt::tests::a_failed_import_keeps_the_vault",
     "left: Ok(false)"
   ],
   "5654": [
     "crates/native/src/zero_rtt/vault.rs",
-    "if !holds_vault(&VAULTS, token) {",
+    "if !holds_vault(&state.vaults, token) {",
     "if false {",
     "native",
     "zero_rtt::tests::a_failed_import_keeps_the_vault",

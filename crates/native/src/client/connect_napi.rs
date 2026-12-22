@@ -200,7 +200,9 @@ pub(super) fn take_client_session_inner(handle_id: String) -> Option<ClientSessi
 /// not. Called from a process `exit` handler, where nothing can await.
 #[napi]
 pub fn flush_client_closes(timeout_ms: u32) -> u32 {
-    let left =
-        super::close_flush::flush_closes(std::time::Duration::from_millis(u64::from(timeout_ms)));
+    let left = super::close_flush::flush_closes(
+        crate::host::engine(),
+        std::time::Duration::from_millis(u64::from(timeout_ms)),
+    );
     u32::try_from(left).unwrap_or(u32::MAX)
 }

@@ -4,13 +4,18 @@
 mod runtimes;
 
 use crate::async_ops::AsyncOps;
+use crate::client::ClosingConnections;
+use crate::client_pool::ClientPoolManager;
+use crate::client_stream::DEFERRED_READ_BRIDGE_CAPACITY;
 use crate::server_bridges::ServerBridges;
 use crate::session_registry::SessionRegistry;
 use crate::spawn_tracked::TrackedTasks;
+use crate::zero_rtt::ZeroRttState;
 use runtimes::RuntimeSlot;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 use tokio::runtime::Handle;
+use tokio::sync::Semaphore;
 
 pub(crate) use runtimes::server_worker_threads;
 #[cfg(test)]
@@ -31,6 +36,11 @@ pub struct EngineState {
     pub(crate) tasks: TrackedTasks,
     pub(crate) bridges: ServerBridges,
     pub(crate) async_ops: AsyncOps,
+    pub(crate) client_pool: Arc<ClientPoolManager>,
+    pub(crate) closing: ClosingConnections,
+    pub(crate) zero_rtt: ZeroRttState,
+    /// One permit per accepted stream whose first read started a bridge.
+    pub(crate) deferred_reads: Arc<Semaphore>,
     server: RuntimeSlot,
     client: RuntimeSlot,
 }
@@ -42,6 +52,10 @@ impl EngineState {
             tasks: TrackedTasks::default(),
             bridges: ServerBridges::default(),
             async_ops: AsyncOps::default(),
+            client_pool: Arc::new(ClientPoolManager::new()),
+            closing: ClosingConnections::default(),
+            zero_rtt: ZeroRttState::default(),
+            deferred_reads: Arc::new(Semaphore::new(DEFERRED_READ_BRIDGE_CAPACITY)),
             server: RuntimeSlot::server(),
             client: RuntimeSlot::client(),
         })

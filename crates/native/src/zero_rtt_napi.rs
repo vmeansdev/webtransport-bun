@@ -23,7 +23,8 @@ pub fn export_zero_rtt_vault(
 ) -> napi::Result<Option<String>> {
     crate::napi_error::catch_panic(|| {
         let trust = trust_from_json(&opts_json)?;
-        export_vault(&trust, server_name).map_err(napi::Error::from_reason)
+        export_vault(&crate::host::engine().zero_rtt, &trust, server_name)
+            .map_err(napi::Error::from_reason)
     })
 }
 
@@ -34,6 +35,7 @@ pub fn export_zero_rtt_vault(
 pub fn import_zero_rtt_vault(opts_json: String, token: String) -> napi::Result<bool> {
     crate::napi_error::catch_panic(|| {
         let trust = trust_from_json(&opts_json)?;
-        import_vault(&trust, &token).map_err(napi::Error::from_reason)
+        import_vault(&crate::host::engine().zero_rtt, &trust, &token)
+            .map_err(napi::Error::from_reason)
     })
 }

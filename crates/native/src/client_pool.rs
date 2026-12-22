@@ -117,11 +117,14 @@ pub(super) const MAX_POOL_ENTRIES: usize = 256;
 pub(super) const MAX_SESSIONS_PER_KEY: u64 = 500;
 pub(super) const POOL_IDLE_TIMEOUT_MS: u64 = 60_000;
 
-/// Global pool metrics for tests.
-pub(super) static POOL_HITS: AtomicU64 = AtomicU64::new(0);
-pub(super) static POOL_MISSES: AtomicU64 = AtomicU64::new(0);
-pub(super) static POOL_EVICT_IDLE: AtomicU64 = AtomicU64::new(0);
-pub(super) static POOL_EVICT_BROKEN: AtomicU64 = AtomicU64::new(0);
+/// What one pool has counted since it was built.
+#[derive(Default)]
+pub(super) struct PoolCounters {
+    pub(super) hits: AtomicU64,
+    pub(super) misses: AtomicU64,
+    pub(super) evict_idle: AtomicU64,
+    pub(super) evict_broken: AtomicU64,
+}
 
 /// Pool metrics snapshot for tests and observability.
 #[derive(Default)]
@@ -130,15 +133,6 @@ pub struct PoolMetricsSnapshot {
     pub misses: u64,
     pub evict_idle: u64,
     pub evict_broken: u64,
-}
-
-pub fn pool_metrics_snapshot() -> PoolMetricsSnapshot {
-    PoolMetricsSnapshot {
-        hits: POOL_HITS.load(Ordering::Relaxed),
-        misses: POOL_MISSES.load(Ordering::Relaxed),
-        evict_idle: POOL_EVICT_IDLE.load(Ordering::Relaxed),
-        evict_broken: POOL_EVICT_BROKEN.load(Ordering::Relaxed),
-    }
 }
 
 mod manager;

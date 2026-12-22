@@ -185,48 +185,7 @@ fn pool_key_shares_equivalent_effective_settings() {
 
 #[tokio::test]
 async fn pool_admission_respects_both_caps_and_evicts_only_the_failed_identity() {
-    // Pool metrics are process-global. Run this exact test alone in a child.
-    const CHILD: &str = "WT_POOL_METRICS_TEST_CHILD";
-    if std::env::var_os(CHILD).is_none() {
-        let capture_path =
-            std::env::temp_dir().join(format!("wt-pool-test-{}.log", std::process::id()));
-        let capture = std::fs::OpenOptions::new()
-            .write(true)
-            .create_new(true)
-            .open(&capture_path)
-            .unwrap();
-        let mut child = std::process::Command::new(std::env::current_exe().unwrap())
-            .args(["--exact", "client_pool::tests::pool_admission_respects_both_caps_and_evicts_only_the_failed_identity", "--test-threads=1"])
-            .env(CHILD, "1")
-            .stdout(std::process::Stdio::from(capture.try_clone().unwrap()))
-            .stderr(std::process::Stdio::from(capture))
-            .spawn().unwrap();
-        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
-        loop {
-            if let Some(status) = child.try_wait().unwrap() {
-                let output = std::fs::read_to_string(&capture_path).unwrap();
-                std::fs::remove_file(&capture_path).unwrap();
-                let diagnostic = output
-                    .lines()
-                    .filter(|line| !line.starts_with("test ") && !line.starts_with("running "))
-                    .collect::<Vec<_>>()
-                    .join("\n");
-                assert!(
-                    status.success(),
-                    "isolated pool test failed: {status}\n{diagnostic}"
-                );
-                return;
-            }
-            if std::time::Instant::now() >= deadline {
-                child.kill().unwrap();
-                child.wait().unwrap();
-                std::fs::remove_file(&capture_path).unwrap();
-                panic!("isolated pool test timed out");
-            }
-            std::thread::sleep(std::time::Duration::from_millis(10));
-        }
-    }
-    use super::{ClientPoolManager, PoolEntry, now_ms, pool_metrics_snapshot};
+    use super::{ClientPoolManager, PoolEntry, now_ms};
     use std::sync::{
         Arc,
         atomic::{AtomicU64, Ordering},
@@ -280,7 +239,7 @@ async fn pool_admission_respects_both_caps_and_evicts_only_the_failed_identity()
     assert_eq!(occupied.active_refs.load(Ordering::SeqCst), 500);
     occupied.active_refs.store(499, Ordering::SeqCst);
     // A malformed URL fails locally after acquisition, with no network I/O.
-    let before = pool_metrics_snapshot();
+    let before = pool.metrics();
     let failure = pool
         .acquire_connect(known.clone(), "invalid", 500, || panic!("must hit"))
         .await
@@ -291,7 +250,7 @@ async fn pool_admission_respects_both_caps_and_evicts_only_the_failed_identity()
             && failure.detail.starts_with("codeless: invalid URL: "),
         "pooled hit must fail URL parsing: {failure}"
     );
-    let hit = pool_metrics_snapshot();
+    let hit = pool.metrics();
     assert_eq!(hit.hits, before.hits + 1);
     assert_eq!(hit.misses, before.misses);
     assert_eq!(occupied.active_refs.load(Ordering::SeqCst), 499);
@@ -306,7 +265,7 @@ async fn pool_admission_respects_both_caps_and_evicts_only_the_failed_identity()
             && miss_failure.detail.starts_with("codeless: invalid URL: "),
         "pooled miss must fail URL parsing: {miss_failure}"
     );
-    let miss = pool_metrics_snapshot();
+    let miss = pool.metrics();
     assert_eq!(miss.hits, hit.hits);
     assert_eq!(miss.misses, hit.misses + 1);
     assert!(!pool.entries.lock().unwrap().contains_key(&known));

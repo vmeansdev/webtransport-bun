@@ -1,21 +1,32 @@
 //! In-flight client CONNECTION_CLOSE drain tracking for clean process exit.
 
 use crate::engine::EngineRef;
-use once_cell::sync::Lazy;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::Duration;
 
-/// Client sessions this process closed, kept until their close has reached
+/// Client sessions one engine closed, kept until their close has reached
 /// the wire. The close goes out on the client runtime's thread, so a process
 /// that exits straight after `close()` would kill it with the close still
 /// queued and leave the session open on the server until its idle timeout.
-/// [`flush_client_closes`] lets the JavaScript layer wait for it. Entries are
+/// [`flush_closes`] lets a process on its way out wait for it. Entries are
 /// recorded synchronously inside `close()`, so a flush that runs right after it
 /// always sees them; each one is retired by its own watcher, so the list never
 /// keeps a connection (and its UDP socket) past [`CLOSE_IN_FLIGHT_LIMIT`].
-static CLOSING_CONNECTIONS: Lazy<Mutex<Vec<ClosingConnection>>> =
-    Lazy::new(|| Mutex::new(Vec::new()));
+#[derive(Default)]
+pub(crate) struct ClosingConnections(Mutex<Vec<ClosingConnection>>);
+
+impl ClosingConnections {
+    fn entries(&self) -> MutexGuard<'_, Vec<ClosingConnection>> {
+        self.0.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    /// Forgets every close that is out or has been waited for long enough;
+    /// returns how many are left.
+    pub(super) fn prune(&self) -> usize {
+        pending_closes(&mut self.entries())
+    }
+}
 
 /// How long a closing connection is waited for at most.
 pub(super) const CLOSE_IN_FLIGHT_LIMIT: Duration = Duration::from_millis(3_500);
@@ -54,13 +65,6 @@ impl ClosingConnection {
 fn pending_closes(entries: &mut Vec<ClosingConnection>) -> usize {
     entries.retain(|entry| entry.since.elapsed() < CLOSE_IN_FLIGHT_LIMIT && !entry.close_sent());
     entries.len()
-}
-
-pub(super) fn prune_closing_connections() -> usize {
-    let mut entries = CLOSING_CONNECTIONS
-        .lock()
-        .unwrap_or_else(|e| e.into_inner());
-    pending_closes(&mut entries)
 }
 
 type Watch = std::pin::Pin<Box<dyn Future<Output = ()> + Send>>;
@@ -109,13 +113,11 @@ pub(super) fn note_closing_connection(
     endpoint: Option<&Arc<ClientEndpoint>>,
 ) {
     let (entry, watch) = closing_entry(conn, endpoint, std::time::Instant::now());
-    CLOSING_CONNECTIONS
-        .lock()
-        .unwrap_or_else(|e| e.into_inner())
-        .push(entry);
+    engine.closing.entries().push(entry);
+    let state = Arc::clone(engine);
     engine.client_runtime().spawn(async move {
         watch.await;
-        prune_closing_connections();
+        state.closing.prune();
     });
 }
 
@@ -132,11 +134,11 @@ pub(super) fn wait_until_drained(pending: impl Fn() -> usize, timeout: Duration)
     }
 }
 
-/// Blocks the calling thread until every client session this process closed
+/// Blocks the calling thread until every client session `engine` closed
 /// has sent its CONNECTION_CLOSE, or `timeout` passes. Returns how many had
 /// not. For a process on its way out, where nothing can await.
-pub(super) fn flush_closes(timeout: Duration) -> usize {
-    wait_until_drained(prune_closing_connections, timeout)
+pub(super) fn flush_closes(engine: &EngineRef, timeout: Duration) -> usize {
+    wait_until_drained(|| engine.closing.prune(), timeout)
 }
 
 #[cfg(test)]

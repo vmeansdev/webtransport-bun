@@ -3,8 +3,7 @@
 use crate::host::{client_runtime, server_runtime};
 use crate::napi_error::IntoNapi;
 use crate::{
-    client_pool, client_stream, metrics_napi, native_memory, panic_guard, payload_buffer,
-    transport_memory,
+    client_stream, metrics_napi, native_memory, panic_guard, payload_buffer, transport_memory,
 };
 use napi::{Env, JsObject};
 use napi_derive::napi;
@@ -25,7 +24,7 @@ pub fn smoke_test() -> String {
 #[napi]
 pub fn client_pool_metrics_snapshot() -> napi::Result<metrics_napi::ClientPoolMetricsSnapshot> {
     crate::napi_error::catch_panic(|| {
-        let s = client_pool::pool_metrics_snapshot();
+        let s = crate::host::engine().client_pool.metrics();
         Ok(metrics_napi::ClientPoolMetricsSnapshot {
             hits: s.hits as u32,
             misses: s.misses as u32,

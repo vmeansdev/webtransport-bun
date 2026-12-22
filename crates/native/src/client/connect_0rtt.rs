@@ -41,7 +41,7 @@ pub(super) async fn run_connect_0rtt(
     } = *options;
     let key = crate::zero_rtt::TlsIdentityKey::new(insecure_skip_verify, ca_pem, pinned_hashes);
     let (mut tls_config, store) =
-        crate::zero_rtt::shared_tls_for_identity(&key, ca_pem, pinned_hashes)
+        crate::zero_rtt::shared_tls_for_identity(&engine.zero_rtt, &key, ca_pem, pinned_hashes)
             .map_err(WtError::from_wire)?;
     let tickets = crate::zero_rtt::ConnectTickets::attach(&mut tls_config, store);
 

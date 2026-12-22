@@ -4,15 +4,26 @@ use super::*;
 use crate::error::{WtCode, WtError};
 use std::sync::MutexGuard;
 
-/// Client pool manager. Global lazy singleton.
+/// The endpoints one engine's pooled connects share.
 pub struct ClientPoolManager {
     pub(super) entries: Mutex<HashMap<PoolKey, Arc<PoolEntry>>>,
+    counters: PoolCounters,
 }
 
 impl ClientPoolManager {
     pub fn new() -> Self {
         Self {
             entries: Mutex::new(HashMap::new()),
+            counters: PoolCounters::default(),
+        }
+    }
+
+    pub fn metrics(&self) -> PoolMetricsSnapshot {
+        PoolMetricsSnapshot {
+            hits: self.counters.hits.load(Ordering::Relaxed),
+            misses: self.counters.misses.load(Ordering::Relaxed),
+            evict_idle: self.counters.evict_idle.load(Ordering::Relaxed),
+            evict_broken: self.counters.evict_broken.load(Ordering::Relaxed),
         }
     }
 
@@ -98,9 +109,9 @@ impl ClientPoolManager {
         };
 
         if was_hit {
-            POOL_HITS.fetch_add(1, Ordering::Relaxed);
+            self.counters.hits.fetch_add(1, Ordering::Relaxed);
         } else {
-            POOL_MISSES.fetch_add(1, Ordering::Relaxed);
+            self.counters.misses.fetch_add(1, Ordering::Relaxed);
         }
         let connect_result = tokio::time::timeout(
             tokio::time::Duration::from_millis(handshake_timeout_ms),
@@ -136,7 +147,7 @@ impl ClientPoolManager {
             .unwrap_or(false);
         if should_remove {
             guard.remove(key);
-            POOL_EVICT_BROKEN.fetch_add(1, Ordering::Relaxed);
+            self.counters.evict_broken.fetch_add(1, Ordering::Relaxed);
         }
     }
 
@@ -153,7 +164,7 @@ impl ClientPoolManager {
             .collect();
         for k in to_remove {
             guard.remove(&k);
-            POOL_EVICT_IDLE.fetch_add(1, Ordering::Relaxed);
+            self.counters.evict_idle.fetch_add(1, Ordering::Relaxed);
         }
     }
 
@@ -170,7 +181,7 @@ impl ClientPoolManager {
             .map(|(k, _)| k.clone());
         if let Some(k) = victim {
             guard.remove(&k);
-            POOL_EVICT_IDLE.fetch_add(1, Ordering::Relaxed);
+            self.counters.evict_idle.fetch_add(1, Ordering::Relaxed);
             true
         } else {
             false

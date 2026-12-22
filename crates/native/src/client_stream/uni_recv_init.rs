@@ -150,8 +150,12 @@ impl UniRecvCore {
             return bridge_claim_refused(self.read_ownership.state());
         }
 
-        let permit =
-            acquire_deferred_read_bridge_permit(&self.read_abort, &self.read_aborted).await?;
+        let permit = acquire_deferred_read_bridge_permit(
+            self.bridge_runtime.engine(),
+            &self.read_abort,
+            &self.read_aborted,
+        )
+        .await?;
         // Before the claim, so a failure leaves the stream deferred in its
         // slot; after it, a failure ends the readable half rather than leave
         // it marked bridged with no bridge.

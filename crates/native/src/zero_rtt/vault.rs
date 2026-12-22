@@ -1,6 +1,5 @@
 //! Export/import 0-RTT ticket vault helpers.
 
-use super::shared_cache::MAX_VAULTS;
 use super::*;
 use crate::client::ClientTrust;
 
@@ -8,8 +7,8 @@ pub(super) type VaultContents = Vec<(ServerName<'static>, TicketQueue)>;
 
 pub(super) type VaultCache = Mutex<LruMap<String, VaultContents>>;
 
-pub(super) static VAULTS: Lazy<VaultCache> = Lazy::new(|| Mutex::new(LruMap::new(MAX_VAULTS)));
-pub(super) static VAULT_COUNTER: AtomicU64 = AtomicU64::new(1);
+/// Counts for the process, so a token of one engine is unknown to another.
+static VAULT_COUNTER: AtomicU64 = AtomicU64::new(1);
 
 fn identity_of(trust: &ClientTrust) -> TlsIdentityKey {
     TlsIdentityKey::new(
@@ -32,18 +31,19 @@ pub(super) fn parse_vault_server_name(
 }
 
 pub(crate) fn export_vault(
+    state: &ZeroRttState,
     trust: &ClientTrust,
     server_name: Option<String>,
 ) -> std::result::Result<Option<String>, String> {
     let filter = parse_vault_server_name(server_name)?;
-    let Some(store) = existing_store_for_identity(&identity_of(trust)) else {
+    let Some(store) = existing_store_for_identity(state, &identity_of(trust)) else {
         return Ok(None);
     };
     let contents = store.drain_tickets(filter.as_ref());
     if contents.is_empty() {
         return Ok(None);
     }
-    Ok(Some(stash_vault(&VAULTS, contents)))
+    Ok(Some(stash_vault(&state.vaults, contents)))
 }
 
 /// Tokens are sequential process-local handles, not secrets: they are only
@@ -77,15 +77,23 @@ pub(super) fn take_vault(cache: &VaultCache, token: &str) -> Option<VaultContent
         .remove(&token.to_owned())
 }
 
-pub(crate) fn import_vault(trust: &ClientTrust, token: &str) -> std::result::Result<bool, String> {
-    if !holds_vault(&VAULTS, token) {
+pub(crate) fn import_vault(
+    state: &ZeroRttState,
+    trust: &ClientTrust,
+    token: &str,
+) -> std::result::Result<bool, String> {
+    if !holds_vault(&state.vaults, token) {
         return Ok(false);
     }
     // Built before the vault is taken, and outside its lock: a build that
     // fails must not cost the tickets.
-    let (_, store) =
-        shared_tls_for_identity(&identity_of(trust), trust.ca_pem(), trust.pinned_hashes())?;
-    let Some(contents) = take_vault(&VAULTS, token) else {
+    let (_, store) = shared_tls_for_identity(
+        state,
+        &identity_of(trust),
+        trust.ca_pem(),
+        trust.pinned_hashes(),
+    )?;
+    let Some(contents) = take_vault(&state.vaults, token) else {
         return Ok(false);
     };
     store.absorb(contents);

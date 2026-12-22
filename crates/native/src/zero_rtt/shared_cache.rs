@@ -123,18 +123,31 @@ impl<K: Eq + std::hash::Hash + Clone, V> LruMap<K, V> {
 
 pub(super) type SharedTlsCache = Mutex<LruMap<TlsIdentityKey, SharedTlsEntry>>;
 
-pub(super) static SHARED_TLS: Lazy<SharedTlsCache> =
-    Lazy::new(|| Mutex::new(LruMap::new(MAX_SHARED_TLS_IDENTITIES)));
+/// The TLS identities and exported vaults one engine's 0-RTT connects share.
+pub struct ZeroRttState {
+    pub(super) identities: SharedTlsCache,
+    pub(super) vaults: super::vault::VaultCache,
+}
+
+impl Default for ZeroRttState {
+    fn default() -> Self {
+        Self {
+            identities: Mutex::new(LruMap::new(MAX_SHARED_TLS_IDENTITIES)),
+            vaults: Mutex::new(LruMap::new(MAX_VAULTS)),
+        }
+    }
+}
 
 /// Get (building on first use) the shared TLS config + ticket store for a
 /// client identity. Callers must pass the SAME `ca_pem` that produced the
 /// key's hash; it is only used on the first (cache-miss) build.
 pub fn shared_tls_for_identity(
+    state: &ZeroRttState,
     key: &TlsIdentityKey,
     ca_pem: Option<&str>,
     pinned_hashes: &[[u8; 32]],
 ) -> std::result::Result<(rustls::ClientConfig, Arc<ZeroRttTicketStore>), String> {
-    shared_tls_in(&SHARED_TLS, key, ca_pem, pinned_hashes)
+    shared_tls_in(&state.identities, key, ca_pem, pinned_hashes)
 }
 
 /// Evicting an entry only drops the map's reference. A live connection holds
@@ -190,8 +203,12 @@ pub(super) fn shared_tls_with(
     Ok((config, store))
 }
 
-pub(super) fn existing_store_for_identity(key: &TlsIdentityKey) -> Option<Arc<ZeroRttTicketStore>> {
-    SHARED_TLS
+pub(super) fn existing_store_for_identity(
+    state: &ZeroRttState,
+    key: &TlsIdentityKey,
+) -> Option<Arc<ZeroRttTicketStore>> {
+    state
+        .identities
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner())
         .get(key)

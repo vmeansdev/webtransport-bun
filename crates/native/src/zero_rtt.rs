@@ -13,7 +13,6 @@
 //! ticket values between identities inside this process behind an opaque
 //! token, mirroring the wasm backend's process-local vault shape.
 
-use once_cell::sync::Lazy;
 use rustls::client::ClientSessionStore;
 use rustls::pki_types::ServerName;
 use sha2::{Digest, Sha256};
@@ -172,7 +171,7 @@ pub use connect_tickets::ConnectTickets;
 use shared_cache::{LruMap, existing_store_for_identity};
 #[cfg(test)]
 use shared_cache::{SharedTlsCache, shared_tls_in, shared_tls_with};
-pub use shared_cache::{TlsIdentityKey, ZeroRttHandleState, shared_tls_for_identity};
+pub use shared_cache::{TlsIdentityKey, ZeroRttHandleState, ZeroRttState, shared_tls_for_identity};
 #[cfg(test)]
 use vault::{VaultCache, parse_vault_server_name, stash_vault, take_vault};
 pub(crate) use vault::{export_vault, import_vault};

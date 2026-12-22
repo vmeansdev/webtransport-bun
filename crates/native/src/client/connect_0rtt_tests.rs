@@ -59,7 +59,8 @@ async fn one_ticket_marks_only_the_connect_that_took_it() {
     let host = localhost.next().expect("localhost").ip().to_string();
     let (_shutdown, port) = start_0rtt_server(&host);
     let key = TlsIdentityKey::new(true, None, &[]);
-    let (_, store) = shared_tls_for_identity(&key, None, &[]).expect("shared tls");
+    let (_, store) = shared_tls_for_identity(&crate::engine::for_tests().zero_rtt, &key, None, &[])
+        .expect("shared tls");
     let server = rustls::pki_types::ServerName::try_from(SNI).expect("name");
 
     let first = connect(port).await;

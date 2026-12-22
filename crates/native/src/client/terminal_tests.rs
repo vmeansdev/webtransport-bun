@@ -116,10 +116,10 @@ async fn a_connect_that_panics_after_registering_takes_its_session_back() {
     assert!(left.is_none(), "nobody can ever take this session");
     bounded("the session is closed", s.server.closed()).await;
     assert!(bounded("its close", s.closes.recv()).await.is_some());
-    // Its close leaves the process-wide list before this runtime goes.
+    // Its close leaves the shared list before this runtime goes.
     tokio::task::spawn_blocking(|| {
         super::wait_until_drained(
-            super::prune_closing_connections,
+            || crate::engine::for_tests().closing.prune(),
             super::CLOSE_IN_FLIGHT_LIMIT,
         )
     })

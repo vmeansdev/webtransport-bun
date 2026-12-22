@@ -1,4 +1,3 @@
-use super::vault::VAULTS;
 use super::*;
 use crate::client::ClientTrust;
 
@@ -48,9 +47,12 @@ fn a_connect_that_finds_no_ticket_offers_no_early_data() {
 
 #[test]
 fn identity_cache_returns_same_store_for_equal_keys() {
+    let state = ZeroRttState::default();
     let key = TlsIdentityKey::new(true, None, &[]);
-    let (cfg1, store1) = shared_tls_for_identity(&key, None, &[]).expect("build shared tls");
-    let (cfg2, store2) = shared_tls_for_identity(&key, None, &[]).expect("cached shared tls");
+    let (cfg1, store1) =
+        shared_tls_for_identity(&state, &key, None, &[]).expect("build shared tls");
+    let (cfg2, store2) =
+        shared_tls_for_identity(&state, &key, None, &[]).expect("cached shared tls");
     assert!(Arc::ptr_eq(&store1, &store2));
     // rustls keeps verifier identity private. Resumption is exercised by native-0rtt.
     for cfg in [cfg1, cfg2] {
@@ -63,10 +65,12 @@ fn identity_cache_returns_same_store_for_equal_keys() {
 
 #[test]
 fn identity_cache_distinguishes_different_keys() {
+    let state = ZeroRttState::default();
     let key_a = TlsIdentityKey::new(true, None, &[]);
     let key_b = TlsIdentityKey::new(true, None, &[[7u8; 32]]);
-    let (_, store_a) = shared_tls_for_identity(&key_a, None, &[]).expect("identity a");
-    let (_, store_b) = shared_tls_for_identity(&key_b, None, &[[7u8; 32]]).expect("identity b");
+    let (_, store_a) = shared_tls_for_identity(&state, &key_a, None, &[]).expect("identity a");
+    let (_, store_b) =
+        shared_tls_for_identity(&state, &key_b, None, &[[7u8; 32]]).expect("identity b");
     assert!(!Arc::ptr_eq(&store_a, &store_b));
 }
 
@@ -81,22 +85,25 @@ fn identity_key_hashes_ca_pem() {
 
 #[test]
 fn export_returns_none_for_unknown_identity_or_empty_store() {
+    let state = ZeroRttState::default();
     // Unknown identity: never built.
     let unknown = ClientTrust::CaRoots("unknown-identity-marker".to_string());
     // caPem must parse as a cert to build a config, but export must not
     // build anything for a cache miss — it returns None first.
-    assert_eq!(export_vault(&unknown, None).expect("export"), None);
+    assert_eq!(export_vault(&state, &unknown, None).expect("export"), None);
 
-    // Do not drain a parallel test's shared insecure TLS identity.
     let trust = ClientTrust::Pinned(vec![[91u8; 32]]);
     let key = TlsIdentityKey::new(false, None, trust.pinned_hashes());
-    let _ = shared_tls_for_identity(&key, None, trust.pinned_hashes()).expect("build");
-    assert_eq!(export_vault(&trust, None).expect("export"), None);
+    let _ = shared_tls_for_identity(&state, &key, None, trust.pinned_hashes()).expect("build");
+    assert_eq!(export_vault(&state, &trust, None).expect("export"), None);
 }
 
 #[test]
 fn import_unknown_token_returns_false() {
-    assert!(!import_vault(&ClientTrust::Insecure, "wt0rtt-vault-doesnotexist").expect("import"));
+    let state = ZeroRttState::default();
+    assert!(
+        !import_vault(&state, &ClientTrust::Insecure, "wt0rtt-vault-doesnotexist").expect("import")
+    );
 }
 
 #[test]
@@ -283,14 +290,18 @@ fn vault_cache_stays_at_cap_and_evicts_oldest_token() {
 /// corrected call: the tickets in it exist nowhere else.
 #[test]
 fn a_failed_import_keeps_the_vault() {
-    let token = stash_vault(&VAULTS, vec![(name("kept.example"), TicketQueue::new())]);
+    let state = ZeroRttState::default();
+    let token = stash_vault(
+        &state.vaults,
+        vec![(name("kept.example"), TicketQueue::new())],
+    );
     let bad_ca = &ClientTrust::CaRoots("not a certificate".to_string());
-    assert!(import_vault(bad_ca, &token).is_err());
+    assert!(import_vault(&state, bad_ca, &token).is_err());
     let good = &ClientTrust::Insecure;
-    assert_eq!(import_vault(good, &token), Ok(true));
-    assert_eq!(import_vault(good, &token), Ok(false));
+    assert_eq!(import_vault(&state, good, &token), Ok(true));
+    assert_eq!(import_vault(&state, good, &token), Ok(false));
     // An unknown token never gets as far as building anything.
-    assert_eq!(import_vault(bad_ca, &token), Ok(false));
+    assert_eq!(import_vault(&state, bad_ca, &token), Ok(false));
 }
 
 #[test]

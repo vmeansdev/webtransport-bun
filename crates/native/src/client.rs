@@ -39,7 +39,7 @@ mod open_reply_tests;
 #[cfg(test)]
 mod terminal_tests;
 
-pub(crate) use close_flush::ClientEndpoint;
+pub(crate) use close_flush::{ClientEndpoint, ClosingConnections};
 pub use config::DEFAULT_CLIENT_IDLE_TIMEOUT_MS;
 pub(crate) use config::{
     CongestionControlMode, apply_congestion_controller, build_client_tls_parts,
@@ -89,7 +89,7 @@ use session_transport::{SessionTransport, until_ended};
 #[cfg(test)]
 use crate::datagram_batch::DATAGRAM_BATCH_MAX;
 #[cfg(test)]
-use close_flush::{CLOSE_IN_FLIGHT_LIMIT, prune_closing_connections, wait_until_drained};
+use close_flush::{CLOSE_IN_FLIGHT_LIMIT, wait_until_drained};
 #[cfg(test)]
 use connect::run_connect;
 #[cfg(test)]

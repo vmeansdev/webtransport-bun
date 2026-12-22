@@ -4,10 +4,9 @@ use super::*;
 use crate::error::from_reason as wt_from_reason;
 use crate::error::{WtError, WtResult};
 use crate::stream_fault::{DiscardFault, StreamFault};
-use once_cell::sync::Lazy;
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::{Arc, Mutex};
-use tokio::sync::{Mutex as TokioMutex, Notify, OwnedSemaphorePermit, Semaphore, mpsc, oneshot};
+use tokio::sync::{Mutex as TokioMutex, Notify, OwnedSemaphorePermit, mpsc, oneshot};
 
 pub(super) const BUDGET_POLL_INTERVAL: tokio::time::Duration =
     tokio::time::Duration::from_millis(50);
@@ -62,9 +61,7 @@ pub(super) const STREAM_CHANNEL_CAPACITY: usize = 256;
 // burst of Tokio tasks, channels, and scratch buffers. Streams beyond this
 // limit remain in their deferred state and naturally apply QUIC backpressure
 // until an earlier bridge completes or is disposed.
-pub(super) const DEFERRED_READ_BRIDGE_CAPACITY: usize = 64;
-pub(super) static DEFERRED_READ_BRIDGES: Lazy<Arc<Semaphore>> =
-    Lazy::new(|| Arc::new(Semaphore::new(DEFERRED_READ_BRIDGE_CAPACITY)));
+pub(crate) const DEFERRED_READ_BRIDGE_CAPACITY: usize = 64;
 
 // These counters intentionally track the NAPI stream-handle objects, not the
 // Tokio bridge tasks.  The server drain metrics already prove that bridge
@@ -166,6 +163,7 @@ pub(crate) mod await_probe {
 }
 
 pub(super) async fn acquire_deferred_read_bridge_permit(
+    engine: &EngineRef,
     read_abort: &Notify,
     read_aborted: &AtomicBool,
 ) -> WtResult<OwnedSemaphorePermit> {
@@ -177,7 +175,7 @@ pub(super) async fn acquire_deferred_read_bridge_permit(
     }
     let _probe = await_probe::enter(&await_probe::PERMIT_WAIT);
     tokio::select! {
-        permit = DEFERRED_READ_BRIDGES.clone().acquire_owned() => permit
+        permit = Arc::clone(&engine.deferred_reads).acquire_owned() => permit
             .map_err(|_| wt_from_reason("E_SESSION_CLOSED")),
         _ = &mut notified => Err(wt_from_reason("E_STREAM_RESET")),
     }
