@@ -91,8 +91,8 @@ pub struct WtEndpoint {
     /// stay only so a packet the peer sent before it saw our close is answered
     /// with the close again rather than a stateless reset, which a peer that
     /// processes both before reporting reads as "connection reset" instead of
-    /// the close code. Retired when quinn reports them drained (three PTOs),
-    /// or at once, oldest first, past `maxSessions + maxHandshakesInFlight`
+    /// the close code. Retired when quinn reports them drained (three PTOs, or
+    /// at most 1 s once an established peer has closed too), or at once, oldest first, past `maxSessions + maxHandshakesInFlight`
     /// of them (every connection the endpoint could hold open at once), so a
     /// burst of closes cannot keep more than that for three PTOs.
     pub(super) closing: HashMap<ConnectionHandle, Connection>,

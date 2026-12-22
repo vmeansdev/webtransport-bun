@@ -1072,7 +1072,7 @@
     ]
   },
   "crates/native/src/endpoint_cut.rs": {
-    "sha256": "0865ceae5dc97fe2bb955db57eb41fc76ac2826690fd3ade8a6a61aee89373e7",
+    "sha256": "72b1c1cb256bbfcfa8da0c3ea8658a5adb028ddecd678e4bfa3985fc5dfd9d93",
     "candidates": [
       "fn default() -> Self {"
     ]
@@ -1589,7 +1589,7 @@
     ]
   },
   "crates/native/src/server/socket_release_tests.rs": {
-    "sha256": "0e2fb231f5445b5aa999e49a386abf586864a2cd0482f6bee83164e650b038f8",
+    "sha256": "cfecd1e81afdb30363e8c03c2c40493570a5ab9efee7502ff23e5486ca97a708",
     "candidates": [
       "const TIMING: CloseDrainTiming = CloseDrainTiming::production();",
       "const BOUND: Duration = Duration::from_secs(20);",
@@ -3904,7 +3904,7 @@
     ]
   },
   "crates/wasm/src/endpoint.rs": {
-    "sha256": "b8e3b45d3b0e1e2d542f307b9ff2df3da8748c6dd024847cdd97611a11dcb31a",
+    "sha256": "165c98acc77cd8c6fdefb6b7bc013ee6d54fffc00e817352495fc7faa807d1b9",
     "candidates": [
       "pub(crate) const DATAGRAM_BUDGET_FULL: &str = \"E_WOULD_BLOCK: datagram byte budget full\";"
     ]

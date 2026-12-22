@@ -191,10 +191,11 @@ async fn assert_every_peer_sees_the_close(peers: &[Peer]) {
 }
 
 /// A UDP path with a one-way delay. While `muted`, nothing the server sends
-/// comes through.
+/// comes through; while `answers_lost`, nothing the peers send does.
 struct Relay {
     port: u16,
     muted: Arc<AtomicBool>,
+    answers_lost: Arc<AtomicBool>,
 }
 
 type Queue = mpsc::UnboundedSender<(Instant, Vec<u8>)>;
@@ -210,8 +211,9 @@ impl Relay {
         let server = SocketAddr::from(([127, 0, 0, 1], server_port));
         let muted = Arc::new(AtomicBool::new(false));
         let mute = Arc::clone(&muted);
+        let answers_lost = Arc::new(AtomicBool::new(false));
+        let lose_answers = Arc::clone(&answers_lost);
         tokio::spawn(async move {
-            let never = Arc::new(AtomicBool::new(false));
             let mut clients: HashMap<SocketAddr, Queue> = HashMap::new();
             let mut buf = vec![0u8; 65_536];
             loop {
@@ -225,13 +227,17 @@ impl Relay {
                         let back = Arc::new(back.expect("relay bind"));
                         let down = forward(Arc::clone(&front), from, Arc::clone(&mute));
                         tokio::spawn(delay_all(Arc::clone(&back), down, delay));
-                        new.insert(forward(back, server, Arc::clone(&never)))
+                        new.insert(forward(back, server, Arc::clone(&lose_answers)))
                     }
                 };
                 let _ = up.send((Instant::now() + delay, buf[..n].to_vec()));
             }
         });
-        Self { port, muted }
+        Self {
+            port,
+            muted,
+            answers_lost,
+        }
     }
 }
 
@@ -297,7 +303,9 @@ fn in_every_socket_mode(scenario: impl Future<Output = ()>) {
 
 /// A 1.6 s round trip makes the closing period (three probe timeouts) last
 /// about 8 to 10 s, far longer than the linger. At 600 ms it ends by itself
-/// before the linger does, and no test here would need the cut.
+/// before the linger does, and no test here would need the cut. For the same
+/// reason those tests lose the peer's answer to the close: a connection whose
+/// peer confirmed it is dropped about 1 s later.
 const SLOW_PATH: Duration = Duration::from_millis(800);
 
 #[test]
@@ -309,6 +317,7 @@ fn a_slow_peer_neither_holds_the_socket_past_the_linger_nor_loses_its_close_code
         server.accepted().await;
         let addr = SocketAddr::from(([127, 0, 0, 1], server.port));
 
+        relay.answers_lost.store(true, Ordering::SeqCst);
         server.begin_close();
         server.until_idle().await;
         let idle = Instant::now();
@@ -343,6 +352,7 @@ async fn the_cut_adds_no_closed_event_and_changes_no_close_counter() {
     let _peer = Peer::connect(relay.port).await;
     let session = server.accepted().await;
 
+    relay.answers_lost.store(true, Ordering::SeqCst);
     server.begin_close();
     server.until_idle().await;
     let counters = server.close_counters();
@@ -445,6 +455,7 @@ async fn a_second_server_keeps_its_sessions_and_its_socket() {
     closing.accepted().await;
     other.accepted().await;
 
+    relay.answers_lost.store(true, Ordering::SeqCst);
     closing.begin_close();
     closing.drain(TIMING).await;
     closing.released_by_the_linger().await;

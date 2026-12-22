@@ -1,8 +1,9 @@
 //! A deadline on how long a closed server's endpoint driver may live.
 //!
 //! quinn keeps the endpoint driver, and with it the UDP socket, until every
-//! connection has finished closing: three probe timeouts each, which on a slow
-//! or overloaded path outlasts `close()` by far. A close therefore arms this
+//! connection has finished closing: three probe timeouts for each whose peer has
+//! not confirmed the close (at most 1 s for one that has), which on a slow or
+//! overloaded path outlasts `close()` by far. A close therefore arms this
 //! cut, and the quinn runtime wrappers drop the driver once it is due. quinn
 //! then ends every connection driver, which releases the socket unless
 //! something still holds a clone of a connection.

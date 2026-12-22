@@ -1731,8 +1731,8 @@
   },
   "file/crates/wasm/src/endpoint.rs": {
     "decision": "no-default",
-    "digest": "41a20e4d51b05e047950c4a4e73efa733c2b7e5e6075dc594e71b77058917e39",
-    "reason": "crates/wasm/src/endpoint.rs: phase 8 audit — 5308adc5 Move the WASM InStream type into in_stream.rs so endpoint/state.rs fits the 300-line structure cap; eaa176ea Write WASM transmits into the host buffer straight from the scratch packet so each packet is not first copied into its own Vec. No shipped default is added or changed."
+    "digest": "51b32509227e6496c38026543dcaad131530df7c90743693a60eb697245c1520",
+    "reason": "Field comment only: closing connections retire after three PTOs, or 1 s once the peer closed too."
   },
   "file/crates/wasm/src/endpoint/build.rs": {
     "decision": "no-default",
@@ -2741,8 +2741,8 @@
   },
   "file/crates/native/src/endpoint_cut.rs": {
     "decision": "no-default",
-    "digest": "14b38448d704e6dc0b51f4b8bb223477fcc31c63d5f52fce130bbb09bcaf1985",
-    "reason": "Add the per-server deadline that drops a closed server's endpoint driver. It holds no default: the deadline comes from native.closeSocketRelease."
+    "digest": "0e2debb4349abf97e834adcd9387ea2d085e36b9773e6e1540549f5e7a2605cd",
+    "reason": "Module comment only: a connection whose peer closed too no longer keeps the driver for three probe timeouts."
   },
   "file/crates/native/src/endpoint_cut_tests.rs": {
     "decision": "no-default",
@@ -2751,8 +2751,8 @@
   },
   "file/crates/native/src/server/socket_release_tests.rs": {
     "decision": "no-default",
-    "digest": "59055b980291755c3582d66ee4a42b069e27c88ddba96dbf4cf90192e51775e9",
-    "reason": "Raise the slow path to 800 ms one way and expect the socket at the linger; the four socket modes now run side by side. Fixture values only."
+    "digest": "6e98b75ac8cd8ae0faeb330eaf9144e06a1b257435d258697e02b7f09e3a6651",
+    "reason": "Lose the slow peer's answer to the close in the three tests that need the endpoint cut, now that a confirmed connection drains within 1 s; fixture only, no bound or assertion changed."
   },
   "id/native.closeEndpointLinger": {
     "decision": "registered",
@@ -2762,6 +2762,6 @@
   "id/quic.maxDraining": {
     "decision": "registered",
     "digest": "aab51a760e3d4c265859213b6f3a5970f29e78979fe5632a09d48d3cf1af99f1",
-    "reason": "New bound on the draining state: 1 s keeps the discard window longer than any normal reordering while freeing sessions of overloaded paths; Architect and Critic accepted the documented RFC deviation."
+    "reason": "New bound on the draining state: 1 s frees sessions of overloaded paths, 100 ms freed no more in the 10k campaign, and the RFC 9000 section 10.2 deviation is documented; the exact value is a judgement."
   }
 }

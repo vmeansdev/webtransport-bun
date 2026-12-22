@@ -163,7 +163,8 @@ Accept a valid Initial into pending state when capacity allows. On timeout,
 protocol failure or peer termination issue one connection close. Oversized
 control frames use H3_EXCESSIVE_LOAD. During closing repeat the original
 close for subsequent peer traffic. Preserve code and reason until QUIC
-drains after three probe timeouts. Forward pending endpoint events before
+drains after three probe timeouts, or at most 1 s once an established peer
+has closed too. Forward pending endpoint events before
 retiring the connection and release its ID and slot exactly once.
 Bound closing connections by session plus in-flight handshake limits.
 Evict the oldest first. Unknown closing handles are inert.
