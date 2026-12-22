@@ -11,7 +11,7 @@ use tokio::time::{Duration, Instant};
 use crate::client_stream::{BidiStream, UniRecvStream, UniSendStream};
 use crate::error::from_upstream_error as wt_from_upstream_error;
 use crate::session_registry;
-use crate::session_registry::SessionMetrics;
+use crate::session_registry::{SessionMetrics, SessionRegistry};
 
 pub(crate) struct StreamCapacityView {
     pub global_active: u64,
@@ -163,14 +163,13 @@ pub(crate) fn session_metrics_snapshot_from(
 /// after its registry entry is gone; the registry's block when none was
 /// retained (a handle built for an unknown or already-removed session).
 pub(crate) fn session_metrics_for_handle(
+    sessions: &SessionRegistry,
     retained: Option<&Arc<SessionMetrics>>,
     session_id: &str,
 ) -> crate::metrics::SessionMetricsSnapshot {
     match retained {
         Some(sm) => session_metrics_snapshot_from(Some(sm)),
-        None => session_metrics_snapshot_from(
-            session_registry::get_session_metrics(session_id).as_deref(),
-        ),
+        None => session_metrics_snapshot_from(sessions.get_session_metrics(session_id).as_deref()),
     }
 }
 

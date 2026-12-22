@@ -21,12 +21,13 @@ async fn while_stream_session_open<T>(
 }
 
 async fn request_stream<T>(
+    sessions: &SessionRegistry,
     id: &str,
     tx: tokio::sync::mpsc::Sender<session_registry::CreateRequest<T>>,
     attempt: session_registry::OpenAttempt,
 ) -> WtResult<T> {
     let closed = || WtError::exact("E_SESSION_CLOSED");
-    let sm = session_registry::get_session_metrics(id).ok_or_else(closed)?;
+    let sm = sessions.get_session_metrics(id).ok_or_else(closed)?;
     let (reply, response) = tokio::sync::oneshot::channel();
     while_stream_session_open(&sm, async {
         tx.send(session_registry::CreateRequest { reply, attempt })
@@ -44,6 +45,7 @@ async fn request_stream<T>(
 }
 
 pub(crate) async fn create_bidi_stream_for_session(
+    sessions: &SessionRegistry,
     id: &str,
     attempt: session_registry::OpenAttempt,
 ) -> WtResult<BidiStream> {
@@ -51,12 +53,12 @@ pub(crate) async fn create_bidi_stream_for_session(
         metrics,
         create_bi_tx,
         ..
-    }) = session_registry::get(id)
+    }) = sessions.get(id)
     else {
         return Err(WtError::exact("E_SESSION_CLOSED"));
     };
     let start = std::time::Instant::now();
-    let result = request_stream(id, create_bi_tx, attempt).await;
+    let result = request_stream(sessions, id, create_bi_tx, attempt).await;
     if let Ok(stream) = &result {
         metrics.stream_open_histogram.observe(start.elapsed());
         // From here the handle is the application's to finish.
@@ -90,13 +92,16 @@ async fn accept_while_live<T>(
     }
 }
 
-pub(crate) async fn accept_bidi_stream_for_session(id: &str) -> WtResult<Option<BidiStream>> {
+pub(crate) async fn accept_bidi_stream_for_session(
+    sessions: &SessionRegistry,
+    id: &str,
+) -> WtResult<Option<BidiStream>> {
     let Some(session_registry::StreamAcceptState {
         bidi_rx,
         closed: lifecycle_closed,
         closed_notify: lifecycle_notify,
         ..
-    }) = session_registry::get_stream_accept_state(id)
+    }) = sessions.get_stream_accept_state(id)
     else {
         return Ok(None);
     };
@@ -113,8 +118,11 @@ pub(crate) async fn accept_bidi_stream_for_session(id: &str) -> WtResult<Option<
 /// Handle one ordered bidi probe without materializing an N-API stream object.
 /// The load/evidence harness calls this only for the two protocol probes that
 /// precede its steady-state stream workload.
-pub(crate) async fn handle_bidi_probe_for_session(id: &str) -> WtResult<bool> {
-    let Some(stream) = accept_bidi_stream_for_session(id).await? else {
+pub(crate) async fn handle_bidi_probe_for_session(
+    sessions: &SessionRegistry,
+    id: &str,
+) -> WtResult<bool> {
+    let Some(stream) = accept_bidi_stream_for_session(sessions, id).await? else {
         return Ok(false);
     };
     stream.handle_native_probe().await?;
@@ -122,6 +130,7 @@ pub(crate) async fn handle_bidi_probe_for_session(id: &str) -> WtResult<bool> {
 }
 
 pub(crate) async fn create_uni_stream_for_session(
+    sessions: &SessionRegistry,
     id: &str,
     attempt: session_registry::OpenAttempt,
 ) -> WtResult<UniSendStream> {
@@ -129,12 +138,12 @@ pub(crate) async fn create_uni_stream_for_session(
         metrics,
         create_uni_tx,
         ..
-    }) = session_registry::get(id)
+    }) = sessions.get(id)
     else {
         return Err(WtError::exact("E_SESSION_CLOSED"));
     };
     let start = std::time::Instant::now();
-    let result = request_stream(id, create_uni_tx, attempt).await;
+    let result = request_stream(sessions, id, create_uni_tx, attempt).await;
     if let Ok(stream) = &result {
         metrics.stream_open_histogram.observe(start.elapsed());
         // From here the handle is the application's to finish.
@@ -143,13 +152,16 @@ pub(crate) async fn create_uni_stream_for_session(
     result
 }
 
-pub(crate) async fn accept_uni_stream_for_session(id: &str) -> WtResult<Option<UniRecvStream>> {
+pub(crate) async fn accept_uni_stream_for_session(
+    sessions: &SessionRegistry,
+    id: &str,
+) -> WtResult<Option<UniRecvStream>> {
     let Some(session_registry::StreamAcceptState {
         uni_rx,
         closed: lifecycle_closed,
         closed_notify: lifecycle_notify,
         ..
-    }) = session_registry::get_stream_accept_state(id)
+    }) = sessions.get_stream_accept_state(id)
     else {
         return Ok(None);
     };
@@ -166,13 +178,18 @@ pub(crate) async fn accept_uni_stream_for_session(id: &str) -> WtResult<Option<U
 /// Handle one ordered uni probe without crossing the N-API stream-wrapper
 /// boundary. The return value is `0` when no stream was accepted, `1` when an
 /// incoming probe was handled, and `2` when it also emitted the uni echo.
-pub(crate) async fn handle_uni_probe_for_session(id: &str) -> WtResult<u32> {
-    let Some(stream) = accept_uni_stream_for_session(id).await? else {
+pub(crate) async fn handle_uni_probe_for_session(
+    sessions: &SessionRegistry,
+    id: &str,
+) -> WtResult<u32> {
+    let Some(stream) = accept_uni_stream_for_session(sessions, id).await? else {
         return Ok(0);
     };
     let payload = stream.read_native_probe().await?;
     let result = if payload.starts_with(b"probe:uni-echo:") {
-        let send = create_uni_stream_for_session(id, session_registry::OpenAttempt::First).await?;
+        let send =
+            create_uni_stream_for_session(sessions, id, session_registry::OpenAttempt::First)
+                .await?;
         send.write_bytes(payload).await?;
         send.finish_wait_inner().await?;
         send.dispose();
@@ -186,19 +203,21 @@ pub(crate) async fn handle_uni_probe_for_session(id: &str) -> WtResult<u32> {
 }
 
 pub(crate) async fn wait_session_stream_capacity(
+    sessions: &SessionRegistry,
     id: std::sync::Arc<str>,
     timeout_ms: u32,
     kind: crate::client_stream::StreamKind,
 ) -> WtResult<()> {
-    let sm = session_registry::get_session_metrics(&id)
+    let sm = sessions
+        .get_session_metrics(&id)
         .ok_or_else(|| WtError::exact("E_SESSION_CLOSED"))?;
     while_stream_session_open(
         &sm,
         wait_stream_kind_capacity_with_timeout(timeout_ms, kind, &mut || {
-            let metrics = session_registry::get(&id)?.metrics;
+            let metrics = sessions.get(&id)?.metrics;
 
-            let limits = session_registry::get_limits(&id)?;
-            let notify = session_registry::get_stream_capacity_notify(&id)?;
+            let limits = sessions.get_limits(&id)?;
+            let notify = sessions.get_stream_capacity_notify(&id)?;
             Some(StreamCapacityView {
                 global_active: metrics.streams_active.load(Ordering::Relaxed),
                 max_global: limits.max_streams_global,

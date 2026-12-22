@@ -65,7 +65,10 @@ pub(crate) fn spawn_wtransport_server(
     let runtime = spawn.engine.server_runtime().clone();
     runtime.spawn(async move {
         panic_guard::spawn_quic_task_scoped(
-            panic_guard::PanicScope::Server(owner_server_id),
+            panic_guard::PanicScope::Server {
+                engine: Arc::clone(&spawn.engine),
+                owner: owner_server_id,
+            },
             async move {
                 let mut startup_tx = Some(startup_tx);
                 let mut report_startup = |res: std::result::Result<u16, String>| {

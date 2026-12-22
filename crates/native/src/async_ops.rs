@@ -13,7 +13,6 @@
 //! kinds were still in flight instead of leaving a silent pin behind.
 
 use dashmap::DashMap;
-use once_cell::sync::Lazy;
 use std::fmt::Write as _;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -82,43 +81,10 @@ impl OwnerAsyncOps {
 /// handle is constructed. Their work still counts, just not against a server.
 const ORPHAN_OWNER: u64 = 0;
 
-static OWNERS: Lazy<DashMap<u64, Arc<OwnerAsyncOps>>> = Lazy::new(DashMap::new);
-
-/// The counter block for one server, created on first use.
-pub fn owner_ops(owner_server_id: u64) -> Arc<OwnerAsyncOps> {
-    Arc::clone(
-        OWNERS
-            .entry(owner_server_id)
-            .or_insert_with(|| Arc::new(OwnerAsyncOps::default()))
-            .value(),
-    )
-}
-
-pub fn orphan_ops() -> Arc<OwnerAsyncOps> {
-    owner_ops(ORPHAN_OWNER)
-}
-
-pub fn owner_pending(owner_server_id: u64) -> u64 {
-    OWNERS
-        .get(&owner_server_id)
-        .map(|ops| ops.pending_total())
-        .unwrap_or(0)
-}
-
-pub fn owner_breakdown(owner_server_id: u64) -> String {
-    OWNERS
-        .get(&owner_server_id)
-        .map(|ops| ops.breakdown())
-        .unwrap_or_else(|| "none".to_string())
-}
-
-/// Drop an owner's block once nothing is in flight for it. A block still
-/// holding work is left alone: the guards outlive `close()` by definition.
-pub fn forget_owner(owner_server_id: u64) {
-    if owner_server_id == ORPHAN_OWNER {
-        return;
-    }
-    OWNERS.remove_if(&owner_server_id, |_, ops| ops.pending_total() == 0);
+/// The counters of one engine's servers, by server id.
+#[derive(Default)]
+pub struct AsyncOps {
+    owners: DashMap<u64, Arc<OwnerAsyncOps>>,
 }
 
 /// Counts one async operation for as long as it is alive. Held inside the
@@ -146,6 +112,46 @@ impl Drop for AsyncOpGuard {
                 Some(current.saturating_sub(1))
             })
             .ok();
+    }
+}
+
+impl AsyncOps {
+    /// The counter block for one server, created on first use.
+    pub fn owner_ops(&self, owner_server_id: u64) -> Arc<OwnerAsyncOps> {
+        Arc::clone(
+            self.owners
+                .entry(owner_server_id)
+                .or_insert_with(|| Arc::new(OwnerAsyncOps::default()))
+                .value(),
+        )
+    }
+
+    pub fn orphan_ops(&self) -> Arc<OwnerAsyncOps> {
+        self.owner_ops(ORPHAN_OWNER)
+    }
+
+    pub fn owner_pending(&self, owner_server_id: u64) -> u64 {
+        self.owners
+            .get(&owner_server_id)
+            .map(|ops| ops.pending_total())
+            .unwrap_or(0)
+    }
+
+    pub fn owner_breakdown(&self, owner_server_id: u64) -> String {
+        self.owners
+            .get(&owner_server_id)
+            .map(|ops| ops.breakdown())
+            .unwrap_or_else(|| "none".to_string())
+    }
+
+    /// Drop an owner's block once nothing is in flight for it. A block still
+    /// holding work is left alone: the guards outlive `close()` by definition.
+    pub fn forget_owner(&self, owner_server_id: u64) {
+        if owner_server_id == ORPHAN_OWNER {
+            return;
+        }
+        self.owners
+            .remove_if(&owner_server_id, |_, ops| ops.pending_total() == 0);
     }
 }
 

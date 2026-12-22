@@ -1,24 +1,20 @@
 use super::release_empty_shards;
 use dashmap::DashMap;
-use once_cell::sync::Lazy;
 use std::{
     sync::{Arc, mpsc},
     thread,
     time::Duration,
 };
 
-type Registry = Lazy<DashMap<u64, u64>>;
-fn registry() -> Registry {
-    Lazy::new(|| DashMap::with_capacity_and_shard_amount(2048, 4))
+fn registry() -> DashMap<u64, u64> {
+    DashMap::with_capacity_and_shard_amount(2048, 4)
 }
 
 #[test]
-fn empty_shards_are_released_without_waiting_or_initializing() {
+fn empty_shards_are_released_without_waiting() {
     let (done, finished) = mpsc::sync_channel(1);
     let worker = thread::spawn(move || {
         let map = registry();
-        release_empty_shards(&map);
-        assert!(Lazy::get(&map).is_none());
         let shards = map.shards();
         assert!(shards.iter().all(|s| s.read().capacity() > 0));
         let held = shards[0].read();

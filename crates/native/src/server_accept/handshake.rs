@@ -159,6 +159,7 @@ pub(super) async fn handle_incoming_session(
         return;
     }
     let (mut counters, previous) = session_counters::SessionCounters::take(
+        Arc::clone(&ctx.engine),
         ctx.owner_server_id,
         peer_ip_addr,
         Arc::clone(&ctx.metrics),

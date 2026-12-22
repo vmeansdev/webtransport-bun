@@ -1,7 +1,8 @@
 //! Per-session lifecycle counters, taken at admission and released exactly once.
 
+use crate::engine::EngineRef;
 use crate::runtime_events::{SESSION_ID_COUNTER, SESSION_ID_SEED};
-use crate::{rate_limit, server_metrics, session_registry};
+use crate::{rate_limit, server_metrics};
 use std::sync::Arc;
 use std::sync::atomic::Ordering;
 
@@ -10,6 +11,7 @@ use std::sync::atomic::Ordering;
 /// path via `release()`, or on an unwind or abort via `Drop`. Held from the
 /// moment the slots are taken, before there is a session to register.
 pub(crate) struct SessionCounters {
+    pub(crate) engine: EngineRef,
     pub(crate) id: Arc<str>,
     pub(crate) owner_server_id: u64,
     pub(crate) peer_ip: std::net::IpAddr,
@@ -21,6 +23,7 @@ impl SessionCounters {
     /// Takes the `sessions_active` slot of a connection whose per-IP slot is
     /// already held. Also returns how many sessions were active before it.
     pub(super) fn take(
+        engine: EngineRef,
         owner_server_id: u64,
         peer_ip: std::net::IpAddr,
         metrics: Arc<server_metrics::ServerMetrics>,
@@ -32,6 +35,7 @@ impl SessionCounters {
         .into();
         let previous = metrics.sessions_active.fetch_add(1, Ordering::SeqCst);
         let counters = Self {
+            engine,
             id,
             owner_server_id,
             peer_ip,
@@ -46,7 +50,7 @@ impl SessionCounters {
             return;
         }
         self.released = true;
-        session_registry::remove(&self.id);
+        self.engine.sessions.remove(&self.id);
         rate_limit::release_per_ip_session(self.owner_server_id, self.peer_ip);
         self.metrics.sessions_active.fetch_sub(1, Ordering::SeqCst);
     }

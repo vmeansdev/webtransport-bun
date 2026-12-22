@@ -82,6 +82,7 @@ fn idle_retirement_requires_an_expired_wait_and_an_empty_queue() {
         "spurious wake keeps the worker"
     );
     queue.jobs.push_back(Job {
+        engine: std::sync::Arc::clone(crate::engine::for_tests()),
         owner_server_id: 1,
         targets: vec!["peer".into()],
         payload: Arc::new(vec![1]),
@@ -113,12 +114,21 @@ fn panic_releases_full_queue_and_reports_only_unfinished_targets() {
     let cfg = pacer_config(5000, Some(2), Some(1));
     let q = &pacer().queue;
     q.lock().unwrap().worker = Worker::Recovering;
-    let during = submit(&cfg, 70, vec!["late".into()], vec![9]);
+    let during = submit(
+        crate::engine::for_tests(),
+        &cfg,
+        70,
+        vec!["late".into()],
+        vec![9],
+    );
     assert_eq!(during.codes, [3], "admission during cleanup");
     assert!(q.lock().unwrap().jobs.is_empty());
     q.lock().unwrap().worker = Worker::Running;
     let ids = ["done1", "done2", "done3", "failed", "tail"].map(String::from);
-    assert_eq!(submit(&cfg, 71, ids.to_vec(), vec![1]).sent, 5);
+    assert_eq!(
+        submit(crate::engine::for_tests(), &cfg, 71, ids.to_vec(), vec![1]).sent,
+        5
+    );
     let mut seen = Vec::new();
     let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
         run_with(cfg, |_, id| {
@@ -127,7 +137,14 @@ fn panic_releases_full_queue_and_reports_only_unfinished_targets() {
                 // Three completed, only the first clump released. Refill
                 // those two positions from another owner before unwinding.
                 assert_eq!(
-                    submit(&cfg, 72, vec!["queued1".into(), "queued2".into()], vec![2]).sent,
+                    submit(
+                        crate::engine::for_tests(),
+                        &cfg,
+                        72,
+                        vec!["queued1".into(), "queued2".into()],
+                        vec![2]
+                    )
+                    .sent,
                     2
                 );
                 assert_eq!(q.lock().unwrap().pending_targets, 5);
@@ -158,7 +175,10 @@ fn panic_releases_full_queue_and_reports_only_unfinished_targets() {
         "waiting owner reporting"
     );
     assert_eq!(DEFERRED_FAILURES.load(Ordering::Relaxed), 4);
-    assert_eq!(submit(&cfg, 73, ids.to_vec(), vec![3]).sent, 5);
+    assert_eq!(
+        submit(crate::engine::for_tests(), &cfg, 73, ids.to_vec(), vec![3]).sent,
+        5
+    );
     let deadline = Instant::now() + Duration::from_secs(3);
     while q.lock().unwrap().pending_bytes != 0 {
         assert!(

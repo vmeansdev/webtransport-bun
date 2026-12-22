@@ -4,7 +4,6 @@ use napi::bindgen_prelude::Uint8Array;
 use napi::{Env, JsFunction, JsObject, Result};
 use napi_derive::napi;
 use std::future::Future;
-use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 
 use crate::error::{WtResult, from_reason as wt_from_reason};
@@ -17,8 +16,6 @@ use crate::server::{
 };
 use crate::server_metrics::ServerMetrics;
 use crate::{LogEvent, SessionEvent};
-
-static SERVER_ID_COUNTER: AtomicU64 = AtomicU64::new(1);
 
 #[napi]
 pub struct ServerHandle {
@@ -105,6 +102,7 @@ impl ServerHandle {
         // different bytes. Keep the copy.
         let payload = payload.as_ref().to_vec();
         crate::session::send_datagram_mirror_for_owner(
+            crate::host::sessions(),
             self.core.server_id,
             &targets,
             &payload,
@@ -128,6 +126,7 @@ impl ServerHandle {
         payload: Uint8Array,
     ) -> crate::datagram_mirror_napi::DatagramMirrorAdmission {
         crate::session::send_datagram_mirror_paced_for_owner(
+            crate::host::engine(),
             self.core.server_id,
             targets,
             payload.to_vec(),

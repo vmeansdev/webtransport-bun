@@ -220,7 +220,7 @@ async fn bridges_aborted_at_server_close_report_the_session_closing_not_a_panic(
 
     // Both bridges are parked: one on the peer, one on its next command.
     let mark = report_mark();
-    assert_eq!(crate::server_bridges::abort_owner(owner), 2);
+    assert_eq!(crate::engine::for_tests().bridges.abort_owner(owner), 2);
     assert!(bounded("the reader ends", rx.recv()).await.is_none());
     bounded("the writer hears the abort", async {
         while write_state.fault().is_none() {

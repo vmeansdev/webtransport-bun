@@ -59,6 +59,7 @@ fn spawn_server_instance_binds_ephemeral_port_and_shuts_down() {
         .expect("rt");
     drop(_shutdown);
     let drain = rt.block_on(wait_for_server_drain(
+        crate::engine::for_tests(),
         &metrics,
         server_id,
         CloseDrainTiming {

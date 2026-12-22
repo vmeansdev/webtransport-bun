@@ -6,19 +6,21 @@ impl ServerMetrics {
     /// [`Self::snapshot`] with the process and registry gauges of one server.
     pub(crate) fn snapshot_for_owner(
         &self,
+        engine: &crate::engine::EngineState,
         server_id: u64,
         tls_metrics: crate::server_tls::ResolverMetricsSnapshot,
     ) -> crate::metrics::ServerMetricsSnapshot {
         // First, so the counters read below include the live sessions'
         // receive-buffer evictions it folds in.
-        let quic = crate::session_registry::owner_quic_aggregate(server_id);
+        let quic = engine.sessions.owner_quic_aggregate(server_id);
         let (bidi, uni_send, uni_recv) = crate::client_stream::live_native_stream_handles();
         crate::metrics::ServerMetricsSnapshot {
-            native_session_registry_entries: crate::session_registry::owner_entry_count(server_id)
-                as u32,
-            native_tracked_tasks: crate::spawn_tracked::server_task_count(server_id) as u32,
+            native_session_registry_entries: engine.sessions.owner_entry_count(server_id) as u32,
+            native_tracked_tasks: engine.tasks.server_task_count(server_id) as u32,
             native_rate_limit_entries: crate::rate_limit::owner_entry_count(server_id) as u32,
-            native_async_ops_pending: crate::async_ops::owner_pending(server_id)
+            native_async_ops_pending: engine
+                .async_ops
+                .owner_pending(server_id)
                 .min(u32::MAX as u64) as u32,
             native_bidi_handles_live: bidi as u32,
             native_uni_send_handles_live: uni_send as u32,

@@ -90,7 +90,13 @@ fn the_jobs_target_ids_match_the_admitted_indices() {
     let owner = u64::MAX - 104;
     let targets = ["a", "cc", "ddd", "b", "e"].map(str::to_string);
     pacer().queue.lock().unwrap().worker = Worker::Running;
-    let outcome = submit(&cfg(12, 1), owner, targets.to_vec(), vec![1, 2]);
+    let outcome = submit(
+        crate::engine::for_tests(),
+        &cfg(12, 1),
+        owner,
+        targets.to_vec(),
+        vec![1, 2],
+    );
     let (job, pending, bytes) = {
         let mut queue = pacer().queue.lock().unwrap();
         queue.worker = Worker::Stopped;
@@ -378,6 +384,7 @@ fn a_failed_spawn_admits_nothing_and_leaves_nothing_queued() {
     {
         let mut q = pacer().queue.lock().unwrap();
         q.jobs.push_back(Job {
+            engine: std::sync::Arc::clone(crate::engine::for_tests()),
             owner_server_id: owner,
             targets: vec!["orphan".to_string()],
             payload: Arc::new(vec![1, 2, 3]),
@@ -388,7 +395,13 @@ fn a_failed_spawn_admits_nothing_and_leaves_nothing_queued() {
     }
     let failures_before = THREAD_START_FAILURES.load(Ordering::Relaxed);
     let targets: Vec<String> = (0..5).map(|i| format!("t{i}")).collect();
-    let outcome = submit(&cfg(30_000, 32), owner, targets.clone(), vec![9; 16]);
+    let outcome = submit(
+        crate::engine::for_tests(),
+        &cfg(30_000, 32),
+        owner,
+        targets.clone(),
+        vec![9; 16],
+    );
     FAIL_SPAWN_FOR_TESTS.store(false, Ordering::SeqCst);
 
     assert_eq!(outcome.sent, 0, "nothing is admitted without a worker");
@@ -411,7 +424,13 @@ fn a_submission_admits_the_prefix_that_fits_and_a_failed_spawn_refuses_it_all() 
     let targets: Vec<String> = (0..10).map(|i| format!("p{i}")).collect();
     // A simulated running worker, so the job stays queued for inspection.
     pacer().queue.lock().unwrap().worker = Worker::Running;
-    let outcome = submit(&cfg(12, 1), owner, targets.clone(), vec![1]);
+    let outcome = submit(
+        crate::engine::for_tests(),
+        &cfg(12, 1),
+        owner,
+        targets.clone(),
+        vec![1],
+    );
     let job = {
         let mut queue = pacer().queue.lock().unwrap();
         queue.worker = Worker::Stopped;
@@ -427,7 +446,13 @@ fn a_submission_admits_the_prefix_that_fits_and_a_failed_spawn_refuses_it_all() 
     assert_eq!(job.targets.capacity(), 3, "the refused tail is not kept");
 
     FAIL_SPAWN_FOR_TESTS.store(true, Ordering::SeqCst);
-    let refused = submit(&cfg(12, 1), owner, targets, vec![1]);
+    let refused = submit(
+        crate::engine::for_tests(),
+        &cfg(12, 1),
+        owner,
+        targets,
+        vec![1],
+    );
     FAIL_SPAWN_FOR_TESTS.store(false, Ordering::SeqCst);
     assert_eq!(refused.sent, 0, "a failed spawn refuses every index");
     assert_eq!(refused.failed, (0..10).collect::<Vec<u32>>());
@@ -450,7 +475,13 @@ fn a_submission_starts_a_worker_only_from_stopped() {
 
     set(Worker::Running);
     let before = failures();
-    let joined = submit(&cfg(30_000, 32), owner, pair(), vec![1]);
+    let joined = submit(
+        crate::engine::for_tests(),
+        &cfg(30_000, 32),
+        owner,
+        pair(),
+        vec![1],
+    );
     let joined_failures = failures() - before;
     let joined_worker = worker();
     {
@@ -462,14 +493,26 @@ fn a_submission_starts_a_worker_only_from_stopped() {
 
     set(Worker::Recovering);
     let before = failures();
-    let recovering = submit(&cfg(30_000, 32), owner, pair(), vec![1]);
+    let recovering = submit(
+        crate::engine::for_tests(),
+        &cfg(30_000, 32),
+        owner,
+        pair(),
+        vec![1],
+    );
     let recovering_failures = failures() - before;
     let recovering_worker = worker();
     let recovering_queue = queue_totals();
 
     set(Worker::Stopped);
     let before = failures();
-    let stopped = submit(&cfg(30_000, 32), owner, pair(), vec![1]);
+    let stopped = submit(
+        crate::engine::for_tests(),
+        &cfg(30_000, 32),
+        owner,
+        pair(),
+        vec![1],
+    );
     let stopped_failures = failures() - before;
     FAIL_SPAWN_FOR_TESTS.store(false, Ordering::SeqCst);
 
@@ -499,6 +542,7 @@ fn a_raw_call_past_the_cap_reports_the_tail_instead_of_panicking() {
     let cap = crate::datagram_mirror::DATAGRAM_MIRROR_MAX as usize;
     let targets: Vec<String> = (0..cap + 3).map(|i| format!("t{i}")).collect();
     let outcome = submit(
+        crate::engine::for_tests(),
         &cfg(30_000, 32),
         u64::MAX - 102,
         targets.clone(),
@@ -528,6 +572,7 @@ fn the_paced_mirror_counts_what_it_offers_and_hands_it_to_the_schedule() {
 
     let targets: Vec<String> = (0..cap + 3).map(|i| format!("t{i}")).collect();
     let over_cap = crate::session::send_datagram_mirror_paced_with(
+        crate::engine::for_tests(),
         &cfg(30_000, 32),
         owner,
         targets.clone(),
@@ -536,6 +581,7 @@ fn the_paced_mirror_counts_what_it_offers_and_hands_it_to_the_schedule() {
     );
     let pair = ["a".to_string(), "b".to_string()];
     let small = crate::session::send_datagram_mirror_paced_with(
+        crate::engine::for_tests(),
         &cfg(30_000, 32),
         owner,
         pair.to_vec(),
@@ -689,6 +735,7 @@ fn the_process_configuration_and_priority_have_explicit_defaults() {
         // of a caller's WEBTRANSPORT_PACER_PPS.
         let metrics = crate::server_metrics::ServerMetrics::default();
         let outcome = crate::session::send_datagram_mirror_paced_for_owner(
+            crate::engine::for_tests(),
             42,
             vec!["unknown".into()],
             b"paced".to_vec(),

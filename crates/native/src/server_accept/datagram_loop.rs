@@ -71,6 +71,7 @@ pub(super) fn spawn_datagram_receive_loop(
 ) {
     // The session's connection is `end.conn`; this loop never opens streams.
     let super::session_driver::SessionContext {
+        engine,
         id,
         owner_server_id,
         peer_addr,
@@ -82,10 +83,14 @@ pub(super) fn spawn_datagram_receive_loop(
     } = ctx;
     let peer_ip_for_release = peer_addr.ip();
     spawn_tracked::spawn_tracked(
+        Arc::clone(&engine),
         m_dgram.clone(),
         owner_server_id,
         spawn_tracked::TaskKind::Stream,
-        panic_guard::PanicScope::Session(id.clone()),
+        panic_guard::PanicScope::Session {
+            engine: Arc::clone(&engine),
+            id: id.clone(),
+        },
         async move {
             let conn_dgram = end.conn.clone();
             // This park is counted; a wake that brings no room continues it.

@@ -547,18 +547,25 @@ async fn wait_for_server_drain_aborts_tracked_tasks() {
     let server_id = u64::MAX - 24;
     let metrics = Arc::new(ServerMetrics::default());
     spawn_tracked(
+        std::sync::Arc::clone(crate::engine::for_tests()),
         Arc::clone(&metrics),
         server_id,
         TaskKind::Session,
-        crate::panic_guard::PanicScope::Server(server_id),
+        crate::panic_guard::PanicScope::server_for_tests(server_id),
         async {
             tokio::time::sleep(Duration::from_secs(30)).await;
         },
     );
-    assert_eq!(crate::spawn_tracked::server_task_count(server_id), 1);
+    assert_eq!(
+        crate::engine::for_tests()
+            .tasks
+            .server_task_count(server_id),
+        1
+    );
     // Keep a stale sessions gauge so abort alone cannot clear idle.
     metrics.sessions_active.store(1, Ordering::SeqCst);
     let result = wait_for_server_drain(
+        crate::engine::for_tests(),
         &metrics,
         server_id,
         CloseDrainTiming {
@@ -577,7 +584,12 @@ async fn wait_for_server_drain_aborts_tracked_tasks() {
             .split_whitespace()
             .any(|field| field == "abortedTasks=1")
     );
-    assert_eq!(crate::spawn_tracked::server_task_count(server_id), 0);
+    assert_eq!(
+        crate::engine::for_tests()
+            .tasks
+            .server_task_count(server_id),
+        0
+    );
     tokio::time::timeout(Duration::from_secs(2), async {
         while metrics.session_tasks_active.load(Ordering::Acquire) != 0 {
             tokio::task::yield_now().await;
@@ -614,6 +626,7 @@ async fn a_clean_close_waits_for_the_socket_at_most_its_limit_and_notes_it_once(
     let (tx, mut rx) = tokio::sync::mpsc::channel(8);
     let started = tokio::time::Instant::now();
     let result = wait_for_server_drain(
+        crate::engine::for_tests(),
         &metrics,
         u64::MAX - 40,
         CloseDrainTiming::production(),
@@ -643,6 +656,7 @@ async fn a_clean_close_returns_at_the_poll_after_the_socket_goes() {
         let metrics = Arc::clone(&metrics);
         async move {
             wait_for_server_drain(
+                crate::engine::for_tests(),
                 &metrics,
                 u64::MAX - 41,
                 CloseDrainTiming::production(),
@@ -672,7 +686,14 @@ async fn the_socket_wait_never_outlasts_the_current_phase_deadline() {
         ..CloseDrainTiming::production()
     };
     assert_eq!(
-        wait_for_server_drain(&metrics, u64::MAX - 42, timing, &None).await,
+        wait_for_server_drain(
+            crate::engine::for_tests(),
+            &metrics,
+            u64::MAX - 42,
+            timing,
+            &None
+        )
+        .await,
         None
     );
     let waited = started.elapsed();
@@ -689,16 +710,18 @@ async fn after_an_abort_close_returns_at_the_first_idle_poll_without_the_socket_
     let metrics = Arc::new(ServerMetrics::default());
     let _held = hold_socket(&metrics);
     spawn_tracked(
+        std::sync::Arc::clone(crate::engine::for_tests()),
         Arc::clone(&metrics),
         server_id,
         TaskKind::Session,
-        crate::panic_guard::PanicScope::Server(server_id),
+        crate::panic_guard::PanicScope::server_for_tests(server_id),
         async {
             tokio::time::sleep(Duration::from_secs(30)).await;
         },
     );
     let started = std::time::Instant::now();
     let result = wait_for_server_drain(
+        crate::engine::for_tests(),
         &metrics,
         server_id,
         CloseDrainTiming {
@@ -724,6 +747,7 @@ async fn wait_for_server_drain_returns_immediately_when_already_idle() {
     let server_id = u64::MAX - 2;
     let metrics = ServerMetrics::default();
     let result = wait_for_server_drain(
+        crate::engine::for_tests(),
         &metrics,
         server_id,
         CloseDrainTiming {
@@ -752,6 +776,7 @@ async fn wait_for_server_drain_clears_when_gauges_drop_during_grace() {
         metrics_c.sessions_active.store(0, Ordering::SeqCst);
     });
     let result = wait_for_server_drain(
+        crate::engine::for_tests(),
         &metrics,
         server_id,
         CloseDrainTiming {
@@ -774,11 +799,17 @@ async fn stale_gauges_without_tracked_tasks_time_out_after_abort_phase() {
     metrics.session_tasks_active.store(1, Ordering::Relaxed);
     metrics.stream_tasks_active.store(2, Ordering::Relaxed);
     metrics.sessions_active.store(3, Ordering::Relaxed);
-    assert_eq!(crate::spawn_tracked::server_task_count(server_id), 0);
+    assert_eq!(
+        crate::engine::for_tests()
+            .tasks
+            .server_task_count(server_id),
+        0
+    );
 
     let result = tokio::time::timeout(
         Duration::from_millis(100),
         wait_for_server_drain(
+            crate::engine::for_tests(),
             &metrics,
             server_id,
             CloseDrainTiming {
@@ -848,7 +879,7 @@ async fn drain_waits_for_accept_exit_after_abort_handle_removal() {
     let started = tokio::time::Instant::now();
     let error = tokio::time::timeout(
         Duration::from_secs(11),
-        wait_for_server_drain(&metrics, owner, timing, &None),
+        wait_for_server_drain(crate::engine::for_tests(), &metrics, owner, timing, &None),
     )
     .await
     .expect("drain must finish within both phases")
@@ -870,7 +901,7 @@ async fn drain_waits_for_accept_exit_after_abort_handle_removal() {
     assert_eq!(
         tokio::time::timeout(
             Duration::from_millis(1),
-            wait_for_server_drain(&metrics, owner, timing, &None)
+            wait_for_server_drain(crate::engine::for_tests(), &metrics, owner, timing, &None)
         )
         .await,
         Ok(None)
@@ -879,17 +910,23 @@ async fn drain_waits_for_accept_exit_after_abort_handle_removal() {
 
 #[tokio::test(start_paused = true)]
 async fn drain_reports_pending_operations_by_lane_until_last_guard_drops() {
-    use crate::async_ops::{AsyncOpGuard, AsyncOpKind, owner_ops};
+    use crate::async_ops::{AsyncOpGuard, AsyncOpKind};
     let owner = u64::MAX - 871;
     let metrics = ServerMetrics::default();
-    let ops = owner_ops(owner);
+    let ops = crate::engine::for_tests().async_ops.owner_ops(owner);
     let datagram = AsyncOpGuard::new(&ops, AsyncOpKind::Datagram);
     let streams = [(); 2].map(|_| AsyncOpGuard::new(&ops, AsyncOpKind::Stream));
     let lifecycle = [(); 3].map(|_| AsyncOpGuard::new(&ops, AsyncOpKind::Lifecycle));
     let drain = || {
         tokio::time::timeout(
             Duration::from_secs(11),
-            wait_for_server_drain(&metrics, owner, CloseDrainTiming::production(), &None),
+            wait_for_server_drain(
+                crate::engine::for_tests(),
+                &metrics,
+                owner,
+                CloseDrainTiming::production(),
+                &None,
+            ),
         )
     };
     let error = drain()
@@ -1329,21 +1366,28 @@ async fn handshake_deadline_bound_succeeds_before_expiry() {
 
 #[tokio::test(start_paused = true)]
 async fn after_an_abort_close_returns_at_the_first_idle_poll_without_the_socket_wait_safety() {
-    use crate::spawn_tracked::{TaskKind, server_task_count, spawn_tracked};
+    use crate::spawn_tracked::{TaskKind, spawn_tracked};
     let server_id = u64::MAX - 43001;
     let metrics = Arc::new(ServerMetrics::default());
     let held = hold_socket(&metrics);
     spawn_tracked(
+        std::sync::Arc::clone(crate::engine::for_tests()),
         Arc::clone(&metrics),
         server_id,
         TaskKind::Session,
-        crate::panic_guard::PanicScope::Server(server_id),
+        crate::panic_guard::PanicScope::server_for_tests(server_id),
         std::future::pending::<()>(),
     );
-    assert_eq!(server_task_count(server_id), 1);
+    assert_eq!(
+        crate::engine::for_tests()
+            .tasks
+            .server_task_count(server_id),
+        1
+    );
     let started = tokio::time::Instant::now();
     let poll_interval = Duration::from_millis(1);
     let result = wait_for_server_drain(
+        crate::engine::for_tests(),
         &metrics,
         server_id,
         CloseDrainTiming {
@@ -1357,7 +1401,12 @@ async fn after_an_abort_close_returns_at_the_first_idle_poll_without_the_socket_
     .await;
     assert_eq!(result, None);
     assert_eq!(started.elapsed(), poll_interval);
-    assert_eq!(server_task_count(server_id), 0);
+    assert_eq!(
+        crate::engine::for_tests()
+            .tasks
+            .server_task_count(server_id),
+        0
+    );
     assert_eq!(metrics.session_tasks_active.load(Ordering::Relaxed), 0);
     drop(held);
 }

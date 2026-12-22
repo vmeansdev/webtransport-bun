@@ -270,6 +270,7 @@ fn server_udp_send_buffer_rejects_out_of_range_or_non_decimal_values() {
 fn counters(metrics: &Arc<ServerMetrics>, id: &str) -> SessionCounters {
     metrics.sessions_active.fetch_add(1, Ordering::SeqCst);
     SessionCounters {
+        engine: std::sync::Arc::clone(crate::engine::for_tests()),
         id: id.into(),
         owner_server_id: u64::MAX - 7,
         peer_ip: std::net::IpAddr::from([127, 0, 0, 1]),

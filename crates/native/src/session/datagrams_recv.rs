@@ -83,6 +83,7 @@ pub(super) async fn read_datagram_batch_from_state(
 }
 
 pub(crate) async fn read_datagram_batch_for_session(
+    sessions: &SessionRegistry,
     id: &str,
     max: u32,
 ) -> WtResult<Option<Vec<bytes::Bytes>>> {
@@ -90,7 +91,7 @@ pub(crate) async fn read_datagram_batch_for_session(
         rx: dgram_rx,
         closed: lifecycle_closed,
         closed_notify: lifecycle_notify,
-    }) = session_registry::get_datagram_read_state(id)
+    }) = sessions.get_datagram_read_state(id)
     else {
         return Ok(None);
     };
@@ -99,12 +100,15 @@ pub(crate) async fn read_datagram_batch_for_session(
 
 /// The one-datagram lane: the batch read with `max = 1`, without the batch's
 /// allocation on every datagram.
-pub(crate) async fn read_datagram_for_session(id: &str) -> WtResult<Option<bytes::Bytes>> {
+pub(crate) async fn read_datagram_for_session(
+    sessions: &SessionRegistry,
+    id: &str,
+) -> WtResult<Option<bytes::Bytes>> {
     let Some(session_registry::DatagramReadState {
         rx: dgram_rx,
         closed: lifecycle_closed,
         closed_notify: lifecycle_notify,
-    }) = session_registry::get_datagram_read_state(id)
+    }) = sessions.get_datagram_read_state(id)
     else {
         return Ok(None);
     };
@@ -161,6 +165,7 @@ fn discard_ready(
 }
 
 pub(crate) async fn discard_datagram_for_session(
+    sessions: &SessionRegistry,
     id: &str,
     timeout: Option<Duration>,
 ) -> WtResult<Option<bool>> {
@@ -168,7 +173,7 @@ pub(crate) async fn discard_datagram_for_session(
         rx: dgram_rx,
         closed: lifecycle_closed,
         closed_notify: lifecycle_notify,
-    }) = session_registry::get_datagram_read_state(id)
+    }) = sessions.get_datagram_read_state(id)
     else {
         return Ok(None);
     };
@@ -222,6 +227,7 @@ pub(crate) async fn discard_datagram_for_session(
 /// the same channel ownership and reservation-release semantics as the single
 /// item helper above.
 pub(crate) async fn discard_datagrams_for_session(
+    sessions: &SessionRegistry,
     id: &str,
     timeout: Option<Duration>,
 ) -> WtResult<Option<u64>> {
@@ -229,7 +235,7 @@ pub(crate) async fn discard_datagrams_for_session(
         rx: dgram_rx,
         closed: lifecycle_closed,
         closed_notify: lifecycle_notify,
-    }) = session_registry::get_datagram_read_state(id)
+    }) = sessions.get_datagram_read_state(id)
     else {
         return Ok(None);
     };

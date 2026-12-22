@@ -1,6 +1,7 @@
 //! Panic containment: wrap Rust entrypoints so wtransport/quinn panics
 //! never take down the Bun process. Translate to E_INTERNAL + log.
 
+use crate::engine::EngineRef;
 use crate::error::{WtError, WtResult};
 use std::panic::{self, AssertUnwindSafe};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -109,13 +110,33 @@ where
 /// proportional to what the task could have corrupted: never the whole process.
 pub enum PanicScope {
     /// Close a single server-side session (stream/session-scoped tasks).
-    Session(std::sync::Arc<str>),
+    Session {
+        engine: EngineRef,
+        id: std::sync::Arc<str>,
+    },
     /// Close every session owned by one server instance (accept-loop tasks).
-    Server(u64),
+    Server { engine: EngineRef, owner: u64 },
     /// Close a specific connection (client-side tasks).
     Conn(wtransport::Connection),
     /// Nothing to tear down beyond the task itself; log only.
     LogOnly,
+}
+
+#[cfg(test)]
+impl PanicScope {
+    pub(crate) fn server_for_tests(owner: u64) -> Self {
+        Self::Server {
+            engine: std::sync::Arc::clone(crate::engine::for_tests()),
+            owner,
+        }
+    }
+
+    pub(crate) fn session_for_tests(id: &str) -> Self {
+        Self::Session {
+            engine: std::sync::Arc::clone(crate::engine::for_tests()),
+            id: id.into(),
+        }
+    }
 }
 
 /// Spawn a Tokio task that touches QUIC. Panics in the task are contained:
@@ -140,11 +161,13 @@ where
 /// `WEBTRANSPORT_VERBOSE_PANICS=1` asks for it, else a one-line notice.
 pub(crate) fn report_contained_panic(scope: PanicScope, error: &tokio::task::JoinError) {
     match scope {
-        PanicScope::Session(id) => {
-            crate::session_registry::abort_session(&id, 0, b"panic teardown");
+        PanicScope::Session { engine, id } => {
+            engine.sessions.abort_session(&id, 0, b"panic teardown");
         }
-        PanicScope::Server(owner) => {
-            crate::session_registry::close_all_for_owner(owner, 0, b"panic teardown");
+        PanicScope::Server { engine, owner } => {
+            engine
+                .sessions
+                .close_all_for_owner(owner, 0, b"panic teardown");
         }
         PanicScope::Conn(conn) => {
             conn.close(wtransport::VarInt::from_u32(0), b"panic teardown");

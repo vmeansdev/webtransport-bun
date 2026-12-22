@@ -253,15 +253,16 @@ where
 /// Native direct mode drains future streams in the QUIC accept loop; only
 /// handles already queued at the mode switch cross this function.
 pub(crate) async fn discard_bidi_streams_for_session(
+    sessions: &SessionRegistry,
     id: &str,
     timeout: Option<Duration>,
 ) -> WtResult<Option<u64>> {
     let deadline = timeout.map(|limit| Instant::now() + limit);
-    let Some(state) = session_registry::enable_bidi_discard(id) else {
+    let Some(state) = sessions.enable_bidi_discard(id) else {
         return Ok(None);
     };
     let Some(session_registry::StreamAcceptState { bidi_rx, .. }) =
-        session_registry::get_stream_accept_state(id)
+        sessions.get_stream_accept_state(id)
     else {
         return Ok(None);
     };
@@ -276,15 +277,16 @@ pub(crate) async fn discard_bidi_streams_for_session(
 
 /// Consume accepted uni streams without crossing the N-API wrapper boundary.
 pub(crate) async fn discard_uni_streams_for_session(
+    sessions: &SessionRegistry,
     id: &str,
     timeout: Option<Duration>,
 ) -> WtResult<Option<u64>> {
     let deadline = timeout.map(|limit| Instant::now() + limit);
-    let Some(state) = session_registry::enable_uni_discard(id) else {
+    let Some(state) = sessions.enable_uni_discard(id) else {
         return Ok(None);
     };
     let Some(session_registry::StreamAcceptState { uni_rx, .. }) =
-        session_registry::get_stream_accept_state(id)
+        sessions.get_stream_accept_state(id)
     else {
         return Ok(None);
     };

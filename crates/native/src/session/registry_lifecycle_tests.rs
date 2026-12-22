@@ -6,10 +6,11 @@ use super::*;
 // The native server's transport watcher still cleans up its own session ID.
 fn register_for_close_test(session: &LoopbackSession, owner: u64) -> String {
     let id = format!("registry-{owner}-{}", session.id);
-    let conn = session_registry::get(&session.id)
+    let conn = crate::session_registry::for_tests()
+        .get(&session.id)
         .expect("live session")
         .conn;
-    session_registry::insert(
+    crate::session_registry::for_tests().insert(
         id.clone(),
         owner,
         conn,
@@ -26,11 +27,16 @@ async fn locally_closed_registry_entry_is_owned_until_transport_cleanup() {
     tokio::time::timeout(Duration::from_secs(5), async {
         let session = start_loopback_session(unique_registry_owner()).await;
         let id = register_for_close_test(&session, owner);
-        session_registry::close_session(&id, 7, "done");
-        assert!(session_registry::get(&id).is_none());
-        assert_eq!(session_registry::owner_entry_count(owner), 1);
-        session_registry::close_all_for_owner(owner, 3993, b"shutdown");
-        session_registry::wait_for_owner_closes(owner).await;
+        crate::session_registry::for_tests().close_session(&id, 7, "done");
+        assert!(crate::session_registry::for_tests().get(&id).is_none());
+        assert_eq!(
+            crate::session_registry::for_tests().owner_entry_count(owner),
+            1
+        );
+        crate::session_registry::for_tests().close_all_for_owner(owner, 3993, b"shutdown");
+        crate::session_registry::for_tests()
+            .wait_for_owner_closes(owner)
+            .await;
         match session.conn.accept_bi().await.unwrap_err() {
             wtransport::error::ConnectionError::ApplicationClosed(close) => {
                 assert_eq!(close.code().into_inner(), 7);
@@ -38,9 +44,12 @@ async fn locally_closed_registry_entry_is_owned_until_transport_cleanup() {
             }
             other => panic!("expected application close, got {other:?}"),
         }
-        session_registry::remove(&id);
-        session_registry::close_session(&id, 9, "later");
-        assert_eq!(session_registry::owner_entry_count(owner), 0);
+        crate::session_registry::for_tests().remove(&id);
+        crate::session_registry::for_tests().close_session(&id, 9, "later");
+        assert_eq!(
+            crate::session_registry::for_tests().owner_entry_count(owner),
+            0
+        );
     })
     .await
     .expect("registry close and cleanup must finish");
@@ -54,10 +63,15 @@ async fn endpoint_shutdown_claims_live_sessions_before_waiting_for_local_closes(
         let id = register_for_close_test(&session, owner);
         // The accept loop can observe the shutdown signal before the N-API
         // close call has finished its sweep. Give it the first turn.
-        session_registry::wait_for_owner_closes(owner).await;
-        assert!(session_registry::get(&id).is_none());
-        session_registry::close_session(&id, 7, "too late");
-        assert_eq!(session_registry::owner_entry_count(owner), 0);
+        crate::session_registry::for_tests()
+            .wait_for_owner_closes(owner)
+            .await;
+        assert!(crate::session_registry::for_tests().get(&id).is_none());
+        crate::session_registry::for_tests().close_session(&id, 7, "too late");
+        assert_eq!(
+            crate::session_registry::for_tests().owner_entry_count(owner),
+            0
+        );
         match session.conn.closed().await {
             wtransport::error::ConnectionError::ApplicationClosed(close) => {
                 assert_eq!(close.code().into_inner(), 3993);
@@ -76,7 +90,7 @@ async fn racing_local_close_and_peer_cleanup_leave_no_registry_owner() {
     tokio::time::timeout(Duration::from_secs(5), async {
         let session = start_loopback_session(unique_registry_owner()).await;
         let id = register_for_close_test(&session, owner);
-        let conn = session_registry::get(&id).unwrap().conn;
+        let conn = crate::session_registry::for_tests().get(&id).unwrap().conn;
         session.conn.close_session(8, "peer done");
         conn.session_ended().await;
 
@@ -88,13 +102,16 @@ async fn racing_local_close_and_peer_cleanup_leave_no_registry_owner() {
             let start = Arc::clone(&start);
             async move {
                 start.wait().await;
-                session_registry::close_session(&id, 7, "done");
+                crate::session_registry::for_tests().close_session(&id, 7, "done");
             }
         });
         start.wait().await;
-        session_registry::remove(&id);
+        crate::session_registry::for_tests().remove(&id);
         local.await.unwrap();
-        assert_eq!(session_registry::owner_entry_count(owner), 0);
+        assert_eq!(
+            crate::session_registry::for_tests().owner_entry_count(owner),
+            0
+        );
     })
     .await
     .expect("both close paths must finish");
@@ -106,9 +123,12 @@ async fn forced_abort_releases_a_connection_flushing_a_local_close() {
     tokio::time::timeout(Duration::from_secs(5), async {
         let session = start_loopback_session(unique_registry_owner()).await;
         let id = register_for_close_test(&session, owner);
-        session_registry::close_session(&id, 7, "done");
-        session_registry::abort_session(&id, 0, b"forced teardown");
-        assert_eq!(session_registry::owner_entry_count(owner), 0);
+        crate::session_registry::for_tests().close_session(&id, 7, "done");
+        crate::session_registry::for_tests().abort_session(&id, 0, b"forced teardown");
+        assert_eq!(
+            crate::session_registry::for_tests().owner_entry_count(owner),
+            0
+        );
         session.conn.closed().await;
     })
     .await
@@ -134,7 +154,7 @@ async fn closing_during_accepted_dispatch_still_delivers_the_closed_event() {
                 panic!("expected Accepted first, got {event:?}");
             };
             // The producer has published Accepted and has not returned from send.
-            session_registry::close_session(&session.id, 7, "done");
+            crate::session_registry::for_tests().close_session(&session.id, 7, "done");
             self.accepted
                 .lock()
                 .unwrap()
@@ -179,7 +199,10 @@ async fn closing_during_accepted_dispatch_still_delivers_the_closed_event() {
         }
         let event = std::future::poll_fn(|cx| observer.events.lock().unwrap().poll_recv(cx)).await;
         assert!(matches!(event, Some(SessionEvent::Closed { id: closed, .. }) if closed == id));
-        assert_eq!(session_registry::owner_entry_count(owner), 0);
+        assert_eq!(
+            crate::session_registry::for_tests().owner_entry_count(owner),
+            0
+        );
         assert_eq!(metrics.sessions_active.load(Ordering::SeqCst), 0);
     })
     .await
@@ -215,7 +238,9 @@ async fn close_after_datagram_delivery_stops(peer_closes: bool) {
         // A local close drops the delivery receiver while its capsule is still
         // flushing. Stage those two events separately with a datagram in between.
         let session_registry::DatagramReadState { rx: datagrams, .. } =
-            session_registry::get_datagram_read_state(&session.id).unwrap();
+            crate::session_registry::for_tests()
+                .get_datagram_read_state(&session.id)
+                .unwrap();
         datagrams.lock().await.close();
         client.send_datagram(b"one").unwrap();
         while metrics.datagrams_in.load(Ordering::Relaxed) == 0 {
@@ -231,7 +256,7 @@ async fn close_after_datagram_delivery_stops(peer_closes: bool) {
         if peer_closes {
             client.close_session(8, "peer finished");
         } else {
-            session_registry::close_session(&session.id, 7, "done");
+            crate::session_registry::for_tests().close_session(&session.id, 7, "done");
             drop(shutdown);
             match client.accept_bi().await.unwrap_err() {
                 wtransport::error::ConnectionError::ApplicationClosed(close) => {
@@ -254,7 +279,10 @@ async fn close_after_datagram_delivery_stops(peer_closes: bool) {
                 "server shutdown must stay prompt"
             );
         }
-        assert_eq!(session_registry::owner_entry_count(owner), 0);
+        assert_eq!(
+            crate::session_registry::for_tests().owner_entry_count(owner),
+            0
+        );
     })
     .await
     .expect("datagram and close events must finish");
@@ -266,9 +294,16 @@ async fn panic_watcher_isolates_live_sessions_by_scope() {
     use crate::spawn_tracked::{TaskKind, spawn_with_watcher};
     async fn panic_at(owner: u64, scope: PanicScope) {
         let metrics = Arc::new(crate::server_metrics::ServerMetrics::default());
-        spawn_with_watcher(metrics, owner, TaskKind::Stream, scope, async {
-            panic!("scope test");
-        })
+        spawn_with_watcher(
+            std::sync::Arc::clone(crate::engine::for_tests()),
+            metrics,
+            owner,
+            TaskKind::Stream,
+            scope,
+            async {
+                panic!("scope test");
+            },
+        )
         .await
         .expect("watcher must survive task panic");
     }
@@ -295,7 +330,7 @@ async fn panic_watcher_isolates_live_sessions_by_scope() {
         impl Drop for Cleanup {
             fn drop(&mut self) {
                 for id in &self.0 {
-                    session_registry::remove(id);
+                    crate::session_registry::for_tests().remove(id);
                 }
             }
         }
@@ -309,27 +344,27 @@ async fn panic_watcher_isolates_live_sessions_by_scope() {
         assert_eq!(reaps(), [0; 4], "log-only must not reap");
         for id in [&a, &b, &c, &control.id] {
             assert!(
-                session_registry::get(id).is_some(),
+                crate::session_registry::for_tests().get(id).is_some(),
                 "log-only affected {id}"
             );
         }
-        panic_at(owner, PanicScope::Session(a.clone().into())).await;
+        panic_at(owner, PanicScope::session_for_tests(&a)).await;
         assert!(
-            session_registry::get(&a).is_none(),
+            crate::session_registry::for_tests().get(&a).is_none(),
             "session panic must remove target"
         );
         for id in [&b, &c, &control.id] {
             assert!(
-                session_registry::get(id).is_some(),
+                crate::session_registry::for_tests().get(id).is_some(),
                 "session panic affected {id}"
             );
         }
         verify_close(&target).await;
         assert_eq!(reaps(), [0; 4], "session panic must not count as shutdown");
-        panic_at(owner, PanicScope::Server(owner)).await;
+        panic_at(owner, PanicScope::server_for_tests(owner)).await;
         for id in [&b, &c] {
             assert!(
-                session_registry::get(id).is_none(),
+                crate::session_registry::for_tests().get(id).is_none(),
                 "server panic must remove each sibling"
             );
         }
@@ -340,7 +375,10 @@ async fn panic_watcher_isolates_live_sessions_by_scope() {
             [0, 1, 1, 0],
             "server panic must reap each owned live session once"
         );
-        assert_eq!(session_registry::owner_of(&control.id), Some(other_owner));
+        assert_eq!(
+            crate::session_registry::for_tests().owner_of(&control.id),
+            Some(other_owner)
+        );
         control
             .conn
             .send_datagram(vec![7])

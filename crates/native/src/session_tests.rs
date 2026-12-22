@@ -330,27 +330,43 @@ async fn discard_streams_is_bounded_by_a_parked_accept_pull() {
 #[tokio::test(flavor = "current_thread")]
 async fn native_helpers_are_null_for_an_unknown_session() {
     assert_eq!(
-        discard_bidi_streams_for_session("missing-discard", None)
-            .await
-            .unwrap(),
+        discard_bidi_streams_for_session(
+            crate::session_registry::for_tests(),
+            "missing-discard",
+            None
+        )
+        .await
+        .unwrap(),
         None
     );
     assert_eq!(
-        discard_uni_streams_for_session("missing-discard", Some(Duration::from_millis(10)))
-            .await
-            .unwrap(),
+        discard_uni_streams_for_session(
+            crate::session_registry::for_tests(),
+            "missing-discard",
+            Some(Duration::from_millis(10))
+        )
+        .await
+        .unwrap(),
         None
     );
     assert_eq!(
-        discard_datagram_for_session("missing-discard", None)
-            .await
-            .unwrap(),
+        discard_datagram_for_session(
+            crate::session_registry::for_tests(),
+            "missing-discard",
+            None
+        )
+        .await
+        .unwrap(),
         None
     );
     assert_eq!(
-        discard_datagrams_for_session("missing-discard", None)
-            .await
-            .unwrap(),
+        discard_datagrams_for_session(
+            crate::session_registry::for_tests(),
+            "missing-discard",
+            None
+        )
+        .await
+        .unwrap(),
         None
     );
 }
@@ -565,11 +581,19 @@ fn handle_metrics_keep_the_retained_block_once_the_registry_entry_is_gone() {
     let retained = Arc::new(SessionMetrics::default());
     retained.datagrams_out.store(3, Ordering::Relaxed);
     retained.datagrams_in.store(2, Ordering::Relaxed);
-    let snap = session_metrics_for_handle(Some(&retained), "closed-and-removed");
+    let snap = session_metrics_for_handle(
+        crate::session_registry::for_tests(),
+        Some(&retained),
+        "closed-and-removed",
+    );
     assert_eq!(snap.datagrams_out, 3);
     assert_eq!(snap.datagrams_in, 2);
 
-    let unresolved = session_metrics_for_handle(None, "closed-and-removed");
+    let unresolved = session_metrics_for_handle(
+        crate::session_registry::for_tests(),
+        None,
+        "closed-and-removed",
+    );
     assert_eq!(unresolved.datagrams_out, 0);
 }
 
@@ -673,6 +697,7 @@ async fn wait_capacity_with_timeout_unknown_session_is_closed() {
     let err = tokio::time::timeout(
         Duration::from_secs(1),
         wait_session_stream_capacity(
+            crate::session_registry::for_tests(),
             "no-such-session".into(),
             30,
             crate::client_stream::StreamKind::Bidi,
@@ -823,7 +848,7 @@ fn admitted_batch(
     prepared: &crate::datagram_batch::PreparedBatch,
 ) -> Option<session_registry::SendLinePlace> {
     let charge = crate::datagram_batch::batch_charge(prepared.items.iter().map(Vec::len));
-    begin_datagram_batch(id, charge).expect("batch admitted")
+    begin_datagram_batch(crate::session_registry::for_tests(), id, charge).expect("batch admitted")
 }
 
 fn unique_registry_owner() -> u64 {
@@ -901,7 +926,9 @@ fn start_loopback_server(
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn one_parked_receive_loop_counts_one_skip_however_often_it_wakes() {
     let session = start_loopback_session(unique_registry_owner()).await;
-    let state = session_registry::get_datagram_send_state(&session.id).expect("live session");
+    let state = crate::session_registry::for_tests()
+        .get_datagram_send_state(&session.id)
+        .expect("live session");
     let (metrics, sm, limits) = (&state.metrics, &state.session_metrics, &state.limits);
     let skipped = || metrics.datagrams_skipped_queue_full.load(Ordering::Relaxed);
     let settle = || tokio::time::sleep(Duration::from_millis(30));
@@ -938,34 +965,51 @@ async fn a_payload_over_the_path_maximum_is_refused_and_the_session_keeps_sendin
     let session = start_loopback_session_with(owner, &limits).await;
     let id = session.id.as_str();
     let over = vec![7u8; 20_000];
-    let state = session_registry::get_datagram_send_state(id).expect("live session");
+    let state = crate::session_registry::for_tests()
+        .get_datagram_send_state(id)
+        .expect("live session");
     assert!(state.conn.max_datagram_size().expect("datagrams") < over.len());
 
     assert_eq!(
-        try_send_datagram_for_session(id, &over),
+        try_send_datagram_for_session(crate::session_registry::for_tests(), id, &over),
         Err(SendRefusal::QueueFull),
         "non-parking send"
     );
-    let parked = send_datagram_for_session(id, &over).await.unwrap_err();
+    let parked = send_datagram_for_session(crate::session_registry::for_tests(), id, &over)
+        .await
+        .unwrap_err();
     assert_eq!(parked.to_string(), "E_QUEUE_FULL", "parking send");
     let prepared = crate::datagram_batch::PreparedBatch {
         items: vec![b"first".to_vec(), over.clone(), b"never".to_vec()],
         truncated: None,
     };
     let place = admitted_batch(id, &prepared);
-    let batch = send_datagram_batch_for_session(id, prepared, 0, place).await;
+    let batch = send_datagram_batch_for_session(
+        crate::session_registry::for_tests(),
+        id,
+        prepared,
+        0,
+        place,
+    )
+    .await;
     assert_eq!(
         (batch.sent, batch.code.as_deref()),
         (1, Some("E_QUEUE_FULL"))
     );
-    let mirror = send_datagram_mirror_for_owner(owner, &[id.into()], &over, &session.metrics);
+    let mirror = send_datagram_mirror_for_owner(
+        crate::session_registry::for_tests(),
+        owner,
+        &[id.into()],
+        &over,
+        &session.metrics,
+    );
     assert_eq!(mirror.sent, 0);
 
     // With no budget left a send that could never go out must not wait for it.
     let place = session_registry::SendLinePlace::join(&state.session_metrics);
     assert!(
         matches!(
-            begin_datagram_send(id, &over),
+            begin_datagram_send(crate::session_registry::for_tests(), id, &over),
             super::datagrams_park::DatagramSend::Settled(Err(SendRefusal::QueueFull))
         ),
         "refused at the call, behind a waiting send"
@@ -977,7 +1021,13 @@ async fn a_payload_over_the_path_maximum_is_refused_and_the_session_keeps_sendin
     let batch_place = admitted_batch(id, &prepared);
     let batch = tokio::time::timeout(
         Duration::from_millis(500),
-        send_datagram_batch_for_session(id, prepared, 0, batch_place),
+        send_datagram_batch_for_session(
+            crate::session_registry::for_tests(),
+            id,
+            prepared,
+            0,
+            batch_place,
+        ),
     );
     let batch = batch.await.expect("batch refused without waiting");
     assert_eq!(batch.code.as_deref(), Some("E_QUEUE_FULL"));
@@ -989,12 +1039,14 @@ async fn a_payload_over_the_path_maximum_is_refused_and_the_session_keeps_sendin
             .load(Ordering::Relaxed),
         0
     );
-
     assert_eq!(
         state.session_metrics.queued_bytes.load(Ordering::Relaxed),
         0
     );
-    assert_eq!(try_send_datagram_for_session(id, b"last"), Ok(()));
+    assert_eq!(
+        try_send_datagram_for_session(crate::session_registry::for_tests(), id, b"last"),
+        Ok(())
+    );
     for expected in [b"first".as_slice(), b"last"] {
         let got = tokio::time::timeout(Duration::from_secs(5), session.conn.receive_datagram())
             .await
@@ -1048,7 +1100,7 @@ async fn loopback_over_cap_bidi_refusal_puts_mapped_code_0_on_both_halves() {
         session.metrics.limit_exceeded_count.load(Ordering::Relaxed),
         1
     );
-    session_registry::close_session(&session.id, 0, "done");
+    crate::session_registry::for_tests().close_session(&session.id, 0, "done");
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -1063,9 +1115,13 @@ async fn loopback_stream_discard_drains_real_streams_and_unblocks_parked_accepts
         tx.finish().await.expect("finish");
     }
     assert_eq!(
-        discard_bidi_streams_for_session(&id, Some(Duration::from_millis(1000)))
-            .await
-            .expect("bidi discard"),
+        discard_bidi_streams_for_session(
+            crate::session_registry::for_tests(),
+            &id,
+            Some(Duration::from_millis(1000))
+        )
+        .await
+        .expect("bidi discard"),
         Some(2),
         "both queued bidi streams are consumed without N-API handles"
     );
@@ -1076,9 +1132,13 @@ async fn loopback_stream_discard_drains_real_streams_and_unblocks_parked_accepts
         tx.finish().await.expect("finish");
     }
     assert_eq!(
-        discard_uni_streams_for_session(&id, Some(Duration::from_millis(1000)))
-            .await
-            .expect("uni discard"),
+        discard_uni_streams_for_session(
+            crate::session_registry::for_tests(),
+            &id,
+            Some(Duration::from_millis(1000))
+        )
+        .await
+        .expect("uni discard"),
         Some(2),
         "both queued uni streams are consumed without N-API handles"
     );
@@ -1088,11 +1148,17 @@ async fn loopback_stream_discard_drains_real_streams_and_unblocks_parked_accepts
         closed: lifecycle_closed,
         closed_notify: lifecycle_notify,
         ..
-    } = session_registry::get_stream_accept_state(&id).expect("accept state");
+    } = crate::session_registry::for_tests()
+        .get_stream_accept_state(&id)
+        .expect("accept state");
     let parked_id = id.clone();
-    let parked_bidi = tokio::spawn(async move { accept_bidi_stream_for_session(&parked_id).await });
+    let parked_bidi = tokio::spawn(async move {
+        accept_bidi_stream_for_session(crate::session_registry::for_tests(), &parked_id).await
+    });
     let parked_id = id.clone();
-    let parked_uni = tokio::spawn(async move { accept_uni_stream_for_session(&parked_id).await });
+    let parked_uni = tokio::spawn(async move {
+        accept_uni_stream_for_session(crate::session_registry::for_tests(), &parked_id).await
+    });
     tokio::time::sleep(Duration::from_millis(30)).await;
     lifecycle_closed.store(true, Ordering::Release);
     lifecycle_notify.notify_waiters();
@@ -1114,10 +1180,20 @@ async fn loopback_stream_discard_drains_real_streams_and_unblocks_parked_accepts
     );
 
     // Once closed, further accepts return immediately.
-    assert!(accept_bidi_stream_for_session(&id).await.unwrap().is_none());
-    assert!(accept_uni_stream_for_session(&id).await.unwrap().is_none());
+    assert!(
+        accept_bidi_stream_for_session(crate::session_registry::for_tests(), &id)
+            .await
+            .unwrap()
+            .is_none()
+    );
+    assert!(
+        accept_uni_stream_for_session(crate::session_registry::for_tests(), &id)
+            .await
+            .unwrap()
+            .is_none()
+    );
 
-    session_registry::close_session(&id, 0, "done");
+    crate::session_registry::for_tests().close_session(&id, 0, "done");
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -1137,7 +1213,7 @@ async fn loopback_datagram_discard_and_dead_connection_sends() {
         create_bi_rx: _create_bi_rx,
         create_uni_rx: _create_uni_rx,
         session_metrics: sm,
-    } = session_registry::insert(
+    } = crate::session_registry::for_tests().insert(
         queue_id.clone(),
         server_id,
         session.conn.clone(),
@@ -1164,13 +1240,16 @@ async fn loopback_datagram_discard_and_dead_connection_sends() {
     assert_eq!(sm.queued_bytes.load(Ordering::Acquire), 6);
     assert_eq!(metrics.queued_bytes_global.load(Ordering::Acquire), 6);
     assert_eq!(
-        discard_datagram_for_session(&queue_id, Some(Duration::from_millis(500)))
-            .await
-            .expect("bounded discard"),
+        discard_datagram_for_session(
+            crate::session_registry::for_tests(),
+            &queue_id,
+            Some(Duration::from_millis(500))
+        )
+        .await
+        .expect("bounded discard"),
         Some(true),
         "a bounded discard reports the datagram it dropped"
     );
-
     assert_eq!(
         sm.queued_bytes.load(Ordering::Acquire),
         0,
@@ -1183,7 +1262,7 @@ async fn loopback_datagram_discard_and_dead_connection_sends() {
     assert_eq!(metrics.queued_bytes_global.load(Ordering::Acquire), 14);
     drop(dgram_tx);
     assert_eq!(
-        discard_datagrams_for_session(&queue_id, None)
+        discard_datagrams_for_session(crate::session_registry::for_tests(), &queue_id, None)
             .await
             .expect("unbounded batch discard"),
         Some(2),
@@ -1192,14 +1271,14 @@ async fn loopback_datagram_discard_and_dead_connection_sends() {
     assert_eq!(sm.queued_bytes.load(Ordering::Relaxed), 0);
     assert_eq!(metrics.queued_bytes_global.load(Ordering::Acquire), 0);
     assert_eq!(
-        discard_datagram_for_session(&queue_id, None)
+        discard_datagram_for_session(crate::session_registry::for_tests(), &queue_id, None)
             .await
             .expect("closed single discard"),
         None,
         "a closed queue reports null, not a false drop"
     );
     assert_eq!(
-        discard_datagrams_for_session(&queue_id, None)
+        discard_datagrams_for_session(crate::session_registry::for_tests(), &queue_id, None)
             .await
             .expect("closed batch discard"),
         None,
@@ -1208,7 +1287,7 @@ async fn loopback_datagram_discard_and_dead_connection_sends() {
 
     // A session marked closed fails the capacity reservation before the wire.
     let closed_id = format!("{id}-closed");
-    session_registry::insert(
+    crate::session_registry::for_tests().insert(
         closed_id.clone(),
         server_id,
         session.conn.clone(),
@@ -1219,9 +1298,11 @@ async fn loopback_datagram_discard_and_dead_connection_sends() {
     let session_registry::StreamAcceptState {
         closed: lifecycle_closed,
         ..
-    } = session_registry::get_stream_accept_state(&closed_id).expect("accept state");
+    } = crate::session_registry::for_tests()
+        .get_stream_accept_state(&closed_id)
+        .expect("accept state");
     lifecycle_closed.store(true, Ordering::Release);
-    let err = send_datagram_for_session(&closed_id, b"x")
+    let err = send_datagram_for_session(crate::session_registry::for_tests(), &closed_id, b"x")
         .await
         .unwrap_err();
     assert_eq!(err.to_string(), "E_SESSION_CLOSED");
@@ -1231,7 +1312,7 @@ async fn loopback_datagram_discard_and_dead_connection_sends() {
     let session_registry::InsertedSession {
         session_metrics: dead_sm,
         ..
-    } = session_registry::insert(
+    } = crate::session_registry::for_tests().insert(
         dead_id.clone(),
         server_id,
         session.conn.clone(),
@@ -1240,7 +1321,9 @@ async fn loopback_datagram_discard_and_dead_connection_sends() {
         crate::session_registry::Arrival::Ordinary,
     );
     session.conn.close(wtransport::VarInt::from_u32(0), b"bye");
-    let err = send_datagram_for_session(&dead_id, b"x").await.unwrap_err();
+    let err = send_datagram_for_session(crate::session_registry::for_tests(), &dead_id, b"x")
+        .await
+        .unwrap_err();
     assert_eq!(err.to_string(), "E_SESSION_CLOSED");
     assert_eq!(
         dead_sm.datagrams_out.load(Ordering::Relaxed),
@@ -1253,10 +1336,10 @@ async fn loopback_datagram_discard_and_dead_connection_sends() {
         "a failed send still releases its reservation"
     );
 
-    session_registry::remove(&queue_id);
-    session_registry::remove(&closed_id);
-    session_registry::remove(&dead_id);
-    session_registry::remove(&id);
+    crate::session_registry::for_tests().remove(&queue_id);
+    crate::session_registry::for_tests().remove(&closed_id);
+    crate::session_registry::for_tests().remove(&dead_id);
+    crate::session_registry::for_tests().remove(&id);
 }
 
 /// The two properties that make a batched send safe rather than merely
@@ -1287,7 +1370,7 @@ async fn loopback_datagram_batch_shares_one_deadline_and_reserves_per_element() 
     let session_registry::InsertedSession {
         session_metrics: tight_sm,
         ..
-    } = session_registry::insert(
+    } = crate::session_registry::for_tests().insert(
         tight_id.clone(),
         server_id,
         session.conn.clone(),
@@ -1297,6 +1380,7 @@ async fn loopback_datagram_batch_shares_one_deadline_and_reserves_per_element() 
     );
     let started = std::time::Instant::now();
     let result = send_datagram_batch_for_session(
+        crate::session_registry::for_tests(),
         &tight_id,
         PreparedBatch {
             items: vec![vec![7u8; 100]; 256],
@@ -1338,7 +1422,7 @@ async fn loopback_datagram_batch_shares_one_deadline_and_reserves_per_element() 
     let session_registry::InsertedSession {
         session_metrics: starved_sm,
         ..
-    } = session_registry::insert(
+    } = crate::session_registry::for_tests().insert(
         starved_id.clone(),
         server_id,
         session.conn.clone(),
@@ -1358,6 +1442,7 @@ async fn loopback_datagram_batch_shares_one_deadline_and_reserves_per_element() 
     );
     let started = std::time::Instant::now();
     let result = send_datagram_batch_for_session(
+        crate::session_registry::for_tests(),
         &starved_id,
         PreparedBatch {
             items: vec![vec![7u8; 100]; 32],
@@ -1387,6 +1472,7 @@ async fn loopback_datagram_batch_shares_one_deadline_and_reserves_per_element() 
     // the budget, so a spent budget parks for nothing.
     let started = std::time::Instant::now();
     let later_chunk = send_datagram_batch_for_session(
+        crate::session_registry::for_tests(),
         &starved_id,
         PreparedBatch {
             items: vec![vec![7u8; 100]; 32],
@@ -1421,7 +1507,7 @@ async fn loopback_datagram_batch_shares_one_deadline_and_reserves_per_element() 
     let session_registry::InsertedSession {
         session_metrics: sized_sm,
         ..
-    } = session_registry::insert(
+    } = crate::session_registry::for_tests().insert(
         sized_id.clone(),
         server_id,
         session.conn.clone(),
@@ -1430,6 +1516,7 @@ async fn loopback_datagram_batch_shares_one_deadline_and_reserves_per_element() 
         crate::session_registry::Arrival::Ordinary,
     );
     let result = send_datagram_batch_for_session(
+        crate::session_registry::for_tests(),
         &sized_id,
         PreparedBatch {
             items: vec![vec![1u8; 8], vec![2u8; 8], vec![3u8; 4096], vec![4u8; 8]],
@@ -1451,9 +1538,13 @@ async fn loopback_datagram_batch_shares_one_deadline_and_reserves_per_element() 
     );
     assert_eq!(sized_sm.queued_bytes.load(Ordering::Acquire), 0);
     assert_eq!(metrics.queued_bytes_global.load(Ordering::Acquire), 0);
-    let single = send_datagram_for_session(&sized_id, &vec![3u8; 4096])
-        .await
-        .unwrap_err();
+    let single = send_datagram_for_session(
+        crate::session_registry::for_tests(),
+        &sized_id,
+        &vec![3u8; 4096],
+    )
+    .await
+    .unwrap_err();
     assert_eq!(
         single.to_string().as_str(),
         result.code.as_deref().expect("batch code"),
@@ -1462,6 +1553,7 @@ async fn loopback_datagram_batch_shares_one_deadline_and_reserves_per_element() 
 
     // A missing session is an envelope, never a rejection.
     let gone = send_datagram_batch_for_session(
+        crate::session_registry::for_tests(),
         "missing-batch",
         PreparedBatch {
             items: vec![vec![1u8; 8]],
@@ -1476,10 +1568,10 @@ async fn loopback_datagram_batch_shares_one_deadline_and_reserves_per_element() 
         (0, Some("E_SESSION_CLOSED"))
     );
 
-    session_registry::remove(&tight_id);
-    session_registry::remove(&starved_id);
-    session_registry::remove(&sized_id);
-    session_registry::remove(&id);
+    crate::session_registry::for_tests().remove(&tight_id);
+    crate::session_registry::for_tests().remove(&starved_id);
+    crate::session_registry::for_tests().remove(&sized_id);
+    crate::session_registry::for_tests().remove(&id);
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -1528,13 +1620,14 @@ async fn loopback_covers_datagram_stream_and_stats_paths() {
     let snap = handle.metrics_snapshot().unwrap();
     assert_eq!(snap.streams_active, 0);
 
-    send_datagram_for_session(&id, b"ping")
+    send_datagram_for_session(crate::session_registry::for_tests(), &id, b"ping")
         .await
         .expect("send datagram");
     let oversized = vec![0u8; 10_000];
-    let queue_err = send_datagram_for_session(&id, &oversized)
-        .await
-        .unwrap_err();
+    let queue_err =
+        send_datagram_for_session(crate::session_registry::for_tests(), &id, &oversized)
+            .await
+            .unwrap_err();
     assert_eq!(queue_err.to_string(), "E_QUEUE_FULL");
 
     // The promise-free send: same outcomes, no N-API future, and it does
@@ -1543,16 +1636,20 @@ async fn loopback_covers_datagram_stream_and_stats_paths() {
         .datagram_sends_async
         .load(std::sync::atomic::Ordering::Relaxed);
     assert_eq!(
-        try_send_datagram_for_session(&id, b"sync-ping"),
+        try_send_datagram_for_session(crate::session_registry::for_tests(), &id, b"sync-ping"),
         Ok(()),
         "a send with budget must be served without a promise"
     );
     assert_eq!(
-        try_send_datagram_for_session(&id, &oversized),
+        try_send_datagram_for_session(crate::session_registry::for_tests(), &id, &oversized),
         Err(SendRefusal::QueueFull)
     );
     assert_eq!(
-        try_send_datagram_for_session("missing-loopback", b"x"),
+        try_send_datagram_for_session(
+            crate::session_registry::for_tests(),
+            "missing-loopback",
+            b"x"
+        ),
         Err(SendRefusal::SessionClosed)
     );
     assert_eq!(
@@ -1564,6 +1661,7 @@ async fn loopback_covers_datagram_stream_and_stats_paths() {
     );
 
     wait_session_stream_capacity(
+        crate::session_registry::for_tests(),
         id.clone().into(),
         200,
         crate::client_stream::StreamKind::Bidi,
@@ -1571,6 +1669,7 @@ async fn loopback_covers_datagram_stream_and_stats_paths() {
     .await
     .expect("bidi capacity");
     wait_session_stream_capacity(
+        crate::session_registry::for_tests(),
         id.clone().into(),
         200,
         crate::client_stream::StreamKind::Uni,
@@ -1578,42 +1677,54 @@ async fn loopback_covers_datagram_stream_and_stats_paths() {
     .await
     .expect("uni capacity");
 
-    let _bidi = create_bidi_stream_for_session(&id, crate::session_registry::OpenAttempt::First)
-        .await
-        .expect("create bidi");
-    let _uni = create_uni_stream_for_session(&id, crate::session_registry::OpenAttempt::First)
-        .await
-        .expect("create uni");
+    let _bidi = create_bidi_stream_for_session(
+        crate::session_registry::for_tests(),
+        &id,
+        crate::session_registry::OpenAttempt::First,
+    )
+    .await
+    .expect("create bidi");
+    let _uni = create_uni_stream_for_session(
+        crate::session_registry::for_tests(),
+        &id,
+        crate::session_registry::OpenAttempt::First,
+    )
+    .await
+    .expect("create uni");
 
     // Missing-session paths for accept/read helpers.
     assert!(
-        read_datagram_for_session("missing-loopback")
+        read_datagram_for_session(crate::session_registry::for_tests(), "missing-loopback")
             .await
             .unwrap()
             .is_none()
     );
     assert!(
-        accept_bidi_stream_for_session("missing-loopback")
+        accept_bidi_stream_for_session(crate::session_registry::for_tests(), "missing-loopback")
             .await
             .unwrap()
             .is_none()
     );
     assert!(
-        accept_uni_stream_for_session("missing-loopback")
+        accept_uni_stream_for_session(crate::session_registry::for_tests(), "missing-loopback")
             .await
             .unwrap()
             .is_none()
     );
-    let closed = send_datagram_for_session("missing-loopback", b"x")
-        .await
-        .unwrap_err();
+    let closed = send_datagram_for_session(
+        crate::session_registry::for_tests(),
+        "missing-loopback",
+        b"x",
+    )
+    .await
+    .unwrap_err();
     assert_eq!(closed.to_string(), "E_SESSION_CLOSED");
 
     // A handle keeps its session's 0-RTT state past the registry entry, so
     // a session read for the first time after it ended still says whether
     // it was accepted in 0-RTT and whether its handshake confirmed.
     let early_id = format!("{id}-0rtt");
-    let _early = session_registry::insert(
+    let _early = crate::session_registry::for_tests().insert(
         early_id.clone(),
         server_id,
         client_conn.clone(),
@@ -1624,12 +1735,18 @@ async fn loopback_covers_datagram_stream_and_stats_paths() {
     let early = SessionHandle::new(early_id.clone(), "127.0.0.1".into(), 1);
     assert!(early.has_0rtt());
     assert!(!early.handshake_confirmed());
-    let zero_rtt = session_registry::zero_rtt_state(&early_id).expect("entry");
+    let zero_rtt = crate::session_registry::for_tests()
+        .zero_rtt_state(&early_id)
+        .expect("entry");
     assert_eq!(zero_rtt.get(), session_registry::ZeroRtt::Early);
     zero_rtt.confirm();
     assert_eq!(zero_rtt.get(), session_registry::ZeroRtt::Confirmed);
-    session_registry::remove(&early_id);
-    assert!(session_registry::zero_rtt_state(&early_id).is_none());
+    crate::session_registry::for_tests().remove(&early_id);
+    assert!(
+        crate::session_registry::for_tests()
+            .zero_rtt_state(&early_id)
+            .is_none()
+    );
     assert!(early.has_0rtt());
     assert!(early.handshake_confirmed());
     assert!(!handle.has_0rtt());
@@ -1650,7 +1767,7 @@ async fn loopback_covers_datagram_stream_and_stats_paths() {
         create_bi_rx,
         create_uni_rx,
         session_metrics: sm,
-    } = session_registry::insert(
+    } = crate::session_registry::for_tests().insert(
         client_id.clone(),
         server_id,
         client_conn.clone(),
@@ -1662,19 +1779,27 @@ async fn loopback_covers_datagram_stream_and_stats_paths() {
     drop(create_uni_rx);
     for target in [client_id.as_str(), "missing-create"] {
         assert_eq!(
-            create_bidi_stream_for_session(target, crate::session_registry::OpenAttempt::First)
-                .await
-                .err()
-                .expect("no bidi handler")
-                .to_string(),
+            create_bidi_stream_for_session(
+                crate::session_registry::for_tests(),
+                target,
+                crate::session_registry::OpenAttempt::First
+            )
+            .await
+            .err()
+            .expect("no bidi handler")
+            .to_string(),
             "E_SESSION_CLOSED"
         );
         assert_eq!(
-            create_uni_stream_for_session(target, crate::session_registry::OpenAttempt::First)
-                .await
-                .err()
-                .expect("no uni handler")
-                .to_string(),
+            create_uni_stream_for_session(
+                crate::session_registry::for_tests(),
+                target,
+                crate::session_registry::OpenAttempt::First
+            )
+            .await
+            .err()
+            .expect("no uni handler")
+            .to_string(),
             "E_SESSION_CLOSED"
         );
     }
@@ -1711,16 +1836,17 @@ async fn loopback_covers_datagram_stream_and_stats_paths() {
             .is_ok()
     );
     assert_eq!(
-        try_send_datagram_for_session(&client_id, b"a"),
+        try_send_datagram_for_session(crate::session_registry::for_tests(), &client_id, b"a"),
         Err(SendRefusal::WouldBlock),
         "a send with no budget must decline rather than block the JS thread"
     );
     let async_sends_before_fallback = metrics
         .datagram_sends_async
         .load(std::sync::atomic::Ordering::Relaxed);
-    let timeout_err = send_datagram_for_session(&client_id, b"a")
-        .await
-        .unwrap_err();
+    let timeout_err =
+        send_datagram_for_session(crate::session_registry::for_tests(), &client_id, b"a")
+            .await
+            .unwrap_err();
     assert_eq!(timeout_err.to_string(), "E_BACKPRESSURE_TIMEOUT");
     assert_eq!(
         metrics
@@ -1729,9 +1855,10 @@ async fn loopback_covers_datagram_stream_and_stats_paths() {
         async_sends_before_fallback + 1,
         "the parking send must count itself"
     );
-    let too_large_err = send_datagram_for_session(&client_id, b"ab")
-        .await
-        .unwrap_err();
+    let too_large_err =
+        send_datagram_for_session(crate::session_registry::for_tests(), &client_id, b"ab")
+            .await
+            .unwrap_err();
     assert_eq!(
         too_large_err.to_string(),
         "E_QUEUE_FULL",
@@ -1750,7 +1877,7 @@ async fn loopback_covers_datagram_stream_and_stats_paths() {
         dgram_tx,
         session_metrics: sm,
         ..
-    } = session_registry::insert(
+    } = crate::session_registry::for_tests().insert(
         queued_id.clone(),
         server_id,
         client_conn.clone(),
@@ -1770,7 +1897,7 @@ async fn loopback_covers_datagram_stream_and_stats_paths() {
     let slot = charged(b"queued".to_vec());
     assert_eq!(sm.queued_bytes.load(Ordering::Acquire), 6);
     dgram_tx.send(slot).await.expect("enqueue datagram");
-    let got = read_datagram_for_session(&queued_id)
+    let got = read_datagram_for_session(crate::session_registry::for_tests(), &queued_id)
         .await
         .expect("read")
         .expect("payload");
@@ -1784,7 +1911,7 @@ async fn loopback_covers_datagram_stream_and_stats_paths() {
         .await
         .expect("enqueue discard datagram");
     assert!(
-        discard_datagram_for_session(&queued_id, None)
+        discard_datagram_for_session(crate::session_registry::for_tests(), &queued_id, None)
             .await
             .expect("discard")
             .expect("discard result")
@@ -1801,25 +1928,32 @@ async fn loopback_covers_datagram_stream_and_stats_paths() {
     assert_eq!(sm.queued_bytes.load(Ordering::Acquire), 14);
     assert_eq!(metrics.queued_bytes_global.load(Ordering::Acquire), 14);
     assert_eq!(
-        discard_datagrams_for_session(&queued_id, Some(Duration::from_millis(1)))
-            .await
-            .expect("batch discard")
-            .expect("batch discard result"),
+        discard_datagrams_for_session(
+            crate::session_registry::for_tests(),
+            &queued_id,
+            Some(Duration::from_millis(1))
+        )
+        .await
+        .expect("batch discard")
+        .expect("batch discard result"),
         2
     );
     assert_eq!(sm.queued_bytes.load(Ordering::Relaxed), 0);
     assert_eq!(metrics.queued_bytes_global.load(Ordering::Acquire), 0);
-
     assert_eq!(
-        discard_datagram_for_session(&queued_id, Some(Duration::from_millis(1)))
-            .await
-            .expect("bounded discard"),
+        discard_datagram_for_session(
+            crate::session_registry::for_tests(),
+            &queued_id,
+            Some(Duration::from_millis(1))
+        )
+        .await
+        .expect("bounded discard"),
         Some(false)
     );
 
-    session_registry::remove(&queued_id);
+    crate::session_registry::for_tests().remove(&queued_id);
     // Closed-session path for reserve: mark closed then attempt send.
-    session_registry::abort_session(&client_id, 0, b"closed");
+    crate::session_registry::for_tests().abort_session(&client_id, 0, b"closed");
     // Re-insert for read/accept closed-channel paths.
     let loose = Limits::default();
     let session_registry::InsertedSession {
@@ -1829,7 +1963,7 @@ async fn loopback_covers_datagram_stream_and_stats_paths() {
         create_bi_rx,
         create_uni_rx,
         session_metrics: _sm2,
-    } = session_registry::insert(
+    } = crate::session_registry::for_tests().insert(
         client_id.clone(),
         server_id,
         client_conn.clone(),
@@ -1842,20 +1976,20 @@ async fn loopback_covers_datagram_stream_and_stats_paths() {
     drop(bidi_accept_tx);
     drop(uni_accept_tx);
     assert!(
-        accept_bidi_stream_for_session(&client_id)
+        accept_bidi_stream_for_session(crate::session_registry::for_tests(), &client_id)
             .await
             .unwrap()
             .is_none()
     );
     assert!(
-        accept_uni_stream_for_session(&client_id)
+        accept_uni_stream_for_session(crate::session_registry::for_tests(), &client_id)
             .await
             .unwrap()
             .is_none()
     );
     drop(dgram_tx);
     assert!(
-        read_datagram_for_session(&client_id)
+        read_datagram_for_session(crate::session_registry::for_tests(), &client_id)
             .await
             .unwrap()
             .is_none()
@@ -1864,7 +1998,7 @@ async fn loopback_covers_datagram_stream_and_stats_paths() {
     handle.close(Some(0), Some("done".into())).unwrap();
     drop(_shutdown);
     drop(client_conn);
-    session_registry::remove(&client_id);
+    crate::session_registry::for_tests().remove(&client_id);
 }
 
 // A scheduled task that has not started yet could return EOF on a missing
@@ -1917,7 +2051,7 @@ async fn close_while_parked_wakes_the_legacy_datagram_read() {
         create_bi_rx: _cb,
         create_uni_rx: _cu,
         session_metrics: _sm,
-    } = session_registry::insert(
+    } = crate::session_registry::for_tests().insert(
         id.clone(),
         u64::MAX - 40,
         session.conn.clone(),
@@ -1926,13 +2060,14 @@ async fn close_while_parked_wakes_the_legacy_datagram_read() {
         crate::session_registry::Arrival::Ordinary,
     );
 
-    let got = after_datagram_wake(read_datagram_for_session(&id), || {
-        session_registry::remove(&id)
-    })
+    let got = after_datagram_wake(
+        read_datagram_for_session(crate::session_registry::for_tests(), &id),
+        || crate::session_registry::for_tests().remove(&id),
+    )
     .expect("read");
     assert!(got.is_none(), "a closed session reads as EOF");
 
-    session_registry::close_session(&session.id, 0, "done");
+    crate::session_registry::for_tests().close_session(&session.id, 0, "done");
 }
 
 /// The deadline-free discard drains are N-API futures like any other, so
@@ -1956,7 +2091,7 @@ async fn deadline_free_discards_wake_on_close_not_on_the_last_sender() {
             create_bi_rx: _cb,
             create_uni_rx: _cu,
             session_metrics: _sm,
-        } = session_registry::insert(
+        } = crate::session_registry::for_tests().insert(
             id.clone(),
             server_id,
             session.conn.clone(),
@@ -1966,22 +2101,24 @@ async fn deadline_free_discards_wake_on_close_not_on_the_last_sender() {
         );
 
         let ended_as_eof = if drain {
-            after_datagram_wake(discard_datagrams_for_session(&id, None), || {
-                session_registry::remove(&id)
-            })
+            after_datagram_wake(
+                discard_datagrams_for_session(crate::session_registry::for_tests(), &id, None),
+                || crate::session_registry::for_tests().remove(&id),
+            )
             .expect("bulk")
             .is_none()
         } else {
-            after_datagram_wake(discard_datagram_for_session(&id, None), || {
-                session_registry::remove(&id)
-            })
+            after_datagram_wake(
+                discard_datagram_for_session(crate::session_registry::for_tests(), &id, None),
+                || crate::session_registry::for_tests().remove(&id),
+            )
             .expect("single")
             .is_none()
         };
         assert!(ended_as_eof, "a closed session drains as EOF ({suffix})");
     }
 
-    session_registry::close_session(&session.id, 0, "done");
+    crate::session_registry::for_tests().close_session(&session.id, 0, "done");
 }
 
 /// A datagram queue plus the lifecycle signals a reader parks on, without
@@ -2134,7 +2271,11 @@ async fn batch_read_is_null_for_a_missing_session() {
     assert!(
         tokio::time::timeout(
             Duration::from_secs(1),
-            read_datagram_batch_for_session("missing-batch", 8)
+            read_datagram_batch_for_session(
+                crate::session_registry::for_tests(),
+                "missing-batch",
+                8
+            )
         )
         .await
         .expect("bounded batch lookup")
@@ -2144,7 +2285,11 @@ async fn batch_read_is_null_for_a_missing_session() {
     assert!(
         tokio::time::timeout(
             Duration::from_secs(1),
-            read_datagram_batch_for_session("missing-batch", 0)
+            read_datagram_batch_for_session(
+                crate::session_registry::for_tests(),
+                "missing-batch",
+                0
+            )
         )
         .await
         .expect("bounded batch lookup")
@@ -2206,7 +2351,6 @@ async fn a_held_batch_bounds_in_flight_datagrams_to_one_channel_plus_one_batch()
         ),
         "the channel is full at capacity"
     );
-
     check_charged(2048);
     let batch = queue.read(512).await.expect("a full queue yields a batch");
     assert_eq!(batch.len(), 256, "512 clamps to the 256-item cap");
@@ -2223,7 +2367,6 @@ async fn a_held_batch_bounds_in_flight_datagrams_to_one_channel_plus_one_batch()
         ),
         "the refilled channel is full again"
     );
-
     assert_eq!(
         queue.rx.try_lock().unwrap().len() + batch.len(),
         2048 + 256,
@@ -2256,7 +2399,7 @@ async fn close_while_parked_wakes_the_batch_datagram_read() {
         create_bi_rx: _cb,
         create_uni_rx: _cu,
         session_metrics: _sm,
-    } = session_registry::insert(
+    } = crate::session_registry::for_tests().insert(
         id.clone(),
         server_id,
         session.conn.clone(),
@@ -2265,13 +2408,14 @@ async fn close_while_parked_wakes_the_batch_datagram_read() {
         crate::session_registry::Arrival::Ordinary,
     );
 
-    let got = after_datagram_wake(read_datagram_batch_for_session(&id, 32), || {
-        session_registry::remove(&id)
-    })
+    let got = after_datagram_wake(
+        read_datagram_batch_for_session(crate::session_registry::for_tests(), &id, 32),
+        || crate::session_registry::for_tests().remove(&id),
+    )
     .expect("read");
     assert!(got.is_none(), "a closed session reads as EOF");
 
-    session_registry::close_session(&session.id, 0, "done");
+    crate::session_registry::for_tests().close_session(&session.id, 0, "done");
 }
 
 /// Documented semantic deviation: a closed session discards whatever is
@@ -2287,7 +2431,7 @@ async fn a_closed_session_drops_queued_datagrams_instead_of_draining_them() {
         dgram_tx: legacy_tx,
         session_metrics: legacy_sm,
         ..
-    } = session_registry::insert(
+    } = crate::session_registry::for_tests().insert(
         legacy_id.clone(),
         u64::MAX - 42,
         session.conn.clone(),
@@ -2299,7 +2443,9 @@ async fn a_closed_session_drops_queued_datagrams_instead_of_draining_them() {
         rx: legacy_rx,
         closed: legacy_closed,
         ..
-    } = session_registry::get_datagram_read_state(&legacy_id).expect("read state");
+    } = crate::session_registry::for_tests()
+        .get_datagram_read_state(&legacy_id)
+        .expect("read state");
     assert_eq!(
         legacy_tx.max_capacity(),
         2048,
@@ -2328,7 +2474,7 @@ async fn a_closed_session_drops_queued_datagrams_instead_of_draining_them() {
     legacy_closed.store(true, Ordering::Release);
     let got = tokio::time::timeout(
         Duration::from_secs(1),
-        read_datagram_for_session(&legacy_id),
+        read_datagram_for_session(crate::session_registry::for_tests(), &legacy_id),
     )
     .await
     .expect("a closed session must not park the legacy read")
@@ -2344,7 +2490,7 @@ async fn a_closed_session_drops_queued_datagrams_instead_of_draining_them() {
     );
     assert_eq!(legacy_sm.queued_bytes.load(Ordering::Acquire), 3);
     drop(legacy_rx);
-    session_registry::remove(&legacy_id);
+    crate::session_registry::for_tests().remove(&legacy_id);
     assert_eq!(legacy_sm.queued_bytes.load(Ordering::Acquire), 0);
     assert_eq!(
         session.metrics.queued_bytes_global.load(Ordering::Acquire),
@@ -2356,7 +2502,7 @@ async fn a_closed_session_drops_queued_datagrams_instead_of_draining_them() {
         dgram_tx: batch_tx,
         session_metrics: batch_sm,
         ..
-    } = session_registry::insert(
+    } = crate::session_registry::for_tests().insert(
         batch_id.clone(),
         u64::MAX - 42,
         session.conn.clone(),
@@ -2368,7 +2514,9 @@ async fn a_closed_session_drops_queued_datagrams_instead_of_draining_them() {
         rx: batch_rx,
         closed: batch_closed,
         ..
-    } = session_registry::get_datagram_read_state(&batch_id).expect("read state");
+    } = crate::session_registry::for_tests()
+        .get_datagram_read_state(&batch_id)
+        .expect("read state");
     assert_eq!(
         batch_tx.max_capacity(),
         2048,
@@ -2395,7 +2543,7 @@ async fn a_closed_session_drops_queued_datagrams_instead_of_draining_them() {
     batch_closed.store(true, Ordering::Release);
     let got = tokio::time::timeout(
         Duration::from_secs(1),
-        read_datagram_batch_for_session(&batch_id, 8),
+        read_datagram_batch_for_session(crate::session_registry::for_tests(), &batch_id, 8),
     )
     .await
     .expect("a closed session must not park the batch read")
@@ -2411,14 +2559,14 @@ async fn a_closed_session_drops_queued_datagrams_instead_of_draining_them() {
     );
     assert_eq!(batch_sm.queued_bytes.load(Ordering::Acquire), 3);
     drop(batch_rx);
-    session_registry::remove(&batch_id);
+    crate::session_registry::for_tests().remove(&batch_id);
     assert_eq!(batch_sm.queued_bytes.load(Ordering::Acquire), 0);
     assert_eq!(
         session.metrics.queued_bytes_global.load(Ordering::Acquire),
         0
     );
 
-    session_registry::close_session(&session.id, 0, "done");
+    crate::session_registry::for_tests().close_session(&session.id, 0, "done");
 }
 
 #[test]
@@ -2471,6 +2619,7 @@ async fn loopback_datagram_mirror_and_native_stream_probes_cover_paths_inner() {
 
     // Datagram mirror: hits live session + reports unknown target as E_SESSION_CLOSED.
     let outcome = send_datagram_mirror_for_owner(
+        crate::session_registry::for_tests(),
         owner_id,
         &[id.clone(), "missing-session".to_string()],
         b"mirror-ping",
@@ -2487,14 +2636,18 @@ async fn loopback_datagram_mirror_and_native_stream_probes_cover_paths_inner() {
 
     // Bidi probe: unknown session returns Ok(false); live session echoes probe payload.
     assert!(
-        !handle_bidi_probe_for_session("missing-session")
+        !handle_bidi_probe_for_session(crate::session_registry::for_tests(), "missing-session")
             .await
             .unwrap()
     );
     let (mut bi_tx, mut bi_rx) = conn.open_bi().await.expect("open bi").await.expect("bi");
     bi_tx.write_all(b"probe:bidi-echo:ok").await.expect("write");
     bi_tx.finish().await.expect("finish");
-    assert!(handle_bidi_probe_for_session(&id).await.unwrap());
+    assert!(
+        handle_bidi_probe_for_session(crate::session_registry::for_tests(), &id)
+            .await
+            .unwrap()
+    );
     let mut echoed = Vec::new();
     tokio::time::timeout(Duration::from_secs(5), bi_rx.read_to_end(&mut echoed))
         .await
@@ -2507,7 +2660,7 @@ async fn loopback_datagram_mirror_and_native_stream_probes_cover_paths_inner() {
     // can stop the peer's still-active send.
     let (mut tx, mut rx) = conn.open_bi().await.unwrap().await.unwrap();
     tx.write_all(b"probe:").await.unwrap();
-    let handler = handle_bidi_probe_for_session(&id);
+    let handler = handle_bidi_probe_for_session(crate::session_registry::for_tests(), &id);
     tokio::pin!(handler);
     assert!(
         tokio::time::timeout(Duration::from_millis(100), &mut handler)
@@ -2538,7 +2691,7 @@ async fn loopback_datagram_mirror_and_native_stream_probes_cover_paths_inner() {
 
     // Uni probe: unknown -> 0; echo prefix -> 2; non-echo -> 1; empty -> 1.
     assert_eq!(
-        handle_uni_probe_for_session("missing-session")
+        handle_uni_probe_for_session(crate::session_registry::for_tests(), "missing-session")
             .await
             .unwrap(),
         0
@@ -2546,7 +2699,12 @@ async fn loopback_datagram_mirror_and_native_stream_probes_cover_paths_inner() {
     let mut u_echo = conn.open_uni().await.expect("open uni").await.expect("uni");
     u_echo.write_all(b"probe:uni-echo:ok").await.expect("write");
     u_echo.finish().await.expect("finish");
-    assert_eq!(handle_uni_probe_for_session(&id).await.unwrap(), 2);
+    assert_eq!(
+        handle_uni_probe_for_session(crate::session_registry::for_tests(), &id)
+            .await
+            .unwrap(),
+        2
+    );
     let response = tokio::time::timeout(Duration::from_secs(5), async {
         let mut stream = conn.accept_uni().await.expect("uni echo stream");
         let mut response = Vec::new();
@@ -2560,11 +2718,21 @@ async fn loopback_datagram_mirror_and_native_stream_probes_cover_paths_inner() {
     let mut u_plain = conn.open_uni().await.expect("open uni").await.expect("uni");
     u_plain.write_all(b"plain").await.expect("write");
     u_plain.finish().await.expect("finish");
-    assert_eq!(handle_uni_probe_for_session(&id).await.unwrap(), 1);
+    assert_eq!(
+        handle_uni_probe_for_session(crate::session_registry::for_tests(), &id)
+            .await
+            .unwrap(),
+        1
+    );
 
     let mut u_empty = conn.open_uni().await.expect("open uni").await.expect("uni");
     u_empty.finish().await.expect("finish");
-    assert_eq!(handle_uni_probe_for_session(&id).await.unwrap(), 1);
+    assert_eq!(
+        handle_uni_probe_for_session(crate::session_registry::for_tests(), &id)
+            .await
+            .unwrap(),
+        1
+    );
 
     // A reply to a plain or empty probe must not precede the next echo.
     let mut sentinel = conn.open_uni().await.unwrap().await.unwrap();
@@ -2573,7 +2741,12 @@ async fn loopback_datagram_mirror_and_native_stream_probes_cover_paths_inner() {
         .await
         .unwrap();
     sentinel.finish().await.unwrap();
-    assert_eq!(handle_uni_probe_for_session(&id).await.unwrap(), 2);
+    assert_eq!(
+        handle_uni_probe_for_session(crate::session_registry::for_tests(), &id)
+            .await
+            .unwrap(),
+        2
+    );
     let mut next = conn.accept_uni().await.unwrap();
     let mut payload = Vec::new();
     next.read_to_end(&mut payload).await.unwrap();
@@ -2582,7 +2755,7 @@ async fn loopback_datagram_mirror_and_native_stream_probes_cover_paths_inner() {
         "unexpected response to non-echo uni probe"
     );
 
-    session_registry::close_session(&id, 0, "done");
+    crate::session_registry::for_tests().close_session(&id, 0, "done");
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -2602,12 +2775,14 @@ async fn a_mirror_target_with_a_send_waiting_reports_would_block_and_takes_nothi
     let session_registry::DatagramSendState {
         session_metrics: sm,
         ..
-    } = crate::session_registry::get_datagram_send_state_for_owner(&id, owner_id)
+    } = crate::session_registry::for_tests()
+        .get_datagram_send_state_for_owner(&id, owner_id)
         .expect("live session");
     // A send waiting in the session's line: the budget is free, yet the
     // mirror must not go ahead of it.
     let waiting = crate::session_registry::SendLinePlace::join(&sm);
     let outcome = send_datagram_mirror_for_owner(
+        crate::session_registry::for_tests(),
         owner_id,
         std::slice::from_ref(&id),
         b"mirror",
@@ -2624,6 +2799,7 @@ async fn a_mirror_target_with_a_send_waiting_reports_would_block_and_takes_nothi
     assert_eq!(session.metrics.datagrams_out.load(Ordering::Acquire), 0);
     drop(waiting);
     let outcome = send_datagram_mirror_for_owner(
+        crate::session_registry::for_tests(),
         owner_id,
         std::slice::from_ref(&id),
         b"admitted",
@@ -2644,7 +2820,7 @@ async fn a_mirror_target_with_a_send_waiting_reports_would_block_and_takes_nothi
         .await
         .expect("admitted mirror payload");
     assert_eq!(received.as_ref(), b"admitted");
-    session_registry::close_session(&session.id, 0, "done");
+    crate::session_registry::for_tests().close_session(&session.id, 0, "done");
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -2663,19 +2839,27 @@ async fn a_batch_takes_its_place_in_line_at_the_call_and_sends_from_the_front_in
     let session = start_loopback_session(owner_id).await;
     let id = session.id.clone();
     assert!(
-        matches!(begin_datagram_batch("missing-batch-place", 16), Ok(None)),
+        matches!(
+            begin_datagram_batch(
+                crate::session_registry::for_tests(),
+                "missing-batch-place",
+                16
+            ),
+            Ok(None)
+        ),
         "a missing session has no line to join"
     );
-    let place = begin_datagram_batch(&id, 16)
+    let place = begin_datagram_batch(crate::session_registry::for_tests(), &id, 16)
         .expect("admitted")
         .expect("live session");
     assert!(place.is_front(), "nobody waits ahead of it");
     // A send made after the batch's place was taken goes behind it.
     assert_eq!(
-        try_send_datagram_for_session(&id, b"later"),
+        try_send_datagram_for_session(crate::session_registry::for_tests(), &id, b"later"),
         Err(SendRefusal::WouldBlock)
     );
     let result = send_datagram_batch_for_session(
+        crate::session_registry::for_tests(),
         &id,
         PreparedBatch {
             items: vec![vec![1u8; 8], vec![2u8; 8]],
@@ -2686,7 +2870,9 @@ async fn a_batch_takes_its_place_in_line_at_the_call_and_sends_from_the_front_in
     )
     .await;
     assert_eq!((result.sent, result.code.as_deref()), (2, None));
-    let state = session_registry::get_datagram_send_state(&id).expect("live session");
+    let state = crate::session_registry::for_tests()
+        .get_datagram_send_state(&id)
+        .expect("live session");
     assert_eq!(
         state
             .session_metrics
@@ -2695,9 +2881,12 @@ async fn a_batch_takes_its_place_in_line_at_the_call_and_sends_from_the_front_in
         0,
         "a sent batch leaves nothing charged"
     );
-    assert_eq!(try_send_datagram_for_session(&id, b"later"), Ok(()));
+    assert_eq!(
+        try_send_datagram_for_session(crate::session_registry::for_tests(), &id, b"later"),
+        Ok(())
+    );
     assert_eq!(session.metrics.datagrams_out.load(Ordering::Acquire), 3);
-    session_registry::close_session(&id, 0, "done");
+    crate::session_registry::for_tests().close_session(&id, 0, "done");
 }
 
 #[test]
@@ -2744,7 +2933,9 @@ async fn abandoned_stream_creation_reports_one_delivery_failure_per_kind() {
             create_bi_tx: bidi,
             create_uni_tx: uni,
             ..
-        } = session_registry::get(&session.id).unwrap();
+        } = crate::session_registry::for_tests()
+            .get(&session.id)
+            .unwrap();
         let before = crate::CHANNEL_DELIVERY_FAILURE_COUNT.load(Ordering::Relaxed);
         let bidi_before =
             crate::runtime_events::CREATE_BIDI_RESPONSE_COMPLETIONS.load(Ordering::Acquire);
@@ -2794,7 +2985,7 @@ async fn abandoned_stream_creation_reports_one_delivery_failure_per_kind() {
             session.metrics.limit_exceeded_count.load(Ordering::Relaxed),
             if cap == 0 { 2 } else { 0 }
         );
-        session_registry::close_session(&session.id, 0, "done");
+        crate::session_registry::for_tests().close_session(&session.id, 0, "done");
     }
 }
 
@@ -2877,7 +3068,9 @@ async fn queued_real_stream_drain_returns_before_a_late_peer_fin() {
     tokio::time::timeout(Duration::from_secs(8), async {
         let session = start_loopback_session(unique_registry_owner()).await;
         let session_registry::StreamAcceptState { uni_rx: queued, .. } =
-            session_registry::get_stream_accept_state(&session.id).unwrap();
+            crate::session_registry::for_tests()
+                .get_stream_accept_state(&session.id)
+                .unwrap();
         let mut complete = session.conn.open_uni().await.unwrap().await.unwrap();
         complete.write_all(b"first").await.unwrap();
         complete.finish().await.unwrap();
@@ -2891,7 +3084,11 @@ async fn queued_real_stream_drain_returns_before_a_late_peer_fin() {
         }
         let result = tokio::time::timeout(
             Duration::from_secs(2),
-            discard_uni_streams_for_session(&session.id, Some(Duration::from_millis(100))),
+            discard_uni_streams_for_session(
+                crate::session_registry::for_tests(),
+                &session.id,
+                Some(Duration::from_millis(100)),
+            ),
         )
         .await
         .expect("queued stream must respect deadline without peer FIN")
@@ -2900,7 +3097,7 @@ async fn queued_real_stream_drain_returns_before_a_late_peer_fin() {
         assert!(queued.try_lock().expect("queue guard released").is_empty());
         assert_eq!(session.metrics.streams_active.load(Ordering::Acquire), 0);
         drop(slow);
-        session_registry::close_session(&session.id, 0, "done");
+        crate::session_registry::for_tests().close_session(&session.id, 0, "done");
     })
     .await
     .expect("bounded real queued drain");
@@ -3036,18 +3233,25 @@ async fn another_session_releases_the_global_stream_slot() {
             panic!("second accept")
         };
         assert_ne!(a.id, b.id);
-        let first =
-            create_uni_stream_for_session(&a.id, crate::session_registry::OpenAttempt::First)
-                .await
-                .unwrap();
+        let first = create_uni_stream_for_session(
+            crate::session_registry::for_tests(),
+            &a.id,
+            crate::session_registry::OpenAttempt::First,
+        )
+        .await
+        .unwrap();
         assert_eq!(metrics.streams_active.load(Ordering::Acquire), 1);
-        let refused =
-            create_bidi_stream_for_session(&b.id, crate::session_registry::OpenAttempt::First)
-                .await
-                .err()
-                .expect("global cap must refuse second stream");
+        let refused = create_bidi_stream_for_session(
+            crate::session_registry::for_tests(),
+            &b.id,
+            crate::session_registry::OpenAttempt::First,
+        )
+        .await
+        .err()
+        .expect("global cap must refuse second stream");
         assert_eq!(refused.to_string(), "E_LIMIT_EXCEEDED");
         let mut wait = std::pin::pin!(wait_session_stream_capacity(
+            crate::session_registry::for_tests(),
             Arc::from(b.id.as_str()),
             500,
             crate::client_stream::StreamKind::Bidi
@@ -3068,15 +3272,18 @@ async fn another_session_releases_the_global_stream_slot() {
             result.is_ok(),
             "other session freed the global slot: {result:?}"
         );
-        let second =
-            create_bidi_stream_for_session(&b.id, crate::session_registry::OpenAttempt::First)
-                .await
-                .unwrap();
+        let second = create_bidi_stream_for_session(
+            crate::session_registry::for_tests(),
+            &b.id,
+            crate::session_registry::OpenAttempt::First,
+        )
+        .await
+        .unwrap();
         assert_eq!(metrics.streams_active.load(Ordering::Acquire), 1);
         second.dispose();
         drop(second);
-        session_registry::close_session(&a.id, 0, "done");
-        session_registry::close_session(&b.id, 0, "done");
+        crate::session_registry::for_tests().close_session(&a.id, 0, "done");
+        crate::session_registry::for_tests().close_session(&b.id, 0, "done");
     })
     .await
     .expect("bounded two-session capacity test");
@@ -3115,10 +3322,14 @@ async fn parked_datagram_reader_shares_the_discard_deadline() {
     )
     .await
     .expect("bounded setup");
-    let session_registry::DatagramReadState { rx, .. } =
-        session_registry::get_datagram_read_state(&session.id).unwrap();
+    let session_registry::DatagramReadState { rx, .. } = crate::session_registry::for_tests()
+        .get_datagram_read_state(&session.id)
+        .unwrap();
     tokio::time::pause();
-    let mut read = std::pin::pin!(read_datagram_for_session(&session.id));
+    let mut read = std::pin::pin!(read_datagram_for_session(
+        crate::session_registry::for_tests(),
+        &session.id
+    ));
     poll_fn(|cx| {
         assert!(read.as_mut().poll(cx).is_pending());
         Poll::Ready(())
@@ -3129,17 +3340,25 @@ async fn parked_datagram_reader_shares_the_discard_deadline() {
     let (single, bulk) = tokio::join!(
         tokio::time::timeout(
             Duration::from_millis(150),
-            discard_datagram_for_session(&session.id, Some(Duration::from_millis(30)))
+            discard_datagram_for_session(
+                crate::session_registry::for_tests(),
+                &session.id,
+                Some(Duration::from_millis(30))
+            )
         ),
         tokio::time::timeout(
             Duration::from_millis(150),
-            discard_datagrams_for_session(&session.id, Some(Duration::from_millis(30)))
+            discard_datagrams_for_session(
+                crate::session_registry::for_tests(),
+                &session.id,
+                Some(Duration::from_millis(30))
+            )
         )
     );
     // Pausing after real QUIC setup leaves a fractional timer-wheel tick.
     // Tokio rounds sleep deadlines up to the next millisecond.
     let elapsed = start.elapsed();
-    session_registry::remove(&session.id);
+    crate::session_registry::for_tests().remove(&session.id);
     assert!(
         tokio::time::timeout(Duration::from_millis(50), read)
             .await
@@ -3164,15 +3383,20 @@ async fn partial_lock_delay_does_not_restart_the_datagram_deadline() {
     )
     .await
     .expect("bounded setup");
-    let session_registry::DatagramReadState { rx, .. } =
-        session_registry::get_datagram_read_state(&session.id).unwrap();
+    let session_registry::DatagramReadState { rx, .. } = crate::session_registry::for_tests()
+        .get_datagram_read_state(&session.id)
+        .unwrap();
     tokio::time::pause();
     let held = rx.try_lock().unwrap();
     let start = Instant::now();
     let (single, ()) = tokio::join!(
         tokio::time::timeout(
             Duration::from_millis(150),
-            discard_datagram_for_session(&session.id, Some(Duration::from_millis(30)))
+            discard_datagram_for_session(
+                crate::session_registry::for_tests(),
+                &session.id,
+                Some(Duration::from_millis(30))
+            )
         ),
         async move {
             tokio::time::sleep(Duration::from_millis(18)).await;
@@ -3185,7 +3409,11 @@ async fn partial_lock_delay_does_not_restart_the_datagram_deadline() {
     let (bulk, ()) = tokio::join!(
         tokio::time::timeout(
             Duration::from_millis(150),
-            discard_datagrams_for_session(&session.id, Some(Duration::from_millis(30)))
+            discard_datagrams_for_session(
+                crate::session_registry::for_tests(),
+                &session.id,
+                Some(Duration::from_millis(30))
+            )
         ),
         async move {
             tokio::time::sleep(Duration::from_millis(18)).await;
@@ -3193,7 +3421,7 @@ async fn partial_lock_delay_does_not_restart_the_datagram_deadline() {
         }
     );
     let bulk_elapsed = start.elapsed();
-    session_registry::remove(&session.id);
+    crate::session_registry::for_tests().remove(&session.id);
     assert_eq!(single.unwrap().unwrap(), Some(false));
     assert_eq!(bulk.unwrap().unwrap(), Some(0));
     assert!(
@@ -3217,6 +3445,7 @@ async fn stream_open_retries_count_only_the_first_local_cap_refusal() {
         let session = start_loopback_session_with(unique_registry_owner(), &limits).await;
         for (retry, expected) in [(false, 1), (true, 1), (true, 1), (false, 2)] {
             let error = create_bidi_stream_for_session(
+                crate::session_registry::for_tests(),
                 &session.id,
                 session_registry::OpenAttempt::from_js(Some(retry)),
             )
@@ -3232,6 +3461,7 @@ async fn stream_open_retries_count_only_the_first_local_cap_refusal() {
         }
         for (retry, expected) in [(false, 3), (true, 3), (true, 3), (false, 4)] {
             let error = create_uni_stream_for_session(
+                crate::session_registry::for_tests(),
                 &session.id,
                 session_registry::OpenAttempt::from_js(Some(retry)),
             )
@@ -3246,7 +3476,7 @@ async fn stream_open_retries_count_only_the_first_local_cap_refusal() {
             );
         }
         assert_eq!(session.metrics.streams_active.load(Ordering::Acquire), 0);
-        session_registry::close_session(&session.id, 0, "done");
+        crate::session_registry::for_tests().close_session(&session.id, 0, "done");
     })
     .await
     .expect("bounded retry accounting");
@@ -3269,12 +3499,28 @@ async fn stream_accepts_share_session_close_even_when_queues_are_locked() {
             bidi_rx: bidi,
             uni_rx: uni,
             ..
-        } = session_registry::get_stream_accept_state(&session.id).unwrap();
-        let metrics = session_registry::get_session_metrics(&session.id).unwrap();
-        let mut first_bidi = std::pin::pin!(accept_bidi_stream_for_session(&session.id));
-        let mut first_uni = std::pin::pin!(accept_uni_stream_for_session(&session.id));
-        let mut next_bidi = std::pin::pin!(accept_bidi_stream_for_session(&session.id));
-        let mut next_uni = std::pin::pin!(accept_uni_stream_for_session(&session.id));
+        } = crate::session_registry::for_tests()
+            .get_stream_accept_state(&session.id)
+            .unwrap();
+        let metrics = crate::session_registry::for_tests()
+            .get_session_metrics(&session.id)
+            .unwrap();
+        let mut first_bidi = std::pin::pin!(accept_bidi_stream_for_session(
+            crate::session_registry::for_tests(),
+            &session.id
+        ));
+        let mut first_uni = std::pin::pin!(accept_uni_stream_for_session(
+            crate::session_registry::for_tests(),
+            &session.id
+        ));
+        let mut next_bidi = std::pin::pin!(accept_bidi_stream_for_session(
+            crate::session_registry::for_tests(),
+            &session.id
+        ));
+        let mut next_uni = std::pin::pin!(accept_uni_stream_for_session(
+            crate::session_registry::for_tests(),
+            &session.id
+        ));
         poll_fn(|_| {
             let wakes: [Arc<ObservedWake>; 4] = std::array::from_fn(|_| Arc::default());
             let wakers = wakes.clone().map(Waker::from);
@@ -3328,7 +3574,7 @@ async fn stream_accepts_share_session_close_even_when_queues_are_locked() {
         .await;
         assert!(bidi.try_lock().is_ok());
         assert!(uni.try_lock().is_ok());
-        session_registry::remove(&session.id);
+        crate::session_registry::for_tests().remove(&session.id);
     })
     .await
     .expect("bounded paired accept closure");
@@ -3359,7 +3605,7 @@ async fn late_datagrams_stay_queued_after_discard_deadline() {
             dgram_tx: tx,
             session_metrics: sm,
             ..
-        } = session_registry::insert(
+        } = crate::session_registry::for_tests().insert(
             id.clone(),
             server_id,
             session.conn.clone(),
@@ -3388,9 +3634,11 @@ async fn late_datagrams_stay_queued_after_discard_deadline() {
         }
         let mut drain = std::pin::pin!(async {
             if bulk {
-                discard_datagrams_for_session(&id, limit).await.unwrap()
+                discard_datagrams_for_session(crate::session_registry::for_tests(), &id, limit)
+                    .await
+                    .unwrap()
             } else {
-                discard_datagram_for_session(&id, limit)
+                discard_datagram_for_session(crate::session_registry::for_tests(), &id, limit)
                     .await
                     .unwrap()
                     .map(u64::from)
@@ -3421,20 +3669,23 @@ async fn late_datagrams_stay_queued_after_discard_deadline() {
             u64::from(expired)
         );
         if expired {
-            let item = tokio::time::timeout(Duration::from_secs(1), read_datagram_for_session(&id))
-                .await
-                .unwrap()
-                .unwrap()
-                .unwrap();
+            let item = tokio::time::timeout(
+                Duration::from_secs(1),
+                read_datagram_for_session(crate::session_registry::for_tests(), &id),
+            )
+            .await
+            .unwrap()
+            .unwrap()
+            .unwrap();
             assert_eq!(item.as_ref(), &[2]);
         }
         assert_eq!(
             session.metrics.queued_bytes_global.load(Ordering::Acquire),
             0
         );
-        session_registry::remove(&id);
+        crate::session_registry::for_tests().remove(&id);
     }
-    session_registry::close_session(&session.id, 0, "done");
+    crate::session_registry::for_tests().close_session(&session.id, 0, "done");
 }
 
 #[tokio::test]
@@ -3448,7 +3699,7 @@ async fn zero_discard_polls_ready_items_without_waiting() {
         dgram_tx: tx,
         session_metrics: sm,
         ..
-    } = session_registry::insert(
+    } = crate::session_registry::for_tests().insert(
         id.clone(),
         server_id,
         session.conn.clone(),
@@ -3457,20 +3708,22 @@ async fn zero_discard_polls_ready_items_without_waiting() {
         crate::session_registry::Arrival::Ordinary,
     );
     let session_registry::DatagramReadState { rx, closed, .. } =
-        session_registry::get_datagram_read_state(&id).unwrap();
+        crate::session_registry::for_tests()
+            .get_datagram_read_state(&id)
+            .unwrap();
     tokio::time::pause();
     let start = Instant::now();
     let limit = Some(Duration::ZERO);
     let single = || {
         tokio::time::timeout(
             Duration::from_millis(30),
-            discard_datagram_for_session(&id, limit),
+            discard_datagram_for_session(crate::session_registry::for_tests(), &id, limit),
         )
     };
     let bulk = || {
         tokio::time::timeout(
             Duration::from_millis(30),
-            discard_datagrams_for_session(&id, limit),
+            discard_datagrams_for_session(crate::session_registry::for_tests(), &id, limit),
         )
     };
     assert_eq!(single().await.unwrap().unwrap(), Some(false));
@@ -3509,8 +3762,8 @@ async fn zero_discard_polls_ready_items_without_waiting() {
     closed.store(true, Ordering::Release);
     assert_eq!(bulk().await.unwrap().unwrap(), None);
     assert_eq!(start.elapsed(), Duration::ZERO);
-    session_registry::remove(&id);
-    session_registry::close_session(&session.id, 0, "done");
+    crate::session_registry::for_tests().remove(&id);
+    crate::session_registry::for_tests().close_session(&session.id, 0, "done");
 }
 
 #[tokio::test]
@@ -3536,11 +3789,19 @@ async fn stream_capacity_after_writer_observed_session_loss() {
         )
         .await;
         let id = session.id.as_str();
-        let sm = session_registry::get_session_metrics(id).unwrap();
-        wait_session_stream_capacity(Arc::from(id), 50, crate::client_stream::StreamKind::Bidi)
-            .await
-            .expect("live spare bidi capacity");
+        let sm = crate::session_registry::for_tests()
+            .get_session_metrics(id)
+            .unwrap();
+        wait_session_stream_capacity(
+            crate::session_registry::for_tests(),
+            Arc::from(id),
+            50,
+            crate::client_stream::StreamKind::Bidi,
+        )
+        .await
+        .expect("live spare bidi capacity");
         let mut wait = std::pin::pin!(wait_session_stream_capacity(
+            crate::session_registry::for_tests(),
             Arc::from(id),
             500,
             crate::client_stream::StreamKind::Uni
@@ -3559,24 +3820,36 @@ async fn stream_capacity_after_writer_observed_session_loss() {
             panic!("closed uni capacity still waiting");
         };
         assert_eq!(err.to_string(), "E_SESSION_CLOSED");
-        let err =
-            wait_session_stream_capacity(Arc::from(id), 50, crate::client_stream::StreamKind::Bidi)
-                .await
-                .expect_err("closed session incorrectly reported spare capacity");
+        let err = wait_session_stream_capacity(
+            crate::session_registry::for_tests(),
+            Arc::from(id),
+            50,
+            crate::client_stream::StreamKind::Bidi,
+        )
+        .await
+        .expect_err("closed session incorrectly reported spare capacity");
         assert_eq!(
             err.to_string(),
             "E_SESSION_CLOSED",
             "spare capacity after lifecycle close"
         );
-        let err = create_bidi_stream_for_session(id, crate::session_registry::OpenAttempt::First)
-            .await
-            .err()
-            .expect("closed bidi admission");
+        let err = create_bidi_stream_for_session(
+            crate::session_registry::for_tests(),
+            id,
+            crate::session_registry::OpenAttempt::First,
+        )
+        .await
+        .err()
+        .expect("closed bidi admission");
         assert_eq!(err.to_string(), "E_SESSION_CLOSED");
-        let err = create_uni_stream_for_session(id, crate::session_registry::OpenAttempt::First)
-            .await
-            .err()
-            .expect("closed uni admission");
+        let err = create_uni_stream_for_session(
+            crate::session_registry::for_tests(),
+            id,
+            crate::session_registry::OpenAttempt::First,
+        )
+        .await
+        .err()
+        .expect("closed uni admission");
         assert_eq!(err.to_string(), "E_SESSION_CLOSED");
         assert_eq!(
             session.metrics.limit_exceeded_count.load(Ordering::Acquire),
@@ -3584,7 +3857,7 @@ async fn stream_capacity_after_writer_observed_session_loss() {
             "closed request attempted local admission"
         );
         assert_eq!(session.metrics.streams_active.load(Ordering::Acquire), 0);
-        session_registry::close_session(id, 0, "done");
+        crate::session_registry::for_tests().close_session(id, 0, "done");
     })
     .await
     .expect("bounded capacity close");
@@ -3605,7 +3878,7 @@ async fn stream_open_rechecks_session_after_receiving_a_created_handle() {
             create_uni_rx: mut uni,
             session_metrics: sm,
             ..
-        } = session_registry::insert(
+        } = crate::session_registry::for_tests().insert(
             id.clone(),
             owner,
             session.conn.clone(),
@@ -3614,10 +3887,12 @@ async fn stream_open_rechecks_session_after_receiving_a_created_handle() {
             crate::session_registry::Arrival::Ordinary,
         );
         let mut opening = std::pin::pin!(create_bidi_stream_for_session(
+            crate::session_registry::for_tests(),
             &id,
             crate::session_registry::OpenAttempt::First
         ));
         let mut retry = std::pin::pin!(create_uni_stream_for_session(
+            crate::session_registry::for_tests(),
             &id,
             crate::session_registry::OpenAttempt::AfterRefusal
         ));
@@ -3632,6 +3907,7 @@ async fn stream_open_rechecks_session_after_receiving_a_created_handle() {
             session_registry::OpenAttempt::AfterRefusal
         );
         let handle = create_bidi_stream_for_session(
+            crate::session_registry::for_tests(),
             &session.id,
             crate::session_registry::OpenAttempt::First,
         )
@@ -3657,8 +3933,8 @@ async fn stream_open_rechecks_session_after_receiving_a_created_handle() {
             "stale retry error after close"
         );
         assert_eq!(session.metrics.streams_active.load(Ordering::Acquire), 0);
-        session_registry::remove(&id);
-        session_registry::close_session(&session.id, 0, "done");
+        crate::session_registry::for_tests().remove(&id);
+        crate::session_registry::for_tests().close_session(&session.id, 0, "done");
     })
     .await
     .expect("bounded request completion");
@@ -3671,22 +3947,23 @@ async fn an_accepted_stream_bridge_is_aborted_with_its_server() {
         let session = start_loopback_session(owner).await;
         let mut tx = session.conn.open_uni().await.unwrap().await.unwrap();
         tx.write_all(b"parked").await.unwrap();
-        let handle = accept_uni_stream_for_session(&session.id)
-            .await
-            .unwrap()
-            .expect("accepted uni stream");
+        let handle =
+            accept_uni_stream_for_session(crate::session_registry::for_tests(), &session.id)
+                .await
+                .unwrap()
+                .expect("accepted uni stream");
         handle.start_read_bridge_for_test().await.unwrap();
         assert_eq!(
-            crate::server_bridges::registered_for(owner),
+            crate::engine::for_tests().bridges.registered_for(owner),
             1,
             "the read bridge belongs to its server"
         );
-        assert_eq!(crate::server_bridges::abort_owner(owner), 1);
-        while crate::server_bridges::registered_for(owner) != 0 {
+        assert_eq!(crate::engine::for_tests().bridges.abort_owner(owner), 1);
+        while crate::engine::for_tests().bridges.registered_for(owner) != 0 {
             tokio::time::sleep(Duration::from_millis(1)).await;
         }
         drop(handle);
-        session_registry::close_session(&session.id, 0, "done");
+        crate::session_registry::for_tests().close_session(&session.id, 0, "done");
     })
     .await
     .expect("bounded bridge ownership");

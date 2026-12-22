@@ -7497,8 +7497,8 @@
   ],
   "3130": [
     "crates/native/src/session_registry/ops.rs",
-    "closed_notify: Arc::clone(&entry.datagram_lifecycle_notify),\n    })\n}\n\n/// The datagram queue",
-    "closed_notify: Arc::clone(&entry.metrics.datagram_capacity_notify),\n    })\n}\n\n/// The datagram queue",
+    "closed_notify: Arc::clone(&entry.datagram_lifecycle_notify),\n        })\n    }\n\n    pub fn get_datagram_read_state",
+    "closed_notify: Arc::clone(&entry.metrics.datagram_capacity_notify),\n        })\n    }\n\n    pub fn get_datagram_read_state",
     "native",
     "session::tests::stream_accepts_share_session_close_even_when_queues_are_locked",
     "bidi pull missed lifecycle wake"
@@ -8233,8 +8233,8 @@
   ],
   "3330": [
     "crates/native/src/session_napi.rs",
-    "Ok(read_datagram_batch_for_session(&id, max)",
-    "let max=max.min(1); Ok(read_datagram_batch_for_session(&id, max)",
+    "Ok(read_datagram_batch_for_session(sessions(), &id, max)",
+    "let max=max.min(1); Ok(read_datagram_batch_for_session(sessions(), &id, max)",
     "native",
     "session_napi::tests::session_promise_routes_follow_counted_helpers",
     "read_datagram_batch: argument forwarding"
@@ -8257,16 +8257,16 @@
   ],
   "3333": [
     "crates/native/src/session_napi.rs",
-    "create_bidi_stream_for_session(&id, OpenAttempt::from_js(already_refused))",
-    "create_bidi_stream_for_session(&id,OpenAttempt::from_js(None))",
+    "create_bidi_stream_for_session(sessions(), &id, OpenAttempt::from_js(already_refused))",
+    "create_bidi_stream_for_session(sessions(), &id,OpenAttempt::from_js(None))",
     "native",
     "session_napi::tests::session_promise_routes_follow_counted_helpers",
     "create_bidi_stream: argument forwarding"
   ],
   "3334": [
     "crates/native/src/session_napi.rs",
-    "create_uni_stream_for_session(&id, OpenAttempt::from_js(already_refused))",
-    "create_uni_stream_for_session(&id,OpenAttempt::from_js(Some(true)))",
+    "create_uni_stream_for_session(sessions(), &id, OpenAttempt::from_js(already_refused))",
+    "create_uni_stream_for_session(sessions(), &id,OpenAttempt::from_js(Some(true)))",
     "native",
     "session_napi::tests::session_promise_routes_follow_counted_helpers",
     "create_uni_stream: argument forwarding"
@@ -18161,7 +18161,7 @@
   ],
   "5545": [
     "crates/native/src/async_ops.rs",
-    "Arc::clone(\n        OWNERS\n            .entry(owner_server_id)\n            .or_insert_with(|| Arc::new(OwnerAsyncOps::default()))\n            .value(),\n    )",
+    "Arc::clone(\n            self.owners\n                .entry(owner_server_id)\n                .or_insert_with(|| Arc::new(OwnerAsyncOps::default()))\n                .value(),\n        )",
     "Arc::new(OwnerAsyncOps::default())",
     "native",
     "async_ops::tests::registered_owner_identity_and_isolation",
@@ -18169,16 +18169,16 @@
   ],
   "5546": [
     "crates/native/src/async_ops.rs",
-    ".map(|ops| ops.pending_total())\n        .unwrap_or(0)",
-    ".map(|ops| ops.pending_total())\n        .unwrap_or(1)",
+    ".map(|ops| ops.pending_total())\n            .unwrap_or(0)",
+    ".map(|ops| ops.pending_total())\n            .unwrap_or(1)",
     "native",
     "async_ops::tests::absent_lookups_do_not_register_an_owner",
     "absent pending"
   ],
   "5547": [
     "crates/native/src/async_ops.rs",
-    ".map(|ops| ops.breakdown())\n        .unwrap_or_else(|| \"none\".to_string())",
-    ".map(|ops| ops.breakdown())\n        .unwrap_or_else(|| \"missing\".to_string())",
+    ".map(|ops| ops.breakdown())\n            .unwrap_or_else(|| \"none\".to_string())",
+    ".map(|ops| ops.breakdown())\n            .unwrap_or_else(|| \"missing\".to_string())",
     "native",
     "async_ops::tests::absent_lookups_do_not_register_an_owner",
     "absent breakdown"
@@ -18217,32 +18217,32 @@
   ],
   "5552": [
     "crates/native/src/async_ops.rs",
-    "OWNERS.remove_if(&owner_server_id, |_, ops| ops.pending_total() == 0);",
-    "OWNERS.remove_if(&owner_server_id, |_, _| true);",
+    ".remove_if(&owner_server_id, |_, ops| ops.pending_total() == 0);",
+    ".remove_if(&owner_server_id, |_, _| true);",
     "native",
     "async_ops::tests::forget_busy_preserves_registration_until_last_guard_drops",
     "busy owner retained"
   ],
   "5553": [
     "crates/native/src/async_ops.rs",
-    "OWNERS.remove_if(&owner_server_id, |_, ops| ops.pending_total() == 0);",
-    "OWNERS.remove_if(&owner_server_id, |_, _| false);",
+    ".remove_if(&owner_server_id, |_, ops| ops.pending_total() == 0);",
+    ".remove_if(&owner_server_id, |_, _| false);",
     "native",
     "async_ops::tests::forget_busy_preserves_registration_until_last_guard_drops",
     "idle owner removed"
   ],
   "5554": [
     "crates/native/src/async_ops.rs",
-    "pub fn owner_pending(owner_server_id: u64) -> u64 {",
-    "pub fn owner_pending(owner_server_id: u64) -> u64 {\n    let _ = owner_ops(owner_server_id);",
+    "pub fn owner_pending(&self, owner_server_id: u64) -> u64 {",
+    "pub fn owner_pending(&self, owner_server_id: u64) -> u64 {\n    let _ = self.owner_ops(owner_server_id);",
     "native",
     "async_ops::tests::absent_lookups_do_not_register_an_owner",
     "pending lookup does not register"
   ],
   "5555": [
     "crates/native/src/async_ops.rs",
-    "pub fn owner_breakdown(owner_server_id: u64) -> String {",
-    "pub fn owner_breakdown(owner_server_id: u64) -> String {\n    let _ = owner_ops(owner_server_id);",
+    "pub fn owner_breakdown(&self, owner_server_id: u64) -> String {",
+    "pub fn owner_breakdown(&self, owner_server_id: u64) -> String {\n    let _ = self.owner_ops(owner_server_id);",
     "native",
     "async_ops::tests::absent_lookups_do_not_register_an_owner",
     "breakdown lookup does not register"
@@ -18913,8 +18913,8 @@
   ],
   "5672": [
     "crates/native/src/session_napi.rs",
-    "wait_session_stream_capacity(id, timeout_ms, StreamKind::Bidi).await",
-    "wait_session_stream_capacity(id, timeout_ms, StreamKind::Uni).await",
+    "wait_session_stream_capacity(sessions(), id, timeout_ms, StreamKind::Bidi).await",
+    "wait_session_stream_capacity(sessions(), id, timeout_ms, StreamKind::Uni).await",
     "native",
     "session_napi::tests::session_promise_routes_follow_counted_helpers",
     "wait_bidi_capacity"
@@ -19633,7 +19633,7 @@
   ],
   "5762": [
     "crates/native/src/server/drain.rs",
-    "                crate::server_bridges::abort_owner(server_id);\n",
+    "                engine.bridges.abort_owner(server_id);\n",
     "",
     "native",
     "server_bridges::tests::only_the_close_abort_phase_aborts_a_parked_bridge",
@@ -19641,8 +19641,8 @@
   ],
   "5763": [
     "crates/native/src/server_bridges.rs",
-    "        BRIDGES.remove(&self.0);",
-    "        let _ = &self.0;",
+    "        self.0.remove(&self.1);",
+    "        let _ = (&self.0, &self.1);",
     "native",
     "server_bridges::tests::a_finished_bridge_leaves_the_registry",
     "a finished bridge stayed registered"
@@ -19657,7 +19657,7 @@
   ],
   "5765": [
     "crates/native/src/client_stream.rs",
-    "            Self::Server { owner, .. } => crate::server_bridges::spawn(self.get(), *owner, bridge),",
+    "            Self::Server { engine, owner } => engine.bridges.spawn(self.get(), *owner, bridge),",
     "            Self::Server { .. } => drop(self.get().spawn(bridge)),",
     "native",
     "session::tests::an_accepted_stream_bridge_is_aborted_with_its_server",

@@ -105,7 +105,7 @@ impl ServerHandle {
                 debug,
             } = config;
 
-            let server_id = SERVER_ID_COUNTER.fetch_add(1, Ordering::Relaxed);
+            let server_id = crate::engine::next_server_id();
             let (shutdown_tx, bound_port) =
                 spawn_server_instance(crate::server_spawn::ServerSpawn {
                     engine: Arc::clone(crate::host::engine()),

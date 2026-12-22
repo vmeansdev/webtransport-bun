@@ -9,7 +9,7 @@ use napi_derive::napi;
 
 use crate::async_ops::{AsyncOpGuard, AsyncOpKind};
 use crate::error::{WtResult, from_upstream_error as wt_from_upstream_error};
-use crate::host::server_runtime;
+use crate::host::{server_runtime, sessions};
 use crate::panic_guard;
 use crate::session::{
     accept_bidi_stream_for_session, accept_uni_stream_for_session, create_bidi_stream_for_session,
@@ -40,12 +40,13 @@ pub struct SessionHandle {
 impl SessionHandle {
     #[napi(constructor)]
     pub fn new(id: String, peer_ip: String, peer_port: u32) -> Self {
-        let ops = match session_registry::owner_of(&id) {
-            Some(owner) => crate::async_ops::owner_ops(owner),
-            None => crate::async_ops::orphan_ops(),
+        let ops = &crate::host::engine().async_ops;
+        let ops = match sessions().owner_of(&id) {
+            Some(owner) => ops.owner_ops(owner),
+            None => ops.orphan_ops(),
         };
-        let metrics = session_registry::get_session_metrics(&id);
-        let zero_rtt = session_registry::zero_rtt_state(&id).unwrap_or_else(|| {
+        let metrics = sessions().get_session_metrics(&id);
+        let zero_rtt = sessions().zero_rtt_state(&id).unwrap_or_else(|| {
             session_registry::ZeroRttState::new(session_registry::Arrival::Ordinary)
         });
         Self {
@@ -100,13 +101,13 @@ impl SessionHandle {
 
     #[napi]
     pub fn drain(&self) -> NapiReturn<()> {
-        session_registry::drain_session(&self.id);
+        sessions().drain_session(&self.id);
         Ok(())
     }
 
     #[napi(js_name = "goAway")]
     pub fn go_away(&self) -> NapiReturn<()> {
-        session_registry::send_goaway(&self.id);
+        sessions().send_goaway(&self.id);
         Ok(())
     }
 
@@ -117,7 +118,7 @@ impl SessionHandle {
 
     #[napi(js_name = "trySendDatagram")]
     pub fn try_send_datagram(&self, data: Buffer) -> Option<String> {
-        crate::session::try_send_datagram_for_session(&self.id, data.as_ref())
+        crate::session::try_send_datagram_for_session(sessions(), &self.id, data.as_ref())
             .err()
             .map(|refusal| refusal.code().to_string())
     }
@@ -127,7 +128,7 @@ impl SessionHandle {
         let bytes = data.as_ref().to_vec();
         // Takes the send's place in line now, on the JS thread, so parked
         // sends keep the order they were made in.
-        let send = crate::session::begin_datagram_send(&self.id, &bytes);
+        let send = crate::session::begin_datagram_send(sessions(), &self.id, &bytes);
         self.spawn_counted(env, AsyncOpKind::Datagram, async move {
             send.finish(&bytes).await
         })
@@ -147,7 +148,7 @@ impl SessionHandle {
     pub fn read_datagram(&self, env: Env) -> Result<JsObject> {
         let id = self.id.clone();
         self.spawn_counted(env, AsyncOpKind::Datagram, async move {
-            Ok(read_datagram_for_session(&id)
+            Ok(read_datagram_for_session(sessions(), &id)
                 .await?
                 .map(crate::payload_buffer::PayloadBuffer::from))
         })
@@ -157,7 +158,7 @@ impl SessionHandle {
     pub fn read_datagram_batch(&self, env: Env, max: u32) -> Result<JsObject> {
         let id = self.id.clone();
         self.spawn_counted(env, AsyncOpKind::Datagram, async move {
-            Ok(read_datagram_batch_for_session(&id, max)
+            Ok(read_datagram_batch_for_session(sessions(), &id, max)
                 .await?
                 .map(|batch| {
                     batch
@@ -173,46 +174,46 @@ impl SessionHandle {
         let id = self.id.clone();
         let timeout = timeout_ms.map(|ms| std::time::Duration::from_millis(ms.into()));
         self.spawn_counted(env, AsyncOpKind::Datagram, async move {
-            discard_datagram_for_session(&id, timeout).await
+            discard_datagram_for_session(sessions(), &id, timeout).await
         })
     }
 
     #[napi(ts_return_type = "Promise<number | null>")]
     pub fn discard_datagrams(&self, env: Env, timeout_ms: Option<u32>) -> Result<JsObject> {
         self.discard_count_impl(env, AsyncOpKind::Datagram, timeout_ms, |id, t| async move {
-            discard_datagrams_for_session(&id, t).await
+            discard_datagrams_for_session(sessions(), &id, t).await
         })
     }
 
     #[napi(ts_return_type = "Promise<number | null>")]
     pub fn discard_bidi_streams(&self, env: Env, timeout_ms: Option<u32>) -> Result<JsObject> {
         self.discard_count_impl(env, AsyncOpKind::Stream, timeout_ms, |id, t| async move {
-            discard_bidi_streams_for_session(&id, t).await
+            discard_bidi_streams_for_session(sessions(), &id, t).await
         })
     }
 
     #[napi(ts_return_type = "Promise<number | null>")]
     pub fn discard_uni_streams(&self, env: Env, timeout_ms: Option<u32>) -> Result<JsObject> {
         self.discard_count_impl(env, AsyncOpKind::Stream, timeout_ms, |id, t| async move {
-            discard_uni_streams_for_session(&id, t).await
+            discard_uni_streams_for_session(sessions(), &id, t).await
         })
     }
 
     #[napi(js_name = "enableBidiDiscard")]
     pub fn enable_bidi_discard(&self) {
-        let _ = session_registry::enable_bidi_discard(&self.id);
+        let _ = sessions().enable_bidi_discard(&self.id);
     }
 
     #[napi(js_name = "enableUniDiscard")]
     pub fn enable_uni_discard(&self) {
-        let _ = session_registry::enable_uni_discard(&self.id);
+        let _ = sessions().enable_uni_discard(&self.id);
     }
 
     #[napi(ts_return_type = "Promise<ClientBidiStreamHandle>")]
     pub fn create_bidi_stream(&self, env: Env, already_refused: Option<bool>) -> Result<JsObject> {
         let id = self.id.clone();
         self.spawn_on_runtime(env, AsyncOpKind::Stream, async move {
-            create_bidi_stream_for_session(&id, OpenAttempt::from_js(already_refused))
+            create_bidi_stream_for_session(sessions(), &id, OpenAttempt::from_js(already_refused))
                 .await
                 .map(ClientBidiStreamHandle::from)
         })
@@ -222,7 +223,7 @@ impl SessionHandle {
     pub fn wait_bidi_capacity(&self, env: Env, timeout_ms: u32) -> Result<JsObject> {
         let id = self.id.clone();
         self.spawn_on_runtime(env, AsyncOpKind::Stream, async move {
-            wait_session_stream_capacity(id, timeout_ms, StreamKind::Bidi).await
+            wait_session_stream_capacity(sessions(), id, timeout_ms, StreamKind::Bidi).await
         })
     }
 
@@ -230,7 +231,7 @@ impl SessionHandle {
     pub fn accept_bidi_stream(&self, env: Env) -> Result<JsObject> {
         let id = self.id.clone();
         self.spawn_on_runtime(env, AsyncOpKind::Stream, async move {
-            accept_bidi_stream_for_session(&id)
+            accept_bidi_stream_for_session(sessions(), &id)
                 .await
                 .map(|stream| stream.map(ClientBidiStreamHandle::from))
         })
@@ -240,7 +241,7 @@ impl SessionHandle {
     pub fn handle_bidi_probe(&self, env: Env) -> Result<JsObject> {
         let id = self.id.clone();
         self.spawn_on_runtime(env, AsyncOpKind::Stream, async move {
-            handle_bidi_probe_for_session(&id).await
+            handle_bidi_probe_for_session(sessions(), &id).await
         })
     }
 
@@ -248,7 +249,7 @@ impl SessionHandle {
     pub fn create_uni_stream(&self, env: Env, already_refused: Option<bool>) -> Result<JsObject> {
         let id = self.id.clone();
         self.spawn_on_runtime(env, AsyncOpKind::Stream, async move {
-            create_uni_stream_for_session(&id, OpenAttempt::from_js(already_refused))
+            create_uni_stream_for_session(sessions(), &id, OpenAttempt::from_js(already_refused))
                 .await
                 .map(ClientUniSendHandle::from)
         })
@@ -258,7 +259,7 @@ impl SessionHandle {
     pub fn wait_uni_capacity(&self, env: Env, timeout_ms: u32) -> Result<JsObject> {
         let id = self.id.clone();
         self.spawn_on_runtime(env, AsyncOpKind::Stream, async move {
-            wait_session_stream_capacity(id, timeout_ms, StreamKind::Uni).await
+            wait_session_stream_capacity(sessions(), id, timeout_ms, StreamKind::Uni).await
         })
     }
 
@@ -266,7 +267,7 @@ impl SessionHandle {
     pub fn accept_uni_stream(&self, env: Env) -> Result<JsObject> {
         let id = self.id.clone();
         self.spawn_on_runtime(env, AsyncOpKind::Stream, async move {
-            accept_uni_stream_for_session(&id)
+            accept_uni_stream_for_session(sessions(), &id)
                 .await
                 .map(|stream| stream.map(ClientUniRecvHandle::from))
         })
@@ -276,7 +277,7 @@ impl SessionHandle {
     pub fn handle_uni_probe(&self, env: Env) -> Result<JsObject> {
         let id = self.id.clone();
         self.spawn_on_runtime(env, AsyncOpKind::Stream, async move {
-            handle_uni_probe_for_session(&id).await
+            handle_uni_probe_for_session(sessions(), &id).await
         })
     }
 

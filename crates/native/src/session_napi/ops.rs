@@ -59,8 +59,7 @@ impl SessionHandle {
     pub(super) fn wait_draining_impl(&self, env: Env) -> Result<JsObject> {
         let id = self.id.clone();
         self.spawn_counted(env, AsyncOpKind::Lifecycle, async move {
-            let Some(session_registry::SessionHandles { conn, .. }) = session_registry::get(&id)
-            else {
+            let Some(session_registry::SessionHandles { conn, .. }) = sessions().get(&id) else {
                 return Ok(());
             };
             server_runtime()
@@ -86,7 +85,7 @@ impl SessionHandle {
         let elapsed = u64::from(elapsed_ms.unwrap_or(0));
         // Charged with what it will copy before copying, as a client batch is.
         let charge = crate::datagram_batch::batch_charge(data.iter().map(|item| item.len()));
-        let admitted = crate::session::begin_datagram_batch(&id, charge)
+        let admitted = crate::session::begin_datagram_batch(sessions(), &id, charge)
             .map(|place| (place, crate::datagram_batch::prepare_batch(&data)));
         self.spawn_counted(env, AsyncOpKind::Datagram, async move {
             let (place, prepared) = match admitted {
@@ -98,7 +97,8 @@ impl SessionHandle {
                     )));
                 }
             };
-            let outcome = send_datagram_batch_for_session(&id, prepared, elapsed, place).await;
+            let outcome =
+                send_datagram_batch_for_session(sessions(), &id, prepared, elapsed, place).await;
             Ok(outcome.into())
         })
     }
@@ -126,8 +126,7 @@ impl SessionHandle {
     pub(super) fn connection_stats_impl(
         &self,
     ) -> NapiReturn<Option<crate::metrics_napi::QuicConnectionStats>> {
-        let Some(session_registry::SessionHandles { conn, .. }) = session_registry::get(&self.id)
-        else {
+        let Some(session_registry::SessionHandles { conn, .. }) = sessions().get(&self.id) else {
             return Ok(None);
         };
         Ok(Some(crate::metrics::quic_stats_from_conn(&conn).into()))
@@ -136,7 +135,7 @@ impl SessionHandle {
     pub(super) fn close_impl(&self, code: Option<u32>, reason: Option<String>) -> NapiReturn<()> {
         let c = code.unwrap_or(0);
         let r = reason.unwrap_or_default();
-        session_registry::close_session(&self.id, c, &r);
+        sessions().close_session(&self.id, c, &r);
         Ok(())
     }
 
@@ -144,7 +143,7 @@ impl SessionHandle {
         &self,
     ) -> NapiReturn<crate::metrics_napi::SessionMetricsSnapshot> {
         panic_guard::catch_panic(|| {
-            Ok(session_metrics_for_handle(self.metrics.as_ref(), &self.id).into())
+            Ok(session_metrics_for_handle(sessions(), self.metrics.as_ref(), &self.id).into())
         })
         .into_napi()
     }

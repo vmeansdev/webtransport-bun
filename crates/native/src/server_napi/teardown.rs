@@ -16,7 +16,7 @@ use crate::server::wait_for_server_drain;
 use crate::tsfn_slot::Abandon;
 use once_cell::sync::Lazy;
 use std::sync::Weak;
-use std::sync::atomic::AtomicBool;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 /// What closing a server takes, shared by its handle, the close in flight and
 /// its environment's teardown.
@@ -113,7 +113,7 @@ impl ServerCore {
         }
         crate::rate_limit::cleanup_server_entries(self.server_id);
         crate::datagram_reflector::clear_owner(self.server_id);
-        crate::session_registry::close_all_for_owner(
+        crate::host::sessions().close_all_for_owner(
             self.server_id,
             crate::SERVER_CLOSING_CLOSE_CODE,
             crate::SERVER_CLOSING_CLOSE_REASON.as_bytes(),
@@ -132,7 +132,14 @@ impl ServerCore {
         log: Option<tokio::sync::mpsc::Sender<LogEvent>>,
         timing: CloseDrainTiming,
     ) -> Option<String> {
-        let close_err = wait_for_server_drain(&self.metrics, self.server_id, timing, &log).await;
+        let close_err = wait_for_server_drain(
+            crate::host::engine(),
+            &self.metrics,
+            self.server_id,
+            timing,
+            &log,
+        )
+        .await;
         drop(log);
         // Sessions that were still draining re-created bucket entries for this
         // server after the first cleanup; nothing can add more once drained.

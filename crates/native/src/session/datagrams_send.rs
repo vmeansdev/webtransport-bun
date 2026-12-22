@@ -1,6 +1,7 @@
 //! Server session non-parking datagram send and mirror operations.
 
 use super::*;
+use crate::engine::EngineRef;
 
 /// Why a datagram was not sent at the call.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -52,10 +53,11 @@ impl SendRefusal {
 /// any other refusal is final. It never rejects and never blocks the JS
 /// thread.
 pub(crate) fn try_send_datagram_for_session(
+    sessions: &SessionRegistry,
     id: &str,
     bytes: &[u8],
 ) -> std::result::Result<(), SendRefusal> {
-    let Some(state) = session_registry::get_datagram_send_state(id) else {
+    let Some(state) = sessions.get_datagram_send_state(id) else {
         return Err(SendRefusal::SessionClosed);
     };
     try_send_datagram_on_state(&state, bytes)
@@ -140,6 +142,7 @@ pub(crate) fn try_send_datagram_on_state(
 /// name through `send_datagram_mirror_paced_for_owner`, whose envelope reports
 /// admission and never says `sent` at all.
 pub(crate) fn send_datagram_mirror_for_owner(
+    sessions: &SessionRegistry,
     owner_server_id: u64,
     targets: &[String],
     payload: &[u8],
@@ -157,7 +160,7 @@ pub(crate) fn send_datagram_mirror_for_owner(
     );
     crate::datagram_mirror::fan_out(targets.len(), |index| {
         let Some(state) =
-            session_registry::get_datagram_send_state_for_owner(&targets[index], owner_server_id)
+            sessions.get_datagram_send_state_for_owner(&targets[index], owner_server_id)
         else {
             return Err(SendRefusal::SessionClosed);
         };
@@ -179,6 +182,7 @@ pub(crate) fn send_datagram_mirror_for_owner(
 /// rather than silently running the inline loop: a caller that asked for the
 /// schedule by name and got the burst instead would have no way to tell.
 pub(crate) fn send_datagram_mirror_paced_for_owner(
+    engine: &EngineRef,
     owner_server_id: u64,
     targets: Vec<String>,
     payload: Vec<u8>,
@@ -186,6 +190,7 @@ pub(crate) fn send_datagram_mirror_paced_for_owner(
 ) -> Option<crate::datagram_mirror::MirrorOutcome> {
     let cfg = crate::egress_pacer::config()?;
     Some(send_datagram_mirror_paced_with(
+        engine,
         cfg,
         owner_server_id,
         targets,
@@ -198,6 +203,7 @@ pub(crate) fn send_datagram_mirror_paced_for_owner(
 /// the pacer configuration once, so taking it as an argument is what lets the
 /// counters and the hand-off be tested in a process whose pacer is off.
 pub(crate) fn send_datagram_mirror_paced_with(
+    engine: &EngineRef,
     cfg: &crate::egress_pacer::PacerConfig,
     owner_server_id: u64,
     targets: Vec<String>,
@@ -214,5 +220,5 @@ pub(crate) fn send_datagram_mirror_paced_with(
         crate::datagram_mirror::split_at_cap(targets.len()) as u64,
         Ordering::Relaxed,
     );
-    crate::egress_pacer::submit(cfg, owner_server_id, targets, payload)
+    crate::egress_pacer::submit(engine, cfg, owner_server_id, targets, payload)
 }

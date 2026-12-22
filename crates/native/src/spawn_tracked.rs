@@ -2,19 +2,20 @@
 //! Increments gauge on spawn, decrements on completion (success or panic).
 
 use dashmap::DashMap;
-use once_cell::sync::Lazy;
 use std::sync::Arc;
 use std::sync::atomic::Ordering;
 
+use crate::engine::EngineRef;
 use crate::panic_guard;
 use crate::server_metrics::ServerMetrics;
 use tokio::task::{AbortHandle, JoinHandle};
 
 static TRACKED_TASK_IDS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
-static OWNER_ABORTS: Lazy<DashMap<(u64, u64), AbortHandle>> = Lazy::new(DashMap::new);
 
-pub(crate) fn release_empty_shards() {
-    crate::native_memory::release_empty_shards(&OWNER_ABORTS);
+/// The abort handles of one engine's running tasks, by server and task id.
+#[derive(Default)]
+pub struct TrackedTasks {
+    aborts: DashMap<(u64, u64), AbortHandle>,
 }
 
 /// Owners whose next finished task is held in its exit until it is aborted.
@@ -36,6 +37,7 @@ pub enum TaskKind {
 /// Decrements on completion (including panic path via spawn_quic_task_scoped).
 /// `scope` bounds panic teardown to the owning session/server.
 pub fn spawn_tracked<F>(
+    engine: EngineRef,
     metrics: Arc<ServerMetrics>,
     owner_server_id: u64,
     kind: TaskKind,
@@ -45,6 +47,7 @@ pub fn spawn_tracked<F>(
     F: std::future::Future<Output = ()> + Send + 'static,
 {
     drop(spawn_with_watcher(
+        engine,
         metrics,
         owner_server_id,
         kind,
@@ -54,8 +57,9 @@ pub fn spawn_tracked<F>(
 }
 
 // The public path detaches this handle. Tests can join the same watcher
-// because OWNER_ABORTS removal happens before panic dispatch.
+// because its abort handle's removal happens before panic dispatch.
 pub(crate) fn spawn_with_watcher<F>(
+    engine: EngineRef,
     metrics: Arc<ServerMetrics>,
     owner_server_id: u64,
     kind: TaskKind,
@@ -103,11 +107,15 @@ where
         stall_exit_if_asked(owner_server_id).await;
     };
     let handle = tokio::task::spawn(wrapped);
-    OWNER_ABORTS.insert((owner_server_id, task_id), handle.abort_handle());
-    spawn_tracked_watcher(handle, owner_server_id, task_id, scope)
+    engine
+        .tasks
+        .aborts
+        .insert((owner_server_id, task_id), handle.abort_handle());
+    spawn_tracked_watcher(engine, handle, owner_server_id, task_id, scope)
 }
 
 fn spawn_tracked_watcher(
+    engine: EngineRef,
     handle: JoinHandle<()>,
     owner_server_id: u64,
     task_id: u64,
@@ -115,33 +123,13 @@ fn spawn_tracked_watcher(
 ) -> JoinHandle<()> {
     tokio::task::spawn(async move {
         let result = handle.await;
-        OWNER_ABORTS.remove(&(owner_server_id, task_id));
+        engine.tasks.aborts.remove(&(owner_server_id, task_id));
         if let Err(e) = result
             && e.is_panic()
         {
             panic_guard::report_contained_panic(scope, &e);
         }
     })
-}
-
-pub fn abort_server_tasks(server_id: u64) -> usize {
-    let keys_and_handles: Vec<((u64, u64), AbortHandle)> = OWNER_ABORTS
-        .iter()
-        .filter(|entry| entry.key().0 == server_id)
-        .map(|entry| (*entry.key(), entry.value().clone()))
-        .collect();
-    for (key, handle) in &keys_and_handles {
-        OWNER_ABORTS.remove(key);
-        handle.abort();
-    }
-    keys_and_handles.len()
-}
-
-pub fn server_task_count(server_id: u64) -> usize {
-    OWNER_ABORTS
-        .iter()
-        .filter(|entry| entry.key().0 == server_id)
-        .count()
 }
 
 #[cfg(test)]
@@ -172,6 +160,33 @@ impl Drop for DropGuard {
         if let Some(f) = self.f.take() {
             f();
         }
+    }
+}
+
+impl TrackedTasks {
+    pub(crate) fn release_empty_shards(&self) {
+        crate::native_memory::release_empty_shards(&self.aborts);
+    }
+
+    pub fn abort_server_tasks(&self, server_id: u64) -> usize {
+        let keys_and_handles: Vec<((u64, u64), AbortHandle)> = self
+            .aborts
+            .iter()
+            .filter(|entry| entry.key().0 == server_id)
+            .map(|entry| (*entry.key(), entry.value().clone()))
+            .collect();
+        for (key, handle) in &keys_and_handles {
+            self.aborts.remove(key);
+            handle.abort();
+        }
+        keys_and_handles.len()
+    }
+
+    pub fn server_task_count(&self, server_id: u64) -> usize {
+        self.aborts
+            .iter()
+            .filter(|entry| entry.key().0 == server_id)
+            .count()
     }
 }
 

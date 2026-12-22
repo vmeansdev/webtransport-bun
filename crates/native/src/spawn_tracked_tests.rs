@@ -1,6 +1,4 @@
-use super::{
-    DropGuard, STALL_NEXT_EXIT, TaskKind, abort_server_tasks, server_task_count, spawn_tracked,
-};
+use super::{DropGuard, STALL_NEXT_EXIT, TaskKind, spawn_tracked};
 use crate::panic_guard::PanicScope;
 use crate::server_metrics::ServerMetrics;
 use std::future::pending;
@@ -25,7 +23,7 @@ async fn wait_for(predicate: impl Fn() -> bool) {
 fn tracked_idle(metrics: &ServerMetrics, owners: &[u64]) -> bool {
     let outstanding = owners
         .iter()
-        .map(|owner| server_task_count(*owner))
+        .map(|owner| crate::engine::for_tests().tasks.server_task_count(*owner))
         .sum::<usize>()
         + metrics.session_tasks_active.load(Ordering::Relaxed) as usize
         + metrics.stream_tasks_active.load(Ordering::Relaxed) as usize;
@@ -47,17 +45,18 @@ fn panic_task() -> impl Future<Output = ()> {
 async fn server_scoped_tasks_are_counted_under_owner_id() {
     let metrics = Arc::new(ServerMetrics::default());
     spawn_tracked(
+        std::sync::Arc::clone(crate::engine::for_tests()),
         Arc::clone(&metrics),
         41,
         TaskKind::Session,
-        PanicScope::Server(41),
+        PanicScope::server_for_tests(41),
         hang_task(),
     );
 
-    assert_eq!(server_task_count(41), 1);
+    assert_eq!(crate::engine::for_tests().tasks.server_task_count(41), 1);
     assert_eq!(metrics.session_tasks_active.load(Ordering::Relaxed), 1);
 
-    assert_eq!(abort_server_tasks(41), 1);
+    assert_eq!(crate::engine::for_tests().tasks.abort_server_tasks(41), 1);
     wait_for(|| tracked_idle(&metrics, &[41])).await;
 }
 
@@ -68,33 +67,37 @@ async fn server_scoped_tasks_are_counted_under_owner_id() {
 async fn accept_tasks_are_counted_apart_from_session_tasks() {
     let metrics = Arc::new(ServerMetrics::default());
     spawn_tracked(
+        std::sync::Arc::clone(crate::engine::for_tests()),
         Arc::clone(&metrics),
         43,
         TaskKind::Accept,
-        PanicScope::Server(43),
+        PanicScope::server_for_tests(43),
         hang_task(),
     );
 
-    assert_eq!(server_task_count(43), 1);
+    assert_eq!(crate::engine::for_tests().tasks.server_task_count(43), 1);
     assert_eq!(metrics.accept_tasks_active.load(Ordering::Relaxed), 1);
     assert_eq!(metrics.session_tasks_active.load(Ordering::Relaxed), 0);
 
     spawn_tracked(
+        std::sync::Arc::clone(crate::engine::for_tests()),
         Arc::clone(&metrics),
         43,
         TaskKind::Session,
-        PanicScope::Server(43),
+        PanicScope::server_for_tests(43),
         async {},
     );
     wait_for(|| {
-        metrics.session_tasks_active.load(Ordering::Relaxed) == 0 && server_task_count(43) == 1
+        metrics.session_tasks_active.load(Ordering::Relaxed) == 0
+            && crate::engine::for_tests().tasks.server_task_count(43) == 1
     })
     .await;
     assert_eq!(metrics.accept_tasks_active.load(Ordering::Relaxed), 1);
 
-    assert_eq!(abort_server_tasks(43), 1);
+    assert_eq!(crate::engine::for_tests().tasks.abort_server_tasks(43), 1);
     wait_for(|| {
-        metrics.accept_tasks_active.load(Ordering::Relaxed) == 0 && server_task_count(43) == 0
+        metrics.accept_tasks_active.load(Ordering::Relaxed) == 0
+            && crate::engine::for_tests().tasks.server_task_count(43) == 0
     })
     .await;
 }
@@ -104,28 +107,34 @@ async fn aborts_are_isolated_per_server_id() {
     let metrics_a = Arc::new(ServerMetrics::default());
     let metrics_b = Arc::new(ServerMetrics::default());
     spawn_tracked(
+        std::sync::Arc::clone(crate::engine::for_tests()),
         Arc::clone(&metrics_a),
         7,
         TaskKind::Session,
-        PanicScope::Server(7),
+        PanicScope::server_for_tests(7),
         hang_task(),
     );
     spawn_tracked(
+        std::sync::Arc::clone(crate::engine::for_tests()),
         Arc::clone(&metrics_b),
         8,
         TaskKind::Session,
-        PanicScope::Server(8),
+        PanicScope::server_for_tests(8),
         hang_task(),
     );
 
-    assert_eq!(server_task_count(7), 1);
-    assert_eq!(server_task_count(8), 1);
-    assert_eq!(abort_server_tasks(7), 1);
-    wait_for(|| tracked_idle(&metrics_a, &[7]) as u8 + (server_task_count(8) == 1) as u8 == 2)
-        .await;
+    assert_eq!(crate::engine::for_tests().tasks.server_task_count(7), 1);
+    assert_eq!(crate::engine::for_tests().tasks.server_task_count(8), 1);
+    assert_eq!(crate::engine::for_tests().tasks.abort_server_tasks(7), 1);
+    wait_for(|| {
+        tracked_idle(&metrics_a, &[7]) as u8
+            + (crate::engine::for_tests().tasks.server_task_count(8) == 1) as u8
+            == 2
+    })
+    .await;
     assert_eq!(metrics_b.session_tasks_active.load(Ordering::Relaxed), 1);
 
-    assert_eq!(abort_server_tasks(8), 1);
+    assert_eq!(crate::engine::for_tests().tasks.abort_server_tasks(8), 1);
     wait_for(|| tracked_idle(&metrics_b, &[8])).await;
 }
 
@@ -133,6 +142,7 @@ async fn aborts_are_isolated_per_server_id() {
 async fn stream_and_session_tasks_complete_and_decrement_gauges() {
     let metrics = Arc::new(ServerMetrics::default());
     spawn_tracked(
+        std::sync::Arc::clone(crate::engine::for_tests()),
         Arc::clone(&metrics),
         91,
         TaskKind::Stream,
@@ -140,6 +150,7 @@ async fn stream_and_session_tasks_complete_and_decrement_gauges() {
         noop_task(),
     );
     spawn_tracked(
+        std::sync::Arc::clone(crate::engine::for_tests()),
         Arc::clone(&metrics),
         92,
         TaskKind::Session,
@@ -148,14 +159,14 @@ async fn stream_and_session_tasks_complete_and_decrement_gauges() {
     );
 
     wait_for(|| tracked_idle(&metrics, &[91, 92])).await;
-    assert_eq!(abort_server_tasks(91), 0);
+    assert_eq!(crate::engine::for_tests().tasks.abort_server_tasks(91), 0);
 }
 
 #[tokio::test(flavor = "current_thread")]
 async fn panicked_tasks_release_gauges_and_abort_handles() {
     let metrics = Arc::new(ServerMetrics::default());
-
     spawn_tracked(
+        std::sync::Arc::clone(crate::engine::for_tests()),
         Arc::clone(&metrics),
         93,
         TaskKind::Stream,
@@ -163,17 +174,19 @@ async fn panicked_tasks_release_gauges_and_abort_handles() {
         panic_task(),
     );
     spawn_tracked(
+        std::sync::Arc::clone(crate::engine::for_tests()),
         Arc::clone(&metrics),
         94,
         TaskKind::Session,
-        PanicScope::Session("missing-session".into()),
+        PanicScope::session_for_tests("missing-session"),
         panic_task(),
     );
     spawn_tracked(
+        std::sync::Arc::clone(crate::engine::for_tests()),
         Arc::clone(&metrics),
         95,
         TaskKind::Stream,
-        PanicScope::Server(95),
+        PanicScope::server_for_tests(95),
         panic_task(),
     );
 
@@ -206,6 +219,7 @@ async fn panic_diagnostics_include_details_only_when_enabled() {
     }
     let metrics = Arc::new(ServerMetrics::default());
     spawn_tracked(
+        std::sync::Arc::clone(crate::engine::for_tests()),
         Arc::clone(&metrics),
         96,
         TaskKind::Session,
@@ -219,6 +233,7 @@ async fn panic_diagnostics_include_details_only_when_enabled() {
 async fn spawn_stalled(metrics: &Arc<ServerMetrics>, owner: u64, kind: TaskKind) {
     STALL_NEXT_EXIT.lock().unwrap().insert(owner);
     spawn_tracked(
+        std::sync::Arc::clone(crate::engine::for_tests()),
         Arc::clone(metrics),
         owner,
         kind,
@@ -226,7 +241,7 @@ async fn spawn_stalled(metrics: &Arc<ServerMetrics>, owner: u64, kind: TaskKind)
         noop_task(),
     );
     wait_for(|| !STALL_NEXT_EXIT.lock().unwrap().contains(&owner)).await;
-    assert_eq!(server_task_count(owner), 1);
+    assert_eq!(crate::engine::for_tests().tasks.server_task_count(owner), 1);
 }
 
 #[tokio::test(flavor = "current_thread")]
@@ -235,17 +250,18 @@ async fn a_task_stalled_in_its_exit_holds_back_only_itself() {
     spawn_stalled(&metrics, 97, TaskKind::Stream).await;
 
     spawn_tracked(
+        std::sync::Arc::clone(crate::engine::for_tests()),
         Arc::clone(&metrics),
         97,
         TaskKind::Stream,
         PanicScope::LogOnly,
         noop_task(),
     );
-    assert_eq!(server_task_count(97), 2);
-    wait_for(|| server_task_count(97) == 1).await;
+    assert_eq!(crate::engine::for_tests().tasks.server_task_count(97), 2);
+    wait_for(|| crate::engine::for_tests().tasks.server_task_count(97) == 1).await;
     assert_eq!(metrics.stream_tasks_active.load(Ordering::Relaxed), 1);
 
-    assert_eq!(abort_server_tasks(97), 1);
+    assert_eq!(crate::engine::for_tests().tasks.abort_server_tasks(97), 1);
     wait_for(|| tracked_idle(&metrics, &[97])).await;
 }
 
@@ -254,14 +270,24 @@ async fn a_session_task_stalled_in_its_exit_can_be_aborted() {
     let metrics = Arc::new(ServerMetrics::default());
     spawn_stalled(&metrics, 98, TaskKind::Session).await;
 
-    assert_eq!(abort_server_tasks(98), 1);
+    assert_eq!(crate::engine::for_tests().tasks.abort_server_tasks(98), 1);
     wait_for(|| tracked_idle(&metrics, &[98])).await;
 }
 
 #[test]
 fn abort_unknown_server_returns_zero() {
-    assert_eq!(abort_server_tasks(u64::MAX - 11), 0);
-    assert_eq!(server_task_count(u64::MAX - 11), 0);
+    assert_eq!(
+        crate::engine::for_tests()
+            .tasks
+            .abort_server_tasks(u64::MAX - 11),
+        0
+    );
+    assert_eq!(
+        crate::engine::for_tests()
+            .tasks
+            .server_task_count(u64::MAX - 11),
+        0
+    );
 }
 
 #[test]
@@ -345,6 +371,7 @@ async fn panic_conn_scope_closes_connection() {
 
     let tracked_metrics = Arc::new(ServerMetrics::default());
     spawn_tracked(
+        std::sync::Arc::clone(crate::engine::for_tests()),
         Arc::clone(&tracked_metrics),
         99,
         TaskKind::Stream,
@@ -449,7 +476,9 @@ async fn a_panicking_connection_ends_alone_at_every_stage() {
         // survivor as such, not as a gauge that never settles.
         let survives = || {
             assert!(
-                crate::session_registry::get(&survivor_info.id).is_some(),
+                crate::session_registry::for_tests()
+                    .get(&survivor_info.id)
+                    .is_some(),
                 "{stage}: the other session must survive"
             );
         };
@@ -583,6 +612,7 @@ fn either_verbosity_switch_prints_the_payload_for_both_spawns() {
                     panic!("scoped-probe")
                 });
                 spawn_tracked(
+                    std::sync::Arc::clone(crate::engine::for_tests()),
                     Arc::new(ServerMetrics::default()),
                     u64::MAX - 65,
                     TaskKind::Stream,

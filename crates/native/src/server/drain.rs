@@ -114,6 +114,7 @@ pub(crate) fn server_runtime_is_idle(
 /// error. `log` hears, once, that it expired. Either way the endpoint driver
 /// ends at most [`ENDPOINT_LINGER`] after the drain went idle or aborted.
 pub(crate) async fn wait_for_server_drain(
+    engine: &crate::engine::EngineState,
     metrics: &ServerMetrics,
     server_id: u64,
     timing: CloseDrainTiming,
@@ -127,8 +128,8 @@ pub(crate) async fn wait_for_server_drain(
         let stream_tasks = metrics.stream_tasks_active.load(Ordering::Relaxed);
         let accept_tasks = metrics.accept_tasks_active.load(Ordering::Relaxed);
         let sessions_active = metrics.sessions_active.load(Ordering::SeqCst);
-        let tracked_tasks = crate::spawn_tracked::server_task_count(server_id);
-        let pending_async_ops = crate::async_ops::owner_pending(server_id);
+        let tracked_tasks = engine.tasks.server_task_count(server_id);
+        let pending_async_ops = engine.async_ops.owner_pending(server_id);
         if accept_tasks == 0
             && server_runtime_is_idle(
                 session_tasks,
@@ -138,7 +139,7 @@ pub(crate) async fn wait_for_server_drain(
                 pending_async_ops,
             )
         {
-            crate::async_ops::forget_owner(server_id);
+            engine.async_ops.forget_owner(server_id);
             if !abort_attempted {
                 wait_for_socket_release(metrics, timing, phase_deadline, log).await;
             }
@@ -148,15 +149,15 @@ pub(crate) async fn wait_for_server_drain(
         let now = tokio::time::Instant::now();
         if now >= phase_deadline {
             if !abort_attempted {
-                aborted_tasks = crate::spawn_tracked::abort_server_tasks(server_id);
-                crate::session_registry::close_all_for_owner(
+                aborted_tasks = engine.tasks.abort_server_tasks(server_id);
+                engine.sessions.close_all_for_owner(
                     server_id,
                     crate::SERVER_CLOSING_CLOSE_CODE,
                     crate::SERVER_CLOSING_CLOSE_REASON.as_bytes(),
                 );
                 // After the sessions close, so a bridge's reset adds nothing
                 // to what the peer already sees.
-                crate::server_bridges::abort_owner(server_id);
+                engine.bridges.abort_owner(server_id);
                 // This close does not wait for the socket, and the peers still
                 // get their closes before the driver goes.
                 metrics
@@ -178,7 +179,7 @@ pub(crate) async fn wait_for_server_drain(
                     tracked_tasks,
                     aborted_tasks,
                     pending_async_ops,
-                    crate::async_ops::owner_breakdown(server_id),
+                    engine.async_ops.owner_breakdown(server_id),
                 ));
             }
         }

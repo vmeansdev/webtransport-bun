@@ -68,6 +68,7 @@ pub(super) fn wait_until(txtime: Instant) {
 }
 
 pub(super) struct Job {
+    pub(super) engine: crate::engine::EngineRef,
     pub(super) owner_server_id: u64,
     pub(super) targets: Vec<String>,
     /// One copy of the payload for the whole fan-out, exactly as the inline

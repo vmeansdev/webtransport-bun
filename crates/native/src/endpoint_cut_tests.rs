@@ -128,6 +128,7 @@ async fn drained(owner: u64, busy: bool, timing: CloseDrainTiming) -> (Duration,
     tokio::spawn(metrics.endpoint_cut.bound(driver));
     if busy {
         crate::spawn_tracked::spawn_tracked(
+            std::sync::Arc::clone(crate::engine::for_tests()),
             Arc::clone(&metrics),
             owner,
             crate::spawn_tracked::TaskKind::Session,
@@ -137,7 +138,8 @@ async fn drained(owner: u64, busy: bool, timing: CloseDrainTiming) -> (Duration,
     }
     let started = Instant::now();
     let watch = tokio::spawn(dropped_after(started, dropped));
-    let failed = wait_for_server_drain(&metrics, owner, timing, &None).await;
+    let failed =
+        wait_for_server_drain(crate::engine::for_tests(), &metrics, owner, timing, &None).await;
     assert_eq!(failed, None);
     let took = started.elapsed();
     drop(metrics);

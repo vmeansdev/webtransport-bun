@@ -9,8 +9,7 @@ fn server_spawn_sites_match_the_lexical_smoke_fixture() {
     assert!(!compact.contains("tokio::spawn("));
     assert_eq!(source.matches("env.spawn_settled(").count(), 1);
     assert!(!source.contains("spawn_future"));
-    let send =
-        "let outcome = send_datagram_batch_for_session(&id, prepared, elapsed, place).await;";
+    let send = "let outcome =\n                send_datagram_batch_for_session(sessions(), &id, prepared, elapsed, place).await;";
     assert!(source.contains(send));
 }
 
@@ -35,7 +34,7 @@ const OBJECT: &str = "Result<JsObject>";
 
 #[rustfmt::skip]
 const SERVER: &[Contract] = &[
-    ("new", "Self", "", "owner_of owner_ops orphan_ops get_session_metrics ?.unwrap_or_else zero_rtt_state new"),
+    ("new", "Self", "", "sessions().owner_of ops.owner_ops ops.orphan_ops sessions().get_session_metrics ?.unwrap_or_else sessions().zero_rtt_state new"),
     ("id", "String", "", "id"),
     ("peer_ip", "String", "", "peer_ip"),
     ("peer_port", "u32", "", "peer_port"),
@@ -44,11 +43,11 @@ const SERVER: &[Contract] = &[
     ("handshake_confirmed", "bool", "", "?.get zero_rtt"),
     ("connection_stats", STATS, "self.connection_stats_impl", ""),
     ("close", "NapiReturn<()>", "self.close_impl", ""),
-    ("drain", "NapiReturn<()>", "", "drain_session"),
-    ("go_away", "NapiReturn<()>", "", "send_goaway"),
+    ("drain", "NapiReturn<()>", "", "sessions().drain_session"),
+    ("go_away", "NapiReturn<()>", "", "sessions().send_goaway"),
     ("try_send_datagram", "Option<String>", "", "?.err try_send_datagram_for_session refusal.code"),
-    ("enable_bidi_discard", "", "", "enable_bidi_discard"),
-    ("enable_uni_discard", "", "", "enable_uni_discard"),
+    ("enable_bidi_discard", "", "", "sessions().enable_bidi_discard"),
+    ("enable_uni_discard", "", "", "sessions().enable_uni_discard"),
     ("metrics_snapshot", METRICS, "self.metrics_snapshot_impl", ""),
     ("wait_draining", "Promise<void>", "self.wait_draining_impl", ""),
     ("send_datagram", "Promise<void>", "self.spawn_counted", "begin_datagram_send Datagram { await send.finish }"),
@@ -72,12 +71,12 @@ const SERVER: &[Contract] = &[
 #[rustfmt::skip]
 const HELPERS: &[Contract] = &[
     ("spawn_counted", OBJECT, "env.spawn_settled", "guard kind { await }"),
-    ("spawn_on_runtime", OBJECT, "self.spawn_counted", "kind { await ?.spawn server_runtime }"),
-    ("wait_draining_impl", OBJECT, "self.spawn_counted", "Lifecycle { return await ?.spawn server_runtime { draining_or_closed } }"),
+    ("spawn_on_runtime", OBJECT, "self.spawn_counted", "kind { await server_runtime().spawn }"),
+    ("wait_draining_impl", OBJECT, "self.spawn_counted", "Lifecycle { sessions().get return await server_runtime().spawn { draining_or_closed } }"),
     ("send_datagram_batch_impl", OBJECT, "self.spawn_counted", "batch_charge data.iter item.len begin_datagram_batch prepare_batch Datagram { return new refusal.code await send_datagram_batch_for_session }"),
     ("discard_count_impl", OBJECT, "self.spawn_on_runtime", "kind { await op }"),
-    ("connection_stats_impl", STATS, "", "return quic_stats_from_conn"),
-    ("close_impl", "NapiReturn<()>", "", "close_session"),
+    ("connection_stats_impl", STATS, "", "sessions().get return quic_stats_from_conn"),
+    ("close_impl", "NapiReturn<()>", "", "sessions().close_session"),
     ("metrics_snapshot_impl", METRICS, "", "?.into_napi catch_panic session_metrics_for_handle"),
 ];
 
@@ -215,12 +214,12 @@ fn rejects_wrong_promise_annotation_receiver_kind_or_operation() {
             "send_datagram: body",
         ),
         (
-            "read_datagram_batch_for_session(&id, max)",
-            "read_datagram_batch_for_session(&id, 1)",
+            "read_datagram_batch_for_session(sessions(), &id, max)",
+            "read_datagram_batch_for_session(sessions(), &id, 1)",
             "read_datagram_batch: body",
         ),
         (
-            "read_datagram_for_session(&id)",
+            "read_datagram_for_session(sessions(), &id)",
             "untracked(&id)",
             "read_datagram: body",
         ),
@@ -265,8 +264,8 @@ fn detects_nested_runtime_and_counting_bypasses_inside_helpers() {
             "wait_draining_impl: body",
         ),
         (
-            "let outcome = send_datagram_batch_for_session",
-            "let _ = server_runtime().spawn(fut); let outcome = send_datagram_batch_for_session",
+            "let outcome =\n                send_datagram_batch_for_session",
+            "let _ = server_runtime().spawn(fut); let outcome =\n                send_datagram_batch_for_session",
             "send_datagram_batch_impl: body",
         ),
     ] {
@@ -308,8 +307,8 @@ fn client_single_and_batch_reject_nested_dispatch_independently() {
 fn forwarding_contract_rejects_shadowed_or_substituted_inputs() {
     let server = changed(
         API,
-        "Ok(read_datagram_batch_for_session(&id, max)",
-        "let max = max.min(1); Ok(read_datagram_batch_for_session(&id, max)",
+        "Ok(read_datagram_batch_for_session(sessions(), &id, max)",
+        "let max = max.min(1); Ok(read_datagram_batch_for_session(sessions(), &id, max)",
     );
     assert_eq!(
         routes::inspect(&server, SERVER, true, false),
@@ -335,8 +334,8 @@ fn forwarding_contract_rejects_shadowed_or_substituted_inputs() {
     );
     let bidi = changed(
         API,
-        "create_bidi_stream_for_session(&id, OpenAttempt::from_js(already_refused))",
-        "create_bidi_stream_for_session(&id,OpenAttempt::from_js(None))",
+        "create_bidi_stream_for_session(sessions(), &id, OpenAttempt::from_js(already_refused))",
+        "create_bidi_stream_for_session(sessions(), &id,OpenAttempt::from_js(None))",
     );
     assert_eq!(
         routes::inspect(&bidi, SERVER, true, false),
@@ -344,8 +343,8 @@ fn forwarding_contract_rejects_shadowed_or_substituted_inputs() {
     );
     let uni = changed(
         API,
-        "create_uni_stream_for_session(&id, OpenAttempt::from_js(already_refused))",
-        "create_uni_stream_for_session(&id,OpenAttempt::from_js(Some(true)))",
+        "create_uni_stream_for_session(sessions(), &id, OpenAttempt::from_js(already_refused))",
+        "create_uni_stream_for_session(sessions(), &id,OpenAttempt::from_js(Some(true)))",
     );
     assert_eq!(
         routes::inspect(&uni, SERVER, true, false),

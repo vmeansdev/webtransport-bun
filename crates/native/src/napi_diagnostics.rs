@@ -197,7 +197,7 @@ pub fn native_await_probe_snapshot() -> std::collections::HashMap<String, i64> {
 #[napi]
 pub fn release_native_memory() -> bool {
     panic_guard::catch_panic(|| {
-        let relief = native_memory::release_requested_memory();
+        let relief = native_memory::release_requested_memory(crate::host::engine());
         if relief.applied() {
             for rt in [server_runtime(), client_runtime()] {
                 let completed = native_memory::collect_workers(rt);

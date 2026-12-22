@@ -2,10 +2,10 @@
 
 # ID -> (file, unique context, boolean expression within that context).
 TARGETS = {
-    1702: ("crates/native/src/panic_guard.rs", None, 'crate::session_registry::abort_session(&id, 0, b"panic teardown");'),
-    1703: ("crates/native/src/session_registry/lifecycle.rs", None, "reap_session(&key, code, reason);"),
-    1601: ("crates/native/src/panic_guard.rs", None, 'crate::session_registry::abort_session(&id, 0, b"panic teardown");'),
-    1602: ("crates/native/src/panic_guard.rs", None, 'crate::session_registry::close_all_for_owner(owner, 0, b"panic teardown");'),
+    1702: ("crates/native/src/panic_guard.rs", None, 'engine.sessions.abort_session(&id, 0, b"panic teardown");'),
+    1703: ("crates/native/src/session_registry/lifecycle.rs", None, "self.reap_session(&key, code, reason);"),
+    1601: ("crates/native/src/panic_guard.rs", None, 'engine.sessions.abort_session(&id, 0, b"panic teardown");'),
+    1602: ("crates/native/src/panic_guard.rs", None, 'engine\n                .sessions\n                .close_all_for_owner(owner, 0, b"panic teardown");'),
     1506: ("crates/native/src/spawn_tracked.rs", None, "            f();"),
     12: ('crates/native/src/client/config.rs', None, 'ca_pem.is_some() || !pinned_hashes.is_empty()'),
     65: ('crates/native/src/client/tls.rs', None, '!pinned_hashes.is_empty()'),
@@ -25,7 +25,7 @@ TARGETS = {
     678: ('crates/wasm/src/endpoint/stream_dispatch_wt.rs', None, '!finished'),
     792: ('crates/wasm/src/governor/budget_tokens.rs', None, 'candidate == start'),
     794: ('crates/wasm/src/governor/budget_tokens.rs', None, '*value <= bytes'),
-    5800: ('crates/native/src/session_napi/ops.rs', 'crate::session::begin_datagram_batch(&id, charge)', 'charge'),
+    5800: ('crates/native/src/session_napi/ops.rs', 'crate::session::begin_datagram_batch(sessions(), &id, charge)', 'charge'),
     5867: ('crates/native/src/client_stream/sink_napi/pin.rs', 'Ok(detachable)', 'detachable'),
     5894: ('crates/native/src/event_batcher/backlog.rs', None, 'taken.await'),
     5909: ('crates/native/src/event_sink_napi.rs', None, 'self.callback.tsfn.release()'),

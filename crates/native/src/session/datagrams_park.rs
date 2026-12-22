@@ -5,8 +5,12 @@ use super::*;
 
 /// Both halves of a parking send in one call, for tests that need no call order.
 #[cfg(test)]
-pub(crate) async fn send_datagram_for_session(id: &str, bytes: &[u8]) -> WtResult<()> {
-    begin_datagram_send(id, bytes).finish(bytes).await
+pub(crate) async fn send_datagram_for_session(
+    sessions: &SessionRegistry,
+    id: &str,
+    bytes: &[u8],
+) -> WtResult<()> {
+    begin_datagram_send(sessions, id, bytes).finish(bytes).await
 }
 
 /// A server `sendDatagram` from the call to its outcome.
@@ -28,8 +32,12 @@ pub(crate) struct ParkedDatagramSend {
 /// its place in the session's send line here, and its payload counts against
 /// the waiting-bytes cap here, so both follow the order of the calls rather
 /// than the order their futures first run in.
-pub(crate) fn begin_datagram_send(id: &str, bytes: &[u8]) -> DatagramSend {
-    let Some(state) = session_registry::get_datagram_send_state(id) else {
+pub(crate) fn begin_datagram_send(
+    sessions: &SessionRegistry,
+    id: &str,
+    bytes: &[u8],
+) -> DatagramSend {
+    let Some(state) = sessions.get_datagram_send_state(id) else {
         return DatagramSend::Settled(Err(SendRefusal::SessionClosed));
     };
     // Counted here rather than at the binding: this is the parking path, so
@@ -112,12 +120,13 @@ impl DatagramSend {
 /// of the line, in order. Without one each element waits like an unordered
 /// send.
 pub(crate) async fn send_datagram_batch_for_session(
+    sessions: &SessionRegistry,
     id: &str,
     prepared: crate::datagram_batch::PreparedBatch,
     elapsed_ms: u64,
     place: Option<session_registry::SendLinePlace>,
 ) -> crate::datagram_batch::BatchOutcome {
-    let Some(state) = session_registry::get_datagram_send_state(id) else {
+    let Some(state) = sessions.get_datagram_send_state(id) else {
         return crate::datagram_batch::BatchOutcome::new(0, Some("E_SESSION_CLOSED".to_string()));
     };
     // Every element of a batched send rides one N-API promise, so each one is
@@ -152,6 +161,7 @@ pub(crate) async fn send_datagram_batch_for_session(
 /// `QueueFull` when the charge would take the session's waiting bytes past
 /// `maxQueuedBytesPerSession` while any are charged.
 pub(crate) fn begin_datagram_batch(
+    sessions: &SessionRegistry,
     id: &str,
     charge: u64,
 ) -> std::result::Result<Option<session_registry::SendLinePlace>, SendRefusal> {
@@ -159,7 +169,7 @@ pub(crate) fn begin_datagram_batch(
         session_metrics: sm,
         limits,
         ..
-    }) = session_registry::get_datagram_send_state(id)
+    }) = sessions.get_datagram_send_state(id)
     else {
         return Ok(None);
     };

@@ -53,10 +53,14 @@ pub(super) fn spawn_bidi_accept_loop(
     let discard_permits_bidi = Arc::new(tokio::sync::Semaphore::new(DISCARD_DRAIN_CONCURRENCY));
     let discard_id_bidi = id.clone();
     spawn_tracked::spawn_tracked(
+        Arc::clone(&engine),
         m_bidi.clone(),
         owner_server_id,
         spawn_tracked::TaskKind::Stream,
-        panic_guard::PanicScope::Session(id),
+        panic_guard::PanicScope::Session {
+            engine: Arc::clone(&engine),
+            id,
+        },
         async move {
             loop {
                 tokio::select! {
@@ -84,10 +88,11 @@ pub(super) fn spawn_bidi_accept_loop(
                             let permits = Arc::clone(&discard_permits_bidi);
                             let conn = conn_bidi.clone();
                             spawn_tracked::spawn_tracked(
+                                Arc::clone(&engine),
                                 Arc::clone(&m_bidi),
                                 owner_server_id,
                                 spawn_tracked::TaskKind::Stream,
-                                panic_guard::PanicScope::Session(discard_id_bidi.clone()),
+                                panic_guard::PanicScope::Session { engine: Arc::clone(&engine), id: discard_id_bidi.clone() },
                                 async move {
                                     run_bounded_discard(
                                         permits,
@@ -164,10 +169,14 @@ pub(super) fn spawn_uni_accept_loop(
     let discard_permits_uni = Arc::new(tokio::sync::Semaphore::new(DISCARD_DRAIN_CONCURRENCY));
     let discard_id_uni = id.clone();
     spawn_tracked::spawn_tracked(
+        Arc::clone(&engine),
         m_uni.clone(),
         owner_server_id,
         spawn_tracked::TaskKind::Stream,
-        panic_guard::PanicScope::Session(id),
+        panic_guard::PanicScope::Session {
+            engine: Arc::clone(&engine),
+            id,
+        },
         async move {
             loop {
                 tokio::select! {
@@ -195,10 +204,11 @@ pub(super) fn spawn_uni_accept_loop(
                             let permits = Arc::clone(&discard_permits_uni);
                             let conn = conn_uni.clone();
                             spawn_tracked::spawn_tracked(
+                                Arc::clone(&engine),
                                 Arc::clone(&m_uni),
                                 owner_server_id,
                                 spawn_tracked::TaskKind::Stream,
-                                panic_guard::PanicScope::Session(discard_id_uni.clone()),
+                                panic_guard::PanicScope::Session { engine: Arc::clone(&engine), id: discard_id_uni.clone() },
                                 async move {
                                     run_bounded_discard(
                                         permits,

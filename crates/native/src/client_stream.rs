@@ -143,7 +143,7 @@ impl BridgeRuntime {
         F: std::future::Future<Output = ()> + Send + 'static,
     {
         match self {
-            Self::Server { owner, .. } => crate::server_bridges::spawn(self.get(), *owner, bridge),
+            Self::Server { engine, owner } => engine.bridges.spawn(self.get(), *owner, bridge),
             Self::Client { .. } => drop(self.get().spawn(bridge)),
         }
     }

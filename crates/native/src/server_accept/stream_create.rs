@@ -22,10 +22,14 @@ pub(super) fn spawn_create_bidi_loop(
         ..
     } = ctx;
     spawn_tracked::spawn_tracked(
+        Arc::clone(&engine),
         m_create_bi.clone(),
         owner_server_id,
         spawn_tracked::TaskKind::Stream,
-        panic_guard::PanicScope::Session(id),
+        panic_guard::PanicScope::Session {
+            engine: Arc::clone(&engine),
+            id,
+        },
         async move {
             while let Some(session_registry::CreateRequest {
                 reply: resp_tx,
@@ -109,10 +113,14 @@ pub(super) fn spawn_create_uni_loop(
         ..
     } = ctx;
     spawn_tracked::spawn_tracked(
+        Arc::clone(&engine),
         m_create_uni.clone(),
         owner_server_id,
         spawn_tracked::TaskKind::Stream,
-        panic_guard::PanicScope::Session(id),
+        panic_guard::PanicScope::Session {
+            engine: Arc::clone(&engine),
+            id,
+        },
         async move {
             while let Some(session_registry::CreateRequest {
                 reply: resp_tx,

@@ -37,7 +37,7 @@ pub(super) async fn drive_accepted_session(
         create_bi_rx,
         create_uni_rx,
         session_metrics,
-    } = session_registry::insert(
+    } = engine.sessions.insert(
         id.to_string(),
         owner_server_id,
         connection.clone(),
@@ -57,7 +57,7 @@ pub(super) async fn drive_accepted_session(
     // sweep would have. Checked after the insert, so a signal not seen yet
     // comes before a sweep that finds the entry.
     if shutdown.has_changed().unwrap_or(true) {
-        session_registry::reap_session(
+        engine.sessions.reap_session(
             &id,
             crate::SERVER_CLOSING_CLOSE_CODE,
             crate::SERVER_CLOSING_CLOSE_REASON.as_bytes(),
@@ -65,12 +65,12 @@ pub(super) async fn drive_accepted_session(
     }
 
     if arrival == session_registry::Arrival::EarlyData {
-        let zero_rtt = session_registry::zero_rtt_state(&id);
+        let zero_rtt = engine.sessions.zero_rtt_state(&id);
         if early_data.surfaces_early_session() {
             if let Some(zero_rtt) = zero_rtt {
                 let conn_confirm = connection.clone();
                 // Exception (A3): this watcher is untracked by gauges and
-                // OWNER_ABORTS. It awaits only `handshake_confirmed()`, which
+                // TrackedTasks. It awaits only `handshake_confirmed()`, which
                 // resolves when the handshake confirms or the connection is
                 // lost, and every close path closes the connection first, so
                 // its lifetime is bounded by the connection; the socket wait in
@@ -79,7 +79,10 @@ pub(super) async fn drive_accepted_session(
                 // sessionTasksActive/streamTasksActive during early sessions.
                 // Expires if it ever awaits anything but the connection.
                 panic_guard::spawn_quic_task_scoped(
-                    panic_guard::PanicScope::Session(id.clone()),
+                    panic_guard::PanicScope::Session {
+                        engine: Arc::clone(&engine),
+                        id: id.clone(),
+                    },
                     async move {
                         let _ = conn_confirm.handshake_confirmed().await;
                         zero_rtt.confirm();
@@ -95,7 +98,7 @@ pub(super) async fn drive_accepted_session(
     }
 
     // The application may close the session as soon as Accepted is delivered.
-    let stream_state = session_registry::stream_driver_state(&id);
+    let stream_state = engine.sessions.stream_driver_state(&id);
 
     if let Some(tx) = end.announce()
         && tx

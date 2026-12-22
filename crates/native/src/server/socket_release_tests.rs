@@ -70,7 +70,7 @@ impl Server {
     /// The first step of `ServerHandle::close()`.
     fn begin_close(&self) {
         self.shutdown.send(()).expect("the accept loop listens");
-        crate::session_registry::close_all_for_owner(
+        crate::session_registry::for_tests().close_all_for_owner(
             self.id,
             SERVER_CLOSING_CLOSE_CODE,
             SERVER_CLOSING_CLOSE_REASON.as_bytes(),
@@ -83,7 +83,7 @@ impl Server {
                 && self.metrics.session_tasks_active.load(Ordering::SeqCst) == 0
                 && self.metrics.stream_tasks_active.load(Ordering::SeqCst) == 0
                 && self.metrics.sessions_active.load(Ordering::SeqCst) == 0
-                && crate::spawn_tracked::server_task_count(self.id) == 0
+                && crate::engine::for_tests().tasks.server_task_count(self.id) == 0
         })
         .await;
     }
@@ -92,7 +92,14 @@ impl Server {
     async fn drain(&self, timing: CloseDrainTiming) -> (Duration, Vec<String>) {
         let (log_tx, mut log_rx) = mpsc::channel(8);
         let started = Instant::now();
-        let failed = wait_for_server_drain(&self.metrics, self.id, timing, &Some(log_tx)).await;
+        let failed = wait_for_server_drain(
+            crate::engine::for_tests(),
+            &self.metrics,
+            self.id,
+            timing,
+            &Some(log_tx),
+        )
+        .await;
         let took = started.elapsed();
         assert_eq!(failed, None);
         let mut notes = Vec::new();
@@ -481,7 +488,8 @@ async fn a_retained_connection_clone_is_still_reported_as_holding_the_socket() {
     let mut server = Server::start(u64::MAX - 0x5207);
     let _peer = Peer::connect(server.port).await;
     let session = server.accepted().await;
-    let retained = crate::session_registry::get(&session)
+    let retained = crate::session_registry::for_tests()
+        .get(&session)
         .expect("a live session")
         .conn;
 

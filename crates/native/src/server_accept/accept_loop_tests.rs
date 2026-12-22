@@ -1,7 +1,6 @@
 use super::accept_loop;
 use crate::server_accept::handshake::AcceptCtx;
 use crate::server_metrics::ServerMetrics;
-use crate::session_registry;
 use std::sync::Arc;
 use std::time::Duration;
 use wtransport::error::ConnectionError;
@@ -35,7 +34,7 @@ async fn registered_session(
         client.connect(format!("https://127.0.0.1:{port}/")),
     );
     let accepted = accepted.expect("server session");
-    session_registry::insert(
+    crate::session_registry::for_tests().insert(
         format!("accept-loop-{owner}"),
         owner,
         accepted,
@@ -81,7 +80,10 @@ async fn a_lost_endpoint_ends_the_accept_loop_and_closes_its_sessions() {
             }
             other => panic!("expected the panic-teardown close, got {other:?}"),
         }
-        assert_eq!(session_registry::owner_entry_count(owner), 0);
+        assert_eq!(
+            crate::session_registry::for_tests().owner_entry_count(owner),
+            0
+        );
     })
     .await
     .expect("the accept loop must end within 10s");

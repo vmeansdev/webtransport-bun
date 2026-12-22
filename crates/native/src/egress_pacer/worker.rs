@@ -1,6 +1,7 @@
 //! Egress pacer submission entry point and background pacing thread.
 
 use super::*;
+use crate::engine::EngineRef;
 
 /// Hand a fan-out to the schedule instead of running it inline.
 ///
@@ -9,6 +10,7 @@ use super::*;
 /// as `admitted`. Per-target transport failures happen later, on the pacer
 /// thread, and land in the reports ring and in `deferredFailures`.
 pub(crate) fn submit(
+    engine: &EngineRef,
     cfg: &PacerConfig,
     owner_server_id: u64,
     targets: Vec<String>,
@@ -57,6 +59,7 @@ pub(crate) fn submit(
             queue.pending_targets += admitted as u64;
             queue.pending_bytes += job_bytes;
             queue.jobs.push_back(Job {
+                engine: Arc::clone(engine),
                 owner_server_id,
                 targets: accepted,
                 payload: Arc::new(payload),
@@ -151,8 +154,10 @@ fn idle_wait(deadline: Instant, now: Instant, queue: &super::core::Queue) -> Opt
 /// departure time.
 fn run(cfg: PacerConfig) -> WorkerExit {
     run_with(cfg, |job, id| {
-        let Some(state) =
-            crate::session_registry::get_datagram_send_state_for_owner(id, job.owner_server_id)
+        let Some(state) = job
+            .engine
+            .sessions
+            .get_datagram_send_state_for_owner(id, job.owner_server_id)
         else {
             record_report(job.owner_server_id, id, SessionClosed);
             return;

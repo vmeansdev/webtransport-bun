@@ -31,20 +31,11 @@ pub fn release_on_this_thread() -> Relief {
 
 // Only the explicit caller visits the registries. Runtime workers collect
 // their own allocator caches without repeating this pass.
-pub(crate) fn release_requested_memory() -> Relief {
-    release_with(|| {
-        crate::session_registry::release_empty_shards();
-        crate::spawn_tracked::release_empty_shards();
-        crate::server_bridges::release_empty_shards();
-    })
+pub(crate) fn release_requested_memory(engine: &crate::engine::EngineState) -> Relief {
+    release_with(|| engine.release_empty_shards())
 }
 
-pub(crate) fn release_empty_shards<K: Eq + std::hash::Hash, V>(
-    registry: &once_cell::sync::Lazy<dashmap::DashMap<K, V>>,
-) {
-    let Some(map) = once_cell::sync::Lazy::get(registry) else {
-        return;
-    };
+pub(crate) fn release_empty_shards<K: Eq + std::hash::Hash, V>(map: &dashmap::DashMap<K, V>) {
     for shard in map.shards() {
         // Check and replace under the same guard. Skip busy shards even if
         // the calling thread itself owns a read guard.

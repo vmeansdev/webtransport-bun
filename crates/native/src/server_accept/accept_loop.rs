@@ -17,10 +17,14 @@ pub(super) fn spawn_accept_loop(
     ctx: AcceptCtx,
 ) {
     spawn_tracked::spawn_tracked(
+        Arc::clone(&ctx.engine),
         Arc::clone(&ctx.metrics),
         ctx.owner_server_id,
         spawn_tracked::TaskKind::Accept,
-        panic_guard::PanicScope::Server(ctx.owner_server_id),
+        panic_guard::PanicScope::Server {
+            engine: Arc::clone(&ctx.engine),
+            owner: ctx.owner_server_id,
+        },
         accept_loop(server_ep, shutdown_rx, ctx),
     );
 }
@@ -39,7 +43,7 @@ async fn accept_loop(
                 // registered with 3993; the endpoint close below would
                 // overwrite the close of one the application ended
                 // just before, so let those get out first.
-                crate::session_registry::wait_for_owner_closes(owner_server_id).await;
+                ctx.engine.sessions.wait_for_owner_closes(owner_server_id).await;
                 server_ep.close(
                     VarInt::from_u32(SERVER_CLOSING_CLOSE_CODE),
                     SERVER_CLOSING_CLOSE_REASON.as_bytes(),
@@ -57,7 +61,7 @@ async fn accept_loop(
                     report_stderr!(
                         "webtransport-native: QUIC endpoint driver lost; server {owner_server_id} stopped accepting"
                     );
-                    crate::session_registry::close_all_for_owner(owner_server_id, 0, b"panic teardown");
+                    ctx.engine.sessions.close_all_for_owner(owner_server_id, 0, b"panic teardown");
                     break;
                 };
                 let handshake = server::HandshakeDeadline::start(ctx.limits.handshake_timeout_ms);
@@ -70,6 +74,7 @@ async fn accept_loop(
                 let admission = HandshakeAdmission::new(Arc::clone(&ctx.metrics));
                 let task_ctx = ctx.clone();
                 spawn_tracked::spawn_tracked(
+                    Arc::clone(&ctx.engine),
                     Arc::clone(&ctx.metrics),
                     ctx.owner_server_id,
                     spawn_tracked::TaskKind::Session,

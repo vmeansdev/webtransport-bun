@@ -4,7 +4,6 @@
 //! Sessions are removed when the connection closes.
 
 use dashmap::DashMap;
-use once_cell::sync::Lazy;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex as StdMutex};
 use tokio::sync::{Mutex, Notify, mpsc, oneshot};
@@ -191,15 +190,25 @@ impl ZeroRttState {
     }
 }
 
-static REGISTRY: Lazy<DashMap<String, SessionEntry>> = Lazy::new(DashMap::new);
-
-pub(crate) fn release_empty_shards() {
-    crate::native_memory::release_empty_shards(&REGISTRY);
+/// The sessions of one engine, by id.
+#[derive(Default)]
+pub struct SessionRegistry {
+    entries: DashMap<String, SessionEntry>,
 }
 
-fn with_live<T>(id: &str, f: impl FnOnce(&SessionEntry, &SessionState) -> T) -> Option<T> {
-    let entry = REGISTRY.get(id)?;
-    Some(f(&entry, entry.live.as_ref()?))
+impl SessionRegistry {
+    pub(crate) fn release_empty_shards(&self) {
+        crate::native_memory::release_empty_shards(&self.entries);
+    }
+
+    fn with_live<T>(
+        &self,
+        id: &str,
+        f: impl FnOnce(&SessionEntry, &SessionState) -> T,
+    ) -> Option<T> {
+        let entry = self.entries.get(id)?;
+        Some(f(&entry, entry.live.as_ref()?))
+    }
 }
 
 mod closing;
@@ -210,26 +219,23 @@ mod lifecycle;
 mod ops;
 mod send_line;
 
-pub use closing::wait_for_owner_closes;
 pub use datagram_capacity::{DatagramCapacity, DatagramCapacityError, reserve_datagram_capacity};
 pub(crate) use datagram_slot::TRANSPORT_ZERO_COPY_MIN_PAYLOAD;
 pub use datagram_slot::{DatagramReservation, DatagramSlot};
 #[cfg(test)]
 use datagram_slot::{TRANSPORT_DATAGRAM_BACKING_ESTIMATE, retains_transport_buffer};
 pub use discard::StreamDiscardState;
-pub use lifecycle::{
-    SessionLifecycle, abort_session, close_all, close_all_for_owner, close_session, drain_session,
-    get_session_metrics, reap_session, remove, send_goaway,
-};
-pub(crate) use ops::stream_driver_state;
+pub use lifecycle::SessionLifecycle;
 pub use ops::{
     DatagramReadState, DatagramSendState, InsertedSession, SessionHandles, StreamAcceptState,
-    enable_bidi_discard, enable_uni_discard, get, get_datagram_read_state, get_datagram_send_state,
-    get_datagram_send_state_for_owner, get_limits, get_stream_accept_state,
-    get_stream_capacity_notify, insert, owner_entry_count, owner_of, owner_quic_aggregate,
-    zero_rtt_state,
 };
 pub use send_line::{DatagramSendLine, SendLinePlace};
+
+/// The sessions of the engine tests share.
+#[cfg(test)]
+pub(crate) fn for_tests() -> &'static SessionRegistry {
+    &crate::engine::for_tests().sessions
+}
 
 #[cfg(test)]
 #[path = "session_registry_tests.rs"]

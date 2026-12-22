@@ -5,6 +5,7 @@ use crate::error::WtError;
 use crate::promise_napi::SpawnSettled;
 use crate::server::{ensure_server_open, map_tls_rotation_error};
 use crate::server_tls::TlsRefusal;
+use std::sync::atomic::Ordering;
 
 /// What a TLS rotation's promise rejects with when its task ends without
 /// settling it.
@@ -119,7 +120,11 @@ impl ServerHandle {
             Ok(self
                 .core
                 .metrics
-                .snapshot_for_owner(self.core.server_id, state.tls_resolver.metrics_snapshot())
+                .snapshot_for_owner(
+                    crate::host::engine(),
+                    self.core.server_id,
+                    state.tls_resolver.metrics_snapshot(),
+                )
                 .into())
         })
         .into_napi()

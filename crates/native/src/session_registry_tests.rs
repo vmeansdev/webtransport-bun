@@ -986,7 +986,11 @@ async fn datagram_backpressure_unrelated_server_release_does_not_release_waiter(
 
 #[test]
 fn unknown_session_has_no_datagram_read_state() {
-    assert!(get_datagram_read_state("missing-read-state").is_none());
+    assert!(
+        for_tests()
+            .get_datagram_read_state("missing-read-state")
+            .is_none()
+    );
 }
 
 // The read-side lifecycle wait gets its own notifier on purpose:
@@ -1001,7 +1005,7 @@ async fn close_funnel_wires_dedicated_datagram_lifecycle_notify() {
         let InsertedSession {
             session_metrics: metrics,
             ..
-        } = insert(
+        } = for_tests().insert(
             id.into(),
             owner,
             receiver,
@@ -1013,9 +1017,9 @@ async fn close_funnel_wires_dedicated_datagram_lifecycle_notify() {
             closed,
             closed_notify: notify,
             ..
-        } = get_datagram_read_state(id).unwrap();
-        assert_eq!(owner_quic_aggregate(owner).sessions, 1);
-        assert_eq!(owner_quic_aggregate(owner + 1).sessions, 0);
+        } = for_tests().get_datagram_read_state(id).unwrap();
+        assert_eq!(for_tests().owner_quic_aggregate(owner).sessions, 1);
+        assert_eq!(for_tests().owner_quic_aggregate(owner + 1).sessions, 0);
         assert!(Arc::ptr_eq(&closed, &metrics.lifecycle.flag()));
         assert!(Arc::ptr_eq(&notify, &metrics.lifecycle.notifier()));
         let woken = notify.notified();
@@ -1024,12 +1028,12 @@ async fn close_funnel_wires_dedicated_datagram_lifecycle_notify() {
         metrics.capacity_notify.notify_waiters();
         assert!(!is_ready(woken.as_mut()));
         assert!(!closed.load(Ordering::Acquire));
-        close_session(id, 0, "done");
+        for_tests().close_session(id, 0, "done");
         assert!(is_ready(woken.as_mut()));
         assert!(closed.load(Ordering::Acquire));
-        assert!(get_datagram_read_state(id).is_none());
-        assert_eq!(owner_quic_aggregate(owner).sessions, 0);
-        remove(id);
+        assert!(for_tests().get_datagram_read_state(id).is_none());
+        assert_eq!(for_tests().owner_quic_aggregate(owner).sessions, 0);
+        for_tests().remove(id);
     })
     .await;
 }
@@ -1224,7 +1228,7 @@ async fn single_send_wait_starts_at_call_even_for_zero_bytes() {
         let InsertedSession {
             session_metrics: sm,
             ..
-        } = insert(
+        } = for_tests().insert(
             id.into(),
             u64::MAX - 873,
             receiver,
@@ -1236,7 +1240,7 @@ async fn single_send_wait_starts_at_call_even_for_zero_bytes() {
         // An earlier ticket blocks even an empty datagram without consuming
         // byte credit. There is no first poll until after the earlier ticket leaves.
         let prior = SendLinePlace::join(&sm);
-        let empty = begin_datagram_send(id, b"");
+        let empty = begin_datagram_send(for_tests(), id, b"");
         assert_eq!(
             metrics.backpressure_wait_count.load(Ordering::Acquire),
             1,
@@ -1261,9 +1265,9 @@ async fn single_send_wait_starts_at_call_even_for_zero_bytes() {
         assert!(sm.datagram_send_line.is_empty());
 
         reserve(&metrics, &sm, 100);
-        let waiting = begin_datagram_send(id, b"x");
+        let waiting = begin_datagram_send(for_tests(), id, b"x");
         assert_eq!(metrics.backpressure_wait_count.load(Ordering::Acquire), 2);
-        let refused = begin_datagram_send(id, &[1; 100]);
+        let refused = begin_datagram_send(for_tests(), id, &[1; 100]);
         let error = timeout(Duration::from_millis(1), refused.finish(&[1; 100]))
             .await
             .unwrap()
@@ -1287,7 +1291,7 @@ async fn single_send_wait_starts_at_call_even_for_zero_bytes() {
         assert_eq!(metrics.queued_bytes_global.load(Ordering::Acquire), 0);
         assert!(sm.datagram_send_line.is_empty());
         tokio::time::resume();
-        remove(id);
+        for_tests().remove(id);
     })
     .await;
 }
