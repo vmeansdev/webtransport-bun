@@ -901,7 +901,8 @@ fn parse_qpack_capacity_rejects_a_value_that_is_not_a_count() {
         let error = parse_qpack_max_table_capacity(
             &json!({ "qpackMaxTableCapacity": value, "enableDynamicQpack": true }),
         )
-        .expect_err("a non-integer capacity should be rejected");
+        .expect_err("a non-integer capacity should be rejected")
+        .to_string();
 
         assert!(
             error.starts_with("E_INVALID_ARGUMENT: qpackMaxTableCapacity"),

@@ -8,6 +8,7 @@ use super::{
 };
 use crate::client_pool::{self, PoolKey, PoolReleaseGuard};
 use crate::error::{WtCode, WtError};
+use crate::options_json::{bool_field, object_field, string_field};
 use std::sync::atomic::Ordering;
 
 /// An established client connection, ready for its session task.
@@ -60,24 +61,15 @@ fn parse_connect_options(
     client: ClientLimits,
 ) -> ConnectResult<ConnectOptions> {
     let trust = super::parse_client_trust(&opts)?;
-    let server_name = opts
-        .get("tls")
-        .and_then(|t| t.get("serverName")?.as_str())
-        .filter(|s| !s.is_empty());
+    let server_name = match object_field(&opts, "tls")? {
+        Some(tls) => string_field(tls, "tls.serverName")?.filter(|s| !s.is_empty()),
+        None => None,
+    };
 
-    let allow_pooling = opts
-        .get("allowPooling")
-        .and_then(|v| v.as_bool())
-        .unwrap_or(false);
-    let require_unreliable = opts
-        .get("requireUnreliable")
-        .and_then(|v| v.as_bool())
-        .unwrap_or(false);
+    let allow_pooling = bool_field(&opts, "allowPooling")?;
+    let require_unreliable = bool_field(&opts, "requireUnreliable")?;
 
-    let enable_0rtt = opts
-        .get("enable0Rtt")
-        .and_then(|v| v.as_bool())
-        .unwrap_or(false);
+    let enable_0rtt = bool_field(&opts, "enable0Rtt")?;
     check_pooling_compatibility(
         allow_pooling,
         !trust.pinned_hashes().is_empty(),
@@ -86,8 +78,7 @@ fn parse_connect_options(
     .map_err(|text| WtError::from_wire(text.to_string()))?;
 
     // QPACK dynamic-table capacity to advertise (0 = static-only, the default).
-    let qpack_max_table_capacity =
-        parse_qpack_max_table_capacity(&opts).map_err(WtError::from_wire)?;
+    let qpack_max_table_capacity = parse_qpack_max_table_capacity(&opts)?;
 
     let ClientLimits {
         limits: client_limits,

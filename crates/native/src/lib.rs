@@ -126,6 +126,7 @@ mod metrics_napi;
 mod napi_diagnostics;
 mod napi_error;
 pub mod native_memory;
+pub(crate) mod options_json;
 pub mod panic_guard;
 pub mod payload_buffer;
 mod promise_napi;

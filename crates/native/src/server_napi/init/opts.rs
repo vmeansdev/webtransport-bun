@@ -2,6 +2,7 @@
 
 use super::*;
 use crate::error::WtError;
+use crate::options_json::{bool_field, invalid_argument, object_field};
 
 pub(super) struct ServerOpts {
     pub(super) congestion_control: crate::client::CongestionControlMode,
@@ -22,32 +23,32 @@ pub(super) fn parse_server_opts(
     debug: bool,
     port: u32,
 ) -> WtResult<ServerOpts> {
-    let server_opts: serde_json::Value =
-        serde_json::from_str(server_opts_json).unwrap_or(serde_json::Value::Null);
+    let server_opts: serde_json::Value = serde_json::from_str(server_opts_json)
+        .map_err(|e| invalid_argument(format!("invalid server options JSON: {e}")))?;
+    if !server_opts.is_object() {
+        return Err(invalid_argument("server options must be an object"));
+    }
+    let port_u16 = u16::try_from(port).map_err(|_| {
+        invalid_argument(format!(
+            "port must be an integer from 0 to 65535, got {port}"
+        ))
+    })?;
     let congestion_control = crate::client::parse_congestion_control(&server_opts)?;
-    let enable_0rtt = server_opts
-        .get("enable0Rtt")
-        .and_then(|v| v.as_bool())
-        .unwrap_or(false);
+    let enable_0rtt = bool_field(&server_opts, "enable0Rtt")?;
     // Replay-safety opt-out: surface 0-RTT sessions before the
     // handshake is confirmed. Off by default (session establishment
     // is the replayable unit).
-    let allow_early_session = server_opts
-        .get("allowEarlySession")
-        .and_then(|v| v.as_bool())
-        .unwrap_or(false);
+    let allow_early_session = bool_field(&server_opts, "allowEarlySession")?;
     let early_data = crate::server_spawn::EarlyData::from_options(enable_0rtt, allow_early_session)
         .map_err(|msg| WtError::exact(format!("E_INVALID_ARGUMENT: {msg}")))?;
     // QPACK dynamic-table capacity to advertise (0 = static-only default).
-    let qpack_max_table_capacity =
-        crate::client::parse_qpack_max_table_capacity(&server_opts).map_err(WtError::exact)?;
+    let qpack_max_table_capacity = crate::client::parse_qpack_max_table_capacity(&server_opts)?;
     let (sharing, quic_lb) = parse_bind_topology(&server_opts)?;
     let pacer_config = parse_pacer_config(&server_opts)?;
     let limits = crate::limits::Limits::from_json(limits_json).map_err(WtError::exact)?;
     let rate_limits =
         crate::rate_limit::RateLimits::from_json(rate_limits_json).map_err(WtError::exact)?;
     crate::panic_guard::set_panic_log_verbose(debug);
-    let port_u16 = port.min(65535) as u16;
     if sharing != crate::server_spawn::PortSharing::Exclusive && port_u16 == 0 {
         return Err(WtError::exact(
             "E_INVALID_ARGUMENT: reusePort requires an explicit port; \
@@ -80,10 +81,7 @@ fn parse_bind_topology(
     // SO_REUSEPORT on the bind socket. Kernel steering is 4-tuple
     // hashed, so this is for eBPF-steered and bench topologies, not a
     // general balancing answer (docs/OPERATIONS.md).
-    let reuse_port = server_opts
-        .get("reusePort")
-        .and_then(|v| v.as_bool())
-        .unwrap_or(false);
+    let reuse_port = bool_field(server_opts, "reusePort")?;
     if reuse_port && !crate::server_spawn::reuse_port_supported() {
         return Err(WtError::exact(format!(
             "E_UNSUPPORTED_ARGUMENT: {}",
@@ -138,7 +136,7 @@ fn parse_pacer_config(
     // The JS facade has already validated the shape.
     // Checked here, committed only after the server exists (below), so
     // a createServer that fails cannot consume the one configuration.
-    match server_opts.get("egressPacer").filter(|v| v.is_object()) {
+    match object_field(server_opts, "egressPacer")? {
         Some(pacer) => {
             let field = |k: &str| pacer.get(k).and_then(|v| v.as_u64());
             let wanted =
@@ -150,6 +148,10 @@ fn parse_pacer_config(
         None => Ok(None),
     }
 }
+
+#[cfg(test)]
+#[path = "opts_tests.rs"]
+mod opts_tests;
 
 #[cfg(test)]
 #[test]

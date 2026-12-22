@@ -54,6 +54,70 @@ fn certificate_hash_refusals_carry_their_stable_codes() {
     }
 }
 
+/// Read as "no pins", a malformed list would fall back to the platform roots.
+#[test]
+fn a_certificate_hash_list_that_is_not_an_array_is_refused() {
+    for value in [json!({}), json!("AA=="), json!(5)] {
+        let error = parse_client_trust(&pins(value)).expect_err("a malformed list was accepted");
+        assert_eq!(
+            error.to_string(),
+            "E_INVALID_ARGUMENT: serverCertificateHashes must be an array"
+        );
+    }
+}
+
+#[test]
+fn a_trust_option_of_the_wrong_type_is_refused_not_dropped() {
+    let cases = [
+        (json!({ "tls": 5 }), "tls must be an object"),
+        (
+            json!({ "tls": { "insecureSkipVerify": "no" } }),
+            "tls.insecureSkipVerify must be a boolean",
+        ),
+        (
+            json!({ "tls": { "caPem": [45] } }),
+            "tls.caPem must be a string",
+        ),
+    ];
+    for (opts, expected) in cases {
+        let error = parse_client_trust(&opts).expect_err("a malformed option was accepted");
+        assert_eq!(error.to_string(), format!("E_INVALID_ARGUMENT: {expected}"));
+    }
+}
+
+/// `connect` refuses these before it dials.
+#[tokio::test]
+async fn a_direct_connect_refuses_options_of_the_wrong_type() {
+    let cases = [
+        (
+            json!({ "allowPooling": 1 }),
+            "allowPooling must be a boolean",
+        ),
+        (
+            json!({ "requireUnreliable": "yes" }),
+            "requireUnreliable must be a boolean",
+        ),
+        (json!({ "enable0Rtt": [] }), "enable0Rtt must be a boolean"),
+        (
+            json!({ "enableDynamicQpack": 1 }),
+            "enableDynamicQpack must be a boolean",
+        ),
+        (
+            json!({ "tls": { "serverName": 5 } }),
+            "tls.serverName must be a string",
+        ),
+    ];
+    for (mut opts, expected) in cases {
+        opts["limits"] = json!({ "handshakeTimeoutMs": 100 });
+        let client = super::parse_client_limits(&opts).expect("valid limits");
+        let error = match super::run_connect("https://127.0.0.1:9/", opts, client).await {
+            Ok(_) => panic!("{expected}: connected"),
+            Err(error) => error,
+        };
+        assert_eq!(error.to_string(), format!("E_INVALID_ARGUMENT: {expected}"));
+    }
+}
+
 #[test]
 fn each_trust_input_alone_selects_its_model() {
     let pin = json!([{ "algorithm": "sha-256", "value": vec![7u8; 32] }]);

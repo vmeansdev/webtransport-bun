@@ -103,6 +103,7 @@ fn connect_inner(
         )?;
 
     let (opts, client_limits) = parse_connect_request(&opts_json).into_napi()?;
+    let debug = crate::options_json::bool_field(&opts, "debug").into_napi()?;
     let bp_timeout_ms = client_limits.limits.backpressure_timeout_ms;
     let on_closed = Arc::new(TsfnSlot::new(on_closed_tsfn));
     let mut callbacks: Vec<Arc<dyn Abandon>> = vec![Arc::clone(&on_closed) as Arc<dyn Abandon>];
@@ -110,13 +111,7 @@ fn connect_inner(
         Some(log_fn) => {
             let sink = crate::log_callback_bridge(&log_fn)?;
             callbacks.push(sink.abandon_handle());
-            crate::client_log::open_client_log_channel(
-                CLIENT_RUNTIME.handle(),
-                Some(sink),
-                opts.get("debug")
-                    .and_then(serde_json::Value::as_bool)
-                    .unwrap_or(false),
-            )
+            crate::client_log::open_client_log_channel(CLIENT_RUNTIME.handle(), Some(sink), debug)
         }
         None => None,
     };

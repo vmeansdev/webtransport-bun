@@ -255,6 +255,7 @@ behaviour stays the same.
 | Port above 65535 is clamped | `E_INVALID_ARGUMENT` |
 | Non-array `serverCertificateHashes` falls back to platform trust (`client/tls_pinning.rs`) | `E_INVALID_ARGUMENT` |
 | Wrong-typed booleans read as absent | `E_INVALID_ARGUMENT` |
+| Wrong-typed `tls`, `tls.caPem`, `tls.serverName` or `egressPacer` read as absent | `E_INVALID_ARGUMENT` |
 
 ### 6.2 Rules moving from TypeScript to the core
 

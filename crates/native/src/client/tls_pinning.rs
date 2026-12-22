@@ -1,6 +1,7 @@
 //! W3C serverCertificateHashes pinned certificate verifier and hash parsing.
 
 use crate::error::{WtCode, WtError};
+use crate::options_json::{array_field, bool_field, object_field, string_field};
 use sha2::{Digest, Sha256};
 use std::sync::Arc;
 
@@ -148,14 +149,15 @@ pub(crate) fn parse_client_trust(opts: &serde_json::Value) -> Result<ClientTrust
             format!("{pair} are mutually exclusive"),
         )
     };
-    let tls_opts = opts.get("tls");
-    let insecure_skip_verify = tls_opts
-        .and_then(|t| t.get("insecureSkipVerify")?.as_bool())
-        .unwrap_or(false);
-    let ca_pem = tls_opts
-        .and_then(|t| t.get("caPem")?.as_str())
-        .filter(|s| !s.is_empty())
-        .map(String::from);
+    let (insecure_skip_verify, ca_pem) = match object_field(opts, "tls")? {
+        Some(tls) => (
+            bool_field(tls, "tls.insecureSkipVerify")?,
+            string_field(tls, "tls.caPem")?
+                .filter(|s| !s.is_empty())
+                .map(String::from),
+        ),
+        None => (false, None),
+    };
     if insecure_skip_verify && ca_pem.is_some() {
         return Err(exclusive("tls.caPem and tls.insecureSkipVerify"));
     }
@@ -185,13 +187,7 @@ fn parse_server_certificate_hashes(opts: &serde_json::Value) -> Result<Vec<[u8; 
         )
     };
     let mut out = Vec::new();
-    let Some(arr) = opts
-        .get("serverCertificateHashes")
-        .and_then(|v| v.as_array())
-    else {
-        return Ok(out);
-    };
-    for entry in arr {
+    for entry in array_field(opts, "serverCertificateHashes")? {
         let algorithm = entry
             .get("algorithm")
             .and_then(|v| v.as_str())

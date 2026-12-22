@@ -652,8 +652,14 @@ fn a_half_specified_cert_key_pair_is_a_malformed_request() {
                 .starts_with("E_INVALID_ARGUMENT:")
         );
     }
-    // Both empty still parses: createServer then generates a dev cert.
-    assert!(parse_tls_resolver_config(r#"{"certPem":"","keyPem":""}"#).is_ok());
+    // Both empty: a self-signed certificate is served only when asked for.
+    let unasked = parse_tls_resolver_config(r#"{"certPem":"","keyPem":""}"#).unwrap_err();
+    assert_eq!(unasked.code, "E_TLS");
+    assert!(unasked.detail.contains("selfSigned"), "{unasked}");
+    assert!(parse_tls_resolver_config(r#"{"certPem":"","keyPem":"","selfSigned":true}"#).is_ok());
+    let both =
+        parse_tls_resolver_config(r#"{"certPem":"C","keyPem":"K","selfSigned":true}"#).unwrap_err();
+    assert_eq!(both.code, "E_INVALID_ARGUMENT");
 
     let mut state = open_state(true);
     for (cert, key) in [(cert_pem.as_str(), ""), ("", key_pem.as_str())] {

@@ -32,6 +32,9 @@ struct ServerTlsConfigInput {
     sni: Vec<ServerTlsSniEntry>,
     #[serde(default)]
     unknown_sni_policy: Option<String>,
+    /// Serve a generated self-signed certificate (development only).
+    #[serde(default)]
+    self_signed: bool,
 }
 
 /// The partial update `server.updateTls()` takes; every field is optional.
@@ -91,6 +94,19 @@ pub(crate) fn parse_tls_resolver_config(
         return Err(TlsRefusal::invalid_argument(
             "tls.certPem and tls.keyPem must both be set or both omitted",
         ));
+    }
+    match (input.cert_pem.trim().is_empty(), input.self_signed) {
+        (true, false) => {
+            return Err(TlsRefusal::material(
+                "empty tls.certPem and tls.keyPem need tls.selfSigned: true",
+            ));
+        }
+        (false, true) => {
+            return Err(TlsRefusal::invalid_argument(
+                "tls.selfSigned cannot be combined with tls.certPem and tls.keyPem",
+            ));
+        }
+        _ => {}
     }
     Ok(crate::server_tls::ResolverConfig {
         default_cert_pem: input.cert_pem,
