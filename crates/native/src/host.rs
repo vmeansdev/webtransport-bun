@@ -1,7 +1,7 @@
 //! What this process gives the library: its environment, its stderr and the
 //! one engine behind every N-API entry point.
 
-use crate::engine::{EngineRef, EngineState};
+use crate::engine::{Engine, EngineRef};
 use crate::process::{self, ProcessConfig};
 use crate::session_registry::SessionRegistry;
 use std::io::Write as _;
@@ -24,8 +24,8 @@ fn report(line: std::fmt::Arguments<'_>) {
 }
 
 pub(crate) fn engine() -> &'static EngineRef {
-    static ENGINE: LazyLock<EngineRef> = LazyLock::new(EngineState::new);
-    &ENGINE
+    static ENGINE: LazyLock<Engine> = LazyLock::new(Engine::new);
+    ENGINE.state()
 }
 
 pub(crate) fn sessions() -> &'static SessionRegistry {

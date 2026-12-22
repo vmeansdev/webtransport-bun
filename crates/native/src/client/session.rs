@@ -43,17 +43,17 @@ pub struct ClientSession {
 }
 
 impl ClientSession {
-    pub(super) fn has_0rtt(&self) -> bool {
+    pub(crate) fn has_0rtt(&self) -> bool {
         self.zero_rtt.as_ref().is_some_and(|z| z.has_0rtt)
     }
 
-    pub(super) fn accepted_0rtt(&self) -> bool {
+    pub(crate) fn accepted_0rtt(&self) -> bool {
         self.zero_rtt
             .as_ref()
             .is_some_and(|z| z.has_0rtt && z.accepted.get().copied() == Some(true))
     }
 
-    pub(super) fn handshake_confirmed(&self) -> bool {
+    pub(crate) fn handshake_confirmed(&self) -> bool {
         match self.zero_rtt.as_ref() {
             Some(z) => z.accepted.get().is_some(),
             None => true,
@@ -61,7 +61,7 @@ impl ClientSession {
     }
 
     /// None once the session has ended.
-    pub(super) fn connection_stats(&self) -> Option<crate::metrics::QuicConnectionStats> {
+    pub(crate) fn connection_stats(&self) -> Option<crate::metrics::QuicConnectionStats> {
         if self.closed.load(Ordering::Relaxed) {
             return None;
         }
@@ -76,16 +76,16 @@ impl ClientSession {
         })
     }
 
-    pub(super) fn max_datagram_size(&self) -> u32 {
+    pub(crate) fn max_datagram_size(&self) -> u32 {
         effective_max_datagram_size(self.max_datagram_size, self.transport.max_datagram_size())
     }
 
-    pub(super) fn path_max_datagram_size(&self) -> Option<u32> {
+    pub(crate) fn path_max_datagram_size(&self) -> Option<u32> {
         self.transport.max_datagram_size().map(|n| n as u32)
     }
 
     /// Ask the peer to wind the session down.
-    pub(super) fn drain(&self) {
+    pub(crate) fn drain(&self) {
         if let Some(conn) = self.transport.conn() {
             conn.drain_session();
         }
@@ -107,7 +107,7 @@ impl ClientSession {
         })
     }
 
-    pub(super) fn metrics_snapshot(&self) -> crate::metrics::SessionMetricsSnapshot {
+    pub(crate) fn metrics_snapshot(&self) -> crate::metrics::SessionMetricsSnapshot {
         if let Some(conn) = self.transport.conn() {
             self.client_metrics.latch_transport_drops(&conn);
         }
@@ -135,7 +135,7 @@ impl ClientSession {
     // The stream requests own a clone of their queue's sender, never the
     // handle: the promise awaiting one can outlive the handle (a worker torn
     // down with the request in flight finalizes it).
-    pub(super) fn create_bidi_stream(
+    pub(crate) fn create_bidi_stream(
         &self,
     ) -> impl Future<Output = WtResult<BidiStream>> + Send + use<> {
         let reply = request(&self.stream_open_bi_tx, &self.closed);
@@ -146,7 +146,7 @@ impl ClientSession {
         }
     }
 
-    pub(super) fn create_uni_stream(
+    pub(crate) fn create_uni_stream(
         &self,
     ) -> impl Future<Output = WtResult<UniSendStream>> + Send + use<> {
         let reply = request(&self.stream_open_uni_tx, &self.closed);
@@ -157,7 +157,7 @@ impl ClientSession {
         }
     }
 
-    pub(super) fn accept_bidi_stream(
+    pub(crate) fn accept_bidi_stream(
         &self,
     ) -> impl Future<Output = WtResult<Option<BidiStream>>> + Send + use<> {
         let reply = request(&self.stream_accept_bi_tx, &self.closed);
@@ -173,7 +173,7 @@ impl ClientSession {
         }
     }
 
-    pub(super) fn accept_uni_stream(
+    pub(crate) fn accept_uni_stream(
         &self,
     ) -> impl Future<Output = WtResult<Option<UniRecvStream>>> + Send + use<> {
         let reply = request(&self.stream_accept_uni_tx, &self.closed);
@@ -198,7 +198,7 @@ impl ClientSession {
         }
     }
 
-    pub(super) fn close(&self, code: u32, reason: String) {
+    pub(crate) fn close(&self, code: u32, reason: String) {
         mark_client_closed_and_notify(&self.closed, &self.datagram_lifecycle_notify);
         if self.close_tx.send((code, reason.clone())).is_err() {
             crate::report_channel_closed("client close signal");

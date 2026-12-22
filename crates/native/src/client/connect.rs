@@ -189,7 +189,7 @@ pub(super) async fn run_connect(
 impl ClientSession {
     /// Connect and start the session. `on_closed` runs once, when the session
     /// ends. The log hears of a connect that failed.
-    pub(super) async fn connect(
+    pub(crate) async fn connect(
         engine: &EngineRef,
         url: &str,
         config: WtResult<&ClientConfig>,

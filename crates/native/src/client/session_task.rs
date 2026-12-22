@@ -8,7 +8,7 @@ use super::{
     client_recv_payload, run_client_datagram_forwarder, run_client_datagram_sender,
 };
 use crate::client_stream::{BridgeRuntime, StreamBudget};
-use crate::engine::EngineRef;
+use crate::engine::{EngineRef, OpenHandles};
 use crate::panic_guard::catch_task_panic;
 use crate::server_metrics::ServerMetrics;
 use std::sync::Arc;
@@ -118,7 +118,9 @@ impl ClientSession {
         let runtime = BridgeRuntime::Client {
             engine: Arc::clone(engine),
         };
+        let open = OpenHandles::note_client(engine, &handle.id, &handle.close_tx);
         engine.client_runtime().spawn(async move {
+            let _open = open;
             let _guard = _release_guard;
             // The only strong sender left once connect has returned: it goes
             // when this task ends, and with it the batcher and the JS callback.

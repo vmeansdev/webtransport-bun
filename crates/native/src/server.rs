@@ -92,6 +92,7 @@ pub(super) fn build_sni_certs(
 }
 
 mod drain;
+mod instance;
 mod tls_rotation;
 
 pub(crate) use drain::{
@@ -99,6 +100,7 @@ pub(crate) use drain::{
 };
 #[cfg(test)]
 pub(crate) use drain::{ENDPOINT_LINGER, SOCKET_HELD_LOG, server_runtime_is_idle};
+pub(crate) use instance::Server;
 pub(crate) use tls_rotation::{
     remove_sni_cert_state, replace_sni_certs_state, rotate_default_cert, rotate_tls_config,
     set_unknown_sni_policy_state, tls_snapshot_from_state, upsert_sni_cert_state,

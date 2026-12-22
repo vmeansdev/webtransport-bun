@@ -4,7 +4,7 @@ use napi::bindgen_prelude::Uint8Array;
 use napi::{Env, JsFunction, JsObject, Result};
 use napi_derive::napi;
 use std::future::Future;
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 
 use crate::error::{WtResult, from_reason as wt_from_reason};
 use crate::options_json::{sni_certs_from_json, tls_update_from_json, unknown_sni_policy};
@@ -15,7 +15,6 @@ use crate::server::{
     upsert_sni_cert_state,
 };
 use crate::server_metrics::ServerMetrics;
-use crate::{LogEvent, SessionEvent};
 
 #[napi]
 pub struct ServerHandle {
@@ -25,7 +24,7 @@ pub struct ServerHandle {
 
 impl Drop for ServerHandle {
     fn drop(&mut self) {
-        teardown::forget(self.core.server_id);
+        teardown::forget(self.core.server.id);
     }
 }
 
@@ -103,10 +102,10 @@ impl ServerHandle {
         let payload = payload.as_ref().to_vec();
         crate::session::send_datagram_mirror_for_owner(
             crate::host::sessions(),
-            self.core.server_id,
+            self.core.server.id,
             &targets,
             &payload,
-            &self.core.metrics,
+            &self.core.server.metrics,
         )
         .into()
     }
@@ -127,10 +126,10 @@ impl ServerHandle {
     ) -> crate::datagram_mirror_napi::DatagramMirrorAdmission {
         crate::session::send_datagram_mirror_paced_for_owner(
             crate::host::engine(),
-            self.core.server_id,
+            self.core.server.id,
             targets,
             payload.to_vec(),
-            &self.core.metrics,
+            &self.core.server.metrics,
         )
         .map(Into::into)
         .unwrap_or_else(crate::datagram_mirror_napi::DatagramMirrorAdmission::unpaced)
@@ -142,7 +141,7 @@ impl ServerHandle {
         max: Option<u32>,
     ) -> Vec<crate::datagram_mirror_napi::MirrorReportEntry> {
         let max = max.unwrap_or(u32::MAX) as usize;
-        crate::egress_pacer::drain_reports(self.core.server_id, max)
+        crate::egress_pacer::drain_reports(self.core.server.id, max)
             .into_iter()
             .map(|(target, code)| crate::datagram_mirror_napi::MirrorReportEntry { target, code })
             .collect()

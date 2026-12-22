@@ -3,6 +3,7 @@
 use super::*;
 
 use crate::options_json::{ServerArgs, invalid_argument, server_config};
+use crate::server::Server;
 use crate::server_config::ServerConfig;
 use crate::server_spawn::spawn_server_instance;
 
@@ -18,14 +19,9 @@ impl ServerHandle {
         Self {
             port,
             core: Arc::new(ServerCore {
-                server_id,
-                metrics,
-                session_tx: Mutex::new(None),
-                log_tx: Mutex::new(None),
-                state: Mutex::new(state),
+                server: Server::new(crate::host::engine(), server_id, metrics, None, None, state),
                 runtime: tokio::runtime::Handle::current(),
                 callbacks: Vec::new(),
-                closing: Default::default(),
             }),
         }
     }
@@ -144,18 +140,20 @@ impl ServerHandle {
             }
 
             let core = Arc::new(ServerCore {
-                server_id,
-                metrics,
-                session_tx: Mutex::new(session_tx),
-                log_tx: Mutex::new(log_tx),
-                state: Mutex::new(ServerRuntimeState {
-                    shutdown_tx: Some(shutdown_tx),
-                    tls_resolver,
-                    explicit_default_cert: !tls.self_signed,
-                }),
+                server: Server::new(
+                    crate::host::engine(),
+                    server_id,
+                    metrics,
+                    session_tx,
+                    log_tx,
+                    ServerRuntimeState {
+                        shutdown_tx: Some(shutdown_tx),
+                        tls_resolver,
+                        explicit_default_cert: !tls.self_signed,
+                    },
+                ),
                 runtime: crate::host::server_runtime().clone(),
                 callbacks,
-                closing: Default::default(),
             });
             super::teardown::note_open(&core, env_key);
             Ok(Self {

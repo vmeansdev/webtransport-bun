@@ -2,12 +2,13 @@
 //! run on, and the state they share.
 
 mod runtimes;
+mod shutdown;
 
 use crate::async_ops::AsyncOps;
 use crate::client::ClosingConnections;
 use crate::client_pool::ClientPoolManager;
 use crate::client_stream::DEFERRED_READ_BRIDGE_CAPACITY;
-use crate::error::WtResult;
+use crate::error::{WtError, WtResult};
 use crate::rate_limit::RateLimiter;
 use crate::server_bridges::ServerBridges;
 use crate::session_registry::SessionRegistry;
@@ -16,12 +17,15 @@ use crate::zero_rtt::ZeroRttState;
 use runtimes::RuntimeSlot;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
+use std::time::Duration;
 use tokio::runtime::Handle;
 use tokio::sync::Semaphore;
 
 pub(crate) use runtimes::server_worker_threads;
 #[cfg(test)]
 pub(crate) use runtimes::{DEFAULT_SERVER_WORKER_THREADS, parse_server_worker_threads};
+pub use shutdown::Engine;
+pub(crate) use shutdown::OpenHandles;
 
 /// An id no other server of this process has: the reflector and the pacer,
 /// which every engine shares, key their state by it.
@@ -44,8 +48,22 @@ pub struct EngineState {
     pub(crate) zero_rtt: ZeroRttState,
     /// One permit per accepted stream whose first read started a bridge.
     pub(crate) deferred_reads: Arc<Semaphore>,
+    /// What a shutdown closes.
+    pub(crate) open: OpenHandles,
     server: RuntimeSlot,
     client: RuntimeSlot,
+}
+
+// Its maps' locks do not poison and each entry is inserted or removed whole, so
+// a panic elsewhere leaves nothing half-changed for the next caller to see.
+impl std::panic::UnwindSafe for EngineState {}
+impl std::panic::RefUnwindSafe for EngineState {}
+
+impl Drop for EngineState {
+    /// Runs without an [`Engine`] only in tests that share one state.
+    fn drop(&mut self) {
+        self.abandon_runtimes();
+    }
 }
 
 impl EngineState {
@@ -60,6 +78,7 @@ impl EngineState {
             closing: ClosingConnections::default(),
             zero_rtt: ZeroRttState::default(),
             deferred_reads: Arc::new(Semaphore::new(DEFERRED_READ_BRIDGE_CAPACITY)),
+            open: OpenHandles::default(),
             server: RuntimeSlot::server(),
             client: RuntimeSlot::client(),
         })
@@ -67,12 +86,49 @@ impl EngineState {
 
     /// Starts the runtime servers run on, for a caller that can refuse.
     pub(crate) fn start_server_runtime(&self) -> WtResult<()> {
+        self.ensure_running()?;
         self.server.start().map(drop)
     }
 
     /// Starts the runtime clients run on, for a caller that can refuse.
     pub(crate) fn start_client_runtime(&self) -> WtResult<()> {
+        self.ensure_running()?;
         self.client.start().map(drop)
+    }
+
+    fn ensure_running(&self) -> WtResult<()> {
+        if self.open.is_stopped() {
+            return Err(WtError::exact("E_SESSION_CLOSED: the engine is shut down"));
+        }
+        Ok(())
+    }
+
+    /// Stops both runtimes and waits for their threads, at most `limit` each.
+    /// The wait blocks, so it has a thread of its own.
+    async fn stop_runtimes(&self, limit: Duration) {
+        let runtimes = [self.client.take(), self.server.take()];
+        let (stopped, done) = tokio::sync::oneshot::channel::<()>();
+        let stop = std::thread::Builder::new().name("wt-shutdown".into());
+        let spawned = stop.spawn(move || {
+            for runtime in runtimes.into_iter().flatten() {
+                runtime.shutdown_timeout(limit);
+            }
+            drop(stopped);
+        });
+        if spawned.is_ok() {
+            let _ = done.await;
+        }
+    }
+
+    /// Tells both runtimes to stop and waits for nothing, so any thread may
+    /// call it, their own included.
+    fn abandon_runtimes(&self) {
+        for runtime in [self.client.take(), self.server.take()]
+            .into_iter()
+            .flatten()
+        {
+            runtime.shutdown_background();
+        }
     }
 
     pub fn server_runtime(&self) -> &Handle {

@@ -109,6 +109,13 @@ impl RuntimeSlot {
         Ok(self.handle())
     }
 
+    /// Gives up the runtime, if it was started. Tasks keep running until the
+    /// caller drops or stops it.
+    pub(super) fn take(&self) -> Option<Runtime> {
+        let mut owned = self.owned.lock().unwrap_or_else(|e| e.into_inner());
+        owned.take()
+    }
+
     /// The runtime, started on first use. Panics if it cannot start; an entry
     /// point that can refuse calls [`Self::start`] first.
     pub(super) fn handle(&self) -> &Handle {
@@ -118,17 +125,6 @@ impl RuntimeSlot {
             panic!("{error}");
         }
         self.handle.get().expect("started above")
-    }
-}
-
-impl Drop for RuntimeSlot {
-    /// The last reference may go on one of the runtime's own threads, where
-    /// waiting for the runtime would panic.
-    fn drop(&mut self) {
-        let owned = self.owned.get_mut().unwrap_or_else(|e| e.into_inner());
-        if let Some(runtime) = owned.take() {
-            runtime.shutdown_background();
-        }
     }
 }
 

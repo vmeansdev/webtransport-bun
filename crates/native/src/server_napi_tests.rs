@@ -179,11 +179,11 @@ async fn close_still_stops_a_server_whose_locks_are_poisoned() {
             explicit_default_cert: true,
         },
     );
-    *handle.core.session_tx.lock().unwrap() = Some(session_tx);
-    *handle.core.log_tx.lock().unwrap() = Some(log_tx);
-    poison(&handle.core.state);
-    poison(&handle.core.session_tx);
-    poison(&handle.core.log_tx);
+    *handle.core.server.session_tx.lock().unwrap() = Some(session_tx);
+    *handle.core.server.log_tx.lock().unwrap() = Some(log_tx);
+    poison(&handle.core.server.state);
+    poison(&handle.core.server.session_tx);
+    poison(&handle.core.server.log_tx);
     close(&handle).await;
     assert!(shutdown_rx.changed().await.is_ok(), "the accept loop stops");
     assert!(sessions.recv().await.is_none(), "session events end");
@@ -229,18 +229,20 @@ fn noted_server(server_id: u64, env_key: usize, metrics: Arc<ServerMetrics>) -> 
     let handle = ServerHandle {
         port: 9,
         core: Arc::new(super::ServerCore {
-            server_id,
-            metrics,
-            session_tx: std::sync::Mutex::new(Some(session_tx)),
-            log_tx: std::sync::Mutex::new(Some(log_tx)),
-            state: std::sync::Mutex::new(ServerRuntimeState {
-                shutdown_tx: Some(shutdown_tx),
-                tls_resolver: build_default_dev_resolver().expect("resolver"),
-                explicit_default_cert: true,
-            }),
+            server: crate::server::Server::new(
+                crate::host::engine(),
+                server_id,
+                metrics,
+                Some(session_tx),
+                Some(log_tx),
+                ServerRuntimeState {
+                    shutdown_tx: Some(shutdown_tx),
+                    tls_resolver: build_default_dev_resolver().expect("resolver"),
+                    explicit_default_cert: true,
+                },
+            ),
             runtime: tokio::runtime::Handle::current(),
             callbacks: vec![Arc::clone(&callback) as Arc<dyn crate::tsfn_slot::Abandon>],
-            closing: Default::default(),
         }),
     };
     super::teardown::note_open(&handle.core, env_key);
@@ -303,6 +305,7 @@ async fn an_environment_teardown_closes_the_servers_it_never_closed() {
         other_env
             .handle
             .core
+            .server
             .state
             .lock()
             .unwrap()
@@ -331,11 +334,18 @@ async fn a_closed_or_finalized_server_is_not_closed_again_at_teardown() {
 
     // Re-armed after its close: a second close would take this sender.
     let (session_tx, _sessions) = tokio::sync::mpsc::channel(1);
-    *closed.handle.core.session_tx.lock().unwrap() = Some(session_tx);
+    *closed.handle.core.server.session_tx.lock().unwrap() = Some(session_tx);
     super::teardown::release_env(env_key);
     tokio::time::sleep(std::time::Duration::from_millis(100)).await;
     assert!(
-        closed.handle.core.session_tx.lock().unwrap().is_some(),
+        closed
+            .handle
+            .core
+            .server
+            .session_tx
+            .lock()
+            .unwrap()
+            .is_some(),
         "the teardown closed a closed server again"
     );
 }
@@ -355,7 +365,7 @@ async fn close_takes_its_first_step_before_it_returns_and_outlives_its_handle() 
     let mut server = noted_server(u64::MAX - 37, env_key, metrics);
     let drain = server.handle.begin_closing().expect("close begins");
     assert!(
-        server.handle.core.closing.load(Ordering::SeqCst),
+        server.handle.core.server.closing.load(Ordering::SeqCst),
         "marked closing when close() returns"
     );
     assert!(
@@ -402,7 +412,7 @@ async fn a_teardown_takes_back_a_closing_servers_callbacks_without_closing_it_ag
     let drain = server.handle.begin_closing().expect("close begins");
     // Re-armed after close's first step: a second close would take it.
     let (session_tx, _sessions) = tokio::sync::mpsc::channel(1);
-    *server.handle.core.session_tx.lock().unwrap() = Some(session_tx);
+    *server.handle.core.server.session_tx.lock().unwrap() = Some(session_tx);
 
     super::teardown::release_env(env_key);
 
@@ -413,7 +423,14 @@ async fn a_teardown_takes_back_a_closing_servers_callbacks_without_closing_it_ag
     );
     tokio::time::sleep(std::time::Duration::from_millis(100)).await;
     assert!(
-        server.handle.core.session_tx.lock().unwrap().is_some(),
+        server
+            .handle
+            .core
+            .server
+            .session_tx
+            .lock()
+            .unwrap()
+            .is_some(),
         "the teardown closed a closing server again"
     );
     drop(held_socket);

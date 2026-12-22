@@ -17,6 +17,7 @@ fn with_core_state<T>(
 ) -> WtResult<T> {
     panic_guard::catch_panic(|| {
         let mut state = core
+            .server
             .state
             .lock()
             .map_err(|_| WtError::exact("E_INTERNAL: server state lock poisoned"))?;
@@ -84,12 +85,15 @@ impl ServerHandle {
     pub(super) fn begin_closing(
         &self,
     ) -> WtResult<impl Future<Output = Option<String>> + Send + 'static> {
-        self.core.closing.store(true, Ordering::Release);
-        let close_log = panic_guard::catch_panic(|| Ok(self.core.begin_close()))?;
+        self.core.server.closing.store(true, Ordering::Release);
+        let close_log = panic_guard::catch_panic(|| Ok(self.core.server.begin_close()))?;
         let core = Arc::clone(&self.core);
         Ok(async move {
-            let outcome = core.drain(close_log, CloseDrainTiming::production()).await;
-            teardown::forget(core.server_id);
+            let outcome = core
+                .server
+                .drain(close_log, CloseDrainTiming::production())
+                .await;
+            teardown::forget(core.server.id);
             outcome
         })
     }
@@ -114,15 +118,17 @@ impl ServerHandle {
         panic_guard::catch_panic(|| {
             let state = self
                 .core
+                .server
                 .state
                 .lock()
                 .map_err(|_| WtError::exact("E_INTERNAL: server state lock poisoned"))?;
             Ok(self
                 .core
+                .server
                 .metrics
                 .snapshot_for_owner(
                     crate::host::engine(),
-                    self.core.server_id,
+                    self.core.server.id,
                     state.tls_resolver.metrics_snapshot(),
                 )
                 .into())
@@ -154,7 +160,7 @@ impl ServerHandle {
                 }
             },
         };
-        crate::datagram_reflector::set_rule(self.core.server_id, compiled).map_err(|error| {
+        crate::datagram_reflector::set_rule(self.core.server.id, compiled).map_err(|error| {
             wt_from_reason(format!(
                 "E_INTERNAL: cannot start datagram reflector: {error}"
             ))

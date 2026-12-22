@@ -11,27 +11,20 @@
 
 use super::*;
 use crate::env_teardown::EnvTeardown;
-use crate::server::wait_for_server_drain;
+use crate::server::Server;
 use crate::tsfn_slot::Abandon;
 use once_cell::sync::Lazy;
 use std::sync::Weak;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::Ordering;
 
-/// What closing a server takes, shared by its handle, the close in flight and
-/// its environment's teardown.
+/// A server and what its environment's teardown takes back, shared by its
+/// handle, the close in flight and that teardown.
 pub(super) struct ServerCore {
-    pub(super) server_id: u64,
-    pub(super) metrics: Arc<ServerMetrics>,
-    pub(super) session_tx: Mutex<Option<tokio::sync::mpsc::Sender<SessionEvent>>>,
-    pub(super) log_tx: Mutex<Option<tokio::sync::mpsc::Sender<LogEvent>>>,
-    pub(super) state: Mutex<ServerRuntimeState>,
+    pub(super) server: Arc<Server>,
     /// The runtime the drain runs on, taken at create: neither close nor the
-    /// teardown hook reaches for the runtime statics.
+    /// teardown hook starts one.
     pub(super) runtime: tokio::runtime::Handle,
-    /// The event callbacks, which the environment's teardown takes back.
     pub(super) callbacks: Vec<Arc<dyn Abandon>>,
-    /// Set when a close begins, so the teardown never begins a second one.
-    pub(super) closing: AtomicBool,
 }
 
 /// Held weakly, so a server JS drops unclosed still stops when its handle is
@@ -45,7 +38,7 @@ pub(super) fn watch_env(env: &mut Env) -> Result<usize> {
 }
 
 pub(super) fn note_open(core: &Arc<ServerCore>, env_key: usize) {
-    UNCLOSED.note(core.server_id, env_key, Arc::downgrade(core));
+    UNCLOSED.note(core.server.id, env_key, Arc::downgrade(core));
 }
 
 /// The server's close has drained or its handle was finalized: its
@@ -80,13 +73,13 @@ pub(super) fn release_env(env_key: usize) {
                 callback.abandon();
             }
             // Its own close is draining: a second would only race it.
-            if core.closing.swap(true, Ordering::AcqRel) {
+            if core.server.closing.swap(true, Ordering::AcqRel) {
                 continue;
             }
-            let log = core.begin_close();
+            let log = core.server.begin_close();
             let runtime = core.runtime.clone();
             runtime.spawn(async move {
-                if let Some(msg) = core.drain(log, CloseDrainTiming::production()).await {
+                if let Some(msg) = core.server.drain(log, CloseDrainTiming::production()).await {
                     crate::process::report!(
                         "webtransport-native: server close at environment teardown: {msg}"
                     );
@@ -95,58 +88,4 @@ pub(super) fn release_env(env_key: usize) {
         }
         Ok(())
     });
-}
-
-impl ServerCore {
-    /// Close's first step, which never waits: stops accepting, closes every
-    /// session and ends session events. Returns the log sender, kept until the
-    /// drain ends so its one socket note can be heard.
-    ///
-    /// Locks poisoned by an earlier panic are used as they are: the flag, the
-    /// shutdown sender and the event senders are each set in one step, and a
-    /// server that refused to close could never be stopped.
-    pub(super) fn begin_close(&self) -> Option<tokio::sync::mpsc::Sender<LogEvent>> {
-        let mut state = self.state.lock().unwrap_or_else(|e| e.into_inner());
-        if let Some(tx) = state.shutdown_tx.take() {
-            let _ = tx.send(());
-        }
-        crate::host::engine()
-            .limiter
-            .cleanup_server_entries(self.server_id);
-        crate::datagram_reflector::clear_owner(self.server_id);
-        crate::host::sessions().close_all_for_owner(
-            self.server_id,
-            crate::SERVER_CLOSING_CLOSE_CODE,
-            crate::SERVER_CLOSING_CLOSE_REASON.as_bytes(),
-        );
-        self.session_tx
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .take();
-        self.log_tx.lock().unwrap_or_else(|e| e.into_inner()).take()
-    }
-
-    /// Waits for the server's tasks, sessions and promises to end, aborting
-    /// them past the grace period; the log channel closes before it returns.
-    pub(super) async fn drain(
-        &self,
-        log: Option<tokio::sync::mpsc::Sender<LogEvent>>,
-        timing: CloseDrainTiming,
-    ) -> Option<String> {
-        let close_err = wait_for_server_drain(
-            crate::host::engine(),
-            &self.metrics,
-            self.server_id,
-            timing,
-            &log,
-        )
-        .await;
-        drop(log);
-        // Sessions that were still draining re-created bucket entries for this
-        // server after the first cleanup; nothing can add more once drained.
-        crate::host::engine()
-            .limiter
-            .cleanup_server_entries(self.server_id);
-        close_err
-    }
 }
