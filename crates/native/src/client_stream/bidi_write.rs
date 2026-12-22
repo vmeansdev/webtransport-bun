@@ -1,4 +1,4 @@
-//! ClientBidiStreamHandle write, lazy write-bridge spawn, reset, and finish paths.
+//! BidiStream write, lazy write-bridge spawn, reset, and finish paths.
 
 use super::*;
 use crate::error::{WtError, WtResult};
@@ -68,17 +68,17 @@ impl BidiStreamCore {
         let result = async {
             let payload = probe::request(|| self.read_deferred_direct(), false).await?;
             if payload.starts_with(b"probe:bidi-reset:") {
-                self.reset_inner(42)?;
+                self.reset(42)?;
             } else if payload.starts_with(b"probe:bidi-echo:") {
                 self.write_bytes(payload).await?;
                 self.finish_wait_inner().await?;
             } else {
-                self.reset_inner(0)?;
+                self.reset(0)?;
             }
             Ok(())
         }
         .await;
-        self.dispose_now();
+        self.dispose();
         result
     }
 
@@ -128,7 +128,7 @@ impl BidiStreamCore {
         admit_write(target, bytes).await
     }
 
-    pub(super) fn reset_inner(&self, code: u32) -> WtResult<()> {
+    pub(crate) fn reset(&self, code: u32) -> WtResult<()> {
         self.finished.store(true, Ordering::Release);
         // Accepted server bidi streams keep their send half lazy until JS writes.
         // Resetting such a stream must not materialize a write bridge just to send
@@ -155,7 +155,7 @@ impl BidiStreamCore {
         Ok(())
     }
 
-    pub(super) fn finish_inner(&self) -> WtResult<()> {
+    pub(crate) fn finish(&self) -> WtResult<()> {
         self.finished.store(true, Ordering::Release);
         self.wake_waiting_writes();
         if let Ok(tx) = self.ensure_write_tx() {

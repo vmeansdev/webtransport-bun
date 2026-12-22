@@ -52,24 +52,23 @@ pub(super) fn spawn_create_bidi_loop(
                     client_stream::StreamKind::Bidi,
                     stream_capacity_notify_create_bi.clone(),
                 );
-                let r =
-                    match client_stream::open_with_credit(conn_create_bi.open_bi()) {
-                        Ok(opening) => match opening.await {
-                            Ok((send, recv)) => {
-                                let stream_queued = Arc::new(AtomicU64::new(0));
-                                let budget = client_stream::StreamBudget {
-                                    server_metrics: Arc::clone(&m_create_bi),
-                                    session_metrics: Arc::clone(&sm_create_bi),
-                                    stream_queued,
-                                    max_global: lim_create_bi.max_queued_bytes_global,
-                                    max_session: lim_create_bi.max_queued_bytes_per_session,
-                                    max_stream: lim_create_bi.max_queued_bytes_per_stream,
-                                    capacity_notify: client_stream::StreamBudget::new_notify(),
-                                    direction: client_stream::BudgetDirection::Receive,
-                                    backpressure_timeout_ms: lim_create_bi.backpressure_timeout_ms,
-                                    client_log: None,
-                                };
-                                Ok(client_stream::ClientBidiStreamHandle::new_deferred_with_budget(
+                let r = match client_stream::open_with_credit(conn_create_bi.open_bi()) {
+                    Ok(opening) => match opening.await {
+                        Ok((send, recv)) => {
+                            let stream_queued = Arc::new(AtomicU64::new(0));
+                            let budget = client_stream::StreamBudget {
+                                server_metrics: Arc::clone(&m_create_bi),
+                                session_metrics: Arc::clone(&sm_create_bi),
+                                stream_queued,
+                                max_global: lim_create_bi.max_queued_bytes_global,
+                                max_session: lim_create_bi.max_queued_bytes_per_session,
+                                max_stream: lim_create_bi.max_queued_bytes_per_stream,
+                                capacity_notify: client_stream::StreamBudget::new_notify(),
+                                direction: client_stream::BudgetDirection::Receive,
+                                backpressure_timeout_ms: lim_create_bi.backpressure_timeout_ms,
+                                client_log: None,
+                            };
+                            Ok(client_stream::BidiStream::new_deferred_with_budget(
                                 recv,
                                 send,
                                 guard,
@@ -79,11 +78,11 @@ pub(super) fn spawn_create_bidi_loop(
                                 },
                             )
                             .pending_delivery())
-                            }
-                            Err(e) => Err(stream_opening_error(&e).to_string()),
-                        },
-                        Err(refusal) => Err(refusal.to_string()),
-                    };
+                        }
+                        Err(e) => Err(stream_opening_error(&e).to_string()),
+                    },
+                    Err(refusal) => Err(refusal.to_string()),
+                };
                 if resp_tx.send(r).is_err() {
                     report_channel_failure("create_bidi response");
                 }
@@ -161,14 +160,12 @@ pub(super) fn spawn_create_uni_loop(
                                 Some(guard),
                                 Some(budget.clone()),
                             );
-                            Ok(
-                                client_stream::ClientUniSendHandle::new_with_budget_and_slot(
-                                    write_tx,
-                                    Some(budget),
-                                    write_err_slot,
-                                )
-                                .watching_slot(slot_watch),
+                            Ok(client_stream::UniSendStream::new_with_budget_and_slot(
+                                write_tx,
+                                Some(budget),
+                                write_err_slot,
                             )
+                            .watching_slot(slot_watch))
                         }
                         Err(e) => Err(stream_opening_error(&e).to_string()),
                     },

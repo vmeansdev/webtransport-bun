@@ -1,4 +1,4 @@
-//! ClientBidiStreamHandle read paths, delegating to the shared single/batch reads.
+//! BidiStream read paths, delegating to the shared single/batch reads.
 
 use super::read_single::{self, ReadHandle};
 use super::*;

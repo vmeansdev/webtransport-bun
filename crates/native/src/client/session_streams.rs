@@ -4,8 +4,8 @@ use super::{
     AcceptBiReq, AcceptUniReq, ClientMetrics, OpenBiReq, OpenUniReq, accept_admitted, until_ended,
 };
 use crate::client_stream::{
-    BridgeRuntime, ClientBidiStreamHandle, ClientUniRecvHandle, ClientUniSendHandle, StreamBudget,
-    StreamKind, spawn_uni_send_bridge_on,
+    BidiStream, BridgeRuntime, StreamBudget, StreamKind, UniRecvStream, UniSendStream,
+    spawn_uni_send_bridge_on,
 };
 use crate::error::{AcceptRefusal, WtCode, WtError, stream_opening_error};
 use std::sync::Arc;
@@ -105,7 +105,7 @@ fn spawn_open_bi_task<F>(
                     crate::client_stream::StreamGuard::client(Arc::clone(&cm_bi), StreamKind::Bidi);
                 let r = match crate::client_stream::open_with_credit(conn_bi.open_bi()) {
                     Ok(opening) => match opening.await {
-                        Ok((send, recv)) => Ok(ClientBidiStreamHandle::new_deferred_with_budget(
+                        Ok((send, recv)) => Ok(BidiStream::new_deferred_with_budget(
                             recv,
                             send,
                             slot,
@@ -166,7 +166,7 @@ fn spawn_open_uni_task<F>(
                                 Some(guard),
                                 Some(budget.clone()),
                             );
-                            Ok(ClientUniSendHandle::new_with_budget_and_slot(
+                            Ok(UniSendStream::new_with_budget_and_slot(
                                 write_tx,
                                 Some(budget),
                                 write_err_slot,
@@ -210,16 +210,14 @@ fn spawn_accept_bi_task<F>(
                 )
                 .await
                 {
-                    Ok(((send, recv), guard)) => {
-                        Ok(ClientBidiStreamHandle::new_deferred_with_budget(
-                            recv,
-                            send,
-                            guard,
-                            make_budget(),
-                            BridgeRuntime::Client,
-                        )
-                        .pending_delivery())
-                    }
+                    Ok(((send, recv), guard)) => Ok(BidiStream::new_deferred_with_budget(
+                        recv,
+                        send,
+                        guard,
+                        make_budget(),
+                        BridgeRuntime::Client,
+                    )
+                    .pending_delivery()),
                     Err(e) => Err(AcceptRefusal::from_connection(&e)),
                 };
                 if resp_tx.send(r).is_err() {
@@ -255,7 +253,7 @@ fn spawn_accept_uni_task<F>(
                 )
                 .await
                 {
-                    Ok((recv, guard)) => Ok(ClientUniRecvHandle::new_deferred_with_budget(
+                    Ok((recv, guard)) => Ok(UniRecvStream::new_deferred_with_budget(
                         recv,
                         guard,
                         make_budget(),

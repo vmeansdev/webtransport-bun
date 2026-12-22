@@ -13,7 +13,7 @@ const SETTLES: Duration = Duration::from_secs(5);
 async fn a_pending_read_outlives_its_handle() {
     let (tx, read_rx) = mpsc::channel::<StreamChunk>(STREAM_CHANNEL_CAPACITY);
     let (write_tx, _write_rx) = mpsc::channel::<StreamCmd>(STREAM_CHANNEL_CAPACITY);
-    let handle = ClientBidiStreamHandle::new(read_rx, write_tx, oneshot::channel().0);
+    let handle = BidiStream::new(read_rx, write_tx, oneshot::channel().0);
     let core = handle.core();
     let read = tokio::spawn(async move { core.read_inner().await });
     tokio::task::yield_now().await;
@@ -34,7 +34,7 @@ async fn a_pending_read_outlives_its_handle() {
 #[tokio::test]
 async fn a_pending_uni_read_ends_with_its_stream_after_its_handle() {
     let (tx, read_rx) = mpsc::channel::<StreamChunk>(STREAM_CHANNEL_CAPACITY);
-    let handle = ClientUniRecvHandle::new(read_rx, oneshot::channel().0);
+    let handle = UniRecvStream::new(read_rx, oneshot::channel().0);
     let core = handle.core();
     let read = tokio::spawn(async move { core.read_batch_inner(1024).await });
     tokio::task::yield_now().await;
@@ -56,7 +56,7 @@ async fn a_pending_write_settles_with_its_error_after_its_handle() {
             .map_err(|_| ())
             .expect("fill the queue");
     }
-    let handle = ClientUniSendHandle::new_with_budget(tx, None);
+    let handle = UniSendStream::new_with_budget(tx, None);
     let core = handle.core();
     let write = tokio::spawn(async move { core.write_bytes(vec![1; 16]).await });
     tokio::task::yield_now().await;
@@ -75,7 +75,7 @@ async fn a_pending_write_settles_with_its_error_after_its_handle() {
 async fn a_pending_finish_resolves_after_its_handle() {
     let (read_tx, read_rx) = mpsc::channel::<StreamChunk>(1);
     let (write_tx, mut write_rx) = mpsc::channel::<StreamCmd>(STREAM_CHANNEL_CAPACITY);
-    let handle = ClientBidiStreamHandle::new(read_rx, write_tx, oneshot::channel().0);
+    let handle = BidiStream::new(read_rx, write_tx, oneshot::channel().0);
     let core = handle.core();
     let finish = tokio::spawn(async move { core.finish_wait_inner().await });
     let Some(StreamCmd::FinishWithAck(ack)) = timeout(SETTLES, write_rx.recv())

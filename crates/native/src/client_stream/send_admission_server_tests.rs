@@ -507,7 +507,7 @@ struct Sess {
 /// A send half whose bridge is the test: chunks wait in `rx` until the test
 /// drops them, which gives their bytes back.
 struct Half {
-    handle: Arc<ClientUniSendHandle>,
+    handle: Arc<UniSendStream>,
     rx: mpsc::Receiver<StreamCmd>,
 }
 
@@ -571,7 +571,7 @@ impl Sess {
     fn half(&self, timeout_ms: u64) -> Half {
         let (tx, rx) = mpsc::channel(STREAM_CHANNEL_CAPACITY);
         Half {
-            handle: Arc::new(ClientUniSendHandle::new_with_budget(
+            handle: Arc::new(UniSendStream::new_with_budget(
                 tx,
                 Some(self.budget(timeout_ms)),
             )),
@@ -955,7 +955,7 @@ async fn sessions_racing_single_releases_never_wait_to_their_deadline() {
     let sessions: Vec<Sess> = (0..SESSIONS).map(|_| rig.session(MIB)).collect();
     for s in &sessions {
         let (tx, mut rx) = mpsc::channel::<StreamCmd>(STREAM_CHANNEL_CAPACITY);
-        handles.push(Arc::new(ClientUniSendHandle::new_with_budget(
+        handles.push(Arc::new(UniSendStream::new_with_budget(
             tx,
             Some(s.budget(2_000)),
         )));

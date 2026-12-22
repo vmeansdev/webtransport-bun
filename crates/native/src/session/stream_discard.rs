@@ -64,7 +64,7 @@ pub(crate) trait DiscardableStream {
     ) -> impl std::future::Future<Output = std::result::Result<(), DiscardFault>> + Send;
 }
 
-impl DiscardableStream for ClientBidiStreamHandle {
+impl DiscardableStream for BidiStream {
     fn discard_stream(
         &mut self,
         scratch: &mut [u8],
@@ -73,7 +73,7 @@ impl DiscardableStream for ClientBidiStreamHandle {
     }
 }
 
-impl DiscardableStream for ClientUniRecvHandle {
+impl DiscardableStream for UniRecvStream {
     fn discard_stream(
         &mut self,
         scratch: &mut [u8],

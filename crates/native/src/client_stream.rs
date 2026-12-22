@@ -3,6 +3,7 @@
 mod bidi_handle;
 mod bidi_init;
 mod bidi_lifecycle;
+mod bidi_napi;
 mod bidi_read;
 mod bidi_write;
 mod bridge_end;
@@ -25,9 +26,11 @@ mod sink_ref;
 mod state;
 mod uni_recv_handle;
 mod uni_recv_init;
+mod uni_recv_napi;
 mod uni_recv_ops;
 mod uni_recv_read;
 mod uni_send_handle;
+mod uni_send_napi;
 mod write_admit;
 mod write_chunk;
 mod write_error;
@@ -55,7 +58,8 @@ mod write_admit_tests;
 use crate::RUNTIME;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
-pub use bidi_handle::ClientBidiStreamHandle;
+pub use bidi_handle::BidiStream;
+pub use bidi_napi::ClientBidiStreamHandle;
 pub(crate) use bridges_write::{spawn_uni_send_bridge, spawn_uni_send_bridge_on};
 pub use budget::{BudgetDirection, BudgetSlot, DeferredStreamBudgetConfig, StreamBudget};
 #[cfg(test)]
@@ -72,8 +76,10 @@ pub(crate) use sink_ref::ActiveSink;
 pub use sink_ref::sink_buffer_refs_live_for_tests;
 pub(crate) use state::StreamCmd;
 pub use state::WriteState;
-pub use uni_recv_handle::ClientUniRecvHandle;
-pub use uni_send_handle::ClientUniSendHandle;
+pub use uni_recv_handle::UniRecvStream;
+pub use uni_recv_napi::ClientUniRecvHandle;
+pub use uni_send_handle::UniSendStream;
+pub use uni_send_napi::ClientUniSendHandle;
 pub use write_chunk::WriteChunk;
 
 use bidi_handle::BidiStreamCore;

@@ -5,6 +5,7 @@ use super::{
     AcceptBiReq, AcceptUniReq, ClientMetrics, ClientSendLine, OpenBiReq, OpenUniReq,
     SessionTransport, effective_max_datagram_size,
 };
+use crate::client_stream::{ClientBidiStreamHandle, ClientUniRecvHandle, ClientUniSendHandle};
 use crate::napi_error::NapiReturn;
 use crate::promise_napi::SpawnSettled;
 use napi::bindgen_prelude::{Buffer, Either, Uint8Array};
@@ -182,7 +183,7 @@ impl ClientSessionHandle {
         let opened = self.create_bidi_stream_inner();
         env.spawn_settled(UNSETTLED, async move {
             Ok(match opened.await {
-                Ok(handle) => Either::A(handle),
+                Ok(stream) => Either::A(ClientBidiStreamHandle::from(stream)),
                 Err(error) => Either::B(error.to_string()),
             })
         })
@@ -193,7 +194,7 @@ impl ClientSessionHandle {
         let opened = self.create_uni_stream_inner();
         env.spawn_settled(UNSETTLED, async move {
             Ok(match opened.await {
-                Ok(handle) => Either::A(handle),
+                Ok(stream) => Either::A(ClientUniSendHandle::from(stream)),
                 Err(error) => Either::B(error.to_string()),
             })
         })
@@ -201,11 +202,17 @@ impl ClientSessionHandle {
 
     #[napi(ts_return_type = "Promise<ClientBidiStreamHandle | null>")]
     pub fn accept_bidi_stream(&self, env: Env) -> Result<JsObject> {
-        env.spawn_settled(UNSETTLED, self.accept_bidi_stream_inner())
+        let accepted = self.accept_bidi_stream_inner();
+        env.spawn_settled(UNSETTLED, async move {
+            Ok(accepted.await?.map(ClientBidiStreamHandle::from))
+        })
     }
 
     #[napi(ts_return_type = "Promise<ClientUniRecvHandle | null>")]
     pub fn accept_uni_stream(&self, env: Env) -> Result<JsObject> {
-        env.spawn_settled(UNSETTLED, self.accept_uni_stream_inner())
+        let accepted = self.accept_uni_stream_inner();
+        env.spawn_settled(UNSETTLED, async move {
+            Ok(accepted.await?.map(ClientUniRecvHandle::from))
+        })
     }
 }

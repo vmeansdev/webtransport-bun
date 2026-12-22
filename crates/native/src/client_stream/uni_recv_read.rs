@@ -1,4 +1,4 @@
-//! ClientUniRecvHandle read paths, delegating to the shared single/batch reads.
+//! UniRecvStream read paths, delegating to the shared single/batch reads.
 
 use super::read_single::{self, ReadHandle};
 use super::*;

@@ -256,7 +256,7 @@ struct Session {
 /// A send half whose bridge is the test: chunks wait in `rx` until the test
 /// drops them, which gives their bytes back.
 struct Half {
-    handle: Arc<ClientUniSendHandle>,
+    handle: Arc<UniSendStream>,
     rx: mpsc::Receiver<StreamCmd>,
 }
 
@@ -286,7 +286,7 @@ impl Session {
     fn half_with(&self, budget: StreamBudget) -> Half {
         let (tx, rx) = mpsc::channel(STREAM_CHANNEL_CAPACITY);
         Half {
-            handle: Arc::new(ClientUniSendHandle::new_with_budget(tx, Some(budget))),
+            handle: Arc::new(UniSendStream::new_with_budget(tx, Some(budget))),
             rx,
         }
     }
@@ -850,10 +850,7 @@ async fn writers_racing_single_releases_never_wait_to_their_deadline() {
     let mut drains = Vec::new();
     for _ in 0..STREAMS {
         let (tx, mut rx) = mpsc::channel::<StreamCmd>(STREAM_CHANNEL_CAPACITY);
-        handles.push(Arc::new(ClientUniSendHandle::new_with_budget(
-            tx,
-            Some(budget()),
-        )));
+        handles.push(Arc::new(UniSendStream::new_with_budget(tx, Some(budget()))));
         drains.push(tokio::spawn(async move {
             let mut n = 0u32;
             while let Some(cmd) = rx.recv().await {
@@ -1074,7 +1071,7 @@ async fn zero_shared_byte_caps_disable_both_directions_without_joining_the_line(
         assert_eq!(s.queued(), 0);
         s.session.lifecycle.close();
         assert_eq!(write(vec![42]).unwrap_err().to_string(), "E_SESSION_CLOSED");
-        half.handle.reset(0).expect("local reset");
+        half.handle.reset(0);
         assert_eq!(write(vec![42]).unwrap_err().to_string(), "E_STREAM_RESET");
     }
 }

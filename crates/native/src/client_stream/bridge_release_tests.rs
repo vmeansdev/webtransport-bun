@@ -19,7 +19,7 @@ const BOUND: Duration = Duration::from_secs(3);
 pub(super) struct Rig {
     lb: Loopback,
     budget: StreamBudget,
-    handle: Arc<ClientUniSendHandle>,
+    handle: Arc<UniSendStream>,
     pub(super) panic_owner: u64,
 }
 
@@ -53,7 +53,7 @@ impl Rig {
             .expect("uni");
         let (tx, state) = spawn_uni_send_bridge_on(runtime, send, guard, Some(budget.clone()));
         let panic_owner = crate::panic_guard::panic_owner(&**state.as_ref().expect("write state"));
-        let handle = Arc::new(ClientUniSendHandle::new_with_budget_and_slot(
+        let handle = Arc::new(UniSendStream::new_with_budget_and_slot(
             tx,
             Some(budget.clone()),
             state,
@@ -222,7 +222,7 @@ async fn a_reset_mid_chunk_gives_back_the_rest_once() {
         q > 0 && q < CAP as u64
     })
     .await;
-    rig.handle.reset(7).expect("reset");
+    rig.handle.reset(7);
     assert_drained_once(&rig).await;
 }
 

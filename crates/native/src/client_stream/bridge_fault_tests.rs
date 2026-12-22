@@ -18,7 +18,7 @@ async fn bounded<T>(what: &str, wait: impl std::future::Future<Output = T>) -> T
 
 /// A peer-opened bidi stream as the server accepts it: deferred, delivered,
 /// with one byte already on its receive half.
-async fn accepted_bidi(lb: &Loopback) -> (ClientBidiStreamHandle, wtransport::SendStream) {
+async fn accepted_bidi(lb: &Loopback) -> (BidiStream, wtransport::SendStream) {
     let (mut peer_send, _peer_recv) = bounded("open", async {
         lb.client
             .open_bi()
@@ -33,7 +33,7 @@ async fn accepted_bidi(lb: &Loopback) -> (ClientBidiStreamHandle, wtransport::Se
         .await
         .expect("accept");
     let (_slot, guard) = server_slot(true);
-    let handle = ClientBidiStreamHandle::new_deferred(recv, send, guard, None, 0);
+    let handle = BidiStream::new_deferred(recv, send, guard, None, 0);
     handle.mark_delivered();
     (handle, peer_send)
 }
@@ -102,7 +102,7 @@ async fn a_bridge_started_under_a_stop_gives_its_queued_reservations_back_at_onc
     let budget = receive_budget(&stream_queued);
     let session = Arc::clone(&budget.session_metrics);
     let (_slot, guard) = server_slot(true);
-    let handle = ClientBidiStreamHandle::new_deferred_with_budget(
+    let handle = BidiStream::new_deferred_with_budget(
         recv,
         send,
         guard,
@@ -128,7 +128,7 @@ async fn a_bridge_started_under_a_stop_gives_its_queued_reservations_back_at_onc
         stream_queued.load(Ordering::Acquire) > 0
     })
     .await;
-    handle.stop_sending_inner(9).expect("stop sending");
+    handle.stop_sending(9).expect("stop sending");
     let err = install_read_bridge(handle.read_bridge_slots(), parts)
         .expect_err("a bridge started under a stop must not be installed");
     assert_eq!(err.to_string(), "E_STREAM_RESET");

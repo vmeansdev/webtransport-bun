@@ -1,4 +1,4 @@
-//! ClientUniRecvHandle constructors, lazy read-bridge startup, and disposal.
+//! UniRecvStream constructors, lazy read-bridge startup, and disposal.
 
 use super::*;
 use crate::error::{WtError, WtResult};
@@ -9,7 +9,7 @@ use tokio::sync::Notify;
 #[cfg(test)]
 use tokio::sync::{mpsc, oneshot};
 
-impl ClientUniRecvHandle {
+impl UniRecvStream {
     // Read-only handle: the recv bridge owns the budget and each buffered
     // StreamChunk carries its own reservation, so the handle does not retain one.
     #[cfg(test)]
@@ -98,7 +98,7 @@ impl ClientUniRecvHandle {
     }
 
     /// Consume a deferred server receive stream to EOF without creating a
-    /// JavaScript stream bridge. See `ClientBidiStreamHandle::discard_incoming`.
+    /// JavaScript stream bridge. See `BidiStream::discard_incoming`.
     pub(crate) async fn discard_incoming(
         &mut self,
         scratch: &mut [u8],
@@ -112,7 +112,7 @@ impl ClientUniRecvHandle {
         if let Some((recv_stream, _guard)) = pending {
             result = discard_recv_stream(recv_stream, scratch).await;
         }
-        self.dispose_now();
+        self.dispose();
         result
     }
 }
@@ -206,14 +206,14 @@ impl UniRecvCore {
     }
 
     /// `dispose()`: release the native resources and the live count now.
-    pub(super) fn dispose_now(&self) {
+    pub(crate) fn dispose(&self) {
         self.dispose_resources();
         self.release_live_counter();
     }
 }
 
-impl ClientUniRecvHandle {
-    /// See `ClientBidiStreamHandle::pending_delivery`.
+impl UniRecvStream {
+    /// See `BidiStream::pending_delivery`.
     pub(crate) fn pending_delivery(self) -> Self {
         self.delivered.store(false, Ordering::Release);
         self

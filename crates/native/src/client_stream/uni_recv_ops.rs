@@ -1,4 +1,4 @@
-//! ClientUniRecvHandle sink lifecycle and stop_sending operations.
+//! UniRecvStream sink lifecycle and stop_sending operations.
 
 use super::*;
 use crate::error::{WtResult, from_reason as wt_from_reason};
@@ -47,7 +47,7 @@ impl UniRecvCore {
         }
     }
 
-    pub(super) fn stop_sending_inner(&self, code: u32) -> WtResult<()> {
+    pub(crate) fn stop_sending(&self, code: u32) -> WtResult<()> {
         // Before the abort: a direct read in flight stops its stream with it.
         self.read_stop_code.store(code, Ordering::Release);
         self.read_ownership.mark_consumed();

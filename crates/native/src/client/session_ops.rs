@@ -5,7 +5,7 @@ use super::{
     mark_client_closed_and_notify, note_closing_connection,
 };
 use crate::CLIENT_RUNTIME;
-use crate::client_stream::{ClientBidiStreamHandle, ClientUniRecvHandle, ClientUniSendHandle};
+use crate::client_stream::{BidiStream, UniRecvStream, UniSendStream};
 use crate::datagram_batch::BatchOutcome;
 use crate::datagram_batch_napi::DatagramBatchResult;
 use crate::error::{AcceptRefusal, WtResult, from_upstream_error as wt_from_upstream_error};
@@ -191,7 +191,7 @@ impl ClientSessionHandle {
     // down with the request in flight finalizes it).
     pub(super) fn create_bidi_stream_inner(
         &self,
-    ) -> impl Future<Output = WtResult<ClientBidiStreamHandle>> + Send + use<> {
+    ) -> impl Future<Output = WtResult<BidiStream>> + Send + use<> {
         let reply = request(&self.stream_open_bi_tx, &self.closed);
         async move {
             let handle = reply.await??;
@@ -202,7 +202,7 @@ impl ClientSessionHandle {
 
     pub(super) fn create_uni_stream_inner(
         &self,
-    ) -> impl Future<Output = WtResult<ClientUniSendHandle>> + Send + use<> {
+    ) -> impl Future<Output = WtResult<UniSendStream>> + Send + use<> {
         let reply = request(&self.stream_open_uni_tx, &self.closed);
         async move {
             let handle = reply.await??;
@@ -213,7 +213,7 @@ impl ClientSessionHandle {
 
     pub(super) fn accept_bidi_stream_inner(
         &self,
-    ) -> impl Future<Output = WtResult<Option<ClientBidiStreamHandle>>> + Send + use<> {
+    ) -> impl Future<Output = WtResult<Option<BidiStream>>> + Send + use<> {
         let reply = request(&self.stream_accept_bi_tx, &self.closed);
         async move {
             match reply.await? {
@@ -229,7 +229,7 @@ impl ClientSessionHandle {
 
     pub(super) fn accept_uni_stream_inner(
         &self,
-    ) -> impl Future<Output = WtResult<Option<ClientUniRecvHandle>>> + Send + use<> {
+    ) -> impl Future<Output = WtResult<Option<UniRecvStream>>> + Send + use<> {
         let reply = request(&self.stream_accept_uni_tx, &self.closed);
         async move {
             match reply.await? {

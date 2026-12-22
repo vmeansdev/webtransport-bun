@@ -46,7 +46,7 @@ async fn request_stream<T>(
 pub(crate) async fn create_bidi_stream_for_session(
     id: &str,
     attempt: session_registry::OpenAttempt,
-) -> WtResult<ClientBidiStreamHandle> {
+) -> WtResult<BidiStream> {
     let Some(session_registry::SessionHandles {
         metrics,
         create_bi_tx,
@@ -90,9 +90,7 @@ async fn accept_while_live<T>(
     }
 }
 
-pub(crate) async fn accept_bidi_stream_for_session(
-    id: &str,
-) -> WtResult<Option<ClientBidiStreamHandle>> {
+pub(crate) async fn accept_bidi_stream_for_session(id: &str) -> WtResult<Option<BidiStream>> {
     let Some(session_registry::StreamAcceptState {
         bidi_rx,
         closed: lifecycle_closed,
@@ -126,7 +124,7 @@ pub(crate) async fn handle_bidi_probe_for_session(id: &str) -> WtResult<bool> {
 pub(crate) async fn create_uni_stream_for_session(
     id: &str,
     attempt: session_registry::OpenAttempt,
-) -> WtResult<ClientUniSendHandle> {
+) -> WtResult<UniSendStream> {
     let Some(session_registry::SessionHandles {
         metrics,
         create_uni_tx,
@@ -145,9 +143,7 @@ pub(crate) async fn create_uni_stream_for_session(
     result
 }
 
-pub(crate) async fn accept_uni_stream_for_session(
-    id: &str,
-) -> WtResult<Option<ClientUniRecvHandle>> {
+pub(crate) async fn accept_uni_stream_for_session(id: &str) -> WtResult<Option<UniRecvStream>> {
     let Some(session_registry::StreamAcceptState {
         uni_rx,
         closed: lifecycle_closed,
@@ -179,13 +175,13 @@ pub(crate) async fn handle_uni_probe_for_session(id: &str) -> WtResult<u32> {
         let send = create_uni_stream_for_session(id, session_registry::OpenAttempt::First).await?;
         send.write_bytes(payload).await?;
         send.finish_wait_inner().await?;
-        let _ = send.dispose();
+        send.dispose();
         2
     } else {
         let _ = stream.stop_sending(0);
         1
     };
-    let _ = stream.dispose();
+    stream.dispose();
     Ok(result)
 }
 

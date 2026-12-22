@@ -1,27 +1,22 @@
-//! Unidirectional send stream N-API handle, write backpressure, finish, and reset.
+//! A unidirectional send stream: its owner, write backpressure, finish, and reset.
 
-use super::bidi_handle::{STREAM_UNSETTLED, error_reason};
 use super::*;
 use crate::error::{WtError, WtResult};
-use crate::napi_error::NapiReturn;
-use crate::promise_napi::SpawnSettled;
 use crate::stream_fault::StreamFault;
-use napi::{Env, JsObject, Result};
-use napi_derive::napi;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use tokio::sync::{mpsc, oneshot};
 
-/// A uni send stream's state, shared by its N-API handle and every write or
-/// finish the handle started; see [`super::bidi_handle::BidiStreamCore`].
+/// A uni send stream's state, shared by its owner and every write or
+/// finish it started; see [`super::bidi_handle::BidiStreamCore`].
 pub struct UniSendCore {
     write_tx: Mutex<Option<mpsc::Sender<StreamCmd>>>,
     budget: Option<StreamBudget>,
     write_error_slot: WriteErrorSlot,
-    /// See `ClientBidiStreamHandle::finished`.
+    /// See `BidiStream::finished`.
     finished: AtomicBool,
     /// False only for a server-created stream the create call has not yet
-    /// handed to JS; see `ClientBidiStreamHandle::pending_delivery`.
+    /// handed to JS; see `BidiStream::pending_delivery`.
     delivered: AtomicBool,
     released: AtomicBool,
     /// Reaches the slot guard after it moved into a bridge task, so a
@@ -29,12 +24,12 @@ pub struct UniSendCore {
     slot_watch: std::sync::OnceLock<Arc<AtomicBool>>,
 }
 
-#[napi]
-pub struct ClientUniSendHandle {
+/// Owns one outgoing uni stream; see [`BidiStream`].
+pub struct UniSendStream {
     core: Arc<UniSendCore>,
 }
 
-impl std::ops::Deref for ClientUniSendHandle {
+impl std::ops::Deref for UniSendStream {
     type Target = UniSendCore;
 
     fn deref(&self) -> &UniSendCore {
@@ -42,9 +37,8 @@ impl std::ops::Deref for ClientUniSendHandle {
     }
 }
 
-impl ClientUniSendHandle {
-    /// The state a call's future owns, as the N-API methods take it.
-    #[cfg(test)]
+impl UniSendStream {
+    /// The state a call's future owns, so it outlives this owner.
     pub(super) fn core(&self) -> Arc<UniSendCore> {
         Arc::clone(&self.core)
     }
@@ -116,50 +110,16 @@ impl UniSendCore {
             LIVE_UNI_SEND_HANDLES.fetch_sub(1, Ordering::Relaxed);
         }
     }
-}
 
-impl Drop for ClientUniSendHandle {
-    fn drop(&mut self) {
-        // Never finished, reset or disposed: the write bridge holds the slot
-        // until this finaliser closes its channel.
-        if self.delivered.load(Ordering::Acquire)
-            && !self.finished.load(Ordering::Acquire)
-            && !self.released.load(Ordering::Acquire)
-            && let Some(watch) = self.slot_watch.get()
-        {
-            watch.store(true, Ordering::Release);
-        }
-        self.release_live_counter();
-    }
-}
-
-/// See `ClientBidiStreamHandle`'s methods.
-#[napi]
-impl ClientUniSendHandle {
-    /// Never rejects (see read): resolves null on success, the error code
-    /// string on failure.
-    #[napi(
-        ts_args_type = "chunk: Buffer",
-        ts_return_type = "Promise<string | null>"
-    )]
-    pub fn write(&self, env: Env, chunk: WriteChunk) -> Result<JsObject> {
-        let core = Arc::clone(&self.core);
-        let bytes = chunk.into_vec();
-        env.spawn_settled(STREAM_UNSETTLED, async move {
-            Ok(error_reason(core.write_bytes(bytes).await))
-        })
-    }
-
-    #[napi]
-    pub fn reset(&self, code: u32) -> NapiReturn<()> {
+    /// RESET_STREAM.
+    pub(crate) fn reset(&self, code: u32) {
         self.finished.store(true, Ordering::Release);
         // Out of band: the bridge may be parked in write_all with a full queue.
         self.write_error_slot.abort(code);
-        Ok(())
     }
 
-    #[napi]
-    pub fn finish(&self) -> NapiReturn<()> {
+    /// Queue the FIN; [`Self::finish_wait_inner`] also waits for its ack.
+    pub(crate) fn finish(&self) {
         self.end_half();
         let tx = self
             .write_tx
@@ -174,27 +134,27 @@ impl ClientUniSendHandle {
         {
             state.send_finish(&tx);
         }
-        Ok(())
     }
 
-    /// Never rejects (see read): resolves null on success, the error code
-    /// string on failure.
-    #[napi(ts_return_type = "Promise<string | null>")]
-    pub fn finish_wait(&self, env: Env) -> Result<JsObject> {
-        let core = Arc::clone(&self.core);
-        env.spawn_settled(STREAM_UNSETTLED, async move {
-            Ok(error_reason(core.finish_wait_inner().await))
-        })
-    }
-
-    /// Release transport channels and bridge ownership immediately. N-API
-    /// finalization may be delayed by the JS runtime, so stream wrappers call
-    /// this during deterministic teardown instead of relying on GC.
-    #[napi]
-    pub fn dispose(&self) -> NapiReturn<()> {
+    /// `dispose()`: release the native resources and the live count now.
+    pub(crate) fn dispose(&self) {
         self.dispose_resources();
         self.release_live_counter();
-        Ok(())
+    }
+}
+
+impl Drop for UniSendStream {
+    fn drop(&mut self) {
+        // Never finished, reset or disposed: the write bridge holds the slot
+        // until this finaliser closes its channel.
+        if self.delivered.load(Ordering::Acquire)
+            && !self.finished.load(Ordering::Acquire)
+            && !self.released.load(Ordering::Acquire)
+            && let Some(watch) = self.slot_watch.get()
+        {
+            watch.store(true, Ordering::Release);
+        }
+        self.release_live_counter();
     }
 }
 

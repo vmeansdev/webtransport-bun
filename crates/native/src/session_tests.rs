@@ -2704,14 +2704,14 @@ fn uni_send_dispose_and_drop_release_exactly_one_live_handle() {
         crate::lib_tests::diagnostic_child(false);
         return;
     }
-    use crate::client_stream::{ClientUniSendHandle, LIVE_UNI_SEND_HANDLES};
+    use crate::client_stream::{LIVE_UNI_SEND_HANDLES, UniSendStream};
     let (tx, _rx) = tokio::sync::mpsc::channel(1);
     let before = LIVE_UNI_SEND_HANDLES.load(Ordering::Relaxed);
-    let handle = ClientUniSendHandle::new_with_budget(tx, None);
+    let handle = UniSendStream::new_with_budget(tx, None);
     assert_eq!(LIVE_UNI_SEND_HANDLES.load(Ordering::Relaxed), before + 1);
-    handle.dispose().unwrap();
+    handle.dispose();
     assert_eq!(LIVE_UNI_SEND_HANDLES.load(Ordering::Relaxed), before);
-    handle.dispose().unwrap();
+    handle.dispose();
     drop(handle);
     assert_eq!(LIVE_UNI_SEND_HANDLES.load(Ordering::Relaxed), before);
 }
@@ -3058,7 +3058,7 @@ async fn another_session_releases_the_global_stream_slot() {
             Poll::Ready(())
         })
         .await;
-        first.dispose().unwrap();
+        first.dispose();
         drop(first);
         let result = wait.await;
         assert_eq!(metrics.streams_active.load(Ordering::Acquire), 0);
@@ -3071,7 +3071,7 @@ async fn another_session_releases_the_global_stream_slot() {
                 .await
                 .unwrap();
         assert_eq!(metrics.streams_active.load(Ordering::Acquire), 1);
-        second.dispose().unwrap();
+        second.dispose();
         drop(second);
         session_registry::close_session(&a.id, 0, "done");
         session_registry::close_session(&b.id, 0, "done");

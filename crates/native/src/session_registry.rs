@@ -10,7 +10,7 @@ use std::sync::{Arc, Mutex as StdMutex};
 use tokio::sync::{Mutex, Notify, mpsc, oneshot};
 use wtransport::Connection;
 
-use crate::client_stream::{ClientBidiStreamHandle, ClientUniRecvHandle, ClientUniSendHandle};
+use crate::client_stream::{BidiStream, UniRecvStream, UniSendStream};
 use crate::server_metrics::ServerMetrics;
 
 /// Per-session metrics for `metricsSnapshot()` and per-session stream caps.
@@ -88,8 +88,8 @@ pub struct CreateRequest<T> {
     pub reply: oneshot::Sender<std::result::Result<T, String>>,
     pub attempt: OpenAttempt,
 }
-pub type CreateBiReq = CreateRequest<ClientBidiStreamHandle>;
-pub type CreateUniReq = CreateRequest<ClientUniSendHandle>;
+pub type CreateBiReq = CreateRequest<BidiStream>;
+pub type CreateUniReq = CreateRequest<UniSendStream>;
 
 /// Ownership lasts until transport cleanup. A locally closed session retains only
 /// its connection while the WebTransport driver flushes the close capsule.
@@ -107,9 +107,9 @@ struct SessionState {
     /// Per-session metrics for stream caps and metricsSnapshot.
     pub session_metrics: Arc<SessionMetrics>,
     /// Receiver for accepted bidi streams (forwarded from accept loop).
-    pub bidi_accept_rx: Arc<Mutex<mpsc::Receiver<Box<ClientBidiStreamHandle>>>>,
+    pub bidi_accept_rx: Arc<Mutex<mpsc::Receiver<Box<BidiStream>>>>,
     /// Receiver for accepted uni streams.
-    pub uni_accept_rx: Arc<Mutex<mpsc::Receiver<Box<ClientUniRecvHandle>>>>,
+    pub uni_accept_rx: Arc<Mutex<mpsc::Receiver<Box<UniRecvStream>>>>,
     /// Sender for create-bidi requests.
     pub create_bi_tx: mpsc::Sender<CreateBiReq>,
     /// Sender for create-uni requests.

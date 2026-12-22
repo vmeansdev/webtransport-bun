@@ -1,4 +1,4 @@
-//! ClientBidiStreamHandle constructors and zero-copy discard entrypoint.
+//! BidiStream constructors and zero-copy discard entrypoint.
 
 use super::*;
 use crate::read_ownership::ReadOwnership;
@@ -8,7 +8,7 @@ use tokio::sync::Notify;
 #[cfg(test)]
 use tokio::sync::{Mutex as TokioMutex, mpsc, oneshot};
 
-impl ClientBidiStreamHandle {
+impl BidiStream {
     #[cfg(test)]
     pub(crate) fn new(
         read_rx: mpsc::Receiver<StreamChunk>,
@@ -150,7 +150,7 @@ impl ClientBidiStreamHandle {
         {
             let _ = send.quic_stream_mut().finish();
         }
-        self.dispose_now();
+        self.dispose();
         result
     }
 }

@@ -1,4 +1,4 @@
-//! ClientBidiStreamHandle lazy read-bridge startup, sink control, stop_sending, and disposal.
+//! BidiStream lazy read-bridge startup, sink control, stop_sending, and disposal.
 
 use super::*;
 use crate::error::from_reason as wt_from_reason;
@@ -115,7 +115,7 @@ impl BidiStreamCore {
     }
 
     /// `dispose()`: release the native resources and the live count now.
-    pub(super) fn dispose_now(&self) {
+    pub(crate) fn dispose(&self) {
         self.dispose_resources();
         self.release_live_counter();
     }
@@ -172,7 +172,7 @@ impl BidiStreamCore {
         }
     }
 
-    pub(super) fn stop_sending_inner(&self, code: u32) -> WtResult<()> {
+    pub(crate) fn stop_sending(&self, code: u32) -> WtResult<()> {
         // Before the abort: a direct read in flight stops its stream with it.
         self.read_stop_code.store(code, Ordering::Release);
         self.read_ownership.mark_consumed();
@@ -194,7 +194,7 @@ impl BidiStreamCore {
     }
 }
 
-impl ClientBidiStreamHandle {
+impl BidiStream {
     /// The accept path calls this when the handle leaves the accept queue for JS.
     /// For a stream a create or accept call is about to return: it is not
     /// the application's until the call hands it to JS (`mark_delivered`).

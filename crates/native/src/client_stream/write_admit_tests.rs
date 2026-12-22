@@ -23,7 +23,7 @@ pub(super) struct Session {
 }
 
 pub(super) struct Half {
-    pub(super) handle: Arc<ClientUniSendHandle>,
+    pub(super) handle: Arc<UniSendStream>,
     pub(super) rx: mpsc::Receiver<StreamCmd>,
 }
 
@@ -57,7 +57,7 @@ impl Session {
     pub(super) fn half(&self, budget: StreamBudget) -> Half {
         let (tx, rx) = mpsc::channel(STREAM_CHANNEL_CAPACITY);
         Half {
-            handle: Arc::new(ClientUniSendHandle::new_with_budget(tx, Some(budget))),
+            handle: Arc::new(UniSendStream::new_with_budget(tx, Some(budget))),
             rx,
         }
     }
@@ -345,7 +345,7 @@ async fn a_first_write_on_an_accepted_bidi_stream_joins_the_sessions_line() {
     let (write_tx, mut write_rx) = mpsc::channel::<StreamCmd>(STREAM_CHANNEL_CAPACITY);
     let (_read_tx, read_rx) = mpsc::channel::<StreamChunk>(STREAM_CHANNEL_CAPACITY);
     let (stop_tx, _stop_rx) = oneshot::channel::<u32>();
-    let bidi = Arc::new(ClientBidiStreamHandle::new(read_rx, write_tx, stop_tx));
+    let bidi = Arc::new(BidiStream::new(read_rx, write_tx, stop_tx));
     *bidi.budget.lock().unwrap() = BudgetSlot::Deferred(DeferredStreamBudgetConfig::new(
         Arc::clone(&s.server),
         Arc::clone(&s.session),
@@ -413,7 +413,7 @@ async fn a_waiting_write_settles_when(end: End) -> std::result::Result<(), Strin
         Some(budget.clone()),
     );
     let real = Half {
-        handle: Arc::new(ClientUniSendHandle::new_with_budget_and_slot(
+        handle: Arc::new(UniSendStream::new_with_budget_and_slot(
             tx,
             Some(budget),
             state,
@@ -472,7 +472,7 @@ async fn a_waiting_write_settles_when(end: End) -> std::result::Result<(), Strin
             )
             .expect("stop sending"),
         End::ConnectionLost => lb.server.close(0u32.into(), b""),
-        End::Reset => real.handle.reset(5).expect("reset"),
+        End::Reset => real.handle.reset(5),
     }
     let outcome = settled(waiting).await;
     assert!(
@@ -545,7 +545,7 @@ async fn a_waiting_write_settles_on_local(end: LocalEnd, bidi: bool) {
     let waiting = if bidi {
         let (_read_tx, read_rx) = mpsc::channel::<StreamChunk>(STREAM_CHANNEL_CAPACITY);
         let (stop_tx, _stop_rx) = oneshot::channel::<u32>();
-        let handle = Arc::new(ClientBidiStreamHandle::new(read_rx, tx, stop_tx));
+        let handle = Arc::new(BidiStream::new(read_rx, tx, stop_tx));
         *handle.budget.lock().unwrap() = BudgetSlot::Deferred(DeferredStreamBudgetConfig::new(
             Arc::clone(&s.server),
             Arc::clone(&s.session),
@@ -565,17 +565,20 @@ async fn a_waiting_write_settles_on_local(end: LocalEnd, bidi: bool) {
             let handle = Arc::clone(&handle);
             tokio::spawn(async move {
                 match end {
-                    LocalEnd::Finish => handle.finish_inner().map_err(|e| e.to_string()),
+                    LocalEnd::Finish => handle.finish().map_err(|e| e.to_string()),
                     LocalEnd::FinishWait => {
                         handle.finish_wait_inner().await.map_err(|e| e.to_string())
                     }
-                    LocalEnd::Dispose => handle.dispose().map_err(|e| e.to_string()),
+                    LocalEnd::Dispose => {
+                        handle.dispose();
+                        Ok(())
+                    }
                 }
             })
         });
         write
     } else {
-        let handle = Arc::new(ClientUniSendHandle::new_with_budget(
+        let handle = Arc::new(UniSendStream::new_with_budget(
             tx,
             Some(s.budget(SESSION, 256 * KIB, LONG_MS)),
         ));
@@ -590,11 +593,17 @@ async fn a_waiting_write_settles_on_local(end: LocalEnd, bidi: bool) {
             let handle = Arc::clone(&handle);
             tokio::spawn(async move {
                 match end {
-                    LocalEnd::Finish => handle.finish().map_err(|e| e.to_string()),
+                    LocalEnd::Finish => {
+                        handle.finish();
+                        Ok(())
+                    }
                     LocalEnd::FinishWait => {
                         handle.finish_wait_inner().await.map_err(|e| e.to_string())
                     }
-                    LocalEnd::Dispose => handle.dispose().map_err(|e| e.to_string()),
+                    LocalEnd::Dispose => {
+                        handle.dispose();
+                        Ok(())
+                    }
                 }
             })
         });
@@ -658,7 +667,7 @@ async fn a_waiting_write_settles_on_dispose() {
 
 /// One uni handle whose bridge is the test, with its write state in hand.
 struct Gated {
-    handle: Arc<ClientUniSendHandle>,
+    handle: Arc<UniSendStream>,
     rx: mpsc::Receiver<StreamCmd>,
     state: Arc<WriteState>,
 }
@@ -674,7 +683,7 @@ impl Gated {
 
     fn with_state(s: &Session, budget: StreamBudget, state: Arc<WriteState>) -> Self {
         let (tx, rx) = mpsc::channel(STREAM_CHANNEL_CAPACITY);
-        let handle = Arc::new(ClientUniSendHandle::new_with_budget_and_slot(
+        let handle = Arc::new(UniSendStream::new_with_budget_and_slot(
             tx,
             Some(budget),
             Some(Arc::clone(&state)),
@@ -814,7 +823,7 @@ async fn a_gate_waiter_settles_at_once_on_reset() {
     let mut waiter = Box::pin(g.handle.write_bytes(vec![2; 10]));
     assert!(poll_once(waiter.as_mut()).is_none());
 
-    g.handle.reset(3).expect("reset");
+    g.handle.reset(3);
     let result =
         poll_once(waiter.as_mut()).expect("waiter observes reset with the gate still held");
     assert_eq!(result.unwrap_err().to_string(), "E_STREAM_RESET");
@@ -1103,8 +1112,8 @@ async fn finish_with_no_write_in_flight_queues_one_fin() {
     let s = Session::new();
     let mut g = Gated::new(&s, s.budget(STEP, 256 * KIB, LONG_MS));
     settled(g.write(10, 1)).await.expect("write");
-    g.handle.finish().expect("finish");
-    g.handle.finish().expect("again");
+    g.handle.finish();
+    g.handle.finish();
     assert_eq!(g.seen(), vec![Seen::Data(1, 10), Seen::Finish]);
 }
 
@@ -1125,7 +1134,7 @@ async fn finish_during_a_write_that_admitted_nothing_rejects_it_and_fins_cleanly
             STEP,
         )
         .await;
-    g.handle.finish().expect("finish");
+    g.handle.finish();
     assert_eq!(settled(write).await, Err("E_STREAM_RESET".to_string()));
     assert_eq!(g.seen(), vec![Seen::Finish]);
     assert_eq!(g.state.abort.code(), None);
@@ -1141,7 +1150,7 @@ async fn finish_during_a_write_with_a_prefix_resets_and_never_fins() {
         g.rx.len() == 1 && s.line_len() == 1
     })
     .await;
-    g.handle.finish().expect("finish");
+    g.handle.finish();
     assert_eq!(settled(write).await.unwrap_err(), "E_STREAM_RESET");
     assert_eq!(
         g.seen(),
@@ -1157,7 +1166,7 @@ async fn finish_cannot_queue_a_fin_after_the_writer_it_woke_has_reset() {
     let (tx, mut rx) = mpsc::channel(STREAM_CHANNEL_CAPACITY);
     let (_read_tx, read_rx) = mpsc::channel(1);
     let (stop_tx, _stop_rx) = oneshot::channel();
-    let handle = Arc::new(ClientBidiStreamHandle::new(read_rx, tx, stop_tx));
+    let handle = Arc::new(BidiStream::new(read_rx, tx, stop_tx));
     *handle.budget.lock().unwrap() = BudgetSlot::Installed(s.budget(STEP, 256 * KIB, LONG_MS));
     let writer = Arc::clone(&handle);
     let (done, outcome) = std::sync::mpsc::channel();
@@ -1194,7 +1203,7 @@ async fn finish_racing_a_writes_last_piece_gives_the_whole_write_then_one_fin() 
     g.fill_queue().await;
     let write = g.write(10, 1);
     waiting_write(&s, &write, 1).await;
-    g.handle.finish().expect("finish");
+    g.handle.finish();
     g.drop_fillers(STREAM_CHANNEL_CAPACITY);
     settled(write).await.expect("the write completes");
     s.wait_until("the FIN is queued", |_| !g.rx.is_empty())
@@ -1287,7 +1296,7 @@ async fn finish_between_a_holders_exit_and_the_next_waiters_poll(leaves: WaiterL
     if matches!(leaves, WaiterLeaves::Deadline) {
         tokio::time::sleep(Duration::from_millis(100)).await;
     }
-    g.handle.finish().expect("finish");
+    g.handle.finish();
     match leaves {
         WaiterLeaves::Dropped => drop(waiter),
         _ => {
@@ -1349,7 +1358,7 @@ async fn a1_finish_while_the_next_writer_is_mid_write_resets_instead_of_fin() {
         ready.is_none(),
         "the waiter admitted a step and waits for more"
     );
-    g.handle.finish().expect("finish");
+    g.handle.finish();
     let outcome = drive(&mut waiter, || false).await.expect("settles");
     assert_eq!(outcome.unwrap_err().to_string(), "E_STREAM_RESET");
     assert_eq!(
@@ -1373,7 +1382,7 @@ async fn a_writers_exit_racing_finish_queues_exactly_one_fin() {
             for _ in 0..(round % 128) {
                 std::hint::spin_loop();
             }
-            handle.finish().expect("finish");
+            handle.finish();
         });
         let outcome = settled(write).await;
         tokio::time::timeout(BOUND, finisher)
@@ -1600,7 +1609,7 @@ async fn a1_finish_between_holder_and_waiter_the_waiter_past_its_deadline_safety
     let mut state = WriteState::new(BridgeRuntime::Server { owner: 0 });
     Arc::get_mut(&mut state).unwrap().fixture_runtime = Some(tokio::runtime::Handle::current());
     let (tx, mut rx) = mpsc::channel(1);
-    let handle = ClientUniSendHandle::new_with_budget_and_slot(
+    let handle = UniSendStream::new_with_budget_and_slot(
         tx,
         Some(s.budget(1024, 1024, 50)),
         Some(Arc::clone(&state)),
@@ -1615,7 +1624,7 @@ async fn a1_finish_between_holder_and_waiter_the_waiter_past_its_deadline_safety
     poll_once(holder.as_mut()).expect("holder exits").unwrap();
     drop(holder);
     tokio::time::advance(Duration::from_millis(100)).await;
-    handle.finish().unwrap();
+    handle.finish();
     // The biased gate select observes finish before the already elapsed timer.
     assert_eq!(
         poll_once(waiter.as_mut())

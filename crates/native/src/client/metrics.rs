@@ -1,8 +1,6 @@
 //! Per-client-session metrics and channel request type aliases.
 
-use crate::client_stream::{
-    ClientBidiStreamHandle, ClientUniRecvHandle, ClientUniSendHandle, StreamKind,
-};
+use crate::client_stream::{BidiStream, StreamKind, UniRecvStream, UniSendStream};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 use tokio::sync::oneshot;
@@ -119,11 +117,10 @@ pub struct ClientSessionClosed {
 }
 
 /// Request to open a bidi stream. Response sent via oneshot.
-pub(super) type OpenBiReq =
-    oneshot::Sender<std::result::Result<ClientBidiStreamHandle, crate::error::WtError>>;
+pub(super) type OpenBiReq = oneshot::Sender<std::result::Result<BidiStream, crate::error::WtError>>;
 pub(super) type OpenUniReq =
-    oneshot::Sender<std::result::Result<ClientUniSendHandle, crate::error::WtError>>;
+    oneshot::Sender<std::result::Result<UniSendStream, crate::error::WtError>>;
 pub(super) type AcceptBiReq =
-    oneshot::Sender<std::result::Result<ClientBidiStreamHandle, crate::error::AcceptRefusal>>;
+    oneshot::Sender<std::result::Result<BidiStream, crate::error::AcceptRefusal>>;
 pub(super) type AcceptUniReq =
-    oneshot::Sender<std::result::Result<ClientUniRecvHandle, crate::error::AcceptRefusal>>;
+    oneshot::Sender<std::result::Result<UniRecvStream, crate::error::AcceptRefusal>>;

@@ -1,5 +1,7 @@
 //! NAPI bindings for SessionHandle. Risk-module coverage floors target `session.rs` logic.
-use crate::client_stream::StreamKind;
+use crate::client_stream::{
+    ClientBidiStreamHandle, ClientUniRecvHandle, ClientUniSendHandle, StreamKind,
+};
 use crate::napi_error::NapiReturn;
 use napi::bindgen_prelude::{Buffer, Uint8Array};
 use napi::{Env, JsObject, Result};
@@ -210,7 +212,9 @@ impl SessionHandle {
     pub fn create_bidi_stream(&self, env: Env, already_refused: Option<bool>) -> Result<JsObject> {
         let id = self.id.clone();
         self.spawn_on_runtime(env, AsyncOpKind::Stream, async move {
-            create_bidi_stream_for_session(&id, OpenAttempt::from_js(already_refused)).await
+            create_bidi_stream_for_session(&id, OpenAttempt::from_js(already_refused))
+                .await
+                .map(ClientBidiStreamHandle::from)
         })
     }
 
@@ -226,7 +230,9 @@ impl SessionHandle {
     pub fn accept_bidi_stream(&self, env: Env) -> Result<JsObject> {
         let id = self.id.clone();
         self.spawn_on_runtime(env, AsyncOpKind::Stream, async move {
-            accept_bidi_stream_for_session(&id).await
+            accept_bidi_stream_for_session(&id)
+                .await
+                .map(|stream| stream.map(ClientBidiStreamHandle::from))
         })
     }
 
@@ -242,7 +248,9 @@ impl SessionHandle {
     pub fn create_uni_stream(&self, env: Env, already_refused: Option<bool>) -> Result<JsObject> {
         let id = self.id.clone();
         self.spawn_on_runtime(env, AsyncOpKind::Stream, async move {
-            create_uni_stream_for_session(&id, OpenAttempt::from_js(already_refused)).await
+            create_uni_stream_for_session(&id, OpenAttempt::from_js(already_refused))
+                .await
+                .map(ClientUniSendHandle::from)
         })
     }
 
@@ -258,7 +266,9 @@ impl SessionHandle {
     pub fn accept_uni_stream(&self, env: Env) -> Result<JsObject> {
         let id = self.id.clone();
         self.spawn_on_runtime(env, AsyncOpKind::Stream, async move {
-            accept_uni_stream_for_session(&id).await
+            accept_uni_stream_for_session(&id)
+                .await
+                .map(|stream| stream.map(ClientUniRecvHandle::from))
         })
     }
 

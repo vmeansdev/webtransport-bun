@@ -44,8 +44,8 @@ pub fn owner_entry_count(owner_server_id: u64) -> usize {
 /// metrics the ingress task captures before any teardown race.
 pub struct InsertedSession {
     pub dgram_tx: mpsc::Sender<DatagramSlot>,
-    pub bidi_accept_tx: mpsc::Sender<Box<ClientBidiStreamHandle>>,
-    pub uni_accept_tx: mpsc::Sender<Box<ClientUniRecvHandle>>,
+    pub bidi_accept_tx: mpsc::Sender<Box<BidiStream>>,
+    pub uni_accept_tx: mpsc::Sender<Box<UniRecvStream>>,
     pub create_bi_rx: mpsc::Receiver<CreateBiReq>,
     pub create_uni_rx: mpsc::Receiver<CreateUniReq>,
     pub session_metrics: Arc<SessionMetrics>,
@@ -229,8 +229,8 @@ pub fn get(session_id: &str) -> Option<SessionHandles> {
 /// churn every reader of these fields for no change in behaviour. Expires if
 /// `native` gains an rlib crate type or a Rust consumer.
 pub struct StreamAcceptState {
-    pub bidi_rx: Arc<Mutex<mpsc::Receiver<Box<ClientBidiStreamHandle>>>>,
-    pub uni_rx: Arc<Mutex<mpsc::Receiver<Box<ClientUniRecvHandle>>>>,
+    pub bidi_rx: Arc<Mutex<mpsc::Receiver<Box<BidiStream>>>>,
+    pub uni_rx: Arc<Mutex<mpsc::Receiver<Box<UniRecvStream>>>>,
     pub closed: Arc<AtomicBool>,
     pub closed_notify: Arc<Notify>,
 }

@@ -36,7 +36,7 @@ pub(super) fn spawn_bidi_accept_loop(
     ctx: super::session_driver::SessionContext,
     stream_capacity_notify_bidi: Option<Arc<tokio::sync::Notify>>,
     bidi_discard: session_registry::StreamDiscardState,
-    bidi_accept_tx: tokio::sync::mpsc::Sender<Box<client_stream::ClientBidiStreamHandle>>,
+    bidi_accept_tx: tokio::sync::mpsc::Sender<Box<client_stream::BidiStream>>,
 ) {
     let super::session_driver::SessionContext {
         id,
@@ -114,7 +114,7 @@ pub(super) fn spawn_bidi_accept_loop(
                             lim_bidi.max_queued_bytes_per_stream,
                             lim_bidi.backpressure_timeout_ms,
                         );
-                        let handle = client_stream::ClientBidiStreamHandle::new_deferred(
+                        let handle = client_stream::BidiStream::new_deferred(
                             recv,
                             send,
                             guard,
@@ -143,7 +143,7 @@ pub(super) fn spawn_uni_accept_loop(
     ctx: super::session_driver::SessionContext,
     stream_capacity_notify_uni: Option<Arc<tokio::sync::Notify>>,
     uni_discard: session_registry::StreamDiscardState,
-    uni_accept_tx: tokio::sync::mpsc::Sender<Box<client_stream::ClientUniRecvHandle>>,
+    uni_accept_tx: tokio::sync::mpsc::Sender<Box<client_stream::UniRecvStream>>,
 ) {
     let super::session_driver::SessionContext {
         id,
@@ -220,7 +220,7 @@ pub(super) fn spawn_uni_accept_loop(
                             lim_uni.max_queued_bytes_per_stream,
                             lim_uni.backpressure_timeout_ms,
                         );
-                        let handle = client_stream::ClientUniRecvHandle::new_deferred(
+                        let handle = client_stream::UniRecvStream::new_deferred(
                             recv,
                             guard,
                             Some(budget),
