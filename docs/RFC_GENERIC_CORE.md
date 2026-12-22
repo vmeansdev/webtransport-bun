@@ -98,9 +98,19 @@ Dependency rules, enforced by a check script:
 The N-API adapter uses one process-wide `Engine`, so the current two-runtime contract
 (`wt-server` with 2 workers, `wt-client` with 1) is unchanged.
 
-Some state stays process-wide on purpose: the platform root cache, monotonic counters, and
-BPF steering maps. Step 2.1 classifies every `static` as engine, process or adapter state, and
-the list is reviewed before any of it moves.
+Every `static` is one of three kinds:
+
+| Kind | State | Why |
+|---|---|---|
+| Engine | Server and client runtimes; session registry; tracked-task aborts; stream bridges; async-operation counts; client pool and its counters; closing connections; shared TLS cache; ticket vaults; rate-limit tables and their sweeper; the permits for deferred read bridges | One user's servers and clients must not see, exhaust or outlive another's |
+| Process | Id counters and seeds, server ids included | Ids stay unique across engines, so state keyed by id cannot collide |
+| Process | Platform roots, time origins, panic verbosity, log throttles, allocator | One per process by nature |
+| Process | Egress pacer, reflector sender, UDP send batching, and their configuration, threads and counters | Each paces or batches for the whole host. Reflector rules and priority marks are keyed by server id, so engines stay apart |
+| Process | Diagnostics: live handle and batcher gauges, discard and send-path probes, sink counters | They report on the process and decide nothing |
+| Process | Read groups, BPF steering maps | Group ids are process-unique; maps belong to the kernel |
+| Adapter | The process's one `Engine`, client handle registry, environment teardown lists, sink buffer references, payload delivery mode, callback failure counts | They exist only because of JavaScript |
+
+Environment variables read into a `static` become configuration in step 2.4.
 
 ### 4.2 Execution rule for datagrams
 
@@ -213,8 +223,8 @@ Features that need more than a direct mapping:
   Vaults belong to an engine and are not durable, as today.
 - **Reuse-port and steering.** Unsupported platforms return `WT_E_UNSUPPORTED_ARGUMENT`. The
   symbols exist everywhere, so one header serves all platforms.
-- **Pacer, reflector and send batching.** Each runs one process-wide thread today. Step 2.1 decides
-  whether it becomes engine state or stays shared; the header documents the result.
+- **Pacer, reflector and send batching.** Each runs one thread for the whole process, shared by
+  every engine (§4.1). The header documents that.
 
 ### 5.8 Safe C
 
