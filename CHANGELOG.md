@@ -1310,6 +1310,10 @@ unstable `__TESTING__.serverInternals(server)` accessor (`docs/SPEC.md`,
   at most, so on a slow or lossy path the port can stay bound for a few seconds
   after it resolves. See `docs/OPERATIONS.md`.
 
+- A client whose very first packet already closes the connection no longer
+  leaves that connection on the server until the idle timeout (60 s by
+  default); it ends after QUIC's closing period like any other.
+
 - A native client refuses an invalid URL or `serverName` before it reads the
   system trust store. The first read can be slow, and a short
   `handshakeTimeoutMs` could expire first and hide the real error. When both

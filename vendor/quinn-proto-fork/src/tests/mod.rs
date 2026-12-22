@@ -6080,3 +6080,19 @@ fn preferred_address() {
     let mut pair = Pair::new(Arc::new(EndpointConfig::default()), server_config);
     pair.connect();
 }
+
+#[test]
+fn close_in_the_first_packet_ends_the_connection() {
+    let _guard = subscribe();
+    let mut pair = Pair::default();
+    let client_ch = pair.begin_connect(client_config());
+    let now = pair.time;
+    pair.client_conn_mut(client_ch)
+        .close(now, VarInt(0), Bytes::new());
+    pair.drive_client();
+    let limit = pair.time + Duration::from_secs(10);
+    while pair.step() && pair.time < limit {}
+    pair.server.assert_accept();
+    assert_eq!(pair.server.known_connections(), 0);
+    assert_eq!(pair.server.open_connections(), 0);
+}
