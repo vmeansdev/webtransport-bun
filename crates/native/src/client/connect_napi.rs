@@ -146,9 +146,9 @@ fn connect_inner(
                 Ok(handle) => handle,
                 Err(error) => return ConnectResult::Err(error.to_string()),
             };
-            let id = handle.id.clone();
+            let id = handle.id().to_string();
             let teardown = super::env_teardown::SessionTeardown {
-                close: Arc::downgrade(&handle.close_tx),
+                close: handle.close_signal(),
                 callbacks,
             };
             let _ = registered.set(id.clone());
@@ -186,10 +186,7 @@ pub(super) fn take_client_session_inner(handle_id: String) -> Option<ClientSessi
     if removal.poison_recovered {
         report_client_registry_recovery("take client session", &handle_id);
     }
-    let ended = removal
-        .value
-        .as_ref()
-        .is_none_or(|handle| handle.closed.load(std::sync::atomic::Ordering::Acquire));
+    let ended = removal.value.as_ref().is_none_or(ClientSession::is_closed);
     if ended {
         super::env_teardown::forget(&handle_id);
     }

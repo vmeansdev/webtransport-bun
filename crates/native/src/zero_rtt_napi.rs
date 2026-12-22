@@ -39,3 +39,17 @@ pub fn import_zero_rtt_vault(opts_json: String, token: String) -> napi::Result<b
             .map_err(napi::Error::from_reason)
     })
 }
+
+#[cfg(test)]
+#[test]
+fn the_vault_refuses_mixed_trust() {
+    let opts = serde_json::json!({
+        "tls": { "insecureSkipVerify": true },
+        "serverCertificateHashes": [{ "algorithm": "sha-256", "value": vec![7u8; 32] }],
+    });
+    let refused = export_zero_rtt_vault(opts.to_string(), None).expect_err("mixed trust");
+    assert_eq!(
+        refused.reason,
+        "E_INVALID_ARGUMENT: serverCertificateHashes and tls.insecureSkipVerify are mutually exclusive"
+    );
+}

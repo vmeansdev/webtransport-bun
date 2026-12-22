@@ -3,7 +3,7 @@ use super::*;
 #[test]
 fn idle_exit_and_guard_drop_leave_the_correct_worker_running() {
     if std::env::var_os("WT_TEST_DIAGNOSTIC_CHILD").is_none() {
-        crate::lib_tests::diagnostic_child(false);
+        crate::test_support::diagnostic_child(false);
         return;
     }
     let set = |worker| pacer().queue.lock().unwrap().worker = worker;
@@ -40,7 +40,7 @@ fn idle_exit_and_guard_drop_leave_the_correct_worker_running() {
 #[test]
 fn only_a_clump_departing_beyond_slack_increments_lateness() {
     if std::env::var_os("WT_TEST_DIAGNOSTIC_CHILD").is_none() {
-        crate::lib_tests::diagnostic_child(false);
+        crate::test_support::diagnostic_child(false);
         return;
     }
     record_clump(Instant::now() + Duration::from_secs(30));
@@ -108,7 +108,7 @@ fn idle_retirement_requires_an_expired_wait_and_an_empty_queue() {
 #[test]
 fn panic_releases_full_queue_and_reports_only_unfinished_targets() {
     if std::env::var_os("WT_TEST_DIAGNOSTIC_CHILD").is_none() {
-        crate::lib_tests::diagnostic_child(false);
+        crate::test_support::diagnostic_child(false);
         return;
     }
     let cfg = pacer_config(5000, Some(2), Some(1));

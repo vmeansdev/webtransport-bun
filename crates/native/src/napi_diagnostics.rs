@@ -212,3 +212,10 @@ pub fn release_native_memory() -> bool {
     })
     .unwrap_or(false)
 }
+
+#[cfg(test)]
+#[test]
+fn the_worker_count_is_read_from_the_running_server_runtime() {
+    let workers = server_runtime().metrics().num_workers();
+    assert_eq!(runtime_worker_count() as usize, workers);
+}

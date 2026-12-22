@@ -295,7 +295,7 @@ fn in_every_socket_mode(scenario: impl Future<Output = ()>) {
             .env("WEBTRANSPORT_NATIVE_SERVER_RECV_RUNTIME", recv_runtime)
             .env("WEBTRANSPORT_NATIVE_UDP_SEND_BATCH", batch)
             .env("WEBTRANSPORT_NATIVE_UDP_SEND_EAGAIN_MODE", "wait");
-        crate::lib_tests::run_exact_child(command, test, Duration::from_secs(60))
+        crate::test_support::run_exact_child(command, test, Duration::from_secs(60))
             .unwrap_or_else(|e| panic!("recv runtime {recv_runtime}, batch {batch}: {e}"));
     };
     let caller = std::thread::current();

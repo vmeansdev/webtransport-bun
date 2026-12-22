@@ -44,7 +44,7 @@ pub(super) fn insert_registry_entry(
 ) -> RegistryMutation<()> {
     match registry.lock() {
         Ok(mut guard) => {
-            guard.insert(handle.id.clone(), handle);
+            guard.insert(handle.id().to_string(), handle);
             RegistryMutation {
                 value: (),
                 poison_recovered: false,
@@ -52,7 +52,7 @@ pub(super) fn insert_registry_entry(
         }
         Err(poisoned) => {
             let mut guard = poisoned.into_inner();
-            guard.insert(handle.id.clone(), handle);
+            guard.insert(handle.id().to_string(), handle);
             RegistryMutation {
                 value: (),
                 poison_recovered: true,
@@ -161,3 +161,7 @@ pub(super) fn connect_callback_close_reason(status: napi::Status) -> String {
         format!("E_INTERNAL: connect callback delivery failed: {status:?}")
     }
 }
+
+#[cfg(test)]
+#[path = "registry_tests.rs"]
+mod tests;

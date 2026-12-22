@@ -25,12 +25,30 @@ pub fn configure(config: ProcessConfig) -> Result<(), ProcessConfig> {
     CONFIG.set(config)
 }
 
+#[cfg(not(test))]
+fn config() -> Option<&'static ProcessConfig> {
+    CONFIG.get()
+}
+
+/// The library's own tests have no host, and stand in for one that passes on
+/// its environment and stderr.
+#[cfg(test)]
+#[expect(clippy::unnecessary_wraps, reason = "matches the function it replaces")]
+fn config() -> Option<&'static ProcessConfig> {
+    Some(CONFIG.get_or_init(|| ProcessConfig {
+        knob: Box::new(|name| std::env::var(name).ok()),
+        report: Box::new(|line| {
+            let _ = std::io::Write::write_fmt(&mut std::io::stderr(), format_args!("{line}\n"));
+        }),
+    }))
+}
+
 pub(crate) fn knob(name: &str) -> Option<String> {
-    (CONFIG.get()?.knob)(name)
+    (config()?.knob)(name)
 }
 
 pub(crate) fn write_report(line: fmt::Arguments<'_>) {
-    if let Some(config) = CONFIG.get() {
+    if let Some(config) = config() {
         (config.report)(line);
     }
 }

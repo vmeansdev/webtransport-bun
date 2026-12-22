@@ -62,7 +62,7 @@ use bytes::Bytes;
 /// `readBatch`'s coalesced chunks when the batch knob is on, `read`'s single
 /// payload when it is off — so a group-fed stream crosses exactly the chunks
 /// its direct readable would have, only many streams at a time.
-pub(crate) enum FeedChunk {
+pub enum FeedChunk {
     Batch(CoalescedChunks),
     Single(Bytes),
 }
@@ -77,15 +77,16 @@ impl FeedChunk {
 }
 
 /// What one queued entry carries.
-pub(crate) enum GroupPayload {
+pub enum GroupPayload {
     Data(FeedChunk),
     End,
     Error(String),
 }
 
-struct GroupEntry {
-    key: u32,
-    payload: GroupPayload,
+/// One entry of a group: stream `key`'s next payload or its end.
+pub struct GroupEntry {
+    pub key: u32,
+    pub payload: GroupPayload,
 }
 
 /// One stream's credit: bytes its feeder may still read before JavaScript
@@ -141,11 +142,13 @@ pub(crate) struct GroupShared {
     data_entries: AtomicU64,
 }
 
+mod handle;
 mod napi_handle;
 mod queue;
 mod shared;
 use queue::GroupQueue;
 
+pub use handle::{ReadGroup, ReadyBatch, TakenEntries};
 pub use napi_handle::{GroupBatch, StreamReadGroup};
 pub(crate) use shared::{CrossingTally, GROUP_CROSSING_MAX_BYTES, lookup_group, run_feeder};
 use shared::{GROUPS, NEXT_GROUP_ID};

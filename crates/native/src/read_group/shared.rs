@@ -184,7 +184,6 @@ impl GroupShared {
         Some(entry)
     }
 
-    #[cfg(test)]
     pub(super) fn queued(&self) -> usize {
         self.queue.lock().map(|q| q.len()).unwrap_or(0)
     }

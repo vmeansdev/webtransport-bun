@@ -787,7 +787,7 @@ fn run_pacer_child(mode: &str) {
             .env("WEBTRANSPORT_PACER_NICE", "-5")
             .env("WEBTRANSPORT_PACER_SCHED", "rr:31");
     }
-    crate::lib_tests::run_exact_child(
+    crate::test_support::run_exact_child(
         command,
         std::thread::current().name().unwrap(),
         Duration::from_secs(10),
@@ -1109,7 +1109,7 @@ fn diagnostic_priority_warns_only_for_malformed_configuration() {
         return;
     }
     for enabled in [false, true] {
-        let stderr = crate::lib_tests::diagnostic_child(enabled);
+        let stderr = crate::test_support::diagnostic_child(enabled);
         assert_eq!(
             stderr
                 .matches("WEBTRANSPORT_PACER_NICE must be an integer")

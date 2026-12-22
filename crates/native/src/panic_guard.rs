@@ -226,7 +226,7 @@ fn panic_guard_reports_sync_and_task_failures_with_opt_in_detail() {
         return;
     }
     for verbose in [false, true] {
-        let stderr = crate::lib_tests::diagnostic_child(verbose);
+        let stderr = crate::test_support::diagnostic_child(verbose);
         let lines: Vec<_> = stderr
             .lines()
             .filter(|s| s.starts_with("webtransport-native: "))

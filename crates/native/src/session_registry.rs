@@ -198,7 +198,7 @@ pub struct SessionRegistry {
 
 impl SessionRegistry {
     pub(crate) fn release_empty_shards(&self) {
-        crate::native_memory::release_empty_shards(&self.entries);
+        crate::engine::release_empty_shards(&self.entries);
     }
 
     fn with_live<T>(

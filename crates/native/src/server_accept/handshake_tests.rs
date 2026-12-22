@@ -100,7 +100,7 @@ fn log_fields_are_built_exactly_where_a_line_shows_them() {
         return;
     }
     for stderr_on in [false, true] {
-        let stderr = crate::lib_tests::diagnostic_child(stderr_on);
+        let stderr = crate::test_support::diagnostic_child(stderr_on);
         for (cell, _) in CELLS {
             let mut shown_at = Vec::new();
             for level in LEVELS {

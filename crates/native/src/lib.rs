@@ -166,6 +166,8 @@ pub mod zero_rtt_napi;
 
 #[cfg(test)]
 mod lib_tests;
+#[cfg(test)]
+mod test_support;
 
 pub(crate) use close_info::{IDLE_TIMEOUT_CLOSE_CODE, resolve_close_info};
 pub use close_info::{

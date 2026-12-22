@@ -197,7 +197,7 @@ async fn panicked_tasks_release_gauges_and_abort_handles() {
 async fn panic_diagnostics_include_details_only_when_enabled() {
     if std::env::var_os("WT_TEST_DIAGNOSTIC_CHILD").is_none() {
         for verbose in [false, true] {
-            let stderr = crate::lib_tests::diagnostic_child(verbose);
+            let stderr = crate::test_support::diagnostic_child(verbose);
             let reports: Vec<_> = stderr
                 .lines()
                 .filter(|line| line.starts_with("webtransport-native: QUIC task panicked"))
@@ -512,14 +512,13 @@ fn a_teardown_whose_quinn_calls_panic_still_releases_the_session() {
         let name = std::thread::current().name().unwrap().to_owned();
         // Only the child's status is reported: its stderr holds the abort
         // message, which the mutation runner reads as an abort of this test.
-        crate::lib_tests::run_exact_child(command, &name, Duration::from_secs(30)).unwrap_or_else(
-            |reason| {
+        crate::test_support::run_exact_child(command, &name, Duration::from_secs(30))
+            .unwrap_or_else(|reason| {
                 let status = reason
                     .split_once("): ")
                     .map_or(reason.as_str(), |(head, _)| head);
                 panic!("a panicking teardown took the process down: {status})")
-            },
-        );
+            });
         return;
     }
     tokio::runtime::Builder::new_multi_thread()
@@ -630,7 +629,7 @@ fn either_verbosity_switch_prints_the_payload_for_both_spawns() {
         command
             .env(CHILD, mode)
             .env("WEBTRANSPORT_VERBOSE_PANICS", env);
-        let stderr = crate::lib_tests::run_exact_child(command, &name, Duration::from_secs(15))
+        let stderr = crate::test_support::run_exact_child(command, &name, Duration::from_secs(15))
             .unwrap_or_else(|reason| panic!("{reason}"));
         for probe in ["scoped-probe", "tracked-probe"] {
             assert!(

@@ -1539,7 +1539,7 @@ fn sink_slots_refuse_overflow_and_return_every_permit() {
     if std::env::var_os(CHILD).is_none() {
         let mut command = std::process::Command::new(std::env::current_exe().unwrap());
         command.env(CHILD, "1");
-        crate::lib_tests::run_exact_child(
+        crate::test_support::run_exact_child(
             command,
             std::thread::current().name().unwrap(),
             std::time::Duration::from_secs(15),

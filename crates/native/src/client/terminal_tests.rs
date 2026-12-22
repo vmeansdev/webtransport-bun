@@ -2,13 +2,10 @@
 //! is reported once, the connection goes, and nothing waits for ever.
 
 use super::client_tests::loopback_client_connection;
-use super::{
-    CLIENT_HANDLE_REGISTRY, ClientSession, ClientSessionClosed, ConnectResult, connect_outcome,
-    insert_registry_entry, remove_registry_entry,
-};
+use super::{ClientSession, ClientSessionClosed};
 use crate::panic_guard::{PANIC_POINTS, panic_owner};
 use std::future::Future;
-use std::sync::{Arc, OnceLock};
+use std::sync::Arc;
 use std::time::Duration;
 use tokio::sync::mpsc;
 
@@ -94,38 +91,4 @@ async fn a_client_session_that_panics_still_ends_once_and_completely() {
         assert!(!points.iter().any(|p| p.0 == owner), "{stage}: not reached");
         points.retain(|p| p.0 != owner);
     }
-}
-
-#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn a_connect_that_panics_after_registering_takes_its_session_back() {
-    let id = "connect-panic";
-    let mut s = session(id).await;
-    let registered = OnceLock::new();
-    let handle = s.handle;
-    let outcome = connect_outcome(&registered, async {
-        registered.set(id.to_string()).unwrap();
-        insert_registry_entry(&CLIENT_HANDLE_REGISTRY, handle);
-        panic!("connect probe");
-    })
-    .await;
-    let ConnectResult::Err(message) = outcome else {
-        panic!("a panicked connect must not succeed");
-    };
-    assert_eq!(message, "E_INTERNAL: connect task panicked");
-    let left = remove_registry_entry(&CLIENT_HANDLE_REGISTRY, id).value;
-    assert!(left.is_none(), "nobody can ever take this session");
-    bounded("the session is closed", s.server.closed()).await;
-    assert!(bounded("its close", s.closes.recv()).await.is_some());
-    // Its close leaves the shared list before this runtime goes.
-    tokio::task::spawn_blocking(|| {
-        super::wait_until_drained(
-            || crate::engine::for_tests().closing.prune(),
-            super::CLOSE_IN_FLIGHT_LIMIT,
-        )
-    })
-    .await
-    .expect("flush");
-
-    let nothing = connect_outcome(&OnceLock::new(), async { panic!("early probe") }).await;
-    assert!(matches!(nothing, ConnectResult::Err(_)));
 }

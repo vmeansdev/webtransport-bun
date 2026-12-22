@@ -60,6 +60,21 @@ impl ClientSession {
         }
     }
 
+    pub fn id(&self) -> &str {
+        &self.id
+    }
+
+    /// Whether the session has ended, or was closed from this side.
+    pub fn is_closed(&self) -> bool {
+        self.closed.load(Ordering::Acquire)
+    }
+
+    /// Closes the session by code and reason without keeping it open: the
+    /// session's own handles do that.
+    pub fn close_signal(&self) -> std::sync::Weak<watch::Sender<(u32, String)>> {
+        Arc::downgrade(&self.close_tx)
+    }
+
     /// None once the session has ended.
     pub(crate) fn connection_stats(&self) -> Option<crate::metrics::QuicConnectionStats> {
         if self.closed.load(Ordering::Relaxed) {

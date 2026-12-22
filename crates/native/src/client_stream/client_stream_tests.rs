@@ -2496,7 +2496,7 @@ async fn batch_eof_starts_the_idle_send_watch_for_a_lazy_bidi() {
 #[test]
 fn live_bidi_counter_is_released_once_even_after_explicit_release_and_drop() {
     if std::env::var_os("WT_TEST_DIAGNOSTIC_CHILD").is_none() {
-        crate::lib_tests::diagnostic_child(false);
+        crate::test_support::diagnostic_child(false);
         return;
     }
     let before = LIVE_BIDI_HANDLES.load(Ordering::Acquire);
@@ -2678,7 +2678,7 @@ async fn read_group_selects_the_requested_read_and_forwards_the_batch_budget() {
 
     // The same EOF can arrive via either path. Observe the actual read calls.
     for (budget, singles, batches) in [(0, 1, vec![]), (1, 0, vec![1]), (12345, 0, vec![12345])] {
-        let group = crate::read_group::StreamReadGroup::new();
+        let group = crate::read_group::ReadGroup::new();
         group.prepare(7, 65536).unwrap();
         let single_calls = Cell::new(0);
         let batch_calls = RefCell::new(Vec::new());

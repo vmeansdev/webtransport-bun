@@ -7,7 +7,7 @@ use wtransport::error::ConnectingError;
 
 /// What `connect` hands JavaScript for a failed connect.
 fn wire(error: WtError) -> String {
-    crate::napi_error::IntoNapi::into_napi(error).reason
+    error.to_string()
 }
 
 fn peer_close(code: quinn_proto::TransportErrorCode) -> ConnectingError {
@@ -119,7 +119,7 @@ fn an_invalid_server_name_is_refused_before_the_trust_store_is_read() {
     if std::env::var_os("WT_TEST_DIAGNOSTIC_CHILD").is_none() {
         let mut command = std::process::Command::new(std::env::current_exe().unwrap());
         command.env("WT_TEST_DIAGNOSTIC_CHILD", "1");
-        crate::lib_tests::run_exact_child(
+        crate::test_support::run_exact_child(
             command,
             std::thread::current().name().unwrap(),
             std::time::Duration::from_secs(30),

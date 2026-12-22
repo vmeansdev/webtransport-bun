@@ -193,9 +193,10 @@ fn a_connect_and_the_vault_refuse_mixed_trust() {
     let expected = "E_INVALID_ARGUMENT: serverCertificateHashes and tls.insecureSkipVerify are mutually exclusive";
     let connect = client_config(&opts).expect_err("a connect refuses mixed trust");
     assert_eq!(connect.to_string(), expected);
-    let vault = crate::zero_rtt_napi::export_zero_rtt_vault(opts.to_string(), None)
-        .expect_err("the vault refuses mixed trust");
-    assert_eq!(vault.reason, expected);
+    let vault = client_trust(&opts)
+        .err()
+        .expect("the vault refuses mixed trust");
+    assert_eq!(vault.to_string(), expected);
 }
 
 #[test]

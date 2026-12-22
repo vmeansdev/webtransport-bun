@@ -266,7 +266,7 @@ fn concurrent_updates_and_phase_cuts_preserve_count_and_high_water() {
 fn diagnostic_registry_controls_order_capacity_and_terminal_state() {
     let Ok(flag) = std::env::var("WT_TEST_DIAGNOSTIC_CHILD") else {
         for enabled in [false, true] {
-            crate::lib_tests::diagnostic_child(enabled);
+            crate::test_support::diagnostic_child(enabled);
         }
         return;
     };
@@ -303,7 +303,7 @@ fn diagnostic_registry_controls_order_capacity_and_terminal_state() {
 #[test]
 fn finalized_registry_refuses_registration_even_below_capacity() {
     if std::env::var_os("WT_TEST_DIAGNOSTIC_CHILD").is_none() {
-        crate::lib_tests::diagnostic_child(true);
+        crate::test_support::diagnostic_child(true);
         return;
     }
     assert!(register("reflector").is_some());
@@ -316,7 +316,7 @@ fn finalized_registry_refuses_registration_even_below_capacity() {
 #[test]
 fn poisoned_diagnostic_locks_are_recovered_instead_of_panicking() {
     if std::env::var_os("WT_TEST_DIAGNOSTIC_CHILD").is_none() {
-        crate::lib_tests::diagnostic_child(true);
+        crate::test_support::diagnostic_child(true);
         return;
     }
     let component = register("reflector").expect("first registration");

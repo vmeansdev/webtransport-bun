@@ -411,7 +411,7 @@ fn a_pending_next_outlives_its_handle() {
     use std::future::Future;
     use std::task::{Context, Poll, Waker};
 
-    let group = StreamReadGroup::new();
+    let group = ReadGroup::new();
     let shared = lookup_group(group.id()).unwrap();
     let observed = Arc::new(ObservedWake::default());
     let waker = Waker::from(observed.clone());
@@ -429,8 +429,8 @@ fn a_pending_next_outlives_its_handle() {
     assert!(matches!(closed.as_mut().poll(&mut cx), Poll::Ready(None)));
 }
 
-fn next_after_close() -> impl std::future::Future<Output = Option<GroupBatch>> {
-    let group = StreamReadGroup::new();
+fn next_after_close() -> impl std::future::Future<Output = Option<ReadyBatch>> {
+    let group = ReadGroup::new();
     let wait = group.wait_next(1);
     group.close();
     wait
@@ -441,7 +441,7 @@ fn accepted_feeder_entry_wakes_a_waiting_consumer() {
     use std::future::Future;
     use std::task::{Context, Poll, Waker};
 
-    let group = StreamReadGroup::new();
+    let group = ReadGroup::new();
     let shared = lookup_group(group.id()).unwrap();
     let observed = Arc::new(ObservedWake::default());
     let waker = Waker::from(observed.clone());
@@ -471,7 +471,7 @@ fn feeder_reads_only_with_positive_credit_and_wakes_on_grant_or_cancel() {
     use std::future::{Future, ready};
     use std::task::{Context, Poll, Waker};
 
-    let group = StreamReadGroup::new();
+    let group = ReadGroup::new();
     group.prepare(9, 1).unwrap();
     let shared = lookup_group(group.id()).unwrap();
     let credit = shared.credit(9).unwrap();

@@ -9,6 +9,8 @@ mod connect_napi;
 mod datagram_line;
 mod datagram_read;
 mod datagrams;
+#[cfg(test)]
+mod detached;
 mod env_teardown;
 mod metrics;
 mod options;
@@ -92,8 +94,6 @@ use crate::datagram_batch::DATAGRAM_BATCH_MAX;
 use close_flush::{CLOSE_IN_FLIGHT_LIMIT, wait_until_drained};
 #[cfg(test)]
 use connect::run_connect;
-#[cfg(test)]
-use registry::remove_registry_entry;
 #[cfg(test)]
 use resolver::StaticSocketResolver;
 #[cfg(test)]

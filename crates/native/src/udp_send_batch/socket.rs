@@ -227,7 +227,7 @@ impl AsyncUdpSocket for BatchedUdpSocket {
 #[tokio::test]
 async fn flusher_panic_closes_the_socket_instead_of_leaving_a_stalled_driver() {
     if std::env::var_os("WT_TEST_DIAGNOSTIC_CHILD").is_none() {
-        crate::lib_tests::diagnostic_child(false);
+        crate::test_support::diagnostic_child(false);
         return;
     }
     let sender = std::net::UdpSocket::bind("127.0.0.1:0").unwrap();

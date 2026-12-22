@@ -290,5 +290,8 @@ impl SessionHandle {
 mod ops;
 
 #[cfg(test)]
+#[path = "session_napi_handle_tests.rs"]
+mod handle_tests;
+#[cfg(test)]
 #[path = "session_napi_tests.rs"]
 mod tests;

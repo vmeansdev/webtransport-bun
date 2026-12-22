@@ -143,36 +143,6 @@ fn only_the_internal_code_is_codeless() {
     }
 }
 
-/// Every code as JavaScript receives it, with and without a detail.
-#[test]
-fn each_code_crosses_to_napi_as_its_wire_string() {
-    use crate::napi_error::IntoNapi;
-    let wire = [
-        (WtCode::EInvalidArgument, "E_INVALID_ARGUMENT"),
-        (WtCode::EUnsupportedArgument, "E_UNSUPPORTED_ARGUMENT"),
-        (WtCode::ETls, "E_TLS"),
-        (WtCode::EHandshakeTimeout, "E_HANDSHAKE_TIMEOUT"),
-        (WtCode::ESessionClosed, "E_SESSION_CLOSED"),
-        (WtCode::ESessionIdleTimeout, "E_SESSION_IDLE_TIMEOUT"),
-        (WtCode::EStreamReset, "E_STREAM_RESET"),
-        (WtCode::EStopSending, "E_STOP_SENDING"),
-        (WtCode::EQueueFull, "E_QUEUE_FULL"),
-        (WtCode::EBackpressureTimeout, "E_BACKPRESSURE_TIMEOUT"),
-        (WtCode::ELimitExceeded, "E_LIMIT_EXCEEDED"),
-        (WtCode::ERateLimited, "E_RATE_LIMITED"),
-        (WtCode::EInternal, "E_INTERNAL"),
-    ];
-    assert_eq!(wire.map(|(code, _)| code), WtCode::ALL);
-    for (code, text) in wire {
-        let bare = WtError::bare(code).into_napi();
-        assert_eq!(bare.status, napi::Status::GenericFailure);
-        assert_eq!(bare.reason, text);
-        let detailed = WtError::new(code, "why".to_string()).into_napi();
-        assert_eq!(detailed.reason, format!("{text}: why"));
-        assert_eq!(from_static_code(text).into_napi().reason, text);
-    }
-}
-
 #[test]
 fn an_exact_message_prints_unchanged() {
     for (text, code) in [

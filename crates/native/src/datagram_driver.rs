@@ -47,7 +47,7 @@ mod tests {
             } else {
                 command.env("WTRANSPORT_DATAGRAM_PUMP", "0");
             }
-            crate::lib_tests::run_exact_child(command, &name, Duration::from_secs(40))
+            crate::test_support::run_exact_child(command, &name, Duration::from_secs(40))
                 .unwrap_or_else(|e| panic!("datagram driver {mode}: {e}"));
         }
     }

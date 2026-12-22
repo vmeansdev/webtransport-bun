@@ -1,17 +1,15 @@
 //! Unit tests for the native WebTransport client.
 
 use super::{
-    CLIENT_DATAGRAM_RECV_CAPACITY, CLIENT_HANDLE_REGISTRY, ClientDatagramReadState, ClientMetrics,
-    ClientSession, CongestionControlMode, DATAGRAM_BATCH_MAX, ForwarderDoneGuard,
-    build_client_tls_config, build_quic_transport_config, build_root_cert_store,
-    build_wtransport_client_config, clamp_client_batch_max, client_bind_config,
-    config::ClientTransportOptions, congestion_controller_label, handle_connect_callback_status,
-    insert_registry_entry, mark_client_closed_and_notify, platform_root_certs,
-    remove_registry_entry, run_client_datagram_forwarder,
-    settle_client_receive_accounting_after_close, try_reserve_client_queued_bytes,
+    CLIENT_DATAGRAM_RECV_CAPACITY, ClientDatagramReadState, ClientMetrics, ClientSession,
+    CongestionControlMode, DATAGRAM_BATCH_MAX, ForwarderDoneGuard, build_client_tls_config,
+    build_quic_transport_config, build_root_cert_store, build_wtransport_client_config,
+    clamp_client_batch_max, client_bind_config, config::ClientTransportOptions,
+    congestion_controller_label, mark_client_closed_and_notify, platform_root_certs,
+    run_client_datagram_forwarder, settle_client_receive_accounting_after_close,
+    try_reserve_client_queued_bytes,
 };
 use super::{ClientConfig, ClientTrust};
-use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 fn connecting_error_message(err: wtransport::error::ConnectingError) -> String {
@@ -143,7 +141,7 @@ fn wait_until_drained_gives_up_at_the_timeout_and_reports_what_is_left() {
     assert!(elapsed >= std::time::Duration::from_millis(30));
     assert!(elapsed < std::time::Duration::from_secs(2));
 }
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 use tokio::sync::{Mutex as TokioMutex, Notify, mpsc, watch};
 use tokio::time::{Duration, timeout};
 
@@ -747,32 +745,6 @@ fn pooled_connects_share_an_entry_only_with_the_same_congestion_controller() {
     assert_ne!(key(Throughput), key(LowLatency));
 }
 
-/// The retain knob is process-wide, so this runs alone in a child process:
-/// in the shared test process another test's datagram may have filled it.
-#[test]
-fn connect_resolves_the_retain_knob_before_the_session_moves_off_the_js_thread() {
-    if std::env::var_os("WT_TEST_DIAGNOSTIC_CHILD").is_none() {
-        let mut command = std::process::Command::new(std::env::current_exe().unwrap());
-        command.env("WT_TEST_DIAGNOSTIC_CHILD", "1");
-        crate::lib_tests::run_exact_child(
-            command,
-            std::thread::current().name().unwrap(),
-            std::time::Duration::from_secs(15),
-        )
-        .unwrap_or_else(|reason| panic!("{reason}"));
-        return;
-    }
-    assert!(
-        !super::datagrams::retain_knob_resolved(),
-        "the child resolved the knob before connect"
-    );
-    super::connect_napi::parse_connect_request("{}").expect("valid options");
-    assert!(
-        super::datagrams::retain_knob_resolved(),
-        "retain knob unresolved after connect"
-    );
-}
-
 #[test]
 fn each_congestion_mode_selects_its_controller() {
     for (mode, controller) in [
@@ -782,125 +754,6 @@ fn each_congestion_mode_selects_its_controller() {
     ] {
         assert_eq!(congestion_controller_label(mode), controller);
     }
-}
-
-async fn failed_callback_close(status: napi::Status) -> (u32, String) {
-    let handle_id = format!("delivery-failure-client-{status:?}");
-    let (dgram_send_tx, _dgram_send_rx) = mpsc::channel::<Vec<u8>>(1);
-    let (_dgram_recv_tx, dgram_recv_rx) = mpsc::channel::<bytes::Bytes>(1);
-    let (open_bi_tx, _open_bi_rx) = mpsc::channel(1);
-    let (open_uni_tx, _open_uni_rx) = mpsc::channel(1);
-    let (accept_bi_tx, _accept_bi_rx) = mpsc::channel(1);
-    let (accept_uni_tx, _accept_uni_rx) = mpsc::channel(1);
-    let (close_tx, mut close_rx) = watch::channel((0u32, String::new()));
-    let closed_flag = Arc::new(AtomicBool::new(false));
-    let handle = ClientSession {
-        engine: std::sync::Arc::clone(crate::engine::for_tests()),
-        id: handle_id.clone(),
-        peer_ip: "127.0.0.1".to_string(),
-        peer_port: 4433,
-        dgram_send_tx,
-        dgram_recv_rx: Arc::new(TokioMutex::new(dgram_recv_rx)),
-        datagram_budget_bytes: 1024,
-        backpressure_timeout_ms: 50,
-        max_datagram_size: 1200,
-        stream_open_bi_tx: open_bi_tx,
-        stream_open_uni_tx: open_uni_tx,
-        stream_accept_bi_tx: accept_bi_tx,
-        stream_accept_uni_tx: accept_uni_tx,
-        close_tx: Arc::new(close_tx),
-        client_metrics: Arc::new(ClientMetrics::default()),
-        closed: Arc::clone(&closed_flag),
-        datagram_lifecycle_notify: Arc::new(Notify::new()),
-        transport: Arc::default(),
-        send_line: Arc::default(),
-        zero_rtt: None,
-    };
-    let insertion = insert_registry_entry(&CLIENT_HANDLE_REGISTRY, handle);
-    assert!(!insertion.poison_recovered);
-
-    handle_connect_callback_status(Some(&handle_id), status);
-
-    assert!(closed_flag.load(Ordering::Relaxed));
-    assert!(
-        CLIENT_HANDLE_REGISTRY
-            .lock()
-            .expect("registry lock")
-            .get(&handle_id)
-            .is_none()
-    );
-    timeout(BOUND, close_rx.changed())
-        .await
-        .expect("close signal deadline")
-        .expect("close signal");
-    close_rx.borrow().clone()
-}
-
-#[tokio::test(flavor = "current_thread")]
-async fn delivery_failure_removes_registry_entry_and_signals_close() {
-    let (code, reason) = failed_callback_close(napi::Status::Closing).await;
-    // The environment is going away, as on the cleanup-hook path: a quiet
-    // close, not an internal error sent to the peer.
-    assert_eq!((code, reason.as_str()), (0, ""));
-}
-
-#[tokio::test(flavor = "current_thread")]
-async fn a_connect_callback_that_fails_for_another_reason_closes_with_e_internal() {
-    let (code, reason) = failed_callback_close(napi::Status::QueueFull).await;
-    assert_eq!(code, 0);
-    assert!(reason.starts_with("E_INTERNAL:"), "{reason}");
-    assert!(reason.contains("connect callback"), "{reason}");
-    assert!(reason.contains("QueueFull"), "{reason}");
-}
-
-#[test]
-fn remove_registry_entry_recovers_poison_and_removes_entry() {
-    let local_registry = Mutex::new(HashMap::<String, ClientSession>::new());
-    let handle_id = "poisoned-entry".to_string();
-    let (dgram_send_tx, _dgram_send_rx) = mpsc::channel::<Vec<u8>>(1);
-    let (_dgram_recv_tx, dgram_recv_rx) = mpsc::channel::<bytes::Bytes>(1);
-    let (open_bi_tx, _open_bi_rx) = mpsc::channel(1);
-    let (open_uni_tx, _open_uni_rx) = mpsc::channel(1);
-    let (accept_bi_tx, _accept_bi_rx) = mpsc::channel(1);
-    let (accept_uni_tx, _accept_uni_rx) = mpsc::channel(1);
-    let (close_tx, _close_rx) = watch::channel((0u32, String::new()));
-    local_registry.lock().expect("seed local registry").insert(
-        handle_id.clone(),
-        ClientSession {
-            engine: std::sync::Arc::clone(crate::engine::for_tests()),
-            id: handle_id.clone(),
-            peer_ip: "127.0.0.1".to_string(),
-            peer_port: 4433,
-            dgram_send_tx,
-            dgram_recv_rx: Arc::new(TokioMutex::new(dgram_recv_rx)),
-            datagram_budget_bytes: 1024,
-            backpressure_timeout_ms: 50,
-            max_datagram_size: 1200,
-            stream_open_bi_tx: open_bi_tx,
-            stream_open_uni_tx: open_uni_tx,
-            stream_accept_bi_tx: accept_bi_tx,
-            stream_accept_uni_tx: accept_uni_tx,
-            close_tx: Arc::new(close_tx),
-            client_metrics: Arc::new(ClientMetrics::default()),
-            closed: Arc::new(AtomicBool::new(false)),
-            datagram_lifecycle_notify: Arc::new(Notify::new()),
-            transport: Arc::default(),
-            send_line: Arc::default(),
-            zero_rtt: None,
-        },
-    );
-    let _ = std::panic::catch_unwind(|| {
-        let _guard = local_registry.lock().expect("lock local registry");
-        panic!("poison local registry");
-    });
-
-    let removal = remove_registry_entry(&local_registry, &handle_id);
-    assert!(removal.poison_recovered);
-    assert!(removal.value.is_some());
-    let remaining = local_registry
-        .lock()
-        .unwrap_or_else(|poisoned| poisoned.into_inner());
-    assert!(remaining.get(&handle_id).is_none());
 }
 
 // --- batch datagram read -------------------------------------------
@@ -1229,7 +1082,7 @@ async fn the_terminal_sequence_settles_a_queue_no_reader_will_ever_take() {
 #[tokio::test(flavor = "current_thread")]
 async fn a_forwarder_that_never_signals_cannot_wedge_teardown() {
     if std::env::var_os("WT_TEST_DIAGNOSTIC_CHILD").is_none() {
-        let stderr = crate::lib_tests::diagnostic_child(false);
+        let stderr = crate::test_support::diagnostic_child(false);
         assert_eq!(
             stderr
                 .matches("client receive forwarder did not signal exit within")
@@ -2250,162 +2103,10 @@ async fn a_close_ends_a_forwarder_parked_on_a_silent_connection() {
         .expect("forwarder task");
 }
 
-/// Counts what an environment's teardown takes back from a session.
-#[derive(Default)]
-struct TeardownCallback(std::sync::atomic::AtomicUsize);
-
-impl crate::tsfn_slot::Abandon for TeardownCallback {
-    fn abandon(&self) {
-        self.0.fetch_add(1, Ordering::SeqCst);
-    }
-}
-
-fn note_session(harness: &DatagramTestHarness, env_key: usize) -> Arc<TeardownCallback> {
-    let callback = Arc::new(TeardownCallback::default());
-    super::env_teardown::note_open(
-        &harness.handle.id,
-        env_key,
-        super::env_teardown::SessionTeardown {
-            close: Arc::downgrade(&harness.handle.close_tx),
-            callbacks: vec![Arc::clone(&callback) as Arc<dyn crate::tsfn_slot::Abandon>],
-        },
-    );
-    assert!(
-        !insert_registry_entry(&CLIENT_HANDLE_REGISTRY, harness.handle.clone()).poison_recovered
-    );
-    callback
-}
-
-/// A torn-down environment closes every session it still holds: one whose
-/// connect callback never ran is closed and dropped from the registry, and
-/// one JavaScript took is told to close, since a runtime that never finalizes
-/// the handle (Deno 2.9) would never drop its close signal. Each session's
-/// callbacks are taken back first. Another environment's session is left be.
-#[test]
-fn an_environment_teardown_closes_every_session_it_still_holds() {
-    use super::env_teardown::{is_noted, release_env};
-    let untaken = DatagramTestHarness::new("teardown-untaken", 1, 1024);
-    let mut taken = DatagramTestHarness::new("teardown-taken", 1, 1024);
-    let mut other = DatagramTestHarness::new("teardown-other-env", 1, 1024);
-    let env_key = 0x5eed_usize;
-    let untaken_callback = note_session(&untaken, env_key);
-    let taken_callback = note_session(&taken, env_key);
-    let other_callback = note_session(&other, 0x5eee);
-    let held = super::connect_napi::take_client_session_inner("teardown-taken".into())
-        .expect("the taken handle");
-    assert!(
-        is_noted("teardown-taken"),
-        "a taken live session stays noted"
-    );
-
-    release_env(env_key);
-
-    assert!(
-        CLIENT_HANDLE_REGISTRY
-            .lock()
-            .expect("registry lock")
-            .get("teardown-untaken")
-            .is_none()
-    );
-    assert!(
-        untaken.closed.load(Ordering::Relaxed),
-        "the untaken one closes"
-    );
-    assert!(
-        taken._close_rx.has_changed().expect("close signal"),
-        "the taken session is told to close"
-    );
-    assert_eq!(taken._close_rx.borrow_and_update().0, 0);
-    for (callback, label) in [(&untaken_callback, "untaken"), (&taken_callback, "taken")] {
-        assert_eq!(
-            callback.0.load(Ordering::SeqCst),
-            1,
-            "{label} callbacks taken back"
-        );
-    }
-    assert!(!is_noted("teardown-untaken") && !is_noted("teardown-taken"));
-    assert!(
-        is_noted("teardown-other-env"),
-        "another environment's is left be"
-    );
-    assert_eq!(other_callback.0.load(Ordering::SeqCst), 0);
-    assert!(!other._close_rx.has_changed().expect("other close signal"));
-    drop(held);
-    let _ = other._close_rx.borrow_and_update();
-    super::env_teardown::forget("teardown-other-env");
-    let _ = CLIENT_HANDLE_REGISTRY
-        .lock()
-        .expect("registry lock")
-        .remove("teardown-other-env");
-}
-
-/// A session leaves its environment's keeping when it ends taken, or when it
-/// is taken after it ended; an untaken one that ends stays noted, so the
-/// teardown can still drop it from the registry if the take never comes.
-#[test]
-fn a_session_is_forgotten_once_it_has_ended_and_been_taken() {
-    use super::env_teardown::is_noted;
-    use super::registry::note_session_ended;
-    let env_key = 0x5eef_usize;
-    let ends_taken = DatagramTestHarness::new("teardown-ends-taken", 1, 1024);
-    let ends_untaken = DatagramTestHarness::new("teardown-ends-untaken", 1, 1024);
-    note_session(&ends_taken, env_key);
-    note_session(&ends_untaken, env_key);
-
-    let _held =
-        super::connect_napi::take_client_session_inner("teardown-ends-taken".into()).expect("take");
-    assert!(is_noted("teardown-ends-taken"), "live after its take");
-    ends_taken.closed.store(true, Ordering::Release);
-    note_session_ended("teardown-ends-taken");
-    assert!(
-        !is_noted("teardown-ends-taken"),
-        "forgotten when it ends taken"
-    );
-
-    ends_untaken.closed.store(true, Ordering::Release);
-    note_session_ended("teardown-ends-untaken");
-    assert!(
-        is_noted("teardown-ends-untaken"),
-        "an untaken end stays noted"
-    );
-    let _late = super::connect_napi::take_client_session_inner("teardown-ends-untaken".into())
-        .expect("take");
-    assert!(
-        !is_noted("teardown-ends-untaken"),
-        "forgotten when taken after it ended"
-    );
-}
-
-#[test]
-fn callback_cleanup_reports_only_recovered_registry_poison() {
-    if std::env::var_os("WT_TEST_DIAGNOSTIC_CHILD").is_some() {
-        handle_connect_callback_status(Some("healthy-control"), napi::Status::Closing);
-        let poisoned = std::panic::catch_unwind(|| {
-            let _guard = CLIENT_HANDLE_REGISTRY.lock().unwrap();
-            panic!("isolated registry poison");
-        });
-        assert!(poisoned.is_err());
-        assert!(CLIENT_HANDLE_REGISTRY.is_poisoned());
-        handle_connect_callback_status(Some("poisoned-control"), napi::Status::Closing);
-        return;
-    }
-    let stderr = crate::lib_tests::diagnostic_child(false);
-    let diagnostics: Vec<_> = stderr
-        .lines()
-        .filter(|line| line.contains("client handle registry mutex was poisoned"))
-        .collect();
-    assert_eq!(
-        diagnostics,
-        [
-            "webtransport-native: connect callback cleanup client handle registry mutex was poisoned; recovered entry mutation for poisoned-control"
-        ]
-    );
-}
-
 #[test]
 fn disconnected_client_close_reports_the_lost_signal() {
     if std::env::var_os("WT_TEST_DIAGNOSTIC_CHILD").is_none() {
-        let diagnostic = crate::lib_tests::diagnostic_child(true);
+        let diagnostic = crate::test_support::diagnostic_child(true);
         assert_eq!(
             diagnostic
                 .matches("client close signal channel closed (expected)")
@@ -2415,30 +2116,8 @@ fn disconnected_client_close_reports_the_lost_signal() {
         );
         return;
     }
-    let (tx, rx) = watch::channel((0u32, String::new()));
-    drop(rx);
-    let handle = ClientSession {
-        engine: std::sync::Arc::clone(crate::engine::for_tests()),
-        id: "detached".into(),
-        peer_ip: "127.0.0.1".into(),
-        peer_port: 4433,
-        dgram_send_tx: mpsc::channel(1).0,
-        dgram_recv_rx: Arc::new(TokioMutex::new(mpsc::channel(1).1)),
-        datagram_budget_bytes: 1024,
-        backpressure_timeout_ms: 50,
-        max_datagram_size: 1200,
-        stream_open_bi_tx: mpsc::channel(1).0,
-        stream_open_uni_tx: mpsc::channel(1).0,
-        stream_accept_bi_tx: mpsc::channel(1).0,
-        stream_accept_uni_tx: mpsc::channel(1).0,
-        close_tx: Arc::new(tx),
-        client_metrics: Arc::default(),
-        closed: Arc::default(),
-        datagram_lifecycle_notify: Arc::default(),
-        transport: Arc::default(),
-        send_line: Arc::default(),
-        zero_rtt: None,
-    };
+    let (handle, peer) = ClientSession::detached(crate::engine::for_tests(), "detached");
+    drop(peer);
     handle.close(5, "bye".into());
     assert!(handle.closed.load(Ordering::SeqCst));
 }
@@ -2447,7 +2126,7 @@ fn disconnected_client_close_reports_the_lost_signal() {
 async fn connect_dispatch_retains_only_the_requested_endpoint_owner() {
     // Pool metrics and ticket state are global. Never perturb concurrent tests.
     if std::env::var_os("WT_TEST_DIAGNOSTIC_CHILD").is_none() {
-        crate::lib_tests::diagnostic_child(false);
+        crate::test_support::diagnostic_child(false);
         return;
     }
     use wtransport::{Endpoint, Identity, ServerConfig};
@@ -2506,46 +2185,6 @@ async fn client_receive_retains_only_large_payloads_below_queue_depth_cap() {
             "length={len} depth={depth}"
         );
     }
-}
-
-#[test]
-fn teardown_reports_only_recovered_registry_poison() {
-    use super::env_teardown::{SessionTeardown, note_open, release_env};
-    let note_untaken = |id: &str, env_key| {
-        let session = SessionTeardown {
-            close: std::sync::Weak::new(),
-            callbacks: Vec::new(),
-        };
-        note_open(id, env_key, session);
-    };
-    if std::env::var_os("WT_TEST_DIAGNOSTIC_CHILD").is_some() {
-        note_untaken("healthy-teardown", 1);
-        release_env(1);
-        let poisoned = std::panic::catch_unwind(|| {
-            let _guard = CLIENT_HANDLE_REGISTRY.lock().unwrap();
-            panic!("isolated teardown poison");
-        });
-        assert!(poisoned.is_err());
-        assert!(CLIENT_HANDLE_REGISTRY.is_poisoned());
-        note_untaken("poisoned-teardown", 2);
-        release_env(2);
-        release_env(2);
-        return;
-    }
-    let stderr = crate::lib_tests::diagnostic_child(false);
-    let diagnostics: Vec<_> = stderr
-        .lines()
-        .filter(|line| line.contains("client handle registry mutex was poisoned"))
-        .collect();
-    assert_eq!(diagnostics.len(), 1, "{diagnostics:?}");
-    let recovery = diagnostics[0];
-    assert!(recovery.contains("environment teardown"), "{recovery}");
-    assert!(
-        recovery
-            .split(|c: char| !c.is_ascii_alphanumeric() && c != '-')
-            .any(|token| token == "poisoned-teardown"),
-        "{recovery}"
-    );
 }
 
 #[test]
@@ -2804,7 +2443,7 @@ fn the_platform_preload_leaves_the_parsed_store_ready() {
     if std::env::var_os("WT_TEST_DIAGNOSTIC_CHILD").is_none() {
         let mut command = std::process::Command::new(std::env::current_exe().unwrap());
         command.env("WT_TEST_DIAGNOSTIC_CHILD", "1");
-        crate::lib_tests::run_exact_child(
+        crate::test_support::run_exact_child(
             command,
             std::thread::current().name().unwrap(),
             Duration::from_secs(30),

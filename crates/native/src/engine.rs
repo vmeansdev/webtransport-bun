@@ -2,6 +2,7 @@
 //! run on, and the state they share.
 
 mod runtimes;
+mod shards;
 mod shutdown;
 
 use crate::async_ops::AsyncOps;
@@ -24,6 +25,7 @@ use tokio::sync::Semaphore;
 pub(crate) use runtimes::server_worker_threads;
 #[cfg(test)]
 pub(crate) use runtimes::{DEFAULT_SERVER_WORKER_THREADS, parse_server_worker_threads};
+pub(crate) use shards::release_empty_shards;
 pub use shutdown::Engine;
 pub(crate) use shutdown::OpenHandles;
 
@@ -150,5 +152,6 @@ impl EngineState {
 /// The engine the core's own tests share.
 #[cfg(test)]
 pub(crate) fn for_tests() -> &'static EngineRef {
-    crate::host::engine()
+    static ENGINE: std::sync::LazyLock<Engine> = std::sync::LazyLock::new(Engine::new);
+    ENGINE.state()
 }

@@ -35,19 +35,6 @@ pub(crate) fn release_requested_memory(engine: &crate::engine::EngineState) -> R
     release_with(|| engine.release_empty_shards())
 }
 
-pub(crate) fn release_empty_shards<K: Eq + std::hash::Hash, V>(map: &dashmap::DashMap<K, V>) {
-    for shard in map.shards() {
-        // Check and replace under the same guard. Skip busy shards even if
-        // the calling thread itself owns a read guard.
-        if let Some(mut table) = shard.try_write()
-            && table.is_empty()
-            && table.capacity() != 0
-        {
-            *table = Default::default();
-        }
-    }
-}
-
 fn release_with(before_collect: impl FnOnce()) -> Relief {
     // Exception (A5, 4.9 sibling): runtime workers read this when they
     // collect their own caches, so it can race a JavaScript setenv. Collection
@@ -239,7 +226,7 @@ mod tests {
                 command.env(DISABLE, "1");
             }
             // Keep both child reports visible to the platform mutation runner.
-            crate::lib_tests::run_exact_child_with_report(
+            crate::test_support::run_exact_child_with_report(
                 command,
                 std::thread::current().name().unwrap(),
                 std::time::Duration::from_secs(10),
@@ -249,7 +236,3 @@ mod tests {
         }
     }
 }
-
-#[cfg(test)]
-#[path = "registry_relief_tests.rs"]
-mod registry_relief_tests;

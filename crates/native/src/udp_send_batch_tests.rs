@@ -755,7 +755,7 @@ fn run_batch_child(child_key: &str, expected: &str, batch: &str, mode: &str) {
         .env(child_key, expected)
         .env("WEBTRANSPORT_NATIVE_UDP_SEND_BATCH", batch)
         .env("WEBTRANSPORT_NATIVE_UDP_SEND_EAGAIN_MODE", mode);
-    crate::lib_tests::run_exact_child(
+    crate::test_support::run_exact_child(
         command,
         std::thread::current().name().unwrap(),
         std::time::Duration::from_secs(10),

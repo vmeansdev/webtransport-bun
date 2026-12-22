@@ -54,7 +54,7 @@ impl WtCode {
     /// Every code, in declaration order. A new variant must be added here and
     /// to `ordinal`, which does not compile without it; the ordinal test then
     /// checks that this list holds each variant once, at its own position.
-    pub(super) const ALL: [WtCode; 13] = [
+    pub(crate) const ALL: [WtCode; 13] = [
         WtCode::EInvalidArgument,
         WtCode::EUnsupportedArgument,
         WtCode::ETls,

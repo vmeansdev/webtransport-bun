@@ -1,5 +1,4 @@
 use super::*;
-use crate::session_napi::SessionHandle;
 use crate::stream_fault::{DiscardFault, StreamFault};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
@@ -214,7 +213,7 @@ async fn wait_phase_without_a_deadline_returns_once_the_session_closes() {
 #[tokio::test(flavor = "current_thread")]
 async fn unexpected_discard_errors_are_reported_but_never_shrink_the_count() {
     if std::env::var_os("WT_TEST_DIAGNOSTIC_CHILD").is_none() {
-        let stderr = crate::lib_tests::diagnostic_child(false);
+        let stderr = crate::test_support::diagnostic_child(false);
         assert!(stderr.contains(
             "bidi discard completed 4 stream(s) with 1 error(s); first: E_INTERNAL: deferred stream lock poisoned"
         ));
@@ -522,34 +521,6 @@ fn empty_discard_still_reports_nothing() {
         ),
         None
     );
-}
-
-#[test]
-fn session_handle_exposes_constructor_identity() {
-    let handle = SessionHandle::new("sess-1".into(), "127.0.0.1".into(), 4433);
-    assert_eq!(handle.id(), "sess-1");
-    assert_eq!(handle.peer_ip(), "127.0.0.1");
-    assert_eq!(handle.peer_port(), 4433);
-    // No registry entry: no 0-RTT, so the handshake was confirmed.
-    assert!(!handle.has_0rtt());
-    assert!(handle.handshake_confirmed());
-}
-
-#[test]
-fn connection_stats_and_close_are_safe_for_unknown_session() {
-    let handle = SessionHandle::new("missing-session".into(), "10.0.0.1".into(), 9);
-    assert!(handle.connection_stats().unwrap().is_none());
-    assert!(handle.close(Some(3990), Some("gone".into())).is_ok());
-}
-
-#[test]
-fn metrics_snapshot_returns_zeros_for_unknown_session() {
-    let handle = SessionHandle::new("missing-metrics".into(), "::1".into(), 1);
-    let snap = handle.metrics_snapshot().unwrap();
-    assert_eq!(snap.datagrams_in, 0.0);
-    assert_eq!(snap.datagrams_out, 0.0);
-    assert_eq!(snap.streams_active, 0);
-    assert_eq!(snap.queued_bytes, 0.0);
 }
 
 #[test]
@@ -1614,12 +1585,6 @@ async fn loopback_covers_datagram_stream_and_stats_paths() {
         panic!("expected Accepted, got {event:?}");
     };
     let id = accepted.id.clone();
-    let handle = SessionHandle::new(id.clone(), accepted.peer_ip, accepted.peer_port);
-
-    assert!(handle.connection_stats().unwrap().is_some());
-    let snap = handle.metrics_snapshot().unwrap();
-    assert_eq!(snap.streams_active, 0);
-
     send_datagram_for_session(crate::session_registry::for_tests(), &id, b"ping")
         .await
         .expect("send datagram");
@@ -1720,9 +1685,7 @@ async fn loopback_covers_datagram_stream_and_stats_paths() {
     .unwrap_err();
     assert_eq!(closed.to_string(), "E_SESSION_CLOSED");
 
-    // A handle keeps its session's 0-RTT state past the registry entry, so
-    // a session read for the first time after it ended still says whether
-    // it was accepted in 0-RTT and whether its handshake confirmed.
+    // The 0-RTT state outlives the registry entry for whoever holds it.
     let early_id = format!("{id}-0rtt");
     let _early = crate::session_registry::for_tests().insert(
         early_id.clone(),
@@ -1732,9 +1695,6 @@ async fn loopback_covers_datagram_stream_and_stats_paths() {
         Limits::default(),
         crate::session_registry::Arrival::EarlyData,
     );
-    let early = SessionHandle::new(early_id.clone(), "127.0.0.1".into(), 1);
-    assert!(early.has_0rtt());
-    assert!(!early.handshake_confirmed());
     let zero_rtt = crate::session_registry::for_tests()
         .zero_rtt_state(&early_id)
         .expect("entry");
@@ -1747,10 +1707,7 @@ async fn loopback_covers_datagram_stream_and_stats_paths() {
             .zero_rtt_state(&early_id)
             .is_none()
     );
-    assert!(early.has_0rtt());
-    assert!(early.handshake_confirmed());
-    assert!(!handle.has_0rtt());
-    assert!(handle.handshake_confirmed());
+    assert_eq!(zero_rtt.get(), session_registry::ZeroRtt::Confirmed);
 
     // Client-side registry insert exercises read/create error + datagram dequeue.
     let client_id = format!("{id}-client");
@@ -1995,7 +1952,6 @@ async fn loopback_covers_datagram_stream_and_stats_paths() {
             .is_none()
     );
 
-    handle.close(Some(0), Some("done".into())).unwrap();
     drop(_shutdown);
     drop(client_conn);
     crate::session_registry::for_tests().remove(&client_id);
@@ -2892,7 +2848,7 @@ async fn a_batch_takes_its_place_in_line_at_the_call_and_sends_from_the_front_in
 #[test]
 fn uni_send_dispose_and_drop_release_exactly_one_live_handle() {
     if std::env::var_os("WT_TEST_DIAGNOSTIC_CHILD").is_none() {
-        crate::lib_tests::diagnostic_child(false);
+        crate::test_support::diagnostic_child(false);
         return;
     }
     use crate::client_stream::{LIVE_UNI_SEND_HANDLES, UniSendStream};
@@ -2910,7 +2866,7 @@ fn uni_send_dispose_and_drop_release_exactly_one_live_handle() {
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn abandoned_stream_creation_reports_one_delivery_failure_per_kind() {
     if std::env::var_os("WT_TEST_DIAGNOSTIC_CHILD").is_none() {
-        let stderr = crate::lib_tests::diagnostic_child(false);
+        let stderr = crate::test_support::diagnostic_child(false);
         for kind in ["bidi", "uni"] {
             let msg =
                 format!("webtransport-native: create_{kind} response channel delivery failed");

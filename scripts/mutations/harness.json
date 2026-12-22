@@ -3240,7 +3240,7 @@
     "parked write must preserve peer stop code"
   ],
   "2271": [
-    "crates/native/src/lib_tests.rs",
+    "crates/native/src/test_support.rs",
     "if !one_test_passed(&stdout, name) {",
     "if !stdout.contains(\"test result: ok.\") {",
     "native",
@@ -3248,7 +3248,7 @@
     "zero tests must fail"
   ],
   "2272": [
-    "crates/native/src/lib_tests.rs",
+    "crates/native/src/test_support.rs",
     "tests.next() == Some(identity.as_str())",
     "tests.next().is_some()",
     "native",
@@ -3256,7 +3256,7 @@
     "wrong child identity"
   ],
   "2273": [
-    "crates/native/src/lib_tests.rs",
+    "crates/native/src/test_support.rs",
     "runs.next() == Some(\"running 1 test\")",
     "runs.next().is_some()",
     "native",
@@ -3264,7 +3264,7 @@
     "multiple selected tests"
   ],
   "2274": [
-    "crates/native/src/lib_tests.rs",
+    "crates/native/src/test_support.rs",
     "&& tests.next().is_none()",
     "",
     "native",
@@ -3272,7 +3272,7 @@
     "duplicate child identity"
   ],
   "2275": [
-    "crates/native/src/lib_tests.rs",
+    "crates/native/src/test_support.rs",
     "line.starts_with(\"test result: ok. 1 passed; 0 failed; 0 ignored;\")",
     "line.starts_with(\"test result: ok.\")",
     "native",
@@ -3280,7 +3280,7 @@
     "bad child total"
   ],
   "2276": [
-    "crates/native/src/lib_tests.rs",
+    "crates/native/src/test_support.rs",
     "&& results.next().is_none()",
     "",
     "native",
@@ -3288,7 +3288,7 @@
     "conflicting child summaries"
   ],
   "2277": [
-    "crates/native/src/lib_tests.rs",
+    "crates/native/src/test_support.rs",
     "if !status.success() {",
     "if status.code().is_none() {",
     "native",
@@ -3296,7 +3296,7 @@
     "missing failed-process evidence"
   ],
   "2278": [
-    "crates/native/src/lib_tests.rs",
+    "crates/native/src/test_support.rs",
     "return Err(format!(\"{name}: {problem}, reaped {status}\"));",
     "return Ok(String::new());",
     "native",
@@ -3304,7 +3304,7 @@
     "stalled child must fail"
   ],
   "2279": [
-    "crates/native/src/lib_tests.rs",
+    "crates/native/src/test_support.rs",
     "    Ok(stderr)\n}",
     "    Ok(stderr.chars().take(4096).collect())\n}",
     "native",
@@ -3312,7 +3312,7 @@
     "lost child stderr"
   ],
   "2280": [
-    "crates/native/src/lib_tests.rs",
+    "crates/native/src/test_support.rs",
     "&& runs.next().is_none()",
     "",
     "native",
@@ -9577,40 +9577,40 @@
   ],
   "3600": [
     "crates/native/src/datagram_driver.rs",
-    "crate::lib_tests::run_exact_child(",
-    "command.args([\"--skip\", \"datagram_driver::tests::pump_tasks_end_with_their_connections\"]); crate::lib_tests::run_exact_child(",
+    "crate::test_support::run_exact_child(",
+    "command.args([\"--skip\", \"datagram_driver::tests::pump_tasks_end_with_their_connections\"]); crate::test_support::run_exact_child(",
     "native",
     "datagram_driver::tests::pump_tasks_end_with_their_connections",
     "missing unique successful child result"
   ],
   "3601": [
     "crates/native/src/native_memory.rs",
-    "crate::lib_tests::run_exact_child_with_report(",
-    "command.args([\"--skip\", \"native_memory::tests::relief_respects_the_disable_control\"]); crate::lib_tests::run_exact_child_with_report(",
+    "crate::test_support::run_exact_child_with_report(",
+    "command.args([\"--skip\", \"native_memory::tests::relief_respects_the_disable_control\"]); crate::test_support::run_exact_child_with_report(",
     "native",
     "native_memory::tests::relief_respects_the_disable_control",
     "missing unique successful child result"
   ],
   "3602": [
     "crates/native/src/stream_sink_tests.rs",
-    "crate::lib_tests::run_exact_child(",
-    "command.args([\"--skip\", \"stream_sink::tests::sink_slots_refuse_overflow_and_return_every_permit\"]); crate::lib_tests::run_exact_child(",
+    "crate::test_support::run_exact_child(",
+    "command.args([\"--skip\", \"stream_sink::tests::sink_slots_refuse_overflow_and_return_every_permit\"]); crate::test_support::run_exact_child(",
     "native",
     "stream_sink::tests::sink_slots_refuse_overflow_and_return_every_permit",
     "missing unique successful child result"
   ],
   "3603": [
     "crates/native/src/udp_send_batch_tests.rs",
-    "crate::lib_tests::run_exact_child(",
-    "command.args([\"--skip\", \"udp_send_batch::tests::configured_batch_refuses_drop_before_startup\", \"datagram_driver::tests::mode_names_are_the_campaign_vocabulary\"]); crate::lib_tests::run_exact_child(",
+    "crate::test_support::run_exact_child(",
+    "command.args([\"--skip\", \"udp_send_batch::tests::configured_batch_refuses_drop_before_startup\", \"datagram_driver::tests::mode_names_are_the_campaign_vocabulary\"]); crate::test_support::run_exact_child(",
     "native",
     "udp_send_batch::tests::configured_batch_refuses_drop_before_startup",
     "missing unique successful child result"
   ],
   "3604": [
     "crates/native/src/arm64_allocator.rs",
-    "crate::lib_tests::run_exact_child(",
-    "command.args([\"--skip\", \"arm64_allocator::tests::mapped_region_is_unmapped_on_free\"]); crate::lib_tests::run_exact_child(",
+    "crate::test_support::run_exact_child(",
+    "command.args([\"--skip\", \"arm64_allocator::tests::mapped_region_is_unmapped_on_free\"]); crate::test_support::run_exact_child(",
     "native",
     "arm64_allocator::tests::mapped_region_is_unmapped_on_free",
     "missing unique successful child result"
@@ -18684,7 +18684,7 @@
     "            handle.close(0, reason.clone());\n",
     "            std::mem::forget(handle);\n",
     "native",
-    "client::terminal_tests::a_connect_that_panics_after_registering_takes_its_session_back",
+    "client::registry::tests::a_connect_that_panics_after_registering_takes_its_session_back",
     "timed out: the session is closed"
   ],
   "5643": [
@@ -19308,7 +19308,7 @@
     "    super::datagrams::client_datagram_retain_enabled();\n",
     "",
     "native",
-    "client::client_tests::connect_resolves_the_retain_knob_before_the_session_moves_off_the_js_thread",
+    "client::registry::tests::connect_resolves_the_retain_knob_before_the_session_moves_off_the_js_thread",
     "retain knob unresolved after connect"
   ],
   "5722": [
@@ -19628,7 +19628,7 @@
     "            session_registry::ZeroRttState::new(session_registry::Arrival::Ordinary)",
     "            session_registry::ZeroRttState::new(session_registry::Arrival::EarlyData)",
     "native",
-    "session::tests::session_handle_exposes_constructor_identity",
+    "session_napi::handle_tests::session_handle_exposes_constructor_identity",
     "has_0rtt"
   ],
   "5762": [
@@ -20748,7 +20748,7 @@
     "        } else if let Some(close) = session.close.upgrade() {\n            let _ = close.send((0, String::new()));\n        }",
     "        }",
     "native",
-    "client::client_tests::an_environment_teardown_closes_every_session_it_still_holds",
+    "client::registry::tests::an_environment_teardown_closes_every_session_it_still_holds",
     "the taken session is told to close"
   ],
   "5906": [
@@ -20756,7 +20756,7 @@
     "        for callback in &session.callbacks {\n            callback.abandon();\n        }\n",
     "",
     "native",
-    "client::client_tests::an_environment_teardown_closes_every_session_it_still_holds",
+    "client::registry::tests::an_environment_teardown_closes_every_session_it_still_holds",
     "untaken callbacks taken back"
   ],
   "5907": [
@@ -20764,7 +20764,7 @@
     "    if !untaken {\n        super::env_teardown::forget(handle_id);\n    }",
     "    let _ = untaken;",
     "native",
-    "client::client_tests::a_session_is_forgotten_once_it_has_ended_and_been_taken",
+    "client::registry::tests::a_session_is_forgotten_once_it_has_ended_and_been_taken",
     "forgotten when it ends taken"
   ],
   "5908": [
@@ -20772,7 +20772,7 @@
     "    if ended {\n        super::env_teardown::forget(&handle_id);\n    }",
     "    let _ = ended;",
     "native",
-    "client::client_tests::a_session_is_forgotten_once_it_has_ended_and_been_taken",
+    "client::registry::tests::a_session_is_forgotten_once_it_has_ended_and_been_taken",
     "forgotten when taken after it ended"
   ],
   "5910": [

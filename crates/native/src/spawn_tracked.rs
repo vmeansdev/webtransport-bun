@@ -165,7 +165,7 @@ impl Drop for DropGuard {
 
 impl TrackedTasks {
     pub(crate) fn release_empty_shards(&self) {
-        crate::native_memory::release_empty_shards(&self.aborts);
+        crate::engine::release_empty_shards(&self.aborts);
     }
 
     pub fn abort_server_tasks(&self, server_id: u64) -> usize {

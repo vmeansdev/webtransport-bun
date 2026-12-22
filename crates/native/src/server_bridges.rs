@@ -69,7 +69,7 @@ impl Reservation {
 
 impl ServerBridges {
     pub(crate) fn release_empty_shards(&self) {
-        crate::native_memory::release_empty_shards(&self.slots);
+        crate::engine::release_empty_shards(&self.slots);
     }
 
     /// Spawn one server stream bridge on `rt`, abortable by `abort_owner(owner)`.

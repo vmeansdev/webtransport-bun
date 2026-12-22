@@ -533,7 +533,7 @@ fn configured_bypass_controls_mark_and_cancel_independently() {
 #[test]
 fn reflector_reports_the_first_panic_before_resuming_work() {
     if std::env::var_os("WT_TEST_DIAGNOSTIC_CHILD").is_none() {
-        let diagnostic = crate::lib_tests::diagnostic_child(false);
+        let diagnostic = crate::test_support::diagnostic_child(false);
         let marker = "a reflected datagram send panicked";
         assert_eq!(diagnostic.matches(marker).count(), 1, "{diagnostic}");
         assert!(
