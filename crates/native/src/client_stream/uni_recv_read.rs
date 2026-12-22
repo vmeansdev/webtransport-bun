@@ -48,9 +48,7 @@ impl UniRecvCore {
         }
     }
 
-    pub(super) async fn read_deferred_direct(
-        &self,
-    ) -> WtResult<Option<Option<crate::payload_buffer::PayloadBuffer>>> {
+    pub(super) async fn read_deferred_direct(&self) -> WtResult<Option<Option<bytes::Bytes>>> {
         read_single::read_deferred_direct(self).await
     }
 
@@ -77,9 +75,7 @@ impl UniRecvCore {
         read_single::read_batch(self, max_bytes)
     }
 
-    pub(crate) fn read_inner(
-        &self,
-    ) -> impl Future<Output = WtResult<Option<crate::payload_buffer::PayloadBuffer>>> + '_ {
+    pub(crate) fn read_inner(&self) -> impl Future<Output = WtResult<Option<bytes::Bytes>>> + '_ {
         read_single::read_single(self)
     }
 }

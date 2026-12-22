@@ -8,14 +8,14 @@ use super::*;
 
 impl ToNapiValue for PayloadBuffer {
     unsafe fn to_napi_value(env: sys::napi_env, val: Self) -> Result<sys::napi_value> {
-        let len = val.as_ref().len();
+        let len = val.0.len();
         match plan_delivery(len, payload_delivery_mode()) {
             // SAFETY: napi calls `to_napi_value` with a live `env` on the JS thread.
             PayloadDeliveryPlan::Empty => unsafe { empty_payload_value(env) },
             // SAFETY: as above; `len` is not zero here, and the fill covers it all.
             PayloadDeliveryPlan::EngineOwnedArrayBuffer => unsafe {
                 engine_owned_arraybuffer(env, len, |dst| {
-                    dst.write_copy_of_slice(val.as_ref());
+                    dst.write_copy_of_slice(&val.0);
                 })
             },
             PayloadDeliveryPlan::EngineOwnedBufferCopy => {
@@ -30,7 +30,7 @@ impl ToNapiValue for PayloadBuffer {
                         sys::napi_create_buffer_copy(
                             env,
                             len,
-                            val.as_ref().as_ptr().cast::<c_void>(),
+                            val.0.as_ptr().cast::<c_void>(),
                             ptr::null_mut(),
                             &mut ret,
                         )
@@ -39,13 +39,13 @@ impl ToNapiValue for PayloadBuffer {
                 )?;
                 Ok(ret)
             }
-            // The external handover's finalizer owns a `Vec`; a `Shared`
-            // payload above the engine-owned bound falls back to one copy.
-            // Unreachable in practice: datagrams sit under the MTU and the
-            // in-scope stream chunks under 4 KiB, both far below the bound.
+            // The external handover's finalizer owns a `Vec`: moved out of a
+            // sole owner, copied once from a shared buffer. Unreachable in
+            // practice: datagrams sit under the MTU and the in-scope stream
+            // chunks under 4 KiB, both far below the bound.
             // SAFETY: as above; `len` is not zero here.
             PayloadDeliveryPlan::ExternalAccounted => unsafe {
-                external_payload_to_napi_value(env, val.into_vec())
+                external_payload_to_napi_value(env, val.0.into())
             },
         }
     }

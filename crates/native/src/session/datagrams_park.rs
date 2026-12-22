@@ -116,12 +116,9 @@ pub(crate) async fn send_datagram_batch_for_session(
     prepared: crate::datagram_batch::PreparedBatch,
     elapsed_ms: u64,
     place: Option<session_registry::SendLinePlace>,
-) -> crate::datagram_batch::DatagramBatchResult {
+) -> crate::datagram_batch::BatchOutcome {
     let Some(state) = session_registry::get_datagram_send_state(id) else {
-        return crate::datagram_batch::DatagramBatchResult::new(
-            0,
-            Some("E_SESSION_CLOSED".to_string()),
-        );
+        return crate::datagram_batch::BatchOutcome::new(0, Some("E_SESSION_CLOSED".to_string()));
     };
     // Every element of a batched send rides one N-API promise, so each one is
     // exposed to the host-loop reference class the single-send path counts.

@@ -6,6 +6,8 @@ use super::{
 };
 use crate::CLIENT_RUNTIME;
 use crate::client_stream::{ClientBidiStreamHandle, ClientUniRecvHandle, ClientUniSendHandle};
+use crate::datagram_batch::BatchOutcome;
+use crate::datagram_batch_napi::DatagramBatchResult;
 use crate::error::{AcceptRefusal, WtResult, from_upstream_error as wt_from_upstream_error};
 use crate::promise_napi::SpawnSettled;
 use napi::bindgen_prelude::{Buffer, Uint8Array};
@@ -82,10 +84,10 @@ impl ClientSessionHandle {
             let (state, place, prepared) = match admitted {
                 Ok(admitted) => admitted,
                 Err(code) => {
-                    return Ok(crate::datagram_batch::DatagramBatchResult::new(
+                    return Ok(DatagramBatchResult::from(BatchOutcome::new(
                         0,
                         Some(code.to_string()),
-                    ));
+                    )));
                 }
             };
             let deadline = tokio::time::Instant::now()
@@ -93,7 +95,7 @@ impl ClientSessionHandle {
                     state.backpressure_timeout_ms.saturating_sub(elapsed),
                 );
             let place = Some(&place);
-            Ok(crate::datagram_batch::send_prepared(prepared, |bytes| {
+            let outcome = crate::datagram_batch::send_prepared(prepared, |bytes| {
                 let state = &state;
                 async move {
                     state
@@ -102,7 +104,8 @@ impl ClientSessionHandle {
                         .map_err(|err| err.to_string())
                 }
             })
-            .await)
+            .await;
+            Ok(outcome.into())
         })
     }
 

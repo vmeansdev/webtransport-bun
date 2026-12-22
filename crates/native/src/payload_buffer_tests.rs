@@ -1,35 +1,28 @@
 use super::*;
 use crate::alloc_counter::measure;
 
-/// The refactor's claim, asserted: moving a payload from either arm into
-/// (and back out of) `PayloadBuffer` performs zero heap allocations. The
-/// only copy a payload pays is the napi arraybuffer at the JS boundary.
+/// Wrapping a payload for delivery performs zero heap allocations, whether the
+/// chunk owned its bytes or shared the transport's. The only copy a payload
+/// pays is the napi arraybuffer at the JS boundary.
 #[test]
 fn payload_buffer_conversions_do_not_allocate() {
-    let owned_src = vec![7u8; 1150];
-    let shared_src = bytes::Bytes::from(vec![9u8; 1150]);
+    use crate::client_stream::StreamChunk;
+    let deliver = |bytes: Bytes| {
+        let payload = PayloadBuffer::from(StreamChunk::new(bytes, None, 0).take());
+        assert_eq!(payload.0.len(), 1150);
+    };
 
-    let ((), owned_allocs) = measure(|| {
-        let pb = PayloadBuffer::from(owned_src);
-        assert_eq!(pb.as_ref().len(), 1150);
-        let b = pb.into_bytes();
-        assert_eq!(b.len(), 1150);
-        drop(b);
-    });
+    let owned_src = vec![7u8; 1150];
+    let ((), owned_allocs) = measure(|| deliver(owned_src.into()));
     assert_eq!(owned_allocs, 0, "Owned round-trip must be moves only");
 
     // First share of a Vec-backed `Bytes` promotes it to its Arc-shared
     // form — one control-block allocation, surfaced by this very harness.
     // Promote outside the measured window; steady state is what the hot
     // path sees, and it must be allocation-free.
-    let shared_src = shared_src.slice(..);
-    let ((), shared_allocs) = measure(|| {
-        let pb = PayloadBuffer::from(shared_src.slice(..));
-        assert_eq!(pb.as_ref().len(), 1150);
-        let b = pb.into_bytes();
-        assert_eq!(b.len(), 1150);
-        drop(b);
-    });
+    let backing = Bytes::from(vec![9u8; 1150]);
+    let shared_src = backing.slice(..);
+    let ((), shared_allocs) = measure(|| deliver(shared_src.slice(..)));
     assert_eq!(
         shared_allocs, 0,
         "Shared round-trip must be refcount bumps only"

@@ -3,9 +3,9 @@
 use super::*;
 use crate::error::from_reason as wt_from_reason;
 use crate::error::{WtError, WtResult};
-use crate::payload_buffer::PayloadBuffer;
 use crate::read_ownership::ReadOwnershipState;
 use crate::stream_fault::StreamFault;
+use bytes::Bytes;
 use std::future::Future;
 use std::sync::atomic::Ordering;
 
@@ -33,14 +33,14 @@ async fn held_read<H: ReadHandle, T>(
 
 pub(super) async fn read_deferred_direct<H: ReadHandle>(
     handle: &H,
-) -> WtResult<Option<Option<PayloadBuffer>>> {
+) -> WtResult<Option<Option<Bytes>>> {
     read_deferred_direct_kept(handle, None).await
 }
 
 async fn read_deferred_direct_kept<H: ReadHandle>(
     handle: &H,
     hold: Option<&ReadHold>,
-) -> WtResult<Option<Option<PayloadBuffer>>> {
+) -> WtResult<Option<Option<Bytes>>> {
     // A reset a batch already consumed is reported here too: mixing
     // `read()` and `readBatch()` on one stream must not lose it.
     if let Some(fault) = handle.direct_ctx().deferred_terminal.get() {
@@ -136,11 +136,11 @@ async fn read_deferred_direct_kept<H: ReadHandle>(
         handle.direct_ctx().ownership.end_direct_read_consumed();
         return Err(wt_from_reason("E_STREAM_RESET"));
     }
-    let mut chunk = StreamChunk::new_shared(chunk_bytes, budget, n as u64);
+    let mut chunk = StreamChunk::new(chunk_bytes, budget, n as u64);
     if let Some(hold) = hold {
         hold.keep(chunk.detach_reservation());
     }
-    let value = chunk.take_bytes().into();
+    let value = chunk.take();
     handle
         .direct_ctx()
         .direct_bytes_consumed
@@ -170,7 +170,7 @@ pub(super) async fn feed_read_group<R, RF, B, BF>(
 ) -> Option<String>
 where
     R: Fn() -> RF,
-    RF: Future<Output = WtResult<Option<PayloadBuffer>>>,
+    RF: Future<Output = WtResult<Option<Bytes>>>,
     B: Fn(u32) -> BF,
     BF: Future<Output = WtResult<Option<CoalescedChunks>>>,
 {
@@ -228,11 +228,11 @@ async fn read_batch_unheld<H: ReadHandle>(
     .await
 }
 
-pub(super) async fn read_single<H: ReadHandle>(handle: &H) -> WtResult<Option<PayloadBuffer>> {
+pub(super) async fn read_single<H: ReadHandle>(handle: &H) -> WtResult<Option<Bytes>> {
     held_read(handle, read_single_kept(handle)).await
 }
 
-async fn read_single_kept<H: ReadHandle>(handle: &H) -> WtResult<Option<PayloadBuffer>> {
+async fn read_single_kept<H: ReadHandle>(handle: &H) -> WtResult<Option<Bytes>> {
     let _probe_method = await_probe::enter(&await_probe::READ_METHOD);
     if let Some(result) = read_deferred_direct_kept(handle, Some(handle.read_hold())).await? {
         return Ok(result);
@@ -272,7 +272,7 @@ async fn read_single_kept<H: ReadHandle>(handle: &H) -> WtResult<Option<PayloadB
         // The reservation moves to the read hold; `take()` moves the payload.
         Some(mut chunk) => {
             handle.read_hold().keep(chunk.detach_reservation());
-            Some(chunk.take().into())
+            Some(chunk.take())
         }
         None => {
             let bridge = handle.bridge_ctx();

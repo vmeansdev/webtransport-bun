@@ -26,6 +26,7 @@ use std::mem::MaybeUninit;
 use std::ptr;
 use std::sync::OnceLock;
 
+use bytes::Bytes;
 use napi::ValueType;
 use napi::bindgen_prelude::{ToNapiValue, TypeName};
 use napi::{Result, sys};
@@ -125,54 +126,25 @@ pub(crate) fn plan_delivery(len: usize, mode: PayloadDeliveryMode) -> PayloadDel
 /// actually feel it: arraybuffer-backed copy for ordinary payloads, accounted
 /// external `Buffer` for large ones.
 ///
-/// `Shared` carries a refcounted transport buffer straight to the engine-owned
+/// It carries the refcounted transport buffer straight to the engine-owned
 /// copy, so a retained datagram or stream chunk pays exactly one copy — the
 /// arraybuffer one — instead of a dequeue copy first.
-pub struct PayloadBuffer(PayloadSource);
+pub struct PayloadBuffer(Bytes);
 
-pub(super) enum PayloadSource {
-    Owned(Vec<u8>),
-    Shared(bytes::Bytes),
+/// What a core read hands back, and the payload JavaScript receives it as.
+pub(crate) trait Delivered {
+    type Payload: From<Self>
+    where
+        Self: Sized;
 }
 
-impl From<Vec<u8>> for PayloadBuffer {
-    fn from(bytes: Vec<u8>) -> Self {
-        Self(PayloadSource::Owned(bytes))
-    }
+impl Delivered for Bytes {
+    type Payload = PayloadBuffer;
 }
 
-impl From<bytes::Bytes> for PayloadBuffer {
-    fn from(bytes: bytes::Bytes) -> Self {
-        Self(PayloadSource::Shared(bytes))
-    }
-}
-
-impl AsRef<[u8]> for PayloadBuffer {
-    fn as_ref(&self) -> &[u8] {
-        match &self.0 {
-            PayloadSource::Owned(v) => v,
-            PayloadSource::Shared(b) => b,
-        }
-    }
-}
-
-impl PayloadBuffer {
-    /// Take the bytes back for a payload that stays inside Rust (probe
-    /// handlers echo without ever crossing into JS). Copies under `Shared`;
-    /// in-Rust consumers should prefer `into_bytes`.
-    pub fn into_vec(self) -> Vec<u8> {
-        match self.0 {
-            PayloadSource::Owned(v) => v,
-            PayloadSource::Shared(b) => b.to_vec(),
-        }
-    }
-
-    /// The bytes as a refcounted buffer, copy-free from either arm.
-    pub fn into_bytes(self) -> bytes::Bytes {
-        match self.0 {
-            PayloadSource::Owned(v) => bytes::Bytes::from(v),
-            PayloadSource::Shared(b) => b,
-        }
+impl From<Bytes> for PayloadBuffer {
+    fn from(bytes: Bytes) -> Self {
+        Self(bytes)
     }
 }
 
@@ -205,13 +177,16 @@ unsafe fn adjust_external_memory(env: sys::napi_env, delta: i64) {
 }
 
 mod accounting;
+mod chunks;
 mod napi_transfer;
 #[cfg(test)]
 use accounting::{ExternalAccountingGuard, ExternalMemoryAdjuster};
-pub(crate) use accounting::{
+use accounting::{
     empty_payload_value, engine_owned_arraybuffer, engine_owned_buffer,
     external_payload_to_napi_value,
 };
+
+pub use chunks::ChunksPayload;
 
 #[cfg(test)]
 #[path = "payload_buffer_tests.rs"]

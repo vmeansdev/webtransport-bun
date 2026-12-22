@@ -164,7 +164,9 @@ pub fn materialize_payload_batch_for_tests(
 ) -> Vec<payload_buffer::PayloadBuffer> {
     payloads
         .into_iter()
-        .map(|buffer| payload_buffer::PayloadBuffer::from(buffer.as_ref().to_vec()))
+        .map(|buffer| {
+            payload_buffer::PayloadBuffer::from(bytes::Bytes::from(buffer.as_ref().to_vec()))
+        })
         .collect()
 }
 

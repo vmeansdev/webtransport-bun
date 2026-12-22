@@ -1,13 +1,13 @@
 //! Internal load probes span arbitrary QUIC chunks. Only the stop probe
 //! deliberately keeps its send half open while awaiting STOP_SENDING.
 use crate::error::{WtError, WtResult};
-use crate::payload_buffer::PayloadBuffer;
+use bytes::Bytes;
 use std::future::Future;
 use std::time::Duration;
 
 pub(super) async fn request<F>(mut read: impl FnMut() -> F, uni: bool) -> WtResult<Vec<u8>>
 where
-    F: Future<Output = WtResult<Option<Option<PayloadBuffer>>>>,
+    F: Future<Output = WtResult<Option<Option<Bytes>>>>,
 {
     tokio::time::timeout(Duration::from_secs(5), async {
         let mut bytes = Vec::new();

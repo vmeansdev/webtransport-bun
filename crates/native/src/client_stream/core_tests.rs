@@ -28,7 +28,7 @@ async fn a_pending_read_outlives_its_handle() {
         .expect("no panic")
         .expect("read")
         .expect("data");
-    assert_eq!(payload.into_vec(), b"late");
+    assert_eq!(payload.to_vec(), b"late");
 }
 
 #[tokio::test]

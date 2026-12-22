@@ -70,7 +70,7 @@ impl<A: ExternalMemoryAdjuster> Drop for ExternalAccountingGuard<'_, A> {
 /// # Safety
 /// `env` must be live, on its own JS thread, inside an open handle scope.
 /// `len` must not be zero, and `fill` must write every byte of its slice.
-pub(crate) unsafe fn engine_owned_arraybuffer(
+pub(super) unsafe fn engine_owned_arraybuffer(
     env: sys::napi_env,
     len: usize,
     fill: impl FnOnce(&mut [MaybeUninit<u8>]),
@@ -105,7 +105,7 @@ pub(crate) unsafe fn engine_owned_arraybuffer(
 /// # Safety
 /// `env` must be live, on its own JS thread, inside an open handle scope.
 /// `len` must not be zero, and `fill` must write every byte of its slice.
-pub(crate) unsafe fn engine_owned_buffer(
+pub(super) unsafe fn engine_owned_buffer(
     env: sys::napi_env,
     len: usize,
     fill: impl FnOnce(&mut [MaybeUninit<u8>]),
@@ -129,7 +129,7 @@ pub(crate) unsafe fn engine_owned_buffer(
 ///
 /// # Safety
 /// `env` must be live, on its own JS thread, inside an open handle scope.
-pub(crate) unsafe fn empty_payload_value(env: sys::napi_env) -> Result<sys::napi_value> {
+pub(super) unsafe fn empty_payload_value(env: sys::napi_env) -> Result<sys::napi_value> {
     let mut ret = ptr::null_mut();
     napi::check_status!(
         // SAFETY: live `env` by contract; a null data out-pointer is allowed.
@@ -183,7 +183,7 @@ pub(super) fn external_disposition(status: sys::napi_status) -> ExternalDisposit
 /// # Safety
 /// `env` must be live, on its own JS thread, inside an open handle scope.
 /// `bytes` must not be empty.
-pub(crate) unsafe fn external_payload_to_napi_value(
+pub(super) unsafe fn external_payload_to_napi_value(
     env: sys::napi_env,
     bytes: Vec<u8>,
 ) -> Result<sys::napi_value> {

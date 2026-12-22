@@ -47,9 +47,7 @@ impl BidiStreamCore {
         }
     }
 
-    pub(super) async fn read_deferred_direct(
-        &self,
-    ) -> WtResult<Option<Option<crate::payload_buffer::PayloadBuffer>>> {
+    pub(super) async fn read_deferred_direct(&self) -> WtResult<Option<Option<bytes::Bytes>>> {
         read_single::read_deferred_direct(self).await
     }
 
@@ -80,9 +78,7 @@ impl BidiStreamCore {
         result
     }
 
-    pub(crate) async fn read_inner(
-        &self,
-    ) -> WtResult<Option<crate::payload_buffer::PayloadBuffer>> {
+    pub(crate) async fn read_inner(&self) -> WtResult<Option<bytes::Bytes>> {
         let result = read_single::read_single(self).await;
         if read_ended_receive_half(&result) {
             self.watch_idle_send_half();

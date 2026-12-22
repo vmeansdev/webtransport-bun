@@ -1,6 +1,8 @@
 //! SessionHandle N-API helper methods running on the server runtime.
 
 use super::*;
+use crate::datagram_batch::BatchOutcome;
+use crate::datagram_batch_napi::DatagramBatchResult;
 use crate::napi_error::IntoNapi;
 use crate::promise_napi::SpawnSettled;
 
@@ -87,13 +89,14 @@ impl SessionHandle {
             let (place, prepared) = match admitted {
                 Ok(admitted) => admitted,
                 Err(refusal) => {
-                    return Ok(crate::datagram_batch::DatagramBatchResult::new(
+                    return Ok(DatagramBatchResult::from(BatchOutcome::new(
                         0,
                         Some(refusal.code().to_string()),
-                    ));
+                    )));
                 }
             };
-            Ok(send_datagram_batch_for_session(&id, prepared, elapsed, place).await)
+            let outcome = send_datagram_batch_for_session(&id, prepared, elapsed, place).await;
+            Ok(outcome.into())
         })
     }
 

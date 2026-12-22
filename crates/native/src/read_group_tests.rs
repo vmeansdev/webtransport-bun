@@ -360,7 +360,7 @@ async fn a_crossing_respects_its_byte_cap_and_releases_each_entry_as_taken() {
 async fn data_and_batched_counts_are_kept_side_by_side() {
     let shared = prepared(8, 1 << 20);
     let mut script = vec![
-        Ok(Some(FeedChunk::Single(PayloadBuffer::from(vec![1u8; 3])))),
+        Ok(Some(FeedChunk::Single(vec![1u8; 3].into()))),
         data(4),
         Ok(None),
     ]

@@ -151,7 +151,7 @@ fn coalesced_chunks_concatenate_in_order_and_hold_reservations() {
     assert!(b.try_reserve(2));
     let batch = CoalescedChunks::new(vec![
         StreamChunk::new(vec![1, 2, 3], Some(b.clone()), 3),
-        StreamChunk::new_shared(bytes::Bytes::from_static(&[4, 5]), Some(b.clone()), 2),
+        StreamChunk::new(bytes::Bytes::from_static(&[4, 5]), Some(b.clone()), 2),
     ]);
     assert_eq!(batch.len, 5);
     assert_eq!(stream_queued.load(Ordering::Relaxed), 5);
@@ -1255,8 +1255,7 @@ async fn a_peer_reset_leaves_the_send_half_open_and_the_slot_held() {
     let err = handle
         .read_inner()
         .await
-        .err()
-        .expect("the read sees the reset");
+        .expect_err("the read sees the reset");
     assert_eq!(err.to_string(), StreamFault::PeerReset(42).message());
     tokio::time::sleep(std::time::Duration::from_millis(50)).await;
     assert_eq!(active(&slot), 1, "the send half is still open");
@@ -1285,8 +1284,7 @@ async fn an_idle_send_half_ends_on_the_peers_stop_sending_once_its_receive_half_
     handle
         .read_inner()
         .await
-        .err()
-        .expect("the read sees the reset");
+        .expect_err("the read sees the reset");
     // No write ever touches the send half, yet the slot comes back.
     slot_released(&slot).await;
     let err = handle
@@ -1365,7 +1363,7 @@ async fn a_read_that_finds_the_session_gone_starts_no_watch() {
     let lb = loopback_pair().await;
     let (_slot, handle, _peer_send, _peer_recv) = accepted_server_bidi(&lb).await;
     lb.server.close(0u32.into(), b"bye");
-    let err = handle.read_inner().await.err().expect("session gone");
+    let err = handle.read_inner().await.expect_err("session gone");
     assert!(
         err.to_string().starts_with("E_SESSION_CLOSED"),
         "{}",
@@ -2823,8 +2821,7 @@ async fn check_session_gone_collision(discard: bool) {
                 let error = handle
                     .read_inner()
                     .await
-                    .err()
-                    .expect("bridge terminal error");
+                    .expect_err("bridge terminal error");
                 let expected = if raw {
                     "E_SESSION_CLOSED".to_string()
                 } else {
@@ -2857,8 +2854,7 @@ async fn race_a_parked_direct_read<H: read_single::ReadHandle>(
     assert_eq!(ownership.state(), ReadOwnershipState::DirectReadActive);
     let racing = read_single::read_single(handle)
         .await
-        .err()
-        .expect("a read racing a direct read in flight was not refused");
+        .expect_err("a read racing a direct read in flight was not refused");
     assert_eq!(racing.to_string(), "E_SINK_READ_ACTIVE");
     let racing = read_single::read_batch(handle, 64)
         .await

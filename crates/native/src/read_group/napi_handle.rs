@@ -5,8 +5,11 @@
 )]
 
 use super::*;
+use crate::payload_buffer::{ChunksPayload, PayloadBuffer};
 use crate::promise_napi::SpawnSettled;
-use napi::{Env, JsObject};
+use napi::bindgen_prelude::{Null, ToNapiValue, TypeName};
+use napi::{Env, JsObject, Result};
+use napi_derive::napi;
 use std::future::Future;
 
 /// The result of one `next()`: drained on the JS thread at resolution, so it
@@ -57,11 +60,11 @@ impl ToNapiValue for GroupBatch {
             let value = match entry.payload {
                 // SAFETY: as above.
                 GroupPayload::Data(FeedChunk::Batch(batch)) => unsafe {
-                    CoalescedChunks::to_napi_value(env, batch)?
+                    ChunksPayload::to_napi_value(env, batch.into())?
                 },
                 // SAFETY: as above.
                 GroupPayload::Data(FeedChunk::Single(payload)) => unsafe {
-                    PayloadBuffer::to_napi_value(env, payload)?
+                    PayloadBuffer::to_napi_value(env, payload.into())?
                 },
                 // SAFETY: as above.
                 GroupPayload::End => unsafe { Null::to_napi_value(env, Null)? },

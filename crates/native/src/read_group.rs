@@ -49,9 +49,6 @@
 //! it off); the group is created lazily on the first accepted stream, and
 //! nothing creates one when the knob is off.
 
-use napi::Result;
-use napi::bindgen_prelude::{Null, ToNapiValue, TypeName};
-use napi_derive::napi;
 use once_cell::sync::Lazy;
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, AtomicI64, AtomicU32, AtomicU64, Ordering};
@@ -59,7 +56,7 @@ use std::sync::{Arc, Mutex, Weak};
 use tokio::sync::Notify;
 
 use crate::client_stream::CoalescedChunks;
-use crate::payload_buffer::PayloadBuffer;
+use bytes::Bytes;
 
 /// One feeder read's bytes, in the shape the handle's own read produced:
 /// `readBatch`'s coalesced chunks when the batch knob is on, `read`'s single
@@ -67,14 +64,14 @@ use crate::payload_buffer::PayloadBuffer;
 /// its direct readable would have, only many streams at a time.
 pub(crate) enum FeedChunk {
     Batch(CoalescedChunks),
-    Single(PayloadBuffer),
+    Single(Bytes),
 }
 
 impl FeedChunk {
     fn len(&self) -> usize {
         match self {
             FeedChunk::Batch(batch) => batch.len(),
-            FeedChunk::Single(payload) => payload.as_ref().len(),
+            FeedChunk::Single(payload) => payload.len(),
         }
     }
 }

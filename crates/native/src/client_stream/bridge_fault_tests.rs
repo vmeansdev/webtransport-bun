@@ -54,8 +54,7 @@ async fn a_bridged_bidi_read_reports_the_peer_reset_the_bridge_recorded() {
     peer_send.reset(42).expect("peer reset");
     let err = bounded("the reset", handle.read_inner())
         .await
-        .err()
-        .expect("a bridged read must not take a reset for the end of the data");
+        .expect_err("a bridged read must not take a reset for the end of the data");
     assert_eq!(err.to_string(), StreamFault::PeerReset(42).message());
 }
 
@@ -140,8 +139,7 @@ async fn a_bridge_started_under_a_stop_gives_its_queued_reservations_back_at_onc
     .await;
     let err = bounded("a later read", handle.read_inner())
         .await
-        .err()
-        .expect("a read after the stop rejects");
+        .expect_err("a read after the stop rejects");
     assert!(
         err.to_string().starts_with("E_STREAM_RESET"),
         "{}",

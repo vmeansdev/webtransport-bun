@@ -9,7 +9,8 @@ fn server_spawn_sites_match_the_lexical_smoke_fixture() {
     assert!(!compact.contains("tokio::spawn("));
     assert_eq!(source.matches("env.spawn_settled(").count(), 1);
     assert!(!source.contains("spawn_future"));
-    let send = "Ok(send_datagram_batch_for_session(&id, prepared, elapsed, place).await)";
+    let send =
+        "let outcome = send_datagram_batch_for_session(&id, prepared, elapsed, place).await;";
     assert!(source.contains(send));
 }
 
@@ -264,8 +265,8 @@ fn detects_nested_runtime_and_counting_bypasses_inside_helpers() {
             "wait_draining_impl: body",
         ),
         (
-            "Ok(send_datagram_batch_for_session",
-            "let _ = RUNTIME.spawn(fut); Ok(send_datagram_batch_for_session",
+            "let outcome = send_datagram_batch_for_session",
+            "let _ = RUNTIME.spawn(fut); let outcome = send_datagram_batch_for_session",
             "send_datagram_batch_impl: body",
         ),
     ] {

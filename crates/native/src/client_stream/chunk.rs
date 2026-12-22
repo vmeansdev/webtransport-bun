@@ -1,65 +1,37 @@
-//! Budget-tracked StreamChunk and zero-copy CoalescedChunks N-API delivery.
+//! Budget-tracked stream chunks, and one read's worth of them.
 
 use super::*;
-use napi::sys;
+use bytes::Bytes;
 use std::mem::MaybeUninit;
 use std::sync::Mutex;
 
 pub struct StreamChunk {
-    data: StreamData,
+    data: Bytes,
     budget: Option<StreamBudget>,
     reserved: u64,
 }
 
-pub(super) enum StreamData {
-    Owned(Vec<u8>),
-    Shared(bytes::Bytes),
-}
-
 impl StreamChunk {
-    pub fn new(data: Vec<u8>, budget: Option<StreamBudget>, reserved: u64) -> Self {
+    /// A chunk over the transport's own buffer pins the whole receive buffer
+    /// behind it, so only a read that takes the chunk at once may pass one.
+    pub fn new(data: impl Into<Bytes>, budget: Option<StreamBudget>, reserved: u64) -> Self {
         Self {
-            data: StreamData::Owned(data),
+            data: data.into(),
             budget,
             reserved,
         }
     }
 
-    /// A chunk over the transport's refcounted buffer. Only the synchronous
-    /// deferred-read path uses this: the chunk is taken immediately, so the
-    /// parent recv buffer is never pinned in a queue.
-    pub fn new_shared(data: bytes::Bytes, budget: Option<StreamBudget>, reserved: u64) -> Self {
-        Self {
-            data: StreamData::Shared(data),
-            budget,
-            reserved,
-        }
-    }
-
-    /// Move the payload out. The reservation is still released when the chunk is
-    /// dropped at the end of the caller's scope.
-    pub fn take(mut self) -> Vec<u8> {
-        match std::mem::replace(&mut self.data, StreamData::Owned(Vec::new())) {
-            StreamData::Owned(v) => v,
-            StreamData::Shared(b) => b.to_vec(),
-        }
-    }
-
-    /// Move the payload out refcounted, copy-free from either arm.
-    pub fn take_bytes(mut self) -> bytes::Bytes {
-        match std::mem::replace(&mut self.data, StreamData::Owned(Vec::new())) {
-            StreamData::Owned(v) => bytes::Bytes::from(v),
-            StreamData::Shared(b) => b,
-        }
+    /// Move the payload out, copy-free. The reservation is still released when
+    /// the chunk is dropped at the end of the caller's scope.
+    pub fn take(mut self) -> Bytes {
+        std::mem::take(&mut self.data)
     }
 
     /// Borrow the payload while keeping the reservation held (write bridge: the
     /// budget stays reserved until the write completes and the chunk drops).
     pub fn as_bytes(&self) -> &[u8] {
-        match &self.data {
-            StreamData::Owned(v) => v,
-            StreamData::Shared(b) => b,
-        }
+        &self.data
     }
 }
 
@@ -185,12 +157,11 @@ pub(super) fn poll_once<F: std::future::Future>(fut: F) -> Option<F::Output> {
     }
 }
 
-/// One receive-side crossing's worth of stream data, delivered to JavaScript as
-/// a single `Uint8Array`.
+/// One receive-side crossing's worth of stream data, delivered as one payload.
 ///
-/// The chunks stay alive until `to_napi_value` has copied them into the engine's
+/// The chunks stay alive until the caller has copied them into its own
 /// allocation, so every three-tier byte reservation behind them is released on
-/// JS consumption and never at coalesce time. The copy into that allocation is
+/// consumption and never at coalesce time. The copy into that allocation is
 /// the only copy the bytes pay, which is what keeps coalescing compatible with
 /// the refcounted-payload flow.
 pub struct CoalescedChunks {
@@ -236,9 +207,9 @@ impl CoalescedChunks {
         merged
     }
 
-    /// Fill all of `dst`, which may be uninitialized engine memory. A short
-    /// fill would hand JavaScript whatever the engine left there, so it panics.
-    pub(super) fn copy_to(&self, dst: &mut [MaybeUninit<u8>]) {
+    /// Fill all of `dst`, which may be uninitialized memory. A short fill
+    /// would hand the caller whatever was left there, so it panics.
+    pub(crate) fn copy_to(&self, dst: &mut [MaybeUninit<u8>]) {
         let mut at = 0;
         for chunk in &self.chunks {
             let bytes = chunk.as_bytes();
@@ -251,49 +222,11 @@ impl CoalescedChunks {
     /// The bytes as one owned allocation, for the external-handover arm. Taken
     /// by reference so the chunks — and their reservations — outlive the
     /// handover itself.
-    pub(super) fn to_contiguous(&self) -> Vec<u8> {
+    pub(crate) fn to_contiguous(&self) -> Vec<u8> {
         let mut out = Vec::with_capacity(self.len);
         for chunk in &self.chunks {
             out.extend_from_slice(chunk.as_bytes());
         }
         out
-    }
-}
-
-impl napi::bindgen_prelude::TypeName for CoalescedChunks {
-    fn type_name() -> &'static str {
-        "Uint8Array"
-    }
-
-    fn value_type() -> napi::ValueType {
-        napi::ValueType::Object
-    }
-}
-
-#[expect(unsafe_code, reason = "ToNapiValue is an unsafe trait method")]
-impl napi::bindgen_prelude::ToNapiValue for CoalescedChunks {
-    unsafe fn to_napi_value(env: sys::napi_env, val: Self) -> napi::Result<sys::napi_value> {
-        use crate::payload_buffer::{
-            PayloadDeliveryPlan, empty_payload_value, engine_owned_arraybuffer,
-            engine_owned_buffer, external_payload_to_napi_value, payload_delivery_mode,
-            plan_delivery,
-        };
-        let len = val.len;
-        match plan_delivery(len, payload_delivery_mode()) {
-            // SAFETY: napi calls `to_napi_value` with a live `env` on the JS thread.
-            PayloadDeliveryPlan::Empty => unsafe { empty_payload_value(env) },
-            // SAFETY: as above; `len` is not zero here, and `copy_to` fills it all.
-            PayloadDeliveryPlan::EngineOwnedArrayBuffer => unsafe {
-                engine_owned_arraybuffer(env, len, |dst| val.copy_to(dst))
-            },
-            // SAFETY: as above; `len` is not zero here, and `copy_to` fills it all.
-            PayloadDeliveryPlan::EngineOwnedBufferCopy => unsafe {
-                engine_owned_buffer(env, len, |dst| val.copy_to(dst))
-            },
-            // SAFETY: as above; `len` is not zero here.
-            PayloadDeliveryPlan::ExternalAccounted => unsafe {
-                external_payload_to_napi_value(env, val.to_contiguous())
-            },
-        }
     }
 }

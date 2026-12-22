@@ -113,11 +113,7 @@ pub(super) async fn read_deferred_direct_batch(
     }
 
     let mut total = n;
-    let mut chunks = vec![StreamChunk::new_shared(
-        chunk_bytes,
-        budget.clone(),
-        n as u64,
-    )];
+    let mut chunks = vec![StreamChunk::new(chunk_bytes, budget.clone(), n as u64)];
     while total < max_bytes {
         let want = (max_bytes - total).min(STREAM_READ_BUFFER_BYTES);
         // Reserve before reading, never after: reserving afterwards would leave
@@ -156,11 +152,7 @@ pub(super) async fn read_deferred_direct_batch(
             b.release((want - taken) as u64);
         }
         total += taken;
-        chunks.push(StreamChunk::new_shared(
-            chunk_bytes,
-            budget.clone(),
-            taken as u64,
-        ));
+        chunks.push(StreamChunk::new(chunk_bytes, budget.clone(), taken as u64));
     }
 
     let batch = CoalescedChunks::new(chunks);

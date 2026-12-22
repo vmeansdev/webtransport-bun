@@ -3,6 +3,7 @@
 use super::*;
 use crate::error::WtResult;
 use crate::napi_error::{IntoNapi, NapiReturn};
+use crate::payload_buffer::Delivered;
 use crate::promise_napi::SpawnSettled;
 use crate::read_ownership::ReadOwnership;
 use crate::stream_sink::{NativeStreamSinkOptions, StreamSinkOpenInfo, StreamSinkStatsSnapshot};
@@ -247,9 +248,11 @@ impl ClientBidiStreamHandle {
 
 /// A read's resolve value: the payload, null at the end, or the error code.
 /// Reads never reject.
-pub(super) fn read_outcome<T>(result: WtResult<Option<T>>) -> Option<Either<T, String>> {
+pub(super) fn read_outcome<T: Delivered>(
+    result: WtResult<Option<T>>,
+) -> Option<Either<T::Payload, String>> {
     match result {
-        Ok(Some(value)) => Some(Either::A(value)),
+        Ok(Some(value)) => Some(Either::A(value.into())),
         Ok(None) => None,
         Err(error) => Some(Either::B(error.to_string())),
     }

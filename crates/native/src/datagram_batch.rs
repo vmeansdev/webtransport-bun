@@ -6,9 +6,6 @@
 //! What they share lives here, so the cap cannot drift and the envelope cannot
 //! mean two different things on the two surfaces.
 
-use napi::bindgen_prelude::Uint8Array;
-use napi_derive::napi;
-
 /// Largest batch one datagram call may carry — receive or send, server or
 /// client. This is the only definition; `packages/webtransport/test/
 /// datagram-send-batch.test.ts` asserts the TypeScript constant matches it and
@@ -24,20 +21,15 @@ pub(crate) const DATAGRAM_BATCH_MAX: u32 = 256;
 /// failed; elements after `k` were never attempted. `sent == input.len()` with
 /// no `code` is full success.
 ///
-/// It is a resolved value rather than a rejection because a rejected async
-/// N-API call leaks a strong self-reference on its handle under Bun. It is a
-/// single counter rather than a per-element array because the array would put
-/// an N-sized allocation and an N-sized crossing back into the return path —
-/// the exact cost batching exists to remove. At N=1 it degenerates to today's
-/// single-datagram behavior: `{sent: 1}` is a resolve, `{sent: 0, code}` a
-/// throw.
-#[napi(object)]
-pub struct DatagramBatchResult {
+/// It is a single counter rather than a per-element array because an
+/// N-sized result would put back the cost batching exists to remove.
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) struct BatchOutcome {
     pub sent: u32,
     pub code: Option<String>,
 }
 
-impl DatagramBatchResult {
+impl BatchOutcome {
     pub(crate) fn new(sent: usize, code: Option<String>) -> Self {
         Self {
             sent: sent as u32,
@@ -58,8 +50,7 @@ pub(crate) struct PreparedBatch {
 
 /// Copy every payload out of the caller's arrays **before** anything awaits.
 ///
-/// `Uint8Array` is not `Send`, so the copy is forced by the type system, but it
-/// is also the contract: a caller may reuse or mutate its arrays the moment the
+/// The copy is the contract: a caller may reuse or mutate its arrays the moment the
 /// promise is returned, and the peer must still receive the bytes it passed.
 /// The copy is ~0.2 µs against a ~15 µs per-crossing saving, so it is free in
 /// the only sense that matters.
@@ -69,11 +60,7 @@ pub(crate) struct PreparedBatch {
 /// elements 256..N of a *send* would lose data. The TypeScript layer chunks so
 /// no ordinary caller ever reaches this; a raw-addon caller gets the honest
 /// `{sent: <=256, code: "E_BATCH_TOO_LARGE"}` and can re-call with the rest.
-pub(crate) fn prepare_batch(data: &[Uint8Array]) -> PreparedBatch {
-    prepare_payloads(data)
-}
-
-fn prepare_payloads(data: &[impl AsRef<[u8]>]) -> PreparedBatch {
+pub(crate) fn prepare_batch<T: AsRef<[u8]>>(data: &[T]) -> PreparedBatch {
     let (take, truncated) = split_at_cap(data.len());
     PreparedBatch {
         items: data[..take]
@@ -110,10 +97,7 @@ fn split_at_cap(len: usize) -> (usize, Option<String>) {
 /// `index == sent`, drops it, and re-calls with the remainder. Skip-and-report
 /// was rejected because a single `sent` counter cannot say which element was
 /// dropped, so it would silently lose data.
-pub(crate) async fn send_prepared<F, Fut>(
-    prepared: PreparedBatch,
-    mut send_one: F,
-) -> DatagramBatchResult
+pub(crate) async fn send_prepared<F, Fut>(prepared: PreparedBatch, mut send_one: F) -> BatchOutcome
 where
     F: FnMut(Vec<u8>) -> Fut,
     Fut: std::future::Future<Output = std::result::Result<(), String>>,
@@ -121,20 +105,18 @@ where
     let mut sent = 0usize;
     for item in prepared.items {
         if let Err(code) = send_one(item).await {
-            return DatagramBatchResult::new(sent, Some(code));
+            return BatchOutcome::new(sent, Some(code));
         }
         sent += 1;
     }
-    DatagramBatchResult::new(sent, prepared.truncated)
+    BatchOutcome::new(sent, prepared.truncated)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
 
-    async fn bounded(
-        op: impl std::future::Future<Output = DatagramBatchResult>,
-    ) -> DatagramBatchResult {
+    async fn bounded(op: impl std::future::Future<Output = BatchOutcome>) -> BatchOutcome {
         tokio::time::timeout(std::time::Duration::from_secs(1), op)
             .await
             .expect("batch submission did not finish")
@@ -144,7 +126,7 @@ mod tests {
         let mut data = (0..257u16)
             .map(|i| i.to_be_bytes().to_vec())
             .collect::<Vec<_>>();
-        let prepared = prepare_payloads(&data);
+        let prepared = prepare_batch(&data);
         for item in &mut data {
             item.fill(0xff);
         }
@@ -162,7 +144,7 @@ mod tests {
 
     #[test]
     fn empty_input_prepares_nothing_and_reports_no_truncation() {
-        let prepared = prepare_batch(&[]);
+        let prepared = prepare_batch::<Vec<u8>>(&[]);
         assert!(prepared.items.is_empty());
         assert!(prepared.truncated.is_none());
     }
