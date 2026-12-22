@@ -28,8 +28,8 @@ fn client_ops() -> &'static str {
 // A public Promise and an internal JsObject helper both return Result<JsObject>.
 // Keep even synchronous aliases explicit: a new method must receive a verdict.
 type Contract = (&'static str, &'static str, &'static str, &'static str);
-const STATS: &str = "NapiReturn<Option<crate::metrics::QuicConnectionStats>>";
-const METRICS: &str = "NapiReturn<crate::metrics::SessionMetricsSnapshot>";
+const STATS: &str = "NapiReturn<Option<crate::metrics_napi::QuicConnectionStats>>";
+const METRICS: &str = "NapiReturn<crate::metrics_napi::SessionMetricsSnapshot>";
 const OBJECT: &str = "Result<JsObject>";
 
 #[rustfmt::skip]

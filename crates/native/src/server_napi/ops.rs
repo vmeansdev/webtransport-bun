@@ -92,47 +92,18 @@ impl ServerHandle {
 
     pub(super) fn metrics_snapshot_impl(
         &self,
-    ) -> NapiReturn<crate::metrics::ServerMetricsSnapshot> {
+    ) -> NapiReturn<crate::metrics_napi::ServerMetricsSnapshot> {
         panic_guard::catch_panic(|| {
             let state = self
                 .core
                 .state
                 .lock()
                 .map_err(|_| WtError::exact("E_INTERNAL: server state lock poisoned"))?;
-            // First, so the counters read below include the live sessions'
-            // receive-buffer evictions it folds in.
-            let quic = crate::session_registry::owner_quic_aggregate(self.core.server_id);
-            let mut snapshot = self
+            Ok(self
                 .core
                 .metrics
-                .snapshot(Some(state.tls_resolver.metrics_snapshot()));
-            snapshot.native_session_registry_entries =
-                crate::session_registry::owner_entry_count(self.core.server_id) as u32;
-            snapshot.native_tracked_tasks =
-                crate::spawn_tracked::server_task_count(self.core.server_id) as u32;
-            snapshot.native_rate_limit_entries =
-                crate::rate_limit::owner_entry_count(self.core.server_id) as u32;
-            snapshot.native_async_ops_pending =
-                crate::async_ops::owner_pending(self.core.server_id).min(u32::MAX as u64) as u32;
-            let (bidi, uni_send, uni_recv) = crate::client_stream::live_native_stream_handles();
-            snapshot.native_bidi_handles_live = bidi as u32;
-            snapshot.native_uni_send_handles_live = uni_send as u32;
-            snapshot.native_uni_recv_handles_live = uni_recv as u32;
-            snapshot.sinks_active = Some(
-                crate::stream_sink::SINKS_ACTIVE.load(std::sync::atomic::Ordering::Relaxed) as u32,
-            );
-            snapshot.sink_dropped_records = Some(
-                crate::stream_sink::SINK_DROPPED_RECORDS_TOTAL
-                    .load(std::sync::atomic::Ordering::Relaxed) as f64,
-            );
-            snapshot.quic_sessions = Some(quic.sessions as f64);
-            snapshot.quic_udp_datagrams_received = Some(quic.udp_datagrams_received as f64);
-            snapshot.quic_udp_datagrams_sent = Some(quic.udp_datagrams_sent as f64);
-            snapshot.quic_datagram_frames_received = Some(quic.datagram_frames_received as f64);
-            snapshot.quic_datagram_frames_sent = Some(quic.datagram_frames_sent as f64);
-            snapshot.quic_packets_sent = Some(quic.packets_sent as f64);
-            snapshot.quic_packets_lost = Some(quic.packets_lost as f64);
-            Ok(snapshot)
+                .snapshot_for_owner(self.core.server_id, state.tls_resolver.metrics_snapshot())
+                .into())
         })
         .into_napi()
     }

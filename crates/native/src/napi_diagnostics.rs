@@ -1,7 +1,7 @@
 //! Free N-API diagnostic, smoke-test, and memory-release exports.
 
 use crate::{
-    CLIENT_RUNTIME, RUNTIME, client_pool, client_stream, limits, metrics, native_memory,
+    CLIENT_RUNTIME, RUNTIME, client_pool, client_stream, limits, metrics_napi, native_memory,
     panic_guard, payload_buffer, transport_memory,
 };
 use napi::{Env, JsObject};
@@ -21,10 +21,10 @@ pub fn smoke_test() -> String {
 /// Wrapped in `catch_panic` like every other `#[napi]` export: a panic (e.g. a
 /// poisoned pool mutex) must not unwind across the FFI boundary (UB).
 #[napi]
-pub fn client_pool_metrics_snapshot() -> napi::Result<metrics::ClientPoolMetricsSnapshot> {
+pub fn client_pool_metrics_snapshot() -> napi::Result<metrics_napi::ClientPoolMetricsSnapshot> {
     crate::napi_error::catch_panic(|| {
         let s = client_pool::pool_metrics_snapshot();
-        Ok(metrics::ClientPoolMetricsSnapshot {
+        Ok(metrics_napi::ClientPoolMetricsSnapshot {
             hits: s.hits as u32,
             misses: s.misses as u32,
             evict_idle: s.evict_idle as u32,
@@ -45,9 +45,9 @@ pub fn runtime_worker_count() -> u32 {
 /// ServerHandle. The release harness uses this after dropping JS server
 /// closures so finalizer timing cannot make the post-close sample stale.
 #[napi]
-pub fn native_stream_handles_snapshot() -> metrics::NativeStreamHandlesSnapshot {
+pub fn native_stream_handles_snapshot() -> metrics_napi::NativeStreamHandlesSnapshot {
     let (bidi, uni_send, uni_recv) = client_stream::live_native_stream_handles();
-    metrics::NativeStreamHandlesSnapshot {
+    metrics_napi::NativeStreamHandlesSnapshot {
         bidi_handles_live: bidi as u32,
         uni_send_handles_live: uni_send as u32,
         uni_recv_handles_live: uni_recv as u32,
@@ -134,10 +134,10 @@ pub fn native_payload_delivery_mode() -> &'static str {
 #[napi]
 pub fn native_transport_windows(
     limits_json: String,
-) -> napi::Result<metrics::TransportWindowsSnapshot> {
+) -> napi::Result<metrics_napi::TransportWindowsSnapshot> {
     let limits = limits::Limits::from_json(&limits_json).map_err(napi::Error::from_reason)?;
     let policy = transport_memory::TransportMemoryPolicy::from_limits(&limits);
-    Ok(metrics::TransportWindowsSnapshot {
+    Ok(metrics_napi::TransportWindowsSnapshot {
         stream_receive_window: policy.stream_receive_window.get() as f64,
         receive_window: policy.receive_window.get() as f64,
         send_window: policy.send_window.get() as f64,

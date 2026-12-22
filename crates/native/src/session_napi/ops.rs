@@ -119,12 +119,12 @@ impl SessionHandle {
 
     pub(super) fn connection_stats_impl(
         &self,
-    ) -> NapiReturn<Option<crate::metrics::QuicConnectionStats>> {
+    ) -> NapiReturn<Option<crate::metrics_napi::QuicConnectionStats>> {
         let Some(session_registry::SessionHandles { conn, .. }) = session_registry::get(&self.id)
         else {
             return Ok(None);
         };
-        Ok(Some(crate::metrics::quic_stats_from_conn(&conn)))
+        Ok(Some(crate::metrics::quic_stats_from_conn(&conn).into()))
     }
 
     pub(super) fn close_impl(&self, code: Option<u32>, reason: Option<String>) -> NapiReturn<()> {
@@ -136,8 +136,10 @@ impl SessionHandle {
 
     pub(super) fn metrics_snapshot_impl(
         &self,
-    ) -> NapiReturn<crate::metrics::SessionMetricsSnapshot> {
-        panic_guard::catch_panic(|| Ok(session_metrics_for_handle(self.metrics.as_ref(), &self.id)))
-            .into_napi()
+    ) -> NapiReturn<crate::metrics_napi::SessionMetricsSnapshot> {
+        panic_guard::catch_panic(|| {
+            Ok(session_metrics_for_handle(self.metrics.as_ref(), &self.id).into())
+        })
+        .into_napi()
     }
 }

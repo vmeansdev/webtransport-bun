@@ -549,13 +549,13 @@ fn session_metrics_snapshot_from_reads_atomics() {
     sm.stream_write_timeout_count.store(4, Ordering::Relaxed);
     sm.streams_abandoned.store(11, Ordering::Relaxed);
     let snap = session_metrics_snapshot_from(Some(&sm));
-    assert_eq!(snap.datagrams_in, 17.0);
-    assert_eq!(snap.datagrams_out, 5.0);
+    assert_eq!(snap.datagrams_in, 17);
+    assert_eq!(snap.datagrams_out, 5);
     assert_eq!(snap.streams_active, 3);
-    assert_eq!(snap.queued_bytes, 106.0);
-    assert_eq!(snap.stream_write_wait_count, 12.0);
-    assert_eq!(snap.stream_write_timeout_count, 4.0);
-    assert_eq!(snap.streams_abandoned, Some(11.0));
+    assert_eq!(snap.queued_bytes, 106);
+    assert_eq!(snap.stream_write_wait_count, 12);
+    assert_eq!(snap.stream_write_timeout_count, 4);
+    assert_eq!(snap.streams_abandoned, 11);
     let empty = session_metrics_snapshot_from(None);
     assert_eq!(empty.streams_active, 0);
 }
@@ -566,11 +566,11 @@ fn handle_metrics_keep_the_retained_block_once_the_registry_entry_is_gone() {
     retained.datagrams_out.store(3, Ordering::Relaxed);
     retained.datagrams_in.store(2, Ordering::Relaxed);
     let snap = session_metrics_for_handle(Some(&retained), "closed-and-removed");
-    assert_eq!(snap.datagrams_out, 3.0);
-    assert_eq!(snap.datagrams_in, 2.0);
+    assert_eq!(snap.datagrams_out, 3);
+    assert_eq!(snap.datagrams_in, 2);
 
     let unresolved = session_metrics_for_handle(None, "closed-and-removed");
-    assert_eq!(unresolved.datagrams_out, 0.0);
+    assert_eq!(unresolved.datagrams_out, 0);
 }
 
 #[test]

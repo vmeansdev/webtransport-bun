@@ -5,7 +5,7 @@ use super::{
     AcceptBiReq, AcceptUniReq, ClientMetrics, ClientSendLine, OpenBiReq, OpenUniReq,
     SessionTransport, effective_max_datagram_size,
 };
-use crate::napi_error::{IntoNapi, NapiReturn};
+use crate::napi_error::NapiReturn;
 use crate::promise_napi::SpawnSettled;
 use napi::bindgen_prelude::{Buffer, Either, Uint8Array};
 use napi::{Env, JsObject, Result};
@@ -79,7 +79,7 @@ impl ClientSessionHandle {
     }
 
     #[napi]
-    pub fn connection_stats(&self) -> NapiReturn<Option<crate::metrics::QuicConnectionStats>> {
+    pub fn connection_stats(&self) -> NapiReturn<Option<crate::metrics_napi::QuicConnectionStats>> {
         if self.closed.load(Ordering::Relaxed) {
             return Ok(None);
         }
@@ -89,8 +89,8 @@ impl ClientSessionHandle {
             .load(Ordering::Relaxed);
         Ok(self.transport.conn().as_ref().map(|conn| {
             let mut stats = crate::metrics::quic_stats_from_conn(conn);
-            stats.datagrams_dropped_incoming += budget_drops as f64;
-            stats
+            stats.datagrams_dropped_incoming += budget_drops;
+            stats.into()
         }))
     }
 
@@ -173,8 +173,8 @@ impl ClientSessionHandle {
     }
 
     #[napi]
-    pub fn metrics_snapshot(&self) -> NapiReturn<crate::metrics::SessionMetricsSnapshot> {
-        self.metrics_snapshot_inner().into_napi()
+    pub fn metrics_snapshot(&self) -> NapiReturn<crate::metrics_napi::SessionMetricsSnapshot> {
+        Ok(self.metrics_snapshot_inner().into())
     }
 
     #[napi(ts_return_type = "Promise<ClientBidiStreamHandle | string>")]

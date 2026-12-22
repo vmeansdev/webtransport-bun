@@ -141,32 +141,20 @@ pub(crate) async fn wait_stream_kind_capacity_with_timeout(
 pub(crate) fn session_metrics_snapshot_from(
     sm: Option<&SessionMetrics>,
 ) -> crate::metrics::SessionMetricsSnapshot {
-    if let Some(sm) = sm {
-        crate::metrics::SessionMetricsSnapshot {
-            datagrams_in: sm.datagrams_in.load(Ordering::Relaxed) as f64,
-            datagrams_out: sm.datagrams_out.load(Ordering::Relaxed) as f64,
-            streams_active: sm.streams_active() as u32,
-            queued_bytes: (sm.queued_bytes.load(Ordering::Relaxed)
-                + sm.queued_bytes_send.load(Ordering::Relaxed)) as f64,
-            stream_write_wait_count: sm.stream_write_wait_count.load(Ordering::Relaxed) as f64,
-            stream_write_timeout_count: sm.stream_write_timeout_count.load(Ordering::Relaxed)
-                as f64,
-            streams_abandoned: Some(sm.streams_abandoned.load(Ordering::Relaxed) as f64),
-            datagrams_dropped_outgoing: None,
-            datagrams_dropped_incoming: None,
-        }
-    } else {
-        crate::metrics::SessionMetricsSnapshot {
-            datagrams_in: 0.0,
-            datagrams_out: 0.0,
-            streams_active: 0,
-            queued_bytes: 0.0,
-            stream_write_wait_count: 0.0,
-            stream_write_timeout_count: 0.0,
-            streams_abandoned: Some(0.0),
-            datagrams_dropped_outgoing: None,
-            datagrams_dropped_incoming: None,
-        }
+    let Some(sm) = sm else {
+        return Default::default();
+    };
+    crate::metrics::SessionMetricsSnapshot {
+        datagrams_in: sm.datagrams_in.load(Ordering::Relaxed),
+        datagrams_out: sm.datagrams_out.load(Ordering::Relaxed),
+        streams_active: sm.streams_active() as u32,
+        queued_bytes: sm.queued_bytes.load(Ordering::Relaxed)
+            + sm.queued_bytes_send.load(Ordering::Relaxed),
+        stream_write_wait_count: sm.stream_write_wait_count.load(Ordering::Relaxed),
+        stream_write_timeout_count: sm.stream_write_timeout_count.load(Ordering::Relaxed),
+        streams_abandoned: sm.streams_abandoned.load(Ordering::Relaxed),
+        datagrams_dropped_outgoing: None,
+        datagrams_dropped_incoming: None,
     }
 }
 

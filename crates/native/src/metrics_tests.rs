@@ -16,17 +16,17 @@ fn quic_stats_snapshot_maps_raw_datagram_stages_exactly() {
 
     let mapped = quic_stats_from_snapshot(&raw, Some(1_200));
 
-    assert_eq!(mapped.datagram_frames_sent, 17.0);
-    assert_eq!(mapped.datagram_frames_received, 19.0);
-    assert_eq!(mapped.udp_datagrams_sent, 23.0);
-    assert_eq!(mapped.udp_datagrams_received, 29.0);
-    assert_eq!(mapped.bytes_sent, 31.0);
-    assert_eq!(mapped.bytes_received, 37.0);
-    assert_eq!(mapped.packets_sent, 41.0);
-    assert_eq!(mapped.packets_lost, 43.0);
+    assert_eq!(mapped.datagram_frames_sent, 17);
+    assert_eq!(mapped.datagram_frames_received, 19);
+    assert_eq!(mapped.udp_datagrams_sent, 23);
+    assert_eq!(mapped.udp_datagrams_received, 29);
+    assert_eq!(mapped.bytes_sent, 31);
+    assert_eq!(mapped.bytes_received, 37);
+    assert_eq!(mapped.packets_sent, 41);
+    assert_eq!(mapped.packets_lost, 43);
     assert_eq!(mapped.max_datagram_size, Some(1_200));
     assert_eq!(mapped.rtt_ms, 2.5);
-    assert_eq!(mapped.datagrams_dropped_incoming, 47.0);
+    assert_eq!(mapped.datagrams_dropped_incoming, 47);
 }
 
 #[test]

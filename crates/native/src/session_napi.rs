@@ -87,7 +87,7 @@ impl SessionHandle {
     }
 
     #[napi]
-    pub fn connection_stats(&self) -> NapiReturn<Option<crate::metrics::QuicConnectionStats>> {
+    pub fn connection_stats(&self) -> NapiReturn<Option<crate::metrics_napi::QuicConnectionStats>> {
         self.connection_stats_impl()
     }
 
@@ -271,7 +271,7 @@ impl SessionHandle {
     }
 
     #[napi]
-    pub fn metrics_snapshot(&self) -> NapiReturn<crate::metrics::SessionMetricsSnapshot> {
+    pub fn metrics_snapshot(&self) -> NapiReturn<crate::metrics_napi::SessionMetricsSnapshot> {
         self.metrics_snapshot_impl()
     }
 }

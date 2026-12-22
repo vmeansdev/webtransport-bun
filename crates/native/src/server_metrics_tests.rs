@@ -243,13 +243,13 @@ fn only_the_first_abandoned_stream_is_logged_and_all_are_counted() {
     assert_eq!(event.level, crate::LogLevel::Warn);
     assert!(event.msg.contains("released by garbage collection"));
     assert!(event.msg.contains("streamsAbandoned"));
-    assert_eq!(metrics.snapshot(None).streams_abandoned, Some(1.0));
+    assert_eq!(metrics.snapshot(None).streams_abandoned, 1);
     metrics.record_stream_abandoned();
     assert!(matches!(
         rx.try_recv(),
         Err(tokio::sync::mpsc::error::TryRecvError::Empty)
     ));
-    assert_eq!(metrics.snapshot(None).streams_abandoned, Some(2.0));
+    assert_eq!(metrics.snapshot(None).streams_abandoned, 2);
 
     // The metrics outlive the server; they must not hold its log open.
     drop(tx);
@@ -317,14 +317,14 @@ fn assert_drop_identity(metrics: &ServerMetrics) {
             .load(Ordering::Relaxed);
     assert_eq!(total, sum);
     let snap = metrics.snapshot(None);
-    assert_eq!(snap.datagrams_dropped, total as f64);
+    assert_eq!(snap.datagrams_dropped, total);
     assert_eq!(
         snap.datagrams_dropped,
-        snap.datagrams_dropped_rate_limited.unwrap()
-            + snap.datagrams_dropped_too_large.unwrap()
-            + snap.datagrams_dropped_queue_global.unwrap()
-            + snap.datagrams_dropped_queue_session.unwrap()
-            + snap.datagrams_dropped_transport_buffer.unwrap()
+        snap.datagrams_dropped_rate_limited
+            + snap.datagrams_dropped_too_large
+            + snap.datagrams_dropped_queue_global
+            + snap.datagrams_dropped_queue_session
+            + snap.datagrams_dropped_transport_buffer
     );
 }
 
@@ -349,18 +349,18 @@ fn drop_snapshot_uses_only_published_reasons_during_a_recording() {
     // The exported total must describe the very same five displayed fields.
     metrics.datagrams_dropped.fetch_add(1, Ordering::Relaxed);
     let snap = metrics.snapshot(None);
-    assert_eq!(snap.datagrams_dropped_rate_limited, Some(1.0));
-    assert_eq!(snap.datagrams_dropped_too_large, Some(2.0));
-    assert_eq!(snap.datagrams_dropped_queue_global, Some(3.0));
-    assert_eq!(snap.datagrams_dropped_queue_session, Some(4.0));
-    assert_eq!(snap.datagrams_dropped_transport_buffer, Some(5.0));
-    assert_eq!(snap.datagrams_dropped, 15.0);
+    assert_eq!(snap.datagrams_dropped_rate_limited, 1);
+    assert_eq!(snap.datagrams_dropped_too_large, 2);
+    assert_eq!(snap.datagrams_dropped_queue_global, 3);
+    assert_eq!(snap.datagrams_dropped_queue_session, 4);
+    assert_eq!(snap.datagrams_dropped_transport_buffer, 5);
+    assert_eq!(snap.datagrams_dropped, 15);
     metrics
         .datagrams_dropped_transport_buffer
         .fetch_add(1, Ordering::Relaxed);
     let after = metrics.snapshot(None);
-    assert_eq!(after.datagrams_dropped_transport_buffer, Some(6.0));
-    assert_eq!(after.datagrams_dropped, 16.0);
+    assert_eq!(after.datagrams_dropped_transport_buffer, 6);
+    assert_eq!(after.datagrams_dropped, 16);
     assert_drop_identity(&metrics);
 }
 
@@ -489,7 +489,7 @@ fn skip_queue_full_does_not_count_as_datagram_drop() {
         0
     );
     let snap = metrics.snapshot(None);
-    assert_eq!(snap.datagrams_skipped_queue_full, Some(1.0));
+    assert_eq!(snap.datagrams_skipped_queue_full, 1);
     assert_drop_identity(&metrics);
 }
 
@@ -498,9 +498,9 @@ fn snapshot_distinguishes_aggregate_limits_from_datagram_drops() {
     let metrics = ServerMetrics::default();
     metrics.rate_limited_count.fetch_add(1, Ordering::Relaxed);
     let initial = metrics.snapshot(None);
-    assert_eq!(initial.rate_limited_count, 1.0);
-    assert_eq!(initial.datagrams_dropped, 0.0);
-    assert_eq!(initial.datagrams_dropped_rate_limited, Some(0.0));
+    assert_eq!(initial.rate_limited_count, 1);
+    assert_eq!(initial.datagrams_dropped, 0);
+    assert_eq!(initial.datagrams_dropped_rate_limited, 0);
     assert_eq!(metrics.datagrams_dropped.load(Ordering::Relaxed), 0);
     assert_eq!(
         metrics
@@ -520,20 +520,18 @@ fn reflector_counters_export_zero_and_no_histogram_until_observed() {
 
     let metrics = ServerMetrics::default();
     let snapshot = metrics.snapshot(None);
-    assert_eq!(snapshot.datagram_reflect_hits, Some(0.0));
-    assert_eq!(snapshot.datagram_reflect_sent, Some(0.0));
-    assert_eq!(snapshot.datagram_reflect_send_errors, Some(0.0));
-    assert_eq!(snapshot.datagram_reflect_queue_full, Some(0.0));
-    let by_reason = snapshot
-        .datagram_reflect_send_errors_by_reason
-        .expect("by-reason block");
+    assert_eq!(snapshot.datagram_reflect_hits, 0);
+    assert_eq!(snapshot.datagram_reflect_sent, 0);
+    assert_eq!(snapshot.datagram_reflect_send_errors, 0);
+    assert_eq!(snapshot.datagram_reflect_queue_full, 0);
+    let by_reason = snapshot.datagram_reflect_send_errors_by_reason;
     assert_eq!(
         (
             by_reason.not_connected,
             by_reason.unsupported_by_peer,
             by_reason.too_large
         ),
-        (0.0, 0.0, 0.0)
+        (0, 0, 0)
     );
     assert!(snapshot.datagram_reflect_hold.is_none());
 
@@ -548,20 +546,14 @@ fn reflector_counters_export_zero_and_no_histogram_until_observed() {
         .datagram_reflect_hold
         .observe(std::time::Duration::from_micros(40));
     let snapshot = metrics.snapshot(None);
-    assert_eq!(snapshot.datagram_reflect_hits, Some(3.0));
-    assert_eq!(snapshot.datagram_reflect_sent, Some(2.0));
-    assert_eq!(snapshot.datagram_reflect_send_errors, Some(1.0));
-    assert_eq!(
-        snapshot
-            .datagram_reflect_send_errors_by_reason
-            .expect("by-reason")
-            .too_large,
-        1.0
-    );
+    assert_eq!(snapshot.datagram_reflect_hits, 3);
+    assert_eq!(snapshot.datagram_reflect_sent, 2);
+    assert_eq!(snapshot.datagram_reflect_send_errors, 1);
+    assert_eq!(snapshot.datagram_reflect_send_errors_by_reason.too_large, 1);
     let hold = snapshot
         .datagram_reflect_hold
         .expect("histogram after one observation");
-    assert_eq!(hold.count, 1.0);
+    assert_eq!(hold.count, 1);
     assert!((hold.sum_secs - 0.000040).abs() < 1e-12);
 
     // Distinct nonzero values catch swaps and hardcoded zeroes.
@@ -577,19 +569,17 @@ fn reflector_counters_export_zero_and_no_histogram_until_observed() {
         .datagram_reflect_hits
         .fetch_add(9, Ordering::Relaxed);
     let updated = metrics.snapshot(None);
-    assert_eq!(updated.datagram_reflect_hits, Some(12.0));
-    assert_eq!(updated.datagram_reflect_queue_full, Some(4.0));
-    assert_eq!(updated.datagram_reflect_send_errors, Some(6.0));
-    let reasons = updated
-        .datagram_reflect_send_errors_by_reason
-        .expect("updated reasons");
+    assert_eq!(updated.datagram_reflect_hits, 12);
+    assert_eq!(updated.datagram_reflect_queue_full, 4);
+    assert_eq!(updated.datagram_reflect_send_errors, 6);
+    let reasons = updated.datagram_reflect_send_errors_by_reason;
     assert_eq!(
         (
             reasons.not_connected,
             reasons.unsupported_by_peer,
             reasons.too_large
         ),
-        (2.0, 3.0, 1.0)
+        (2, 3, 1)
     );
 }
 
@@ -626,7 +616,7 @@ fn transport_buffer_drops_fold_only_what_is_new_since_the_last_read() {
     assert_eq!(metrics.datagrams_dropped.load(Ordering::Relaxed), 901);
     assert_drop_identity(&metrics);
     let snap = metrics.snapshot(None);
-    assert_eq!(snap.datagrams_dropped_transport_buffer, Some(900.0));
+    assert_eq!(snap.datagrams_dropped_transport_buffer, 900);
 }
 
 #[test]
@@ -667,8 +657,8 @@ fn stream_write_counters_reach_the_server_and_session_snapshots() {
         .stream_write_timeout_count
         .store(2, Ordering::Relaxed);
     let snapshot = metrics.snapshot(None);
-    assert_eq!(snapshot.stream_write_wait_count, 5.0);
-    assert_eq!(snapshot.stream_write_timeout_count, 2.0);
+    assert_eq!(snapshot.stream_write_wait_count, 5);
+    assert_eq!(snapshot.stream_write_timeout_count, 2);
 
     let session = crate::session_registry::SessionMetrics::default();
     session.stream_write_wait_count.store(3, Ordering::Relaxed);
@@ -676,14 +666,14 @@ fn stream_write_counters_reach_the_server_and_session_snapshots() {
         .stream_write_timeout_count
         .store(1, Ordering::Relaxed);
     let snapshot = crate::session::session_metrics_snapshot_from(Some(&session));
-    assert_eq!(snapshot.stream_write_wait_count, 3.0);
-    assert_eq!(snapshot.stream_write_timeout_count, 1.0);
+    assert_eq!(snapshot.stream_write_wait_count, 3);
+    assert_eq!(snapshot.stream_write_timeout_count, 1);
     let none = crate::session::session_metrics_snapshot_from(None);
     assert_eq!(
         (
             none.stream_write_wait_count,
             none.stream_write_timeout_count
         ),
-        (0.0, 0.0)
+        (0, 0)
     );
 }

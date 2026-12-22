@@ -83,8 +83,9 @@ impl ServerHandle {
     }
 
     #[napi]
-    pub fn tls_snapshot(&self) -> NapiReturn<crate::metrics::ServerTlsSnapshot> {
-        self.with_state(|s| tls_snapshot_from_state(s)).into_napi()
+    pub fn tls_snapshot(&self) -> NapiReturn<crate::metrics_napi::ServerTlsSnapshot> {
+        self.with_state(|s| tls_snapshot_from_state(s).map(Into::into))
+            .into_napi()
     }
 
     #[napi(ts_return_type = "Promise<void>")]
@@ -224,7 +225,7 @@ impl ServerHandle {
     }
 
     #[napi]
-    pub fn metrics_snapshot(&self) -> NapiReturn<crate::metrics::ServerMetricsSnapshot> {
+    pub fn metrics_snapshot(&self) -> NapiReturn<crate::metrics_napi::ServerMetricsSnapshot> {
         self.metrics_snapshot_impl()
     }
 }

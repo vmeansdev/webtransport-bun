@@ -122,6 +122,7 @@ mod event_batcher;
 pub mod histogram;
 pub mod limits;
 pub mod metrics;
+mod metrics_napi;
 mod napi_diagnostics;
 mod napi_error;
 pub mod native_memory;
