@@ -2316,6 +2316,30 @@
     "class": "resource"
   },
   {
+    "id": "quic.maxDraining",
+    "scope": "native and WASM",
+    "units": "milliseconds",
+    "effective": "1000",
+    "kind": "derived",
+    "origin": "38b6ed29edf26bc9c058450ebe1ef115d723158c",
+    "motivation": "Free an established connection's memory soon after both sides closed, on paths whose probe timeout is long.",
+    "justification": "quic.maxDraining — once the peer has closed and the Initial keys are gone, the vendored quinn-proto keeps the connection for three probe timeouts or this long, whichever is less. Nothing it receives then needs an answer; only discarding late packets silently remains. It deliberately shortens the draining period of RFC 9000 section 10.2 where the probe timeout exceeds about 333 ms. 100 ms freed no more memory than 1 s in the 10k campaign. The exact threshold remains uncalibrated.",
+    "tradeoff": "A longer time keeps streams and buffers of ended sessions allocated on slow or overloaded paths; a shorter one answers more late packets with stateless resets.",
+    "trigger": "Recheck after changes to quic.maxDraining, native.closeEndpointLinger, the closing and draining states or a new quinn-proto version.",
+    "workload": "Simulated 5 ms to 2 s one-way paths, 1000 abandoned handshakes at 800 ms one way, and three runs of the 10k mixed campaign on four CPUs with a relaxed warmup check",
+    "environment": "Simulated time on macOS arm64 and a Linux arm64 container, local only; no Windows qualification",
+    "network": "Simulated and loopback only",
+    "confidence": "uncalibrated",
+    "evidence": "vendor/quinn-proto-fork/src/connection/mod.rs",
+    "anchors": [
+      [
+        "vendor/quinn-proto-fork/src/connection/mod.rs",
+        "const MAX_DRAINING: Duration = Duration::from_secs(1);"
+      ]
+    ],
+    "class": "resource"
+  },
+  {
     "id": "wasm.MAX_PINNED_CLIENT_CONFIGS",
     "scope": "wasm",
     "units": "pin sets",

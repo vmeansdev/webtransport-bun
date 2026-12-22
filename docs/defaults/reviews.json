@@ -441,8 +441,8 @@
   },
   "file/vendor/quinn-proto-fork/VENDORED.md": {
     "decision": "no-default",
-    "digest": "fa5a9e77b917cf8ffa39c023fe3a67287dc66ec6577820509343085c233d33e2",
-    "reason": "Record RFC 9000 packet number boundary repair alongside the explicit Bloom sizing correction and compact packet headers."
+    "digest": "b2c2e7500ca7febb8788c5ce050888ff7bf4ff55c2b5bb63412ae770c5a9c434",
+    "reason": "Record the two local connection-state changes and the deliberate RFC 9000 section 10.2 deviation; documentation, no value of its own."
   },
   "file/tools/load/linux-residency.ts": {
     "decision": "no-default",
@@ -576,8 +576,8 @@
   },
   "file/vendor/quinn-proto-fork/src/connection/mod.rs": {
     "decision": "no-default",
-    "digest": "18e7e93a8b37bc706ae8b89e28659934b831afbc19b95fdf52165a17a66e7032",
-    "reason": "Expose the received request delay and sequence together for the deterministic test peer only."
+    "digest": "ba04837cfa204073d3cde679fa8afd3826efe57fc5078479faf31a421f7d627d",
+    "reason": "Arm the Close timer after a closing first packet and bound the draining state of an established connection by MAX_DRAINING, registered as quic.maxDraining."
   },
   "file/crates/native/src/server_accept/stream_create.rs": {
     "decision": "no-default",
@@ -756,8 +756,8 @@
   },
   "file/vendor/quinn-proto-fork/src/tests/mod.rs": {
     "decision": "no-default",
-    "digest": "6324b556a9e57b96b4e1f15ffc8fa4e8c9b2a197da29f733bde478c73419704a",
-    "reason": "vendor/quinn-proto-fork/src/tests/mod.rs: Seed simulated test endpoints for a reproducible forced update, with production randomness and protocol defaults unchanged."
+    "digest": "34994d13ed0b433f66664bf647adacf1fa8421ec7351e814dfbe60a0fd443cc6",
+    "reason": "Add simulated-time tests for the draining bound, abandoned handshakes, unconfirmed closes and a close in the first packet; path delays and windows are fixture values."
   },
   "file/crates/native/src/arm64_allocator.rs": {
     "decision": "no-default",
@@ -2758,5 +2758,10 @@
     "decision": "registered",
     "digest": "a38ece3cef2d1186e94a88af39486d5320cf626792a2c09c574761f22c1ba854",
     "reason": "native.closeEndpointLinger: new 5 s bound on a closed server's endpoint driver, split from closeSocketRelease because 1 s silenced clients that had lost the close."
+  },
+  "id/quic.maxDraining": {
+    "decision": "registered",
+    "digest": "aab51a760e3d4c265859213b6f3a5970f29e78979fe5632a09d48d3cf1af99f1",
+    "reason": "New bound on the draining state: 1 s keeps the discard window longer than any normal reordering while freeing sessions of overloaded paths; Architect and Critic accepted the documented RFC deviation."
   }
 }

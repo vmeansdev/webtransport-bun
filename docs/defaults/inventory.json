@@ -9743,7 +9743,7 @@
     "sha256": "4b2d0aca6789fa39e03d6738e869ea0988cceba210ca34ebb59c15c463e93a04"
   },
   "vendor/quinn-proto-fork/VENDORED.md": {
-    "sha256": "c46ed18f38221eddf203b2119643c53e74be8fd0b9d2c196b8ef97a2b5c21bd9"
+    "sha256": "7d7259e6c7397b9eec037efb57d9c3d86d5a6994e435360586325dfe8353a98f"
   },
   "vendor/quinn-proto-fork/src/bloom_token_log.rs": {
     "sha256": "f5e16fe7dae4333f29ea644928c4d10103146b00b38747aff3d77499c7d986a8",
@@ -9972,7 +9972,7 @@
     ]
   },
   "vendor/quinn-proto-fork/src/connection/mod.rs": {
-    "sha256": "1238c621207581e3f6b1d34d0b35a914a746427b3422bc7d55f8fc3d5ad6c46c",
+    "sha256": "3f9d49f93844df8bb23e8a0ef9b15bfb86ce921b961aab89eca9c22591095a5c",
     "candidates": [
       "path_counter: 0,",
       "zero_rtt_enabled: false,",
@@ -10016,6 +10016,7 @@
       "const MIN_PACKET_SPACE: usize = MAX_HANDSHAKE_OR_0RTT_HEADER_SIZE + 32;",
       "const MAX_HANDSHAKE_OR_0RTT_HEADER_SIZE: usize =",
       "const KEY_UPDATE_MARGIN: u64 = 10_000;",
+      "const MAX_DRAINING: Duration = Duration::from_secs(1);",
       "crate::Endpoint::new(Arc::new(EndpointConfig::default()), None, true, None);"
     ]
   },
@@ -10477,7 +10478,7 @@
     "sha256": "126c72d2c933a8e27cb9264d6d973239fbde78620af7a91b9967a4481ec49599"
   },
   "vendor/quinn-proto-fork/src/tests/mod.rs": {
-    "sha256": "d4208ff2405562bc916221a0e491da890b85f3fcb4c9d228fd6ed713aa981102",
+    "sha256": "93ca14fe305eb83bf79d8ff99e07e6d2d3e29824354e12d42a3a9ed041cc7735",
     "candidates": [
       "let mut pair = Pair::default();",
       "let mut pair = Pair::new(Default::default(), config.clone());",
@@ -10710,7 +10711,11 @@
       "let mut transport_config = TransportConfig::default();",
       "Default::default(),",
       "let mut buf = Vec::with_capacity(server.config().get_max_udp_payload_size() as usize);",
-      "let mut pair = Pair::new(Arc::new(EndpointConfig::default()), server_config);"
+      "let mut pair = Pair::new(Arc::new(EndpointConfig::default()), server_config);",
+      "let mut pair = Pair::default();",
+      "let mut pair = Pair::default();",
+      "let mut pair = Pair::default();",
+      "let mut pair = Pair::default();"
     ]
   },
   "vendor/quinn-proto-fork/src/tests/token.rs": {
