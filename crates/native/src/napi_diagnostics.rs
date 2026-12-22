@@ -1,8 +1,9 @@
 //! Free N-API diagnostic, smoke-test, and memory-release exports.
 
+use crate::napi_error::IntoNapi;
 use crate::{
-    CLIENT_RUNTIME, RUNTIME, client_pool, client_stream, limits, metrics_napi, native_memory,
-    panic_guard, payload_buffer, transport_memory,
+    CLIENT_RUNTIME, RUNTIME, client_pool, client_stream, metrics_napi, native_memory, panic_guard,
+    payload_buffer, transport_memory,
 };
 use napi::{Env, JsObject};
 use napi_derive::napi;
@@ -135,7 +136,7 @@ pub fn native_payload_delivery_mode() -> &'static str {
 pub fn native_transport_windows(
     limits_json: String,
 ) -> napi::Result<metrics_napi::TransportWindowsSnapshot> {
-    let limits = limits::Limits::from_json(&limits_json).map_err(napi::Error::from_reason)?;
+    let limits = crate::options_json::limits_from_json(&limits_json).into_napi()?;
     let policy = transport_memory::TransportMemoryPolicy::from_limits(&limits);
     Ok(metrics_napi::TransportWindowsSnapshot {
         stream_receive_window: policy.stream_receive_window.get() as f64,

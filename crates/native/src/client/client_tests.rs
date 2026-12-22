@@ -749,11 +749,14 @@ fn client_limits_come_from_the_parsed_options_with_the_limits_errors() {
         crate::limits::Limits::default().max_datagram_size
     );
     assert_eq!(
-        parse_client_limits(&json!({ "limits": 5 })).expect_err("not an object"),
+        parse_client_limits(&json!({ "limits": 5 }))
+            .expect_err("not an object")
+            .to_string(),
         "E_INVALID_ARGUMENT: limits must be an object"
     );
     let err = parse_client_limits(&json!({ "limits": { "maxDatagramSize": -1 } }))
-        .expect_err("below the floor");
+        .expect_err("below the floor")
+        .to_string();
     assert!(err.starts_with("E_INVALID_ARGUMENT:"), "{err}");
 }
 

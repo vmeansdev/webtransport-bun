@@ -1,4 +1,6 @@
-//! Parsed limits from createServer options. AGENTS.md defaults.
+//! Session, stream, byte and time limits, their defaults and accepted ranges.
+
+use crate::error::{WtCode, WtError, WtResult};
 
 #[derive(Clone, Debug)]
 pub struct Limits {
@@ -54,8 +56,7 @@ impl Default for Limits {
 
 /// Smallest accepted value of each integer field. Kept in step with
 /// `LIMIT_FLOORS` in `shared/options/limit-ranges.ts`, which rejects first;
-/// this parser refuses the same inputs so a direct addon call cannot have a
-/// value silently replaced either.
+/// [`Limits::validate`] refuses the same values for every other caller.
 const FLOORS: &[(&str, u64)] = &[
     ("maxSessions", 1),
     ("maxHandshakesInFlight", 1),
@@ -66,6 +67,9 @@ const FLOORS: &[(&str, u64)] = &[
     ("maxQueuedBytesGlobal", 0),
     ("maxQueuedBytesPerSession", 0),
     ("maxQueuedBytesPerStream", 1),
+    ("streamReceiveWindow", 1),
+    ("receiveWindow", 1),
+    ("sendWindow", 1),
     ("backpressureTimeoutMs", 100),
     ("handshakeTimeoutMs", 100),
     ("idleTimeoutMs", 1000),
@@ -105,30 +109,14 @@ pub fn quinn_stream_cap(limit: u64) -> u64 {
     limit.min(MAX_STREAMS_PER_SESSION_CEILING) + QUIC_STREAM_HEADROOM
 }
 
-/// An integer field: absent is `None`, present must be an integer within its
-/// floor and (when bounded) ceiling.
-fn integer_field(
-    v: &serde_json::Value,
-    key: &str,
-    floor: u64,
-) -> std::result::Result<Option<u64>, String> {
-    let Some(raw) = v.get(key) else {
-        return Ok(None);
-    };
-    let n = match raw.as_u64() {
-        Some(n) if n >= floor => n,
-        _ => {
-            return Err(format!(
-                "E_INVALID_ARGUMENT: limits.{key} must be an integer >= {floor}, got {raw}"
-            ));
-        }
-    };
-    match ceiling_of(key) {
-        Some(ceiling) if n > ceiling => Err(format!(
-            "E_INVALID_ARGUMENT: limits.{key} must be <= {ceiling}, got {raw}"
-        )),
-        _ => Ok(Some(n)),
-    }
+/// The refusal for a field that is not an integer at or above its floor.
+/// `got` is the value as the caller wrote it.
+pub(crate) fn below_floor(key: &str, got: impl std::fmt::Display) -> WtError {
+    let floor = floor_of(key);
+    WtError::new(
+        WtCode::EInvalidArgument,
+        format!("limits.{key} must be an integer >= {floor}, got {got}"),
+    )
 }
 
 fn floor_of(key: &str) -> u64 {
@@ -139,69 +127,50 @@ fn floor_of(key: &str) -> u64 {
         .unwrap_or(0)
 }
 
-impl Limits {
-    /// Parse a `limits` JSON object. Absent fields keep their defaults; a
-    /// present field that is not an integer at or above its floor is an
-    /// `E_INVALID_ARGUMENT` error rather than a silently substituted value.
-    pub fn from_json(json: &str) -> std::result::Result<Self, String> {
-        let v: serde_json::Value = serde_json::from_str(json)
-            .map_err(|e| format!("E_INVALID_ARGUMENT: limits must be a JSON object: {e}"))?;
-        Self::from_value(&v)
+/// Refuses a value outside the field's floor and (when bounded) ceiling.
+pub(crate) fn check_range(key: &str, value: u64) -> WtResult<()> {
+    if value < floor_of(key) {
+        return Err(below_floor(key, value));
     }
+    match ceiling_of(key) {
+        Some(ceiling) if value > ceiling => Err(WtError::new(
+            WtCode::EInvalidArgument,
+            format!("limits.{key} must be <= {ceiling}, got {value}"),
+        )),
+        _ => Ok(()),
+    }
+}
 
-    /// [`Limits::from_json`] for a value already parsed.
-    pub fn from_value(v: &serde_json::Value) -> std::result::Result<Self, String> {
-        if !v.is_object() {
-            return Err("E_INVALID_ARGUMENT: limits must be an object".to_string());
+impl Limits {
+    /// Refuses a value outside its accepted range, never clamping it.
+    pub fn validate(&self) -> WtResult<()> {
+        let optional = |value: Option<u64>, key| value.map_or(Ok(()), |n| check_range(key, n));
+        for (key, value) in [
+            ("maxSessions", self.max_sessions),
+            ("maxHandshakesInFlight", self.max_handshakes_in_flight),
+            (
+                "maxStreamsPerSessionBidi",
+                self.max_streams_per_session_bidi,
+            ),
+            ("maxStreamsPerSessionUni", self.max_streams_per_session_uni),
+            ("maxStreamsGlobal", self.max_streams_global),
+            ("maxDatagramSize", self.max_datagram_size as u64),
+            ("maxQueuedBytesGlobal", self.max_queued_bytes_global),
+            (
+                "maxQueuedBytesPerSession",
+                self.max_queued_bytes_per_session,
+            ),
+            ("maxQueuedBytesPerStream", self.max_queued_bytes_per_stream),
+            ("backpressureTimeoutMs", self.backpressure_timeout_ms),
+            ("handshakeTimeoutMs", self.handshake_timeout_ms),
+            ("idleTimeoutMs", self.idle_timeout_ms),
+        ] {
+            check_range(key, value)?;
         }
-        let field = |key: &str| integer_field(v, key, floor_of(key));
-        let mut lim = Self::default();
-        if let Some(n) = field("maxSessions")? {
-            lim.max_sessions = n;
-        }
-        if let Some(n) = field("maxHandshakesInFlight")? {
-            lim.max_handshakes_in_flight = n;
-        }
-        if let Some(n) = field("maxStreamsPerSessionBidi")? {
-            lim.max_streams_per_session_bidi = n;
-        }
-        if let Some(n) = field("maxStreamsPerSessionUni")? {
-            lim.max_streams_per_session_uni = n;
-        }
-        if let Some(n) = field("maxStreamsGlobal")? {
-            lim.max_streams_global = n;
-        }
-        if let Some(n) = field("maxDatagramSize")? {
-            lim.max_datagram_size = usize::try_from(n).unwrap_or(usize::MAX);
-        }
-        if let Some(n) = field("maxQueuedBytesGlobal")? {
-            lim.max_queued_bytes_global = n;
-        }
-        if let Some(n) = field("maxQueuedBytesPerSession")? {
-            lim.max_queued_bytes_per_session = n;
-        }
-        if let Some(n) = field("maxQueuedBytesPerStream")? {
-            lim.max_queued_bytes_per_stream = n;
-        }
-        // Explicit QUIC windows: omitted leaves the window derived from the
-        // byte governors; set means a positive integer.
-        lim.stream_receive_window = integer_field(v, "streamReceiveWindow", 1)?;
-        lim.receive_window = integer_field(v, "receiveWindow", 1)?;
-        lim.send_window = integer_field(v, "sendWindow", 1)?;
-        if let Some(n) = field("backpressureTimeoutMs")? {
-            lim.backpressure_timeout_ms = n;
-        }
-        if let Some(n) = field("handshakeTimeoutMs")? {
-            lim.handshake_timeout_ms = n;
-        }
-        if let Some(n) = field("idleTimeoutMs")? {
-            lim.idle_timeout_ms = n;
-        }
-        if let Some(n) = field("keepAliveIntervalMs")? {
-            // 0 means disabled, same as omitting the field.
-            lim.keep_alive_interval_ms = (n > 0).then_some(n);
-        }
-        Ok(lim)
+        optional(self.stream_receive_window, "streamReceiveWindow")?;
+        optional(self.receive_window, "receiveWindow")?;
+        optional(self.send_window, "sendWindow")?;
+        optional(self.keep_alive_interval_ms, "keepAliveIntervalMs")
     }
 
     /// Effective keep-alive interval: clamped to at most idle_timeout/3 so

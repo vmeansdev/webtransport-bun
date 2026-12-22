@@ -1,6 +1,7 @@
 //! Per-IP and per-prefix rate limiting for abuse resistance (P0-D, Phase 3).
 //! P1-5: Stream-open and datagram ingress token buckets.
 
+use crate::error::{WtCode, WtError, WtResult};
 use dashmap::DashMap;
 use once_cell::sync::Lazy;
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
@@ -136,7 +137,7 @@ pub(super) const DEFAULT_STREAMS_BURST: f64 = 400.0;
 pub(super) const DEFAULT_DATAGRAMS_PER_SEC: f64 = 2000.0;
 pub(super) const DEFAULT_DATAGRAMS_BURST: f64 = 5000.0;
 
-/// Parsed rate limit configuration from JS options.
+/// Per-IP admission rates and bursts.
 #[derive(Clone, Debug)]
 pub struct RateLimits {
     pub handshakes_burst_per_ip: u64,
@@ -164,81 +165,27 @@ impl Default for RateLimits {
     }
 }
 
-/// A `*PerSec` rate: absent is `None`; present must be a finite, non-negative
-/// number (fractional rates are fine). NaN would hard-block all traffic and
-/// Infinity would disable the limiter, so neither may slip through.
-pub(super) fn rate_field(
-    v: &serde_json::Value,
-    key: &str,
-) -> std::result::Result<Option<f64>, String> {
-    let Some(raw) = v.get(key) else {
-        return Ok(None);
-    };
-    match raw.as_f64() {
-        Some(n) if n.is_finite() && n >= 0.0 => Ok(Some(n)),
-        _ => Err(format!(
-            "E_INVALID_ARGUMENT: rateLimits.{key} must be >= 0, got {raw}"
-        )),
-    }
-}
-
-/// A burst: absent is `None`; present must be a non-negative integer (a
-/// token count).
-pub(super) fn burst_field(
-    v: &serde_json::Value,
-    key: &str,
-) -> std::result::Result<Option<u64>, String> {
-    let Some(raw) = v.get(key) else {
-        return Ok(None);
-    };
-    raw.as_u64().map(Some).ok_or_else(|| {
-        format!("E_INVALID_ARGUMENT: rateLimits.{key} must be an integer >= 0, got {raw}")
-    })
-}
-
 impl RateLimits {
-    /// Parse a `rateLimits` JSON object. Absent fields keep their defaults; a
-    /// present field outside its range is an `E_INVALID_ARGUMENT` error rather
-    /// than a silently substituted default. The TypeScript layer rejects the
-    /// same inputs first.
-    pub fn from_json(json: &str) -> std::result::Result<Self, String> {
-        let v: serde_json::Value = serde_json::from_str(json)
-            .map_err(|e| format!("E_INVALID_ARGUMENT: rateLimits must be a JSON object: {e}"))?;
-        if !v.is_object() {
-            return Err("E_INVALID_ARGUMENT: rateLimits must be an object".to_string());
-        }
-        let mut rl = Self::default();
-        // Public API: handshakesBurst drives both the per-IP burst and the
-        // token bucket. Compat: handshakesBurstTokens is the fallback.
-        let handshakes_burst = match burst_field(&v, "handshakesBurst")? {
-            Some(n) => Some(n),
-            None => burst_field(&v, "handshakesBurstTokens")?,
-        };
-        if let Some(n) = handshakes_burst {
-            rl.handshakes_burst = n as f64;
-            if v.get("handshakesBurst").is_some() {
-                rl.handshakes_burst_per_ip = n;
+    /// Refuses a rate or bucket size that is not a finite, non-negative
+    /// number: NaN would block all traffic and infinity would disable the
+    /// limiter.
+    pub fn validate(&self) -> WtResult<()> {
+        for (key, value) in [
+            ("handshakesPerSec", self.handshakes_per_sec),
+            ("handshakesBurst", self.handshakes_burst),
+            ("streamsPerSec", self.streams_per_sec),
+            ("streamsBurst", self.streams_burst),
+            ("datagramsPerSec", self.datagrams_per_sec),
+            ("datagramsBurst", self.datagrams_burst),
+        ] {
+            if !(value.is_finite() && value >= 0.0) {
+                return Err(WtError::new(
+                    WtCode::EInvalidArgument,
+                    format!("rateLimits.{key} must be >= 0, got {value}"),
+                ));
             }
         }
-        if let Some(n) = burst_field(&v, "handshakesBurstPerPrefix")? {
-            rl.handshakes_burst_per_prefix = n;
-        }
-        if let Some(n) = rate_field(&v, "handshakesPerSec")? {
-            rl.handshakes_per_sec = n;
-        }
-        if let Some(n) = rate_field(&v, "streamsPerSec")? {
-            rl.streams_per_sec = n;
-        }
-        if let Some(n) = burst_field(&v, "streamsBurst")? {
-            rl.streams_burst = n as f64;
-        }
-        if let Some(n) = rate_field(&v, "datagramsPerSec")? {
-            rl.datagrams_per_sec = n;
-        }
-        if let Some(n) = burst_field(&v, "datagramsBurst")? {
-            rl.datagrams_burst = n as f64;
-        }
-        Ok(rl)
+        Ok(())
     }
 }
 

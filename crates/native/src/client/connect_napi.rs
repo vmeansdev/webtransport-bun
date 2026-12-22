@@ -25,7 +25,7 @@ pub(super) fn parse_connect_request(
 ) -> WtResult<(serde_json::Value, ClientLimits)> {
     super::datagrams::client_datagram_retain_enabled();
     let opts = parse_client_options(opts_json).map_err(WtError::exact)?;
-    let client_limits = parse_client_limits(&opts).map_err(WtError::exact)?;
+    let client_limits = parse_client_limits(&opts)?;
     Ok((opts, client_limits))
 }
 

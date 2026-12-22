@@ -14,6 +14,22 @@ fn unique_ip() -> IpAddr {
 }
 
 #[test]
+fn validate_refuses_a_rate_that_is_not_finite_and_non_negative() {
+    assert!(RateLimits::default().validate().is_ok());
+    for bad in [f64::NAN, f64::INFINITY, -1.0] {
+        let limits = RateLimits {
+            datagrams_per_sec: bad,
+            ..RateLimits::default()
+        };
+        let error = limits.validate().expect_err("a bad rate was accepted");
+        assert_eq!(
+            error.to_string(),
+            format!("E_INVALID_ARGUMENT: rateLimits.datagramsPerSec must be >= 0, got {bad}")
+        );
+    }
+}
+
+#[test]
 fn test_ip_prefix_v4() {
     let ip: IpAddr = "192.168.1.42".parse().unwrap();
     assert_eq!(ip_prefix(ip), "192.168.1.0".parse::<IpAddr>().unwrap());
@@ -130,31 +146,6 @@ fn test_per_server_isolation() {
 // Malformed rates and bursts are refused rather than replaced by defaults:
 // NaN would hard-block all traffic and Infinity would disable the limiter.
 #[test]
-fn test_malformed_rate_limits_are_rejected() {
-    for raw in [
-        r#"{"streamsPerSec": null}"#,
-        r#"{"streamsBurst": -5}"#,
-        r#"{"datagramsPerSec": "not-a-number"}"#,
-        r#"{"handshakesPerSec": -1}"#,
-        r#"{"handshakesBurst": 1.5}"#,
-        r#"{"handshakesBurstPerPrefix": -1}"#,
-        r#"{"datagramsBurst": 2.5}"#,
-        r#"{"handshakesBurstTokens": -3}"#,
-        "not-json",
-        "[]",
-    ] {
-        let err = RateLimits::from_json(raw).expect_err(raw);
-        assert!(
-            err.starts_with("E_INVALID_ARGUMENT: rateLimits"),
-            "{raw}: {err}"
-        );
-    }
-    let ok = RateLimits::from_json(r#"{"streamsPerSec": 123.5, "streamsBurst": 0}"#).unwrap();
-    assert_eq!(ok.streams_per_sec, 123.5); // fractional rates accepted
-    assert_eq!(ok.streams_burst, 0.0);
-}
-
-#[test]
 fn test_cleanup_removes_zero_sessions() {
     let ip = unique_ip();
     let limit = 5u64;
@@ -164,27 +155,6 @@ fn test_cleanup_removes_zero_sessions() {
     // share global token-bucket state and run in parallel.
     cleanup_stale_entries(f64::MAX);
     assert!(!PER_IP_SESSIONS.contains_key(&(1, ip)));
-}
-
-#[test]
-fn test_rate_limits_from_json() {
-    let json = r#"{"handshakesBurst":50,"streamsPerSec":300,"streamsBurst":600,"datagramsPerSec":3000,"datagramsBurst":6000}"#;
-    let rl = RateLimits::from_json(json).unwrap();
-    assert_eq!(rl.handshakes_burst_per_ip, 50);
-    assert!((rl.handshakes_burst - 50.0).abs() < f64::EPSILON);
-    assert!((rl.streams_per_sec - 300.0).abs() < f64::EPSILON);
-    assert!((rl.streams_burst - 600.0).abs() < f64::EPSILON);
-    assert!((rl.datagrams_per_sec - 3000.0).abs() < f64::EPSILON);
-    assert!((rl.datagrams_burst - 6000.0).abs() < f64::EPSILON);
-}
-
-#[test]
-fn test_rate_limits_defaults() {
-    let rl = RateLimits::from_json("{}").unwrap();
-    assert_eq!(rl.handshakes_burst_per_ip, 40);
-    assert!((rl.streams_per_sec - 200.0).abs() < f64::EPSILON);
-    assert!((rl.handshakes_per_sec - 20.0).abs() < f64::EPSILON);
-    assert!((rl.handshakes_burst - 40.0).abs() < f64::EPSILON);
 }
 
 #[test]
@@ -216,29 +186,6 @@ fn test_handshake_token_bucket_refill() {
     set_origin(Instant::now() - std::time::Duration::from_millis(5));
     assert!(try_acquire_handshake(sid, ip, rate, burst));
     cleanup_server_entries(sid);
-}
-
-#[test]
-fn test_handshakes_burst_public_api() {
-    let json = r#"{"handshakesPerSec":50,"handshakesBurst":100}"#;
-    let rl = RateLimits::from_json(json).unwrap();
-    assert!((rl.handshakes_per_sec - 50.0).abs() < f64::EPSILON);
-    assert!((rl.handshakes_burst - 100.0).abs() < f64::EPSILON);
-    assert_eq!(rl.handshakes_burst_per_ip, 100);
-}
-
-#[test]
-fn test_handshakes_burst_compat_fallback() {
-    let json = r#"{"handshakesPerSec":50,"handshakesBurstTokens":80}"#;
-    let rl = RateLimits::from_json(json).unwrap();
-    assert!((rl.handshakes_burst - 80.0).abs() < f64::EPSILON);
-}
-
-#[test]
-fn test_handshakes_burst_public_takes_precedence() {
-    let json = r#"{"handshakesBurst":60,"handshakesBurstTokens":999}"#;
-    let rl = RateLimits::from_json(json).unwrap();
-    assert!((rl.handshakes_burst - 60.0).abs() < f64::EPSILON);
 }
 
 #[test]
@@ -426,9 +373,6 @@ fn test_zero_burst_admits_nothing_in_both_limiters() {
     // Nothing was left counted by the refused attempts.
     assert!(try_acquire_per_ip_session_with_prefix(sid, ip, 1, 1));
     release_per_ip_session(sid, ip);
-    let rl = RateLimits::from_json(r#"{"handshakesBurst":0}"#).unwrap();
-    assert_eq!(rl.handshakes_burst_per_ip, 0);
-    assert_eq!(rl.handshakes_burst, 0.0);
     cleanup_server_entries(sid);
 }
 

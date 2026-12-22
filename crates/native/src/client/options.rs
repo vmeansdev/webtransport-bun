@@ -29,7 +29,7 @@ pub(super) struct ClientTimeouts {
 }
 
 impl ClientTimeouts {
-    /// Reads a `limits` object `Limits::from_value` accepted (or none), so
+    /// Reads a `limits` object `limits_from_value` accepted (or none), so
     /// each present field is already an integer within its range.
     fn from_validated(limits: Option<&serde_json::Value>) -> Self {
         let field = |key: &str| limits.and_then(|l| l.get(key)?.as_u64());
@@ -46,10 +46,10 @@ impl ClientTimeouts {
 
 pub(super) fn parse_client_limits(
     opts: &serde_json::Value,
-) -> std::result::Result<ClientLimits, String> {
+) -> crate::error::WtResult<ClientLimits> {
     let limits = opts.get("limits").map_or_else(
         || Ok(crate::limits::Limits::default()),
-        crate::limits::Limits::from_value,
+        crate::options_json::limits_from_value,
     )?;
     Ok(ClientLimits {
         limits,

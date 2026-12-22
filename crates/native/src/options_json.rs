@@ -4,6 +4,10 @@
 //! another type is refused: read as omitted, it would silently drop what the
 //! caller asked for.
 
+mod limits;
+
+pub(crate) use limits::{limits_from_json, limits_from_value, rate_limits_from_json};
+
 use crate::error::{WtCode, WtError, WtResult};
 use serde_json::Value;
 

@@ -2,7 +2,9 @@
 
 use super::*;
 use crate::error::WtError;
-use crate::options_json::{bool_field, invalid_argument, object_field};
+use crate::options_json::{
+    bool_field, invalid_argument, limits_from_json, object_field, rate_limits_from_json,
+};
 
 pub(super) struct ServerOpts {
     pub(super) congestion_control: crate::client::CongestionControlMode,
@@ -45,9 +47,8 @@ pub(super) fn parse_server_opts(
     let qpack_max_table_capacity = crate::client::parse_qpack_max_table_capacity(&server_opts)?;
     let (sharing, quic_lb) = parse_bind_topology(&server_opts)?;
     let pacer_config = parse_pacer_config(&server_opts)?;
-    let limits = crate::limits::Limits::from_json(limits_json).map_err(WtError::exact)?;
-    let rate_limits =
-        crate::rate_limit::RateLimits::from_json(rate_limits_json).map_err(WtError::exact)?;
+    let limits = limits_from_json(limits_json)?;
+    let rate_limits = rate_limits_from_json(rate_limits_json)?;
     crate::panic_guard::set_panic_log_verbose(debug);
     if sharing != crate::server_spawn::PortSharing::Exclusive && port_u16 == 0 {
         return Err(WtError::exact(
