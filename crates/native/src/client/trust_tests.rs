@@ -142,7 +142,7 @@ async fn a_direct_connect_and_the_vault_refuse_mixed_trust() {
         super::run_connect("https://127.0.0.1:1/", opts.clone(), client),
     )
     .await
-    .map(|connect| connect.map(drop).map_err(|e| napi::Error::from(e).reason));
+    .map(|connect| connect.map(drop).map_err(|e| e.to_string()));
     assert!(
         matches!(&outcome, Ok(Err(reason)) if reason == expected),
         "a connect with mixed trust must be refused, got {outcome:?}"

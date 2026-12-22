@@ -2,6 +2,7 @@
 
 use super::*;
 use crate::error::WtResult;
+use crate::napi_error::{IntoNapi, NapiReturn};
 use crate::promise_napi::SpawnSettled;
 use crate::read_ownership::ReadOwnership;
 use crate::stream_sink::{NativeStreamSinkOptions, StreamSinkOpenInfo, StreamSinkStatsSnapshot};
@@ -215,18 +216,18 @@ impl ClientBidiStreamHandle {
     /// `writable.abort()` requires. Callers tearing down the whole stream
     /// call `stop_sending` as well, or `dispose`.
     #[napi]
-    pub fn reset(&self, code: u32) -> WtResult<()> {
-        self.reset_inner(code)
+    pub fn reset(&self, code: u32) -> NapiReturn<()> {
+        self.reset_inner(code).into_napi()
     }
 
     #[napi]
-    pub fn stop_sending(&self, code: u32) -> WtResult<()> {
-        self.stop_sending_inner(code)
+    pub fn stop_sending(&self, code: u32) -> NapiReturn<()> {
+        self.stop_sending_inner(code).into_napi()
     }
 
     #[napi]
-    pub fn finish(&self) -> WtResult<()> {
-        self.finish_inner()
+    pub fn finish(&self) -> NapiReturn<()> {
+        self.finish_inner().into_napi()
     }
 
     #[napi(ts_return_type = "Promise<string | null>")]
@@ -238,7 +239,7 @@ impl ClientBidiStreamHandle {
     }
 
     #[napi]
-    pub fn dispose(&self) -> WtResult<()> {
+    pub fn dispose(&self) -> NapiReturn<()> {
         self.dispose_now();
         Ok(())
     }
@@ -246,15 +247,15 @@ impl ClientBidiStreamHandle {
 
 /// A read's resolve value: the payload, null at the end, or the error code.
 /// Reads never reject.
-pub(super) fn read_outcome<T>(result: Result<Option<T>>) -> Option<Either<T, String>> {
+pub(super) fn read_outcome<T>(result: WtResult<Option<T>>) -> Option<Either<T, String>> {
     match result {
         Ok(Some(value)) => Some(Either::A(value)),
         Ok(None) => None,
-        Err(error) => Some(Either::B(error.reason)),
+        Err(error) => Some(Either::B(error.to_string())),
     }
 }
 
 /// A write's or finish's resolve value: null on success, else the error code.
-pub(super) fn error_reason(result: Result<()>) -> Option<String> {
-    result.err().map(|error| error.reason)
+pub(super) fn error_reason(result: WtResult<()>) -> Option<String> {
+    result.err().map(|error| error.to_string())
 }

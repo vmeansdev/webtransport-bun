@@ -109,9 +109,9 @@ async fn server_handle_for_test_covers_tls_close_and_snapshots() {
         .await
         .expect_err("a closed server refuses rotation");
     assert!(
-        after_close.reason.starts_with("E_SESSION_CLOSED"),
+        after_close.to_string().starts_with("E_SESSION_CLOSED"),
         "a closed server refuses rotation: {}",
-        after_close.reason
+        after_close
     );
 }
 
@@ -238,7 +238,8 @@ fn a_diagnostics_control_refusal_carries_one_internal_code() {
     let err = super::send_path_diagnostics_control(Some("no such phase"))
         .expect_err("an unknown phase is refused");
     assert_eq!(
-        err.reason, "E_INTERNAL: codeless: unknown native diagnostic phase",
+        err.to_string(),
+        "E_INTERNAL: codeless: unknown native diagnostic phase",
         "the refusal must carry exactly one code"
     );
 }
@@ -466,12 +467,14 @@ async fn a_teardown_takes_back_a_closing_servers_callbacks_without_closing_it_ag
 #[tokio::test]
 async fn failed_close_start_rejects_the_returned_promise() {
     let (tx, rx) = tokio::sync::oneshot::channel();
-    let begun: napi::Result<std::future::Ready<Option<String>>> =
-        Err(napi::Error::from_reason("E_INTERNAL: begin failed"));
+    let begun: crate::error::WtResult<std::future::Ready<Option<String>>> =
+        Err(crate::error::WtError::exact("E_INTERNAL: begin failed"));
     let promise = super::ops::finish_close(
         &tokio::runtime::Handle::current(),
         begun,
-        Ok((42, move |result: napi::Result<()>| tx.send(result).unwrap())),
+        Ok((42, move |result: crate::error::WtResult<()>| {
+            tx.send(result).unwrap()
+        })),
     )
     .unwrap();
     assert_eq!(promise, 42);
@@ -481,7 +484,7 @@ async fn failed_close_start_rejects_the_returned_promise() {
             .unwrap()
             .unwrap()
             .unwrap_err()
-            .reason,
+            .to_string(),
         "E_INTERNAL: begin failed"
     );
 }
@@ -489,7 +492,7 @@ async fn failed_close_start_rejects_the_returned_promise() {
 #[tokio::test]
 async fn failed_close_promise_still_runs_the_drain() {
     let (tx, rx) = tokio::sync::oneshot::channel();
-    type Settle = fn(napi::Result<()>);
+    type Settle = fn(crate::error::WtResult<()>);
     let made: napi::Result<((), Settle)> = Err(napi::Error::from_reason("promise unavailable"));
     let error = super::ops::finish_close(
         &tokio::runtime::Handle::current(),

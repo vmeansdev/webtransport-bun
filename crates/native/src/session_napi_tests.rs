@@ -28,8 +28,8 @@ fn client_ops() -> &'static str {
 // A public Promise and an internal JsObject helper both return Result<JsObject>.
 // Keep even synchronous aliases explicit: a new method must receive a verdict.
 type Contract = (&'static str, &'static str, &'static str, &'static str);
-const STATS: &str = "WtResult<Option<crate::metrics::QuicConnectionStats>>";
-const METRICS: &str = "WtResult<crate::metrics::SessionMetricsSnapshot>";
+const STATS: &str = "NapiReturn<Option<crate::metrics::QuicConnectionStats>>";
+const METRICS: &str = "NapiReturn<crate::metrics::SessionMetricsSnapshot>";
 const OBJECT: &str = "Result<JsObject>";
 
 #[rustfmt::skip]
@@ -42,9 +42,9 @@ const SERVER: &[Contract] = &[
     ("accepted_0rtt", "bool", "self.has_0rtt", ""),
     ("handshake_confirmed", "bool", "", "?.get zero_rtt"),
     ("connection_stats", STATS, "self.connection_stats_impl", ""),
-    ("close", "WtResult<()>", "self.close_impl", ""),
-    ("drain", "WtResult<()>", "", "drain_session"),
-    ("go_away", "WtResult<()>", "", "send_goaway"),
+    ("close", "NapiReturn<()>", "self.close_impl", ""),
+    ("drain", "NapiReturn<()>", "", "drain_session"),
+    ("go_away", "NapiReturn<()>", "", "send_goaway"),
     ("try_send_datagram", "Option<String>", "", "?.err try_send_datagram_for_session refusal.code"),
     ("enable_bidi_discard", "", "", "enable_bidi_discard"),
     ("enable_uni_discard", "", "", "enable_uni_discard"),
@@ -76,8 +76,8 @@ const HELPERS: &[Contract] = &[
     ("send_datagram_batch_impl", OBJECT, "self.spawn_counted", "batch_charge data.iter item.len begin_datagram_batch prepare_batch Datagram { return new refusal.code await send_datagram_batch_for_session }"),
     ("discard_count_impl", OBJECT, "self.spawn_on_runtime", "kind { await op }"),
     ("connection_stats_impl", STATS, "", "return quic_stats_from_conn"),
-    ("close_impl", "WtResult<()>", "", "close_session"),
-    ("metrics_snapshot_impl", METRICS, "", "catch_panic session_metrics_for_handle"),
+    ("close_impl", "NapiReturn<()>", "", "close_session"),
+    ("metrics_snapshot_impl", METRICS, "", "?.into_napi catch_panic session_metrics_for_handle"),
 ];
 
 #[rustfmt::skip]
@@ -125,7 +125,7 @@ fn changed(source: &str, from: &str, to: &str) -> String {
 #[test]
 fn rejects_new_alias_methods_and_changed_sync_signatures() {
     let added = format!(
-        "{API}\n#[napi] impl SessionHandle {{ #[napi] pub fn hidden(&self) -> WtResult<JsObject> {{ unreachable!() }} }}"
+        "{API}\n#[napi] impl SessionHandle {{ #[napi] pub fn hidden(&self) -> NapiReturn<JsObject> {{ unreachable!() }} }}"
     );
     assert_eq!(
         routes::inspect(&added, SERVER, true, false),
@@ -148,8 +148,8 @@ fn rejects_new_alias_methods_and_changed_sync_signatures() {
             "close: receiver or async signature",
         ),
         (
-            "fn drain(&self) -> WtResult<()>",
-            "fn drain(&self) -> WtResult<JsObject>",
+            "fn drain(&self) -> NapiReturn<()>",
+            "fn drain(&self) -> NapiReturn<JsObject>",
             "drain: Rust output",
         ),
         (

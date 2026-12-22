@@ -13,6 +13,8 @@ use std::future::Future;
 use std::marker::PhantomData;
 use std::sync::{Arc, Mutex, PoisonError};
 
+use crate::error::WtResult;
+use crate::napi_error::IntoNapi;
 use napi::bindgen_prelude::ToNapiValue;
 use napi::sys::{napi_env, napi_threadsafe_function};
 use napi::{Env, JsError, JsObject, JsUnknown, NapiRaw, NapiValue, Result};
@@ -27,8 +29,8 @@ pub(crate) struct Settle<T: ToNapiValue + Send + 'static = ()> {
 }
 
 impl<T: ToNapiValue + Send + 'static> Settle<T> {
-    pub(crate) fn settle(mut self, outcome: Result<T>) {
-        self.send(outcome);
+    pub(crate) fn settle(mut self, outcome: WtResult<T>) {
+        self.send(outcome.into_napi());
     }
 
     /// False when the promise was already rejected because no settling
@@ -113,14 +115,14 @@ pub(crate) trait SpawnSettled {
     fn spawn_settled<T, F>(&self, unsettled: &'static str, fut: F) -> Result<JsObject>
     where
         T: ToNapiValue + Send + 'static,
-        F: Future<Output = Result<T>> + Send + 'static;
+        F: Future<Output = WtResult<T>> + Send + 'static;
 }
 
 impl SpawnSettled for Env {
     fn spawn_settled<T, F>(&self, unsettled: &'static str, fut: F) -> Result<JsObject>
     where
         T: ToNapiValue + Send + 'static,
-        F: Future<Output = Result<T>> + Send + 'static,
+        F: Future<Output = WtResult<T>> + Send + 'static,
     {
         let (promise, settle) = promise(self, unsettled)?;
         if settle.is_live() {

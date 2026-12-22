@@ -2,8 +2,8 @@
 
 use super::{ClientLinePlace, ClientMetrics, ClientSendLine, SessionTransport, until_ended};
 use crate::datagram_batch::DATAGRAM_BATCH_MAX;
+use crate::error::{WtError, WtResult};
 use crate::session::SendRefusal;
-use napi::Result;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use tokio::sync::{Mutex as TokioMutex, Notify, mpsc, watch};
@@ -105,21 +105,21 @@ impl ClientDatagramSendState {
         bytes: Vec<u8>,
         deadline: tokio::time::Instant,
         place: Option<&ClientLinePlace>,
-    ) -> Result<()> {
+    ) -> WtResult<()> {
         if let Some(place) = place
             && !place.wait_turn(deadline).await
         {
             return Err(self.backpressure_timeout());
         }
         if self.closed.load(Ordering::Relaxed) {
-            return Err(napi::Error::from_reason("E_SESSION_CLOSED"));
+            return Err(WtError::exact("E_SESSION_CLOSED"));
         }
         if self.is_oversized(bytes.len()) {
-            return Err(napi::Error::from_reason("E_QUEUE_FULL"));
+            return Err(WtError::exact("E_QUEUE_FULL"));
         }
         let sz = bytes.len() as u64;
         if !try_reserve_client_queued_bytes(&self.client_metrics, self.datagram_budget_bytes, sz) {
-            return Err(napi::Error::from_reason("E_QUEUE_FULL"));
+            return Err(WtError::exact("E_QUEUE_FULL"));
         }
         // The queued-byte reservation now counts these bytes.
         if let Some(place) = place {
@@ -132,7 +132,7 @@ impl ClientDatagramSendState {
                     .queued_bytes
                     .fetch_sub(sz, Ordering::Relaxed);
                 crate::report_channel_failure("client datagram enqueue");
-                Err(napi::Error::from_reason("E_SESSION_CLOSED"))
+                Err(WtError::exact("E_SESSION_CLOSED"))
             }
             Err(_elapsed) => {
                 self.client_metrics
@@ -152,12 +152,12 @@ impl ClientDatagramSendState {
                 .is_some_and(|path| len > path)
     }
 
-    fn backpressure_timeout(&self) -> napi::Error {
+    fn backpressure_timeout(&self) -> WtError {
         self.client_metrics
             .log(crate::client_log::ClientLogEvent::BackpressureTimeout(
                 crate::client_log::BackpressureOp::DatagramSend,
             ));
-        napi::Error::from_reason("E_BACKPRESSURE_TIMEOUT")
+        WtError::exact("E_BACKPRESSURE_TIMEOUT")
     }
 
     /// The non-parking twin of [`send_one`](Self::send_one).

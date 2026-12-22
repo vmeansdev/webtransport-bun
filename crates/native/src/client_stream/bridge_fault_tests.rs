@@ -56,7 +56,7 @@ async fn a_bridged_bidi_read_reports_the_peer_reset_the_bridge_recorded() {
         .await
         .err()
         .expect("a bridged read must not take a reset for the end of the data");
-    assert_eq!(err.reason, StreamFault::PeerReset(42).message());
+    assert_eq!(err.to_string(), StreamFault::PeerReset(42).message());
 }
 
 fn receive_budget(stream_queued: &Arc<AtomicU64>) -> StreamBudget {
@@ -132,7 +132,7 @@ async fn a_bridge_started_under_a_stop_gives_its_queued_reservations_back_at_onc
     handle.stop_sending_inner(9).expect("stop sending");
     let err = install_read_bridge(handle.read_bridge_slots(), parts)
         .expect_err("a bridge started under a stop must not be installed");
-    assert_eq!(err.reason, "E_STREAM_RESET");
+    assert_eq!(err.to_string(), "E_STREAM_RESET");
     until("the queued chunks give their reservations back", || {
         stream_queued.load(Ordering::Acquire) == 0
             && session.queued_bytes.load(Ordering::Acquire) == 0
@@ -142,7 +142,11 @@ async fn a_bridge_started_under_a_stop_gives_its_queued_reservations_back_at_onc
         .await
         .err()
         .expect("a read after the stop rejects");
-    assert!(err.reason.starts_with("E_STREAM_RESET"), "{}", err.reason);
+    assert!(
+        err.to_string().starts_with("E_STREAM_RESET"),
+        "{}",
+        err.to_string()
+    );
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -175,7 +179,7 @@ async fn a_first_write_racing_dispose_starts_no_bridge_on_the_disposed_handle() 
     };
     writer.join().expect("writer thread");
     let err = result.expect_err("a write raced into a disposed handle");
-    assert_eq!(err.reason, "E_STREAM_RESET");
+    assert_eq!(err.to_string(), "E_STREAM_RESET");
     assert!(
         handle.write_tx.lock().unwrap().is_none(),
         "a disposed handle holds a write bridge"

@@ -1,7 +1,7 @@
 //! Budget-tracked StreamChunk and zero-copy CoalescedChunks N-API delivery.
 
 use super::*;
-use napi::Result;
+use napi::sys;
 use std::mem::MaybeUninit;
 use std::sync::Mutex;
 
@@ -272,7 +272,7 @@ impl napi::bindgen_prelude::TypeName for CoalescedChunks {
 
 #[expect(unsafe_code, reason = "ToNapiValue is an unsafe trait method")]
 impl napi::bindgen_prelude::ToNapiValue for CoalescedChunks {
-    unsafe fn to_napi_value(env: napi::sys::napi_env, val: Self) -> Result<napi::sys::napi_value> {
+    unsafe fn to_napi_value(env: sys::napi_env, val: Self) -> napi::Result<sys::napi_value> {
         use crate::payload_buffer::{
             PayloadDeliveryPlan, empty_payload_value, engine_owned_arraybuffer,
             engine_owned_buffer, external_payload_to_napi_value, payload_delivery_mode,

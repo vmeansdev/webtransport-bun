@@ -255,7 +255,7 @@ where
 pub(crate) async fn discard_bidi_streams_for_session(
     id: &str,
     timeout: Option<Duration>,
-) -> Result<Option<u64>> {
+) -> WtResult<Option<u64>> {
     let deadline = timeout.map(|limit| Instant::now() + limit);
     let Some(state) = session_registry::enable_bidi_discard(id) else {
         return Ok(None);
@@ -278,7 +278,7 @@ pub(crate) async fn discard_bidi_streams_for_session(
 pub(crate) async fn discard_uni_streams_for_session(
     id: &str,
     timeout: Option<Duration>,
-) -> Result<Option<u64>> {
+) -> WtResult<Option<u64>> {
     let deadline = timeout.map(|limit| Instant::now() + limit);
     let Some(state) = session_registry::enable_uni_discard(id) else {
         return Ok(None);

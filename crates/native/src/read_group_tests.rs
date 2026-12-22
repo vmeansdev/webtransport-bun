@@ -1,6 +1,6 @@
 use super::*;
 
-fn data(len: usize) -> Result<Option<FeedChunk>> {
+fn data(len: usize) -> crate::error::WtResult<Option<FeedChunk>> {
     Ok(Some(FeedChunk::Batch(CoalescedChunks::for_tests(vec![
         7u8;
         len
@@ -65,7 +65,7 @@ async fn feeder_forwards_the_error_code_and_stops() {
     let mut calls = 0;
     run_feeder(shared.clone(), 1, || {
         calls += 1;
-        async { Err(napi::Error::from_reason("E_STREAM_RESET")) }
+        async { Err(crate::error::WtError::exact("E_STREAM_RESET")) }
     })
     .await;
     assert_eq!(calls, 1);

@@ -1,9 +1,8 @@
 //! ClientBidiStreamHandle write, lazy write-bridge spawn, reset, and finish paths.
 
 use super::*;
-use crate::error::WtResult;
+use crate::error::{WtError, WtResult};
 use crate::stream_fault::StreamFault;
-use napi::Result;
 use std::sync::Arc;
 use std::sync::atomic::Ordering;
 use tokio::sync::{mpsc, oneshot};
@@ -27,25 +26,25 @@ impl BidiStreamCore {
         send.or_else(|| self.budget.lock().ok()?.installed().cloned())
     }
 
-    pub(super) fn ensure_write_tx(&self) -> Result<mpsc::Sender<StreamCmd>> {
+    pub(super) fn ensure_write_tx(&self) -> WtResult<mpsc::Sender<StreamCmd>> {
         let mut tx_guard = self
             .write_tx
             .lock()
-            .map_err(|_| napi::Error::from_reason("E_INTERNAL: stream write lock poisoned"))?;
+            .map_err(|_| WtError::exact("E_INTERNAL: stream write lock poisoned"))?;
         if let Some(tx) = tx_guard.as_ref() {
             return Ok(tx.clone());
         }
         let taken = self
             .lazy_send_stream
             .lock()
-            .map_err(|_| napi::Error::from_reason("E_INTERNAL: lazy stream lock poisoned"))?
+            .map_err(|_| WtError::exact("E_INTERNAL: lazy stream lock poisoned"))?
             .take();
         let Some(send_stream) = taken else {
             // The idle watcher may have ended the half on the peer's
             // STOP_SENDING; it records why before it takes the stream.
             return Err(match self.write_state().and_then(|state| state.fault()) {
-                Some(fault) => fault.into_napi(),
-                None => napi::Error::from_reason("E_STREAM_RESET"),
+                Some(fault) => fault.into_error(),
+                None => WtError::exact("E_STREAM_RESET"),
             });
         };
         self.end_idle_send_watch();
@@ -65,7 +64,7 @@ impl BidiStreamCore {
     /// Handle one ordered load/evidence bidi probe without crossing the N-API
     /// stream-wrapper boundary. The public stream methods remain unchanged;
     /// this helper is only used by the internal native probe harness.
-    pub(crate) async fn handle_native_probe(&self) -> Result<()> {
+    pub(crate) async fn handle_native_probe(&self) -> WtResult<()> {
         let result = async {
             let payload = probe::request(|| self.read_deferred_direct(), false).await?;
             if payload.starts_with(b"probe:bidi-reset:") {
@@ -89,7 +88,7 @@ impl BidiStreamCore {
         self.read_hold.release();
     }
 
-    pub(super) async fn write_bytes(&self, bytes: Vec<u8>) -> Result<()> {
+    pub(super) async fn write_bytes(&self, bytes: Vec<u8>) -> WtResult<()> {
         let _probe_method = await_probe::enter(&await_probe::WRITE_METHOD);
         // A finished/reset stream never accepts more data: reject deterministically
         // rather than letting a late write race into the channel behind the FIN.
@@ -99,7 +98,7 @@ impl BidiStreamCore {
         if let Ok(slot) = self.write_error_slot.lock()
             && let Some(fault) = slot.as_ref().and_then(|state| state.fault())
         {
-            return Err(fault.into_napi());
+            return Err(fault.into_error());
         }
         if bytes.is_empty() {
             return Ok(());
@@ -113,7 +112,7 @@ impl BidiStreamCore {
             let mut guard = self
                 .send_budget
                 .lock()
-                .map_err(|_| napi::Error::from_reason("E_INTERNAL: send budget lock poisoned"))?;
+                .map_err(|_| WtError::exact("E_INTERNAL: send budget lock poisoned"))?;
             if guard.is_none() {
                 *guard = recv.as_ref().map(StreamBudget::for_send);
             }
@@ -171,7 +170,7 @@ impl BidiStreamCore {
         Ok(())
     }
 
-    pub(crate) async fn finish_wait_inner(&self) -> Result<()> {
+    pub(crate) async fn finish_wait_inner(&self) -> WtResult<()> {
         let _probe_method = await_probe::enter(&await_probe::FINISH_METHOD);
         self.finished.store(true, Ordering::Release);
         self.wake_waiting_writes();
@@ -203,7 +202,7 @@ impl BidiStreamCore {
         }
         match done_rx.await {
             Ok(Ok(())) => Ok(()),
-            Ok(Err(fault)) => Err(fault.into_napi()),
+            Ok(Err(fault)) => Err(fault.into_error()),
             // Queue drain can drop the reply after recording STOP_SENDING or closure.
             Err(_) => Err(ended_half_error(Some(&state))),
         }

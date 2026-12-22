@@ -2,10 +2,10 @@
 
 use super::bridge_end::Abandoned;
 use super::*;
+use crate::error::{WtError, WtResult};
 use crate::panic_guard::{panic_owner, panic_point};
 use crate::read_ownership::ReadOwnershipState;
 use crate::stream_fault::StreamFault;
-use napi::Result;
 use std::sync::{Arc, Mutex};
 use tokio::sync::{OwnedSemaphorePermit, mpsc, oneshot};
 
@@ -160,11 +160,11 @@ pub(super) fn spawn_recv_bridge_on_with_permit(
 /// `E_STREAM_RESET`. Any other owner leaves the read on the bridge path as
 /// before: a live bridge serves it, a finished half reports its end, and a
 /// sink-owned half is reported by the caller.
-pub(super) fn bridge_claim_refused(state: ReadOwnershipState) -> Result<()> {
+pub(super) fn bridge_claim_refused(state: ReadOwnershipState) -> WtResult<()> {
     match state {
-        // Raw napi::Error: sink codes are outside the WtCode table and the
+        // Raw WtError: sink codes are outside the WtCode table and the
         // read methods resolve the reason verbatim.
-        ReadOwnershipState::DirectReadActive => Err(napi::Error::from_reason("E_SINK_READ_ACTIVE")),
+        ReadOwnershipState::DirectReadActive => Err(WtError::exact("E_SINK_READ_ACTIVE")),
         ReadOwnershipState::Deferred
         | ReadOwnershipState::Bridged
         | ReadOwnershipState::Sink

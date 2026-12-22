@@ -5,7 +5,7 @@ use super::*;
 
 /// Both halves of a parking send in one call, for tests that need no call order.
 #[cfg(test)]
-pub(crate) async fn send_datagram_for_session(id: &str, bytes: &[u8]) -> Result<()> {
+pub(crate) async fn send_datagram_for_session(id: &str, bytes: &[u8]) -> WtResult<()> {
     begin_datagram_send(id, bytes).finish(bytes).await
 }
 
@@ -67,10 +67,10 @@ pub(crate) fn begin_datagram_send(id: &str, bytes: &[u8]) -> DatagramSend {
 }
 
 impl DatagramSend {
-    pub(crate) async fn finish(self, bytes: &[u8]) -> Result<()> {
+    pub(crate) async fn finish(self, bytes: &[u8]) -> WtResult<()> {
         match self {
             Self::Settled(Ok(())) => Ok(()),
-            Self::Settled(Err(refusal)) => Err(napi::Error::from_reason(refusal.code())),
+            Self::Settled(Err(refusal)) => Err(WtError::exact(refusal.code())),
             Self::Parked(parked) => {
                 let ParkedDatagramSend {
                     state,
@@ -142,7 +142,7 @@ pub(crate) async fn send_datagram_batch_for_session(
         async move {
             send_datagram_on_state(state, &bytes, deadline, place)
                 .await
-                .map_err(|err| err.reason)
+                .map_err(|err| err.to_string())
         }
     })
     .await
@@ -187,7 +187,7 @@ async fn send_datagram_on_state(
     bytes: &[u8],
     deadline: Instant,
     place: Option<&session_registry::SendLinePlace>,
-) -> Result<()> {
+) -> WtResult<()> {
     let session_registry::DatagramSendState {
         conn,
         metrics,
@@ -197,7 +197,7 @@ async fn send_datagram_on_state(
     } = state;
     let sz = bytes.len();
     if sz > limits.max_datagram_size {
-        return Err(napi::Error::from_reason("E_QUEUE_FULL"));
+        return Err(WtError::exact("E_QUEUE_FULL"));
     }
     let sz_u64 = sz as u64;
     session_registry::reserve_datagram_capacity(state.capacity(), sz_u64, deadline, place, || {
@@ -205,20 +205,16 @@ async fn send_datagram_on_state(
     })
     .await
     .map_err(|err| match err {
-        session_registry::DatagramCapacityError::Closed => {
-            napi::Error::from_reason("E_SESSION_CLOSED")
-        }
+        session_registry::DatagramCapacityError::Closed => WtError::exact("E_SESSION_CLOSED"),
         session_registry::DatagramCapacityError::Timeout => {
-            napi::Error::from_reason("E_BACKPRESSURE_TIMEOUT")
+            WtError::exact("E_BACKPRESSURE_TIMEOUT")
         }
-        session_registry::DatagramCapacityError::QueueFull => {
-            napi::Error::from_reason("E_QUEUE_FULL")
-        }
+        session_registry::DatagramCapacityError::QueueFull => WtError::exact("E_QUEUE_FULL"),
     })?;
     let start = std::time::Instant::now();
     let result = conn
         .send_datagram(bytes)
-        .map_err(|error| napi::Error::from_reason(SendRefusal::from_transport(&error).code()));
+        .map_err(|error| WtError::exact(SendRefusal::from_transport(&error).code()));
     metrics.release_datagram_capacity(sm, sz_u64);
     result?;
     metrics.datagram_enqueue_histogram.observe(start.elapsed());

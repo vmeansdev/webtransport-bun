@@ -2,7 +2,8 @@
 
 use super::bidi_handle::{STREAM_UNSETTLED, error_reason};
 use super::*;
-use crate::error::WtResult;
+use crate::error::{WtError, WtResult};
+use crate::napi_error::NapiReturn;
 use crate::promise_napi::SpawnSettled;
 use crate::stream_fault::StreamFault;
 use napi::{Env, JsObject, Result};
@@ -150,7 +151,7 @@ impl ClientUniSendHandle {
     }
 
     #[napi]
-    pub fn reset(&self, code: u32) -> WtResult<()> {
+    pub fn reset(&self, code: u32) -> NapiReturn<()> {
         self.finished.store(true, Ordering::Release);
         // Out of band: the bridge may be parked in write_all with a full queue.
         self.write_error_slot.abort(code);
@@ -158,7 +159,7 @@ impl ClientUniSendHandle {
     }
 
     #[napi]
-    pub fn finish(&self) -> WtResult<()> {
+    pub fn finish(&self) -> NapiReturn<()> {
         self.end_half();
         let tx = self
             .write_tx
@@ -190,7 +191,7 @@ impl ClientUniSendHandle {
     /// finalization may be delayed by the JS runtime, so stream wrappers call
     /// this during deterministic teardown instead of relying on GC.
     #[napi]
-    pub fn dispose(&self) -> WtResult<()> {
+    pub fn dispose(&self) -> NapiReturn<()> {
         self.dispose_resources();
         self.release_live_counter();
         Ok(())
@@ -198,20 +199,20 @@ impl ClientUniSendHandle {
 }
 
 impl UniSendCore {
-    pub(crate) async fn write_bytes(&self, bytes: Vec<u8>) -> Result<()> {
+    pub(crate) async fn write_bytes(&self, bytes: Vec<u8>) -> WtResult<()> {
         if self.finished.load(Ordering::Acquire) {
             return Err(ended_half_error(Some(&self.write_error_slot)));
         }
         if let Some(fault) = self.write_error_slot.fault() {
-            return Err(fault.into_napi());
+            return Err(fault.into_error());
         }
         let tx = self
             .write_tx
             .lock()
-            .map_err(|_| napi::Error::from_reason("E_INTERNAL: stream write lock poisoned"))?
+            .map_err(|_| WtError::exact("E_INTERNAL: stream write lock poisoned"))?
             .as_ref()
             .cloned()
-            .ok_or_else(|| napi::Error::from_reason("E_STREAM_RESET"))?;
+            .ok_or_else(|| WtError::exact("E_STREAM_RESET"))?;
         if bytes.is_empty() {
             return Ok(());
         }
@@ -224,16 +225,16 @@ impl UniSendCore {
         admit_write(target, bytes).await
     }
 
-    pub(crate) async fn finish_wait_inner(&self) -> Result<()> {
+    pub(crate) async fn finish_wait_inner(&self) -> WtResult<()> {
         let _probe_method = await_probe::enter(&await_probe::FINISH_METHOD);
         self.end_half();
         let tx = self
             .write_tx
             .lock()
-            .map_err(|_| napi::Error::from_reason("E_INTERNAL: stream write lock poisoned"))?
+            .map_err(|_| WtError::exact("E_INTERNAL: stream write lock poisoned"))?
             .as_ref()
             .cloned()
-            .ok_or_else(|| napi::Error::from_reason("E_STREAM_RESET"))?;
+            .ok_or_else(|| WtError::exact("E_STREAM_RESET"))?;
         let deadline = admission_deadline(self.budget.as_ref());
         let state = &self.write_error_slot;
         let target = WriteTarget {
@@ -260,7 +261,7 @@ impl UniSendCore {
         }
         match done_rx.await {
             Ok(Ok(())) => Ok(()),
-            Ok(Err(fault)) => Err(fault.into_napi()),
+            Ok(Err(fault)) => Err(fault.into_error()),
             // Queue drain can drop the reply after recording STOP_SENDING or closure.
             Err(_) => Err(ended_half_error(Some(state))),
         }

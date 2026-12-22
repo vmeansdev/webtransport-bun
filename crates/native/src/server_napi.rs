@@ -1,4 +1,5 @@
 //! NAPI bindings for ServerHandle. Risk-module coverage floors target `server.rs` logic.
+use crate::napi_error::{IntoNapi, NapiReturn};
 use napi::bindgen_prelude::Uint8Array;
 use napi::{Env, JsFunction, JsObject, Result};
 use napi_derive::napi;
@@ -82,9 +83,8 @@ impl ServerHandle {
     }
 
     #[napi]
-    pub fn tls_snapshot(&self) -> WtResult<crate::metrics::ServerTlsSnapshot> {
-        self.with_state(|s| tls_snapshot_from_state(s))
-            .map_err(wt_from_reason)
+    pub fn tls_snapshot(&self) -> NapiReturn<crate::metrics::ServerTlsSnapshot> {
+        self.with_state(|s| tls_snapshot_from_state(s)).into_napi()
     }
 
     #[napi(ts_return_type = "Promise<void>")]
@@ -220,11 +220,11 @@ impl ServerHandle {
     // Keep Result visible to the napi macro: an opaque type alias serializes
     // Err as a returned JS Error value instead of throwing at this boundary.
     pub fn send_path_diagnostics(&self, phase: Option<String>) -> napi::Result<String> {
-        panic_guard::catch_panic(|| send_path_diagnostics_control(phase.as_deref()))
+        panic_guard::catch_panic(|| send_path_diagnostics_control(phase.as_deref())).into_napi()
     }
 
     #[napi]
-    pub fn metrics_snapshot(&self) -> WtResult<crate::metrics::ServerMetricsSnapshot> {
+    pub fn metrics_snapshot(&self) -> NapiReturn<crate::metrics::ServerMetricsSnapshot> {
         self.metrics_snapshot_impl()
     }
 }
@@ -278,7 +278,7 @@ impl ServerHandle {
 }
 
 /// The control's errors are codeless text, so they take the code here, once.
-fn send_path_diagnostics_control(phase: Option<&str>) -> napi::Result<String> {
+fn send_path_diagnostics_control(phase: Option<&str>) -> WtResult<String> {
     crate::send_path_diagnostics::control(phase)
         .map_err(|message| crate::error::from_code(crate::error::WtCode::EInternal, message))
 }

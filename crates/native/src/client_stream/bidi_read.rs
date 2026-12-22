@@ -2,7 +2,7 @@
 
 use super::read_single::{self, ReadHandle};
 use super::*;
-use napi::Result;
+use crate::error::WtResult;
 
 impl ReadHandle for BidiStreamCore {
     fn direct_ctx(&self) -> DirectReadCtx<'_> {
@@ -27,7 +27,7 @@ impl ReadHandle for BidiStreamCore {
         }
     }
 
-    fn ensure_bridge(&self) -> impl std::future::Future<Output = Result<()>> + Send {
+    fn ensure_bridge(&self) -> impl std::future::Future<Output = WtResult<()>> + Send {
         self.ensure_deferred_read_bridge()
     }
 
@@ -49,7 +49,7 @@ impl BidiStreamCore {
 
     pub(super) async fn read_deferred_direct(
         &self,
-    ) -> Result<Option<Option<crate::payload_buffer::PayloadBuffer>>> {
+    ) -> WtResult<Option<Option<crate::payload_buffer::PayloadBuffer>>> {
         read_single::read_deferred_direct(self).await
     }
 
@@ -69,7 +69,10 @@ impl BidiStreamCore {
         .await
     }
 
-    pub(super) async fn read_batch_inner(&self, max_bytes: u32) -> Result<Option<CoalescedChunks>> {
+    pub(super) async fn read_batch_inner(
+        &self,
+        max_bytes: u32,
+    ) -> WtResult<Option<CoalescedChunks>> {
         let result = read_single::read_batch(self, max_bytes).await;
         if read_ended_receive_half(&result) {
             self.watch_idle_send_half();
@@ -77,7 +80,9 @@ impl BidiStreamCore {
         result
     }
 
-    pub(crate) async fn read_inner(&self) -> Result<Option<crate::payload_buffer::PayloadBuffer>> {
+    pub(crate) async fn read_inner(
+        &self,
+    ) -> WtResult<Option<crate::payload_buffer::PayloadBuffer>> {
         let result = read_single::read_single(self).await;
         if read_ended_receive_half(&result) {
             self.watch_idle_send_half();

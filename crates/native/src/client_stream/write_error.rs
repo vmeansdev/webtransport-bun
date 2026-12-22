@@ -1,6 +1,7 @@
 //! How a write that stopped admitting pieces reports it: a fault the half
 //! keeps, or an error for this write alone.
 
+use crate::error::WtError;
 use crate::stream_fault::{E_SESSION_CLOSED, StreamFault};
 
 pub(super) const E_BACKPRESSURE_TIMEOUT: &str = "E_BACKPRESSURE_TIMEOUT";
@@ -11,7 +12,7 @@ pub(super) enum WriteError {
     /// the write was cut short after a prefix.
     Fault(StreamFault),
     /// Reported to this write only.
-    Only(napi::Error),
+    Only(WtError),
 }
 
 impl WriteError {
@@ -19,8 +20,8 @@ impl WriteError {
     pub(super) const SESSION_CLOSED: Self = Self::Fault(StreamFault::Code(E_SESSION_CLOSED));
 }
 
-impl From<napi::Error> for WriteError {
-    fn from(error: napi::Error) -> Self {
+impl From<WtError> for WriteError {
+    fn from(error: WtError) -> Self {
         Self::Only(error)
     }
 }

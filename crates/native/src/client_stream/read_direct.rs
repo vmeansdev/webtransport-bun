@@ -2,19 +2,19 @@
 
 use super::*;
 use crate::error::from_reason as wt_from_reason;
+use crate::error::{WtError, WtResult};
 use crate::stream_fault::StreamFault;
-use napi::Result;
 use std::sync::atomic::Ordering;
 
 pub(super) async fn read_deferred_direct_batch(
     ctx: DirectReadCtx<'_>,
     requested_bytes: u32,
-) -> Result<Option<Option<CoalescedChunks>>> {
+) -> WtResult<Option<Option<CoalescedChunks>>> {
     // A terminal event an earlier batch consumed is reported here, before the
     // stream is touched: quinn cannot re-report a reset, so this latch is the
     // only remaining record of it.
     if let Some(fault) = ctx.deferred_terminal.get() {
-        return Err(fault.into_napi());
+        return Err(fault.into_error());
     }
     // The ownership gate replaces "was the deferred slot occupied" as the
     // direct-read admission check: only a `Deferred` readable half may be
@@ -27,7 +27,7 @@ pub(super) async fn read_deferred_direct_batch(
     let pending = ctx
         .deferred_recv
         .lock()
-        .map_err(|_| napi::Error::from_reason("E_INTERNAL: deferred stream lock poisoned"))?
+        .map_err(|_| WtError::exact("E_INTERNAL: deferred stream lock poisoned"))?
         .take();
     let Some((mut recv_stream, guard)) = pending else {
         // Teardown emptied the slot between the claim and the take.
@@ -66,7 +66,7 @@ pub(super) async fn read_deferred_direct_batch(
         Err(error) => {
             drop(guard);
             ctx.ownership.end_direct_read_consumed();
-            return Err(StreamFault::from_quic_read(&error).into_napi());
+            return Err(StreamFault::from_quic_read(&error).into_error());
         }
     };
     let Some(chunk_bytes) = read_result.map(|chunk| chunk.bytes) else {
@@ -169,7 +169,7 @@ pub(super) async fn read_deferred_direct_batch(
     let mut deferred = ctx
         .deferred_recv
         .lock()
-        .map_err(|_| napi::Error::from_reason("E_INTERNAL: deferred stream lock poisoned"))?;
+        .map_err(|_| WtError::exact("E_INTERNAL: deferred stream lock poisoned"))?;
     if ctx.read_aborted.load(Ordering::Acquire) {
         recv_stream.stop(ctx.stop_code.load(Ordering::Acquire));
         drop(guard);

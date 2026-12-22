@@ -1,6 +1,7 @@
 //! SessionHandle N-API helper methods running on the server runtime.
 
 use super::*;
+use crate::napi_error::IntoNapi;
 use crate::promise_napi::SpawnSettled;
 
 /// What a session promise rejects with when its task ends without settling
@@ -24,7 +25,7 @@ impl SessionHandle {
     ) -> Result<JsObject>
     where
         T: 'static + Send + napi::bindgen_prelude::ToNapiValue,
-        F: 'static + Send + std::future::Future<Output = Result<T>>,
+        F: 'static + Send + std::future::Future<Output = WtResult<T>>,
     {
         let guard = AsyncOpGuard::new(&self.ops, kind);
         env.spawn_settled(UNSETTLED, async move {
@@ -43,7 +44,7 @@ impl SessionHandle {
     ) -> Result<JsObject>
     where
         T: 'static + Send + napi::bindgen_prelude::ToNapiValue,
-        F: 'static + Send + std::future::Future<Output = Result<T>>,
+        F: 'static + Send + std::future::Future<Output = WtResult<T>>,
     {
         self.spawn_counted(env, kind, async move {
             RUNTIME.spawn(fut).await.map_err(wt_from_upstream_error)?
@@ -105,7 +106,7 @@ impl SessionHandle {
     ) -> Result<JsObject>
     where
         F: FnOnce(std::sync::Arc<str>, Option<std::time::Duration>) -> Fut + Send + 'static,
-        Fut: std::future::Future<Output = Result<Option<u64>>> + Send + 'static,
+        Fut: std::future::Future<Output = WtResult<Option<u64>>> + Send + 'static,
     {
         let id = self.id.clone();
         let timeout = timeout_ms.map(|ms| std::time::Duration::from_millis(ms.into()));
@@ -118,7 +119,7 @@ impl SessionHandle {
 
     pub(super) fn connection_stats_impl(
         &self,
-    ) -> WtResult<Option<crate::metrics::QuicConnectionStats>> {
+    ) -> NapiReturn<Option<crate::metrics::QuicConnectionStats>> {
         let Some(session_registry::SessionHandles { conn, .. }) = session_registry::get(&self.id)
         else {
             return Ok(None);
@@ -126,15 +127,17 @@ impl SessionHandle {
         Ok(Some(crate::metrics::quic_stats_from_conn(&conn)))
     }
 
-    pub(super) fn close_impl(&self, code: Option<u32>, reason: Option<String>) -> WtResult<()> {
+    pub(super) fn close_impl(&self, code: Option<u32>, reason: Option<String>) -> NapiReturn<()> {
         let c = code.unwrap_or(0);
         let r = reason.unwrap_or_default();
         session_registry::close_session(&self.id, c, &r);
         Ok(())
     }
 
-    pub(super) fn metrics_snapshot_impl(&self) -> WtResult<crate::metrics::SessionMetricsSnapshot> {
+    pub(super) fn metrics_snapshot_impl(
+        &self,
+    ) -> NapiReturn<crate::metrics::SessionMetricsSnapshot> {
         panic_guard::catch_panic(|| Ok(session_metrics_for_handle(self.metrics.as_ref(), &self.id)))
-            .map_err(wt_from_reason)
+            .into_napi()
     }
 }

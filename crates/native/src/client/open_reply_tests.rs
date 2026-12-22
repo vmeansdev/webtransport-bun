@@ -51,12 +51,12 @@ async fn refused_opens_keep_their_messages() {
         .expect("first uni is within the cap");
     let refused_bidi = bounded("second bidi", handle.create_bidi_stream_inner()).await;
     assert_eq!(
-        refused_bidi.err().expect("over the bidi cap").reason,
+        refused_bidi.err().expect("over the bidi cap").to_string(),
         "E_LIMIT_EXCEEDED"
     );
     let refused_uni = bounded("second uni", handle.create_uni_stream_inner()).await;
     assert_eq!(
-        refused_uni.err().expect("over the uni cap").reason,
+        refused_uni.err().expect("over the uni cap").to_string(),
         "E_LIMIT_EXCEEDED"
     );
 
@@ -66,12 +66,12 @@ async fn refused_opens_keep_their_messages() {
         .expect("close reported");
     let after_end = bounded("open after end", handle.create_bidi_stream_inner()).await;
     assert_eq!(
-        after_end.err().expect("session ended").reason,
+        after_end.err().expect("session ended").to_string(),
         "E_SESSION_CLOSED"
     );
     let accept_after_end = bounded("accept after end", handle.accept_uni_stream_inner()).await;
     assert_eq!(
-        accept_after_end.err().expect("session ended").reason,
+        accept_after_end.err().expect("session ended").to_string(),
         "E_SESSION_CLOSED"
     );
 }
@@ -82,7 +82,7 @@ async fn reported_close_rejects_even_with_a_live_unserviced_queue() {
     let closed = std::sync::atomic::AtomicBool::new(true);
     let reply = super::session_ops::request(&sender, &closed);
     let error = bounded("closed queue admission", reply).await.unwrap_err();
-    assert_eq!(error.reason, "E_SESSION_CLOSED");
+    assert_eq!(error.to_string(), "E_SESSION_CLOSED");
     assert!(matches!(
         receiver.try_recv(),
         Err(mpsc::error::TryRecvError::Empty)

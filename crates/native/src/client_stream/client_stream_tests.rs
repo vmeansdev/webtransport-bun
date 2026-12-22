@@ -2,6 +2,7 @@
 
 use super::send_budget::SendChunk;
 use super::*;
+use crate::error::WtResult;
 use crate::stream_fault::StreamFault;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -535,7 +536,12 @@ async fn a_nonempty_write_cannot_enqueue_a_zero_byte_grant() {
     let (tx, rx) = mpsc::channel(1);
     let handle = ClientUniSendHandle::new_with_budget(tx, Some(budget.clone()));
     let result = poll_once(handle.write_bytes(vec![1])).expect("a zero grant fails at once");
-    assert!(result.unwrap_err().reason.starts_with("E_LIMIT_EXCEEDED"));
+    assert!(
+        result
+            .unwrap_err()
+            .to_string()
+            .starts_with("E_LIMIT_EXCEEDED")
+    );
     assert!(rx.is_empty());
     assert_eq!(queued_send_bytes(&budget), (0, 0));
     handle.write_bytes(Vec::new()).await.expect("empty write");
@@ -575,7 +581,10 @@ async fn an_abrupt_end_cancels_a_full_channel_write_without_draining_it() {
             }
         };
         let result = poll_once(write.as_mut()).expect("termination needs no capacity or timer");
-        assert_eq!(result.unwrap_err().reason, expected.into_napi().reason);
+        assert_eq!(
+            result.unwrap_err().to_string(),
+            expected.into_error().to_string()
+        );
         assert_eq!(queued_send_bytes(&budget), (0, 0));
         assert_eq!(rx.len(), STREAM_CHANNEL_CAPACITY);
         assert_eq!(
@@ -640,7 +649,7 @@ async fn a_write_behind_a_full_command_queue_fails_at_the_deadline_and_releases_
     assert!(
         outcome
             .expect_err("queue is full")
-            .reason
+            .to_string()
             .starts_with("E_BACKPRESSURE_TIMEOUT"),
     );
     assert_eq!(queued_send_bytes(&b), (0, 0), "the reservation is released");
@@ -672,7 +681,7 @@ async fn a_bidi_write_behind_a_full_command_queue_fails_at_the_deadline() {
     assert!(
         outcome
             .expect_err("queue is full")
-            .reason
+            .to_string()
             .starts_with("E_BACKPRESSURE_TIMEOUT"),
     );
     let send = handle.send_budget.lock().unwrap().clone().expect("budget");
@@ -697,7 +706,7 @@ async fn finish_wait_behind_a_full_command_queue_fails_at_the_deadline() {
     assert!(
         outcome
             .expect_err("queue is full")
-            .reason
+            .to_string()
             .starts_with("E_BACKPRESSURE_TIMEOUT"),
     );
     // The stream stays resettable: reset is out of band and never queues.
@@ -1248,7 +1257,7 @@ async fn a_peer_reset_leaves_the_send_half_open_and_the_slot_held() {
         .await
         .err()
         .expect("the read sees the reset");
-    assert_eq!(err.reason, StreamFault::PeerReset(42).message());
+    assert_eq!(err.to_string(), StreamFault::PeerReset(42).message());
     tokio::time::sleep(std::time::Duration::from_millis(50)).await;
     assert_eq!(active(&slot), 1, "the send half is still open");
     handle
@@ -1284,7 +1293,7 @@ async fn an_idle_send_half_ends_on_the_peers_stop_sending_once_its_receive_half_
         .write_bytes(vec![1])
         .await
         .expect_err("the half is over");
-    assert_eq!(err.reason, StreamFault::PeerStopped(43).message());
+    assert_eq!(err.to_string(), StreamFault::PeerStopped(43).message());
     drop(handle);
     assert_eq!(abandoned(&slot), 0);
 }
@@ -1311,7 +1320,7 @@ async fn a_local_stop_lets_an_idle_send_half_end_on_the_peers_stop_sending() {
             .await
             .expect_err("the half is over");
         assert_eq!(
-            err.reason,
+            err.to_string(),
             StreamFault::PeerStopped(10).message(),
             "peer_stops_first={peer_stops_first}"
         );
@@ -1357,16 +1366,20 @@ async fn a_read_that_finds_the_session_gone_starts_no_watch() {
     let (_slot, handle, _peer_send, _peer_recv) = accepted_server_bidi(&lb).await;
     lb.server.close(0u32.into(), b"bye");
     let err = handle.read_inner().await.err().expect("session gone");
-    assert!(err.reason.starts_with("E_SESSION_CLOSED"), "{}", err.reason);
+    assert!(
+        err.to_string().starts_with("E_SESSION_CLOSED"),
+        "{}",
+        err.to_string()
+    );
     assert_eq!(Arc::strong_count(&handle.lazy_send_stream), 1);
 }
 
 #[test]
 fn only_a_read_that_ends_the_stream_itself_starts_a_watch() {
-    let data: napi::Result<Option<u8>> = Ok(Some(1));
-    let eof: napi::Result<Option<u8>> = Ok(None);
-    let reset: napi::Result<Option<u8>> = Err(StreamFault::PeerReset(3).into_napi());
-    let gone: napi::Result<Option<u8>> = Err(StreamFault::Code("E_SESSION_CLOSED").into_napi());
+    let data: WtResult<Option<u8>> = Ok(Some(1));
+    let eof: WtResult<Option<u8>> = Ok(None);
+    let reset: WtResult<Option<u8>> = Err(StreamFault::PeerReset(3).into_error());
+    let gone: WtResult<Option<u8>> = Err(StreamFault::Code("E_SESSION_CLOSED").into_error());
     assert!(!read_ended_receive_half(&data));
     assert!(read_ended_receive_half(&eof));
     assert!(read_ended_receive_half(&reset));
@@ -1470,7 +1483,7 @@ async fn reset_aborts_a_write_stalled_on_flow_control_and_settles_pending_writer
             // the full command channel.
             loop {
                 if let Err(e) = handle.write_bytes(vec![1u8; 512]).await {
-                    return e.reason;
+                    return e.to_string();
                 }
             }
         })
@@ -1574,7 +1587,7 @@ async fn enqueue_is_bounded_only_when_a_deadline_exists() {
     let err = enqueue_before(&tx, StreamCmd::Finish, soon, None, None)
         .await
         .expect_err("full queue");
-    assert!(err.reason.starts_with("E_BACKPRESSURE_TIMEOUT"));
+    assert!(err.to_string().starts_with("E_BACKPRESSURE_TIMEOUT"));
     rx.recv().await;
     enqueue_before(&tx, StreamCmd::Finish, None, None, None)
         .await
@@ -1583,7 +1596,7 @@ async fn enqueue_is_bounded_only_when_a_deadline_exists() {
     let err = enqueue_before(&tx, StreamCmd::Finish, None, None, None)
         .await
         .expect_err("bridge gone");
-    assert!(err.reason.starts_with("E_STREAM_RESET"));
+    assert!(err.to_string().starts_with("E_STREAM_RESET"));
 }
 
 /// A write that passed the fault check while the bridge was recording the
@@ -1599,7 +1612,7 @@ async fn a_closed_queue_reports_the_fault_that_ended_the_half() {
         .await
         .expect_err("bridge gone");
     assert_eq!(
-        err.reason,
+        err.to_string(),
         "E_STOP_SENDING: stream stopped by peer (code 41)"
     );
 }
@@ -1610,10 +1623,13 @@ async fn a_closed_queue_reports_the_fault_that_ended_the_half() {
 #[test]
 fn an_ended_half_reports_its_fault_over_a_later_reset() {
     let state = WriteState::new(BridgeRuntime::Server { owner: 0 });
-    assert_eq!(ended_half_error(Some(&state)).reason, "E_STREAM_RESET");
-    assert_eq!(ended_half_error(None).reason, "E_STREAM_RESET");
+    assert_eq!(ended_half_error(Some(&state)).to_string(), "E_STREAM_RESET");
+    assert_eq!(ended_half_error(None).to_string(), "E_STREAM_RESET");
     state.record_fault(StreamFault::Code("E_SESSION_CLOSED"));
-    assert_eq!(ended_half_error(Some(&state)).reason, "E_SESSION_CLOSED");
+    assert_eq!(
+        ended_half_error(Some(&state)).to_string(),
+        "E_SESSION_CLOSED"
+    );
 }
 
 // The chunk a JavaScript readable reads ahead of its reader waits in the
@@ -1982,7 +1998,7 @@ async fn an_idle_send_half_reports_the_connection_closing_as_the_session_ending(
     .expect("closed in time");
     // The bridges see the close on their own runtime.
     tokio::time::sleep(std::time::Duration::from_millis(100)).await;
-    let reason = |r: napi::Result<()>| r.map_err(|e| e.reason.clone());
+    let reason = |r: WtResult<()>| r.map_err(|e| e.to_string());
     let closed = Err("E_SESSION_CLOSED".to_string());
     assert_eq!(reason(uni.write_bytes(vec![3]).await), closed, "uni");
     assert_eq!(reason(bidi.write_bytes(vec![3]).await), closed, "bidi");
@@ -2134,7 +2150,7 @@ async fn a_write_granted_bytes_the_sessions_end_freed_fails_with_session_closed(
         .await
         .expect("the write settles");
     assert_eq!(
-        outcome.map_err(|e| e.reason),
+        outcome.map_err(|e| e.to_string()),
         Err("E_SESSION_CLOSED".to_string())
     );
     assert!(rx.try_recv().is_err(), "nothing was queued");
@@ -2189,7 +2205,7 @@ async fn the_sessions_end_wakes_a_write_parked_on_the_budget() {
         .await
         .expect("the end settles the write");
     assert_eq!(
-        outcome.map_err(|e| e.reason),
+        outcome.map_err(|e| e.to_string()),
         Err("E_SESSION_CLOSED".to_string())
     );
 }
@@ -2217,7 +2233,7 @@ async fn a_write_whose_chunk_went_in_after_the_end_fails_with_session_closed() {
         .await
         .expect("the write settles");
     assert_eq!(
-        outcome.map_err(|e| e.reason),
+        outcome.map_err(|e| e.to_string()),
         Err("E_SESSION_CLOSED".to_string())
     );
 }
@@ -2242,7 +2258,7 @@ async fn a_bridge_whose_write_the_connection_closing_failed_marks_the_session_en
     })
     .await
     .expect("the bridge marks the session ended");
-    let reason = uni.write_bytes(vec![2]).await.map_err(|e| e.reason);
+    let reason = uni.write_bytes(vec![2]).await.map_err(|e| e.to_string());
     assert_eq!(reason, Err("E_SESSION_CLOSED".to_string()));
 }
 
@@ -2265,7 +2281,7 @@ async fn a_bridge_the_peer_stopped_with_session_gone_leaves_the_session_open() {
     let reason = tokio::time::timeout(std::time::Duration::from_secs(5), async {
         loop {
             if let Err(e) = uni.write_bytes(vec![2]).await {
-                return e.reason;
+                return e.to_string();
             }
             tokio::time::sleep(std::time::Duration::from_millis(10)).await;
         }
@@ -2348,7 +2364,7 @@ enum FinishReply {
 }
 
 async fn check_finish_reply(
-    waiter: impl std::future::Future<Output = napi::Result<()>>,
+    waiter: impl std::future::Future<Output = WtResult<()>>,
     mut rx: mpsc::Receiver<StreamCmd>,
     state: WriteErrorSlot,
     fault: Option<StreamFault>,
@@ -2372,7 +2388,7 @@ async fn check_finish_reply(
     let outcome = tokio::time::timeout(std::time::Duration::from_secs(1), waiter)
         .await
         .expect("finish must settle")
-        .map_err(|error| error.reason);
+        .map_err(|error| error.to_string());
     assert_eq!(outcome, expected.map_err(String::from));
 }
 
@@ -2541,7 +2557,7 @@ async fn direct_batch_requires_exclusive_ownership_and_restores_the_deferred_rea
             .await
             .err()
             .expect("pre-existing stop");
-        assert_eq!(err.reason, "E_STREAM_RESET");
+        assert_eq!(err.to_string(), "E_STREAM_RESET");
         assert_eq!(handle.read_ownership.state(), ReadOwnershipState::Consumed);
         handle.dispose().unwrap();
     })
@@ -2592,7 +2608,7 @@ async fn a_stop_ends_a_direct_read_that_waits_for_budget() {
             .await
             .expect("a stop ends the waiting read")
             .expect("reader task");
-        assert_eq!(outcome.unwrap_err().reason, "E_STREAM_RESET");
+        assert_eq!(outcome.unwrap_err().to_string(), "E_STREAM_RESET");
         let stopped = tokio::time::timeout(bound, peer.stopped()).await;
         assert!(
             matches!(&stopped, Ok(wtransport::error::StreamWriteError::Stopped(code)) if code.into_inner() == 9),
@@ -2815,7 +2831,8 @@ async fn check_session_gone_collision(discard: bool) {
                     format!("E_STREAM_RESET: stream reset by peer (code {code})")
                 };
                 assert_eq!(
-                    error.reason, expected,
+                    error.to_string(),
+                    expected,
                     "bridge must classify wire reset before unmapping: {code} raw={raw}"
                 );
             }
@@ -2842,12 +2859,12 @@ async fn race_a_parked_direct_read<H: read_single::ReadHandle>(
         .await
         .err()
         .expect("a read racing a direct read in flight was not refused");
-    assert_eq!(racing.reason, "E_SINK_READ_ACTIVE");
+    assert_eq!(racing.to_string(), "E_SINK_READ_ACTIVE");
     let racing = read_single::read_batch(handle, 64)
         .await
         .err()
         .expect("a batch racing a direct read in flight was not refused");
-    assert_eq!(racing.reason, "E_SINK_READ_ACTIVE");
+    assert_eq!(racing.to_string(), "E_SINK_READ_ACTIVE");
     assert_eq!(ownership.state(), ReadOwnershipState::DirectReadActive);
 
     peer.write_all(&[2]).await.expect("peer write");
@@ -2909,12 +2926,12 @@ async fn a_bridge_never_takes_a_stream_claimed_by_a_direct_read() {
             .ensure_deferred_read_bridge()
             .await
             .expect_err("a bidi bridge took a stream a direct read had claimed");
-        assert_eq!(err.reason, "E_SINK_READ_ACTIVE");
+        assert_eq!(err.to_string(), "E_SINK_READ_ACTIVE");
         let err = uni
             .ensure_deferred_read_bridge()
             .await
             .expect_err("a uni bridge took a stream a direct read had claimed");
-        assert_eq!(err.reason, "E_SINK_READ_ACTIVE");
+        assert_eq!(err.to_string(), "E_SINK_READ_ACTIVE");
         assert!(bidi.deferred_recv.lock().unwrap().is_some());
         assert!(uni.deferred_recv.lock().unwrap().is_some());
         assert!(bidi.read_rx.lock().unwrap().is_none());
@@ -2963,7 +2980,7 @@ async fn a_bridge_that_fails_to_start_never_leaves_the_stream_marked_bridged() {
             .ensure_deferred_read_bridge()
             .await
             .expect_err("a poisoned budget must fail the bridge");
-        assert_eq!(err.reason, "E_INTERNAL: stream budget lock poisoned");
+        assert_eq!(err.to_string(), "E_INTERNAL: stream budget lock poisoned");
         assert_eq!(
             bidi.read_ownership.state(),
             ReadOwnershipState::Deferred,

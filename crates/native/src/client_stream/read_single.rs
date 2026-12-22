@@ -2,17 +2,17 @@
 
 use super::*;
 use crate::error::from_reason as wt_from_reason;
+use crate::error::{WtError, WtResult};
 use crate::payload_buffer::PayloadBuffer;
 use crate::read_ownership::ReadOwnershipState;
 use crate::stream_fault::StreamFault;
-use napi::Result;
 use std::future::Future;
 use std::sync::atomic::Ordering;
 
 pub(super) trait ReadHandle: Sync {
     fn direct_ctx(&self) -> DirectReadCtx<'_>;
     fn bridge_ctx(&self) -> BridgeReadCtx<'_>;
-    fn ensure_bridge(&self) -> impl Future<Output = Result<()>> + Send;
+    fn ensure_bridge(&self) -> impl Future<Output = WtResult<()>> + Send;
     fn read_hold(&self) -> &ReadHold;
 }
 
@@ -21,8 +21,8 @@ pub(super) trait ReadHandle: Sync {
 /// STOP_SENDING or release that raced the read releases what it kept.
 async fn held_read<H: ReadHandle, T>(
     handle: &H,
-    read: impl Future<Output = Result<T>>,
-) -> Result<T> {
+    read: impl Future<Output = WtResult<T>>,
+) -> WtResult<T> {
     handle.read_hold().release();
     let result = read.await;
     if handle.direct_ctx().read_aborted.load(Ordering::Acquire) {
@@ -33,18 +33,18 @@ async fn held_read<H: ReadHandle, T>(
 
 pub(super) async fn read_deferred_direct<H: ReadHandle>(
     handle: &H,
-) -> Result<Option<Option<PayloadBuffer>>> {
+) -> WtResult<Option<Option<PayloadBuffer>>> {
     read_deferred_direct_kept(handle, None).await
 }
 
 async fn read_deferred_direct_kept<H: ReadHandle>(
     handle: &H,
     hold: Option<&ReadHold>,
-) -> Result<Option<Option<PayloadBuffer>>> {
+) -> WtResult<Option<Option<PayloadBuffer>>> {
     // A reset a batch already consumed is reported here too: mixing
     // `read()` and `readBatch()` on one stream must not lose it.
     if let Some(fault) = handle.direct_ctx().deferred_terminal.get() {
-        return Err(fault.into_napi());
+        return Err(fault.into_error());
     }
     // Ownership gate: see `read_deferred_direct_batch` — only a
     // `Deferred` readable half may be read directly.
@@ -55,7 +55,7 @@ async fn read_deferred_direct_kept<H: ReadHandle>(
         .direct_ctx()
         .deferred_recv
         .lock()
-        .map_err(|_| napi::Error::from_reason("E_INTERNAL: deferred stream lock poisoned"))?
+        .map_err(|_| WtError::exact("E_INTERNAL: deferred stream lock poisoned"))?
         .take();
     let Some((mut recv_stream, guard)) = pending else {
         handle.direct_ctx().ownership.direct_read_lost();
@@ -90,7 +90,7 @@ async fn read_deferred_direct_kept<H: ReadHandle>(
         Err(error) => {
             drop(guard);
             handle.direct_ctx().ownership.end_direct_read_consumed();
-            return Err(StreamFault::from_quic_read(&error).into_napi());
+            return Err(StreamFault::from_quic_read(&error).into_error());
         }
     };
     let Some(chunk_bytes) = read_result.map(|chunk| chunk.bytes) else {
@@ -149,7 +149,7 @@ async fn read_deferred_direct_kept<H: ReadHandle>(
         .direct_ctx()
         .deferred_recv
         .lock()
-        .map_err(|_| napi::Error::from_reason("E_INTERNAL: deferred stream lock poisoned"))?;
+        .map_err(|_| WtError::exact("E_INTERNAL: deferred stream lock poisoned"))?;
     if handle.direct_ctx().read_aborted.load(Ordering::Acquire) {
         recv_stream.stop(handle.direct_ctx().stop_code.load(Ordering::Acquire));
         drop(guard);
@@ -170,9 +170,9 @@ pub(super) async fn feed_read_group<R, RF, B, BF>(
 ) -> Option<String>
 where
     R: Fn() -> RF,
-    RF: Future<Output = Result<Option<PayloadBuffer>>>,
+    RF: Future<Output = WtResult<Option<PayloadBuffer>>>,
     B: Fn(u32) -> BF,
-    BF: Future<Output = Result<Option<CoalescedChunks>>>,
+    BF: Future<Output = WtResult<Option<CoalescedChunks>>>,
 {
     let Some(group) = crate::read_group::lookup_group(group_id) else {
         return Some("E_INVALID_ARGUMENT: unknown read group".to_string());
@@ -192,7 +192,7 @@ where
 pub(super) async fn read_batch<H: ReadHandle>(
     handle: &H,
     max_bytes: u32,
-) -> Result<Option<CoalescedChunks>> {
+) -> WtResult<Option<CoalescedChunks>> {
     held_read(handle, async {
         let mut batch = read_batch_unheld(handle, max_bytes).await?;
         if let Some(batch) = batch.as_mut() {
@@ -206,17 +206,17 @@ pub(super) async fn read_batch<H: ReadHandle>(
 async fn read_batch_unheld<H: ReadHandle>(
     handle: &H,
     max_bytes: u32,
-) -> Result<Option<CoalescedChunks>> {
+) -> WtResult<Option<CoalescedChunks>> {
     let _probe_method = await_probe::enter(&await_probe::READ_METHOD);
     if let Some(result) = read_deferred_direct_batch(handle.direct_ctx(), max_bytes).await? {
         return Ok(result);
     }
     // A sink owns the readable half permanently; surface that as its
     // own code instead of the bridge path's E_STREAM_RESET. Raw
-    // napi::Error, not wt_from_reason: sink codes are outside the WtCode
+    // WtError, not wt_from_reason: sink codes are outside the WtCode
     // table and the read methods resolve the reason string verbatim.
     if handle.direct_ctx().ownership.state() == ReadOwnershipState::Sink {
-        return Err(napi::Error::from_reason("E_SINK_ACTIVE"));
+        return Err(WtError::exact("E_SINK_ACTIVE"));
     }
     handle.ensure_bridge().await?;
     let direct = handle.direct_ctx();
@@ -228,28 +228,28 @@ async fn read_batch_unheld<H: ReadHandle>(
     .await
 }
 
-pub(super) async fn read_single<H: ReadHandle>(handle: &H) -> Result<Option<PayloadBuffer>> {
+pub(super) async fn read_single<H: ReadHandle>(handle: &H) -> WtResult<Option<PayloadBuffer>> {
     held_read(handle, read_single_kept(handle)).await
 }
 
-async fn read_single_kept<H: ReadHandle>(handle: &H) -> Result<Option<PayloadBuffer>> {
+async fn read_single_kept<H: ReadHandle>(handle: &H) -> WtResult<Option<PayloadBuffer>> {
     let _probe_method = await_probe::enter(&await_probe::READ_METHOD);
     if let Some(result) = read_deferred_direct_kept(handle, Some(handle.read_hold())).await? {
         return Ok(result);
     }
     // A sink owns the readable half permanently; surface that as its
     // own code instead of the bridge path's E_STREAM_RESET. Raw
-    // napi::Error, not wt_from_reason: sink codes are outside the WtCode
+    // WtError, not wt_from_reason: sink codes are outside the WtCode
     // table and the read methods resolve the reason string verbatim.
     if handle.direct_ctx().ownership.state() == ReadOwnershipState::Sink {
-        return Err(napi::Error::from_reason("E_SINK_ACTIVE"));
+        return Err(WtError::exact("E_SINK_ACTIVE"));
     }
     handle.ensure_bridge().await?;
     let read_rx = handle
         .bridge_ctx()
         .read_rx
         .lock()
-        .map_err(|_| napi::Error::from_reason("E_INTERNAL: stream read lock poisoned"))?
+        .map_err(|_| WtError::exact("E_INTERNAL: stream read lock poisoned"))?
         .as_ref()
         .cloned()
         .ok_or_else(|| wt_from_reason("E_STREAM_RESET"))?;
@@ -285,7 +285,7 @@ async fn read_single_kept<H: ReadHandle>(handle: &H) -> Result<Option<PayloadBuf
                 && let Ok(guard) = slot.lock()
                 && let Some(fault) = *guard
             {
-                return Err(fault.into_napi());
+                return Err(fault.into_error());
             }
             None
         }

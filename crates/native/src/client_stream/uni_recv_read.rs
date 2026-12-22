@@ -2,7 +2,7 @@
 
 use super::read_single::{self, ReadHandle};
 use super::*;
-use napi::Result;
+use crate::error::WtResult;
 use std::future::Future;
 
 impl ReadHandle for UniRecvCore {
@@ -28,7 +28,7 @@ impl ReadHandle for UniRecvCore {
         }
     }
 
-    fn ensure_bridge(&self) -> impl std::future::Future<Output = Result<()>> + Send {
+    fn ensure_bridge(&self) -> impl std::future::Future<Output = WtResult<()>> + Send {
         self.ensure_deferred_read_bridge()
     }
 
@@ -50,7 +50,7 @@ impl UniRecvCore {
 
     pub(super) async fn read_deferred_direct(
         &self,
-    ) -> Result<Option<Option<crate::payload_buffer::PayloadBuffer>>> {
+    ) -> WtResult<Option<Option<crate::payload_buffer::PayloadBuffer>>> {
         read_single::read_deferred_direct(self).await
     }
 
@@ -73,13 +73,13 @@ impl UniRecvCore {
     pub(super) fn read_batch_inner(
         &self,
         max_bytes: u32,
-    ) -> impl Future<Output = Result<Option<CoalescedChunks>>> + '_ {
+    ) -> impl Future<Output = WtResult<Option<CoalescedChunks>>> + '_ {
         read_single::read_batch(self, max_bytes)
     }
 
     pub(crate) fn read_inner(
         &self,
-    ) -> impl Future<Output = Result<Option<crate::payload_buffer::PayloadBuffer>>> + '_ {
+    ) -> impl Future<Output = WtResult<Option<crate::payload_buffer::PayloadBuffer>>> + '_ {
         read_single::read_single(self)
     }
 }

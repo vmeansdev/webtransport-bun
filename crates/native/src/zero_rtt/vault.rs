@@ -115,7 +115,7 @@ pub fn export_zero_rtt_vault(
     opts_json: String,
     server_name: Option<String>,
 ) -> napi::Result<Option<String>> {
-    crate::panic_guard::catch_panic(|| {
+    crate::napi_error::catch_panic(|| {
         export_vault_inner(&opts_json, server_name).map_err(napi::Error::from_reason)
     })
 }
@@ -125,7 +125,7 @@ pub fn export_zero_rtt_vault(
 /// used.
 #[napi]
 pub fn import_zero_rtt_vault(opts_json: String, token: String) -> napi::Result<bool> {
-    crate::panic_guard::catch_panic(|| {
+    crate::napi_error::catch_panic(|| {
         import_vault_inner(&opts_json, &token).map_err(napi::Error::from_reason)
     })
 }

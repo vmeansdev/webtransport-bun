@@ -68,7 +68,7 @@ async fn a_pending_write_settles_with_its_error_after_its_handle() {
         .await
         .expect("settles")
         .expect("no panic");
-    assert_eq!(outcome.unwrap_err().reason, "E_STREAM_RESET");
+    assert_eq!(outcome.unwrap_err().to_string(), "E_STREAM_RESET");
 }
 
 #[tokio::test]

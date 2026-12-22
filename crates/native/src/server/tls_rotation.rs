@@ -6,10 +6,10 @@ pub(crate) fn rotate_default_cert(
     state: &mut ServerRuntimeState,
     cert_pem: &str,
     key_pem: &str,
-) -> Result<()> {
+) -> WtResult<()> {
     ensure_server_open(state)?;
     if cert_pem.trim().is_empty() != key_pem.trim().is_empty() {
-        return Err(napi::Error::from_reason(
+        return Err(WtError::exact(
             "E_INVALID_ARGUMENT: certificate rotation failed: certPem and keyPem must both be set",
         ));
     }
@@ -28,7 +28,7 @@ pub(crate) fn rotate_default_cert(
 pub(crate) fn rotate_tls_config(
     state: &mut ServerRuntimeState,
     tls_patch_json: &str,
-) -> Result<()> {
+) -> WtResult<()> {
     ensure_server_open(state)?;
     let input: ServerTlsPatchInput = serde_json::from_str(tls_patch_json).map_err(|e| {
         map_tls_rotation_error(TlsRefusal::invalid_argument(format!(
@@ -87,7 +87,7 @@ pub(crate) fn rotate_tls_config(
         .unwrap_or_default()
         .iter()
         .map(|name| normalize_name_for_rotation(name))
-        .collect::<Result<Vec<_>>>()?;
+        .collect::<WtResult<Vec<_>>>()?;
     let rotates_default = default_cert.is_some();
     state
         .tls_resolver
@@ -105,7 +105,7 @@ pub(crate) fn rotate_tls_config(
     Ok(())
 }
 
-pub(crate) fn replace_sni_certs_state(state: &ServerRuntimeState, sni_json: &str) -> Result<()> {
+pub(crate) fn replace_sni_certs_state(state: &ServerRuntimeState, sni_json: &str) -> WtResult<()> {
     ensure_server_open(state)?;
     ensure_explicit_default_cert(state)?;
     let sni_certs = parse_sni_entries_json(sni_json).map_err(map_tls_rotation_error)?;
@@ -119,7 +119,7 @@ pub(crate) fn upsert_sni_cert_state(
     server_name: &str,
     cert_pem: &str,
     key_pem: &str,
-) -> Result<()> {
+) -> WtResult<()> {
     ensure_server_open(state)?;
     ensure_explicit_default_cert(state)?;
     // The name is checked before the certificate, so a request bad in both
@@ -134,7 +134,7 @@ pub(crate) fn upsert_sni_cert_state(
     Ok(())
 }
 
-pub(crate) fn remove_sni_cert_state(state: &ServerRuntimeState, server_name: &str) -> Result<()> {
+pub(crate) fn remove_sni_cert_state(state: &ServerRuntimeState, server_name: &str) -> WtResult<()> {
     ensure_server_open(state)?;
     ensure_explicit_default_cert(state)?;
     let normalized = normalize_name_for_rotation(server_name)?;
@@ -146,7 +146,10 @@ pub(crate) fn remove_sni_cert_state(state: &ServerRuntimeState, server_name: &st
     Ok(())
 }
 
-pub(crate) fn set_unknown_sni_policy_state(state: &ServerRuntimeState, policy: &str) -> Result<()> {
+pub(crate) fn set_unknown_sni_policy_state(
+    state: &ServerRuntimeState,
+    policy: &str,
+) -> WtResult<()> {
     ensure_server_open(state)?;
     ensure_explicit_default_cert(state)?;
     let policy = parse_unknown_sni_policy(Some(policy)).map_err(map_tls_rotation_error)?;
@@ -156,7 +159,7 @@ pub(crate) fn set_unknown_sni_policy_state(state: &ServerRuntimeState, policy: &
 
 pub(crate) fn tls_snapshot_from_state(
     state: &ServerRuntimeState,
-) -> Result<crate::metrics::ServerTlsSnapshot> {
+) -> WtResult<crate::metrics::ServerTlsSnapshot> {
     let snapshot = state.tls_resolver.tls_snapshot();
     Ok(crate::metrics::ServerTlsSnapshot {
         sni_server_names: snapshot.sni_server_names,

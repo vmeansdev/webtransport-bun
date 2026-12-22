@@ -5,8 +5,8 @@
 use super::state::{SendAbort, session_closed_error};
 use super::write_admit::WriteTarget;
 use super::write_error::{E_BACKPRESSURE_TIMEOUT, WriteError};
+use crate::error::WtResult;
 use crate::stream_fault::StreamFault;
-use napi::Result;
 use std::future::Future;
 use std::sync::atomic::Ordering;
 use tokio::sync::{Mutex, MutexGuard};
@@ -124,7 +124,7 @@ impl WriteGate {
         &'a self,
         target: WriteTarget<'a>,
         deadline: Option<Instant>,
-    ) -> Result<MutexGuard<'a, ()>> {
+    ) -> WtResult<MutexGuard<'a, ()>> {
         let held = match self.lock.try_lock() {
             Ok(held) => held,
             Err(_) => wait_for(target, &self.lock, deadline, false).await?,
@@ -141,7 +141,7 @@ impl<'a> WriteTurn<'a> {
     pub(super) async fn take(
         target: WriteTarget<'a>,
         deadline: Option<Instant>,
-    ) -> Result<WriteTurn<'a>> {
+    ) -> WtResult<WriteTurn<'a>> {
         let gate = &target.state.gate.lock;
         let (held, waited) = match gate.try_lock() {
             Ok(held) => (held, false),
@@ -178,7 +178,7 @@ impl<'a> WriteTurn<'a> {
     /// Record how the write ended and hand the outcome back. A write that
     /// failed after a prefix keeps its timeout or session end as the half's
     /// fault, so later writes report it.
-    pub(super) fn end(mut self, outcome: std::result::Result<(), WriteError>) -> Result<()> {
+    pub(super) fn end(mut self, outcome: std::result::Result<(), WriteError>) -> WtResult<()> {
         match outcome {
             Ok(()) => {
                 self.complete = true;
@@ -186,7 +186,7 @@ impl<'a> WriteTurn<'a> {
             }
             Err(WriteError::Fault(fault)) => {
                 self.fault = Some(fault);
-                Err(fault.into_napi())
+                Err(fault.into_error())
             }
             Err(WriteError::Only(error)) => Err(error),
         }
@@ -245,7 +245,7 @@ async fn wait_for<'a>(
     gate: &'a Mutex<()>,
     deadline: Option<Instant>,
     write: bool,
-) -> Result<MutexGuard<'a, ()>> {
+) -> WtResult<MutexGuard<'a, ()>> {
     let ended = optional(write.then(|| target.state.ended.notified()));
     let closing = optional(target.budget.map(|b| b.session_metrics.lifecycle.closing()));
     let expiry = optional(deadline.map(tokio::time::sleep_until));

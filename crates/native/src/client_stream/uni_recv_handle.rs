@@ -2,7 +2,7 @@
 
 use super::bidi_handle::{STREAM_UNSETTLED, read_outcome};
 use super::*;
-use crate::error::WtResult;
+use crate::napi_error::{IntoNapi, NapiReturn};
 use crate::promise_napi::SpawnSettled;
 use crate::read_ownership::ReadOwnership;
 use crate::stream_sink::{NativeStreamSinkOptions, StreamSinkOpenInfo, StreamSinkStatsSnapshot};
@@ -157,12 +157,12 @@ impl ClientUniRecvHandle {
     }
 
     #[napi]
-    pub fn stop_sending(&self, code: u32) -> WtResult<()> {
-        self.stop_sending_inner(code)
+    pub fn stop_sending(&self, code: u32) -> NapiReturn<()> {
+        self.stop_sending_inner(code).into_napi()
     }
 
     #[napi]
-    pub fn dispose(&self) -> WtResult<()> {
+    pub fn dispose(&self) -> NapiReturn<()> {
         self.dispose_now();
         Ok(())
     }

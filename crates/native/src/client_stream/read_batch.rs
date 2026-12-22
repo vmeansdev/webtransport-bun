@@ -2,9 +2,9 @@
 
 use super::*;
 use crate::error::from_reason as wt_from_reason;
+use crate::error::{WtError, WtResult};
 use crate::read_ownership::ReadOwnership;
 use crate::stream_fault::StreamFault;
-use napi::Result;
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use tokio::sync::{Mutex as TokioMutex, Notify, mpsc};
@@ -26,11 +26,11 @@ pub(super) struct BridgeReadCtx<'a> {
 pub(super) async fn read_bridge_batch(
     ctx: BridgeReadCtx<'_>,
     max_bytes: usize,
-) -> Result<Option<CoalescedChunks>> {
+) -> WtResult<Option<CoalescedChunks>> {
     let read_rx = ctx
         .read_rx
         .lock()
-        .map_err(|_| napi::Error::from_reason("E_INTERNAL: stream read lock poisoned"))?
+        .map_err(|_| WtError::exact("E_INTERNAL: stream read lock poisoned"))?
         .as_ref()
         .cloned()
         .ok_or_else(|| wt_from_reason("E_STREAM_RESET"))?;
@@ -56,7 +56,7 @@ pub(super) async fn read_bridge_batch(
             && let Ok(guard) = slot.lock()
             && let Some(fault) = *guard
         {
-            return Err(fault.into_napi());
+            return Err(fault.into_error());
         }
         return Ok(None);
     };

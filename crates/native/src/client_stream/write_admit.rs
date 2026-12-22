@@ -6,7 +6,7 @@ use super::send_budget::{SendChunk, SendReservation, Tier};
 use super::write_error::WriteError;
 use super::write_gate::{WriteTurn, note_write_timeout, optional};
 use super::*;
-use napi::Result;
+use crate::error::{WtError, WtResult};
 use std::sync::atomic::{AtomicBool, Ordering};
 use tokio::sync::mpsc;
 use tokio::time::{Duration, Instant};
@@ -27,7 +27,7 @@ impl WriteTarget<'_> {
         self.finished.load(Ordering::Acquire) || self.state.fault().is_some()
     }
 
-    pub(super) fn ended_error(&self) -> napi::Error {
+    pub(super) fn ended_error(&self) -> WtError {
         ended_half_error(Some(self.state))
     }
 }
@@ -41,7 +41,7 @@ impl WriteTarget<'_> {
 /// enqueue (and, for the first, the wait for the gate), so a write fails only
 /// after a whole timeout with none of its bytes admitted, however long the
 /// write as a whole takes.
-pub(super) async fn admit_write(target: WriteTarget<'_>, bytes: Vec<u8>) -> Result<()> {
+pub(super) async fn admit_write(target: WriteTarget<'_>, bytes: Vec<u8>) -> WtResult<()> {
     let first_deadline = target.budget.map(piece_deadline);
     let mut turn = WriteTurn::take(target, first_deadline).await?;
     let outcome = admit_pieces(target, &mut turn, bytes, first_deadline).await;

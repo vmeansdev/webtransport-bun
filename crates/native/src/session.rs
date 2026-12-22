@@ -2,7 +2,7 @@
 //! NAPI bindings live in `session_napi.rs`. Coverage floors target this module.
 
 use crate::client_stream::StreamKind;
-use napi::Result;
+use crate::error::{WtError, WtResult};
 use std::sync::Arc;
 use std::sync::atomic::Ordering;
 use tokio::sync::Notify;
@@ -93,10 +93,10 @@ pub(crate) async fn wait_stream_kind_capacity_with_timeout(
     timeout_ms: u32,
     kind: StreamKind,
     load: &mut (dyn FnMut() -> Option<StreamCapacityView> + Send),
-) -> Result<()> {
+) -> WtResult<()> {
     let deadline = Instant::now() + Duration::from_millis(timeout_ms as u64);
-    let closed = || napi::Error::from_reason("E_SESSION_CLOSED");
-    let timed_out = || napi::Error::from_reason("E_BACKPRESSURE_TIMEOUT");
+    let closed = || WtError::exact("E_SESSION_CLOSED");
+    let timed_out = || WtError::exact("E_BACKPRESSURE_TIMEOUT");
     // The session and its owning server keep these notifiers for their
     // lifetime. This first snapshot can already be stale when load returns.
     let signals = load().ok_or_else(closed)?;

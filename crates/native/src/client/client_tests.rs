@@ -2146,7 +2146,7 @@ async fn each_sent_element_moves_its_charge_to_the_queue_and_a_failure_returns_t
         .send_one(vec![0; 1300], deadline, Some(&place))
         .await
         .expect_err("oversized");
-    assert_eq!(err.reason, "E_QUEUE_FULL");
+    assert_eq!(err.to_string(), "E_QUEUE_FULL");
     assert_eq!(state.line.bytes_waiting(), 20);
     drop(place);
     assert_eq!(state.line.bytes_waiting(), 0);
@@ -2186,7 +2186,7 @@ async fn a_client_send_that_times_out_in_line_returns_its_charge() {
         .send_one(vec![1; 5], deadline, Some(&place))
         .await
         .expect_err("the place ahead never leaves");
-    assert_eq!(err.reason, "E_BACKPRESSURE_TIMEOUT");
+    assert_eq!(err.to_string(), "E_BACKPRESSURE_TIMEOUT");
     drop(place);
     assert_eq!(state.line.bytes_waiting(), 0);
     drop(ahead);
@@ -2269,7 +2269,7 @@ async fn a_parked_client_send_times_out_while_waiting_for_its_turn() {
         .send_one(vec![1], deadline, Some(&place))
         .await
         .expect_err("the place ahead never leaves");
-    assert_eq!(err.reason, "E_BACKPRESSURE_TIMEOUT");
+    assert_eq!(err.to_string(), "E_BACKPRESSURE_TIMEOUT");
     drop(ahead);
 }
 
@@ -2876,7 +2876,7 @@ async fn a_client_payload_over_the_path_maximum_is_refused_and_later_sends_go_ou
         Err(crate::session::SendRefusal::QueueFull)
     );
     let refused = state.send_one(over, deadline, None).await.unwrap_err();
-    assert_eq!(refused.reason, "E_QUEUE_FULL");
+    assert_eq!(refused.to_string(), "E_QUEUE_FULL");
     assert_eq!(queued(), 0);
     assert_eq!(state.try_send_one(b"last"), Ok(()));
     assert_eq!(&*next().await, b"last");

@@ -1248,7 +1248,7 @@ async fn single_send_wait_starts_at_call_even_for_zero_bytes() {
             .await
             .expect("expired send returned on its first poll");
         assert_eq!(
-            result.as_ref().err().map(|err| err.reason.as_str()),
+            result.as_ref().err().map(|err| err.to_string()).as_deref(),
             Some("E_BACKPRESSURE_TIMEOUT"),
             "an expired zero-byte send must not take released credit"
         );
@@ -1268,7 +1268,7 @@ async fn single_send_wait_starts_at_call_even_for_zero_bytes() {
             .await
             .unwrap()
             .unwrap_err();
-        assert_eq!(error.reason, "E_QUEUE_FULL");
+        assert_eq!(error.to_string(), "E_QUEUE_FULL");
         assert_eq!(metrics.backpressure_wait_count.load(Ordering::Acquire), 2);
         tokio::time::advance(Duration::from_millis(99)).await;
         metrics.release_datagram_capacity(&sm, 100);

@@ -1,14 +1,13 @@
 //! NAPI bindings for SessionHandle. Risk-module coverage floors target `session.rs` logic.
 use crate::client_stream::StreamKind;
+use crate::napi_error::NapiReturn;
 use napi::bindgen_prelude::{Buffer, Uint8Array};
 use napi::{Env, JsObject, Result};
 use napi_derive::napi;
 
 use crate::RUNTIME;
 use crate::async_ops::{AsyncOpGuard, AsyncOpKind};
-use crate::error::{
-    WtResult, from_reason as wt_from_reason, from_upstream_error as wt_from_upstream_error,
-};
+use crate::error::{WtResult, from_upstream_error as wt_from_upstream_error};
 use crate::panic_guard;
 use crate::session::{
     accept_bidi_stream_for_session, accept_uni_stream_for_session, create_bidi_stream_for_session,
@@ -88,23 +87,23 @@ impl SessionHandle {
     }
 
     #[napi]
-    pub fn connection_stats(&self) -> WtResult<Option<crate::metrics::QuicConnectionStats>> {
+    pub fn connection_stats(&self) -> NapiReturn<Option<crate::metrics::QuicConnectionStats>> {
         self.connection_stats_impl()
     }
 
     #[napi]
-    pub fn close(&self, code: Option<u32>, reason: Option<String>) -> WtResult<()> {
+    pub fn close(&self, code: Option<u32>, reason: Option<String>) -> NapiReturn<()> {
         self.close_impl(code, reason)
     }
 
     #[napi]
-    pub fn drain(&self) -> WtResult<()> {
+    pub fn drain(&self) -> NapiReturn<()> {
         session_registry::drain_session(&self.id);
         Ok(())
     }
 
     #[napi(js_name = "goAway")]
-    pub fn go_away(&self) -> WtResult<()> {
+    pub fn go_away(&self) -> NapiReturn<()> {
         session_registry::send_goaway(&self.id);
         Ok(())
     }
@@ -272,7 +271,7 @@ impl SessionHandle {
     }
 
     #[napi]
-    pub fn metrics_snapshot(&self) -> WtResult<crate::metrics::SessionMetricsSnapshot> {
+    pub fn metrics_snapshot(&self) -> NapiReturn<crate::metrics::SessionMetricsSnapshot> {
         self.metrics_snapshot_impl()
     }
 }

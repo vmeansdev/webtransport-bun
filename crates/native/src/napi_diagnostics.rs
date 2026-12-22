@@ -22,7 +22,7 @@ pub fn smoke_test() -> String {
 /// poisoned pool mutex) must not unwind across the FFI boundary (UB).
 #[napi]
 pub fn client_pool_metrics_snapshot() -> napi::Result<metrics::ClientPoolMetricsSnapshot> {
-    panic_guard::catch_panic(|| {
+    crate::napi_error::catch_panic(|| {
         let s = client_pool::pool_metrics_snapshot();
         Ok(metrics::ClientPoolMetricsSnapshot {
             hits: s.hits as u32,
@@ -99,7 +99,7 @@ pub fn native_promise_probe(env: Env, mode: String) -> napi::Result<JsObject> {
     }
     let (promise, settle) = crate::promise_napi::promise::<()>(&env, UNSETTLED)?;
     let rejected = || {
-        Err(napi::Error::from_reason(
+        Err(crate::error::WtError::exact(
             "E_INTERNAL: promise probe rejected",
         ))
     };
@@ -113,7 +113,7 @@ pub fn native_promise_probe(env: Env, mode: String) -> napi::Result<JsObject> {
 }
 
 /// Ends the probe's task as a panic does, without the panic hook's report.
-fn unwind() -> napi::Result<String> {
+fn unwind() -> crate::error::WtResult<String> {
     std::panic::resume_unwind(Box::new(()))
 }
 

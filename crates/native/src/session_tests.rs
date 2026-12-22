@@ -681,7 +681,7 @@ async fn wait_capacity_with_timeout_unknown_session_is_closed() {
     .await
     .expect("bounded missing session")
     .unwrap_err();
-    assert_eq!(err.reason, "E_SESSION_CLOSED");
+    assert_eq!(err.to_string(), "E_SESSION_CLOSED");
     assert_eq!(start.elapsed(), Duration::ZERO);
 }
 
@@ -699,7 +699,7 @@ async fn wait_capacity_returns_closed_when_snapshot_missing() {
     .await
     .expect("bounded missing session")
     .unwrap_err();
-    assert_eq!(err.reason, "E_SESSION_CLOSED");
+    assert_eq!(err.to_string(), "E_SESSION_CLOSED");
     assert_eq!(start.elapsed(), Duration::ZERO);
 }
 
@@ -759,7 +759,8 @@ async fn wait_capacity_times_out_when_cap_never_frees() {
     .expect("bounded capacity wait")
     .unwrap_err();
     assert_eq!(
-        err.reason, "E_BACKPRESSURE_TIMEOUT",
+        err.to_string(),
+        "E_BACKPRESSURE_TIMEOUT",
         "exact stream timeout code"
     );
     assert_eq!(
@@ -945,7 +946,7 @@ async fn a_payload_over_the_path_maximum_is_refused_and_the_session_keeps_sendin
         "non-parking send"
     );
     let parked = send_datagram_for_session(id, &over).await.unwrap_err();
-    assert_eq!(parked.reason, "E_QUEUE_FULL", "parking send");
+    assert_eq!(parked.to_string(), "E_QUEUE_FULL", "parking send");
     let prepared = crate::datagram_batch::PreparedBatch {
         items: vec![b"first".to_vec(), over.clone(), b"never".to_vec()],
         truncated: None,
@@ -1222,7 +1223,7 @@ async fn loopback_datagram_discard_and_dead_connection_sends() {
     let err = send_datagram_for_session(&closed_id, b"x")
         .await
         .unwrap_err();
-    assert_eq!(err.reason, "E_SESSION_CLOSED");
+    assert_eq!(err.to_string(), "E_SESSION_CLOSED");
 
     // A dead connection surfaces as a closed session and is never counted.
     let dead_id = format!("{id}-dead");
@@ -1239,7 +1240,7 @@ async fn loopback_datagram_discard_and_dead_connection_sends() {
     );
     session.conn.close(wtransport::VarInt::from_u32(0), b"bye");
     let err = send_datagram_for_session(&dead_id, b"x").await.unwrap_err();
-    assert_eq!(err.reason, "E_SESSION_CLOSED");
+    assert_eq!(err.to_string(), "E_SESSION_CLOSED");
     assert_eq!(
         dead_sm.datagrams_out.load(Ordering::Relaxed),
         0,
@@ -1453,7 +1454,7 @@ async fn loopback_datagram_batch_shares_one_deadline_and_reserves_per_element() 
         .await
         .unwrap_err();
     assert_eq!(
-        single.reason.as_str(),
+        single.to_string().as_str(),
         result.code.as_deref().expect("batch code"),
         "the batch may not invent a code the single-datagram path does not use"
     );
@@ -1532,7 +1533,7 @@ async fn loopback_covers_datagram_stream_and_stats_paths() {
     let queue_err = send_datagram_for_session(&id, &oversized)
         .await
         .unwrap_err();
-    assert_eq!(queue_err.reason, "E_QUEUE_FULL");
+    assert_eq!(queue_err.to_string(), "E_QUEUE_FULL");
 
     // The promise-free send: same outcomes, no N-API future, and it does
     // not count against the parking-path exposure meter.
@@ -1604,7 +1605,7 @@ async fn loopback_covers_datagram_stream_and_stats_paths() {
     let closed = send_datagram_for_session("missing-loopback", b"x")
         .await
         .unwrap_err();
-    assert_eq!(closed.reason, "E_SESSION_CLOSED");
+    assert_eq!(closed.to_string(), "E_SESSION_CLOSED");
 
     // A handle keeps its session's 0-RTT state past the registry entry, so
     // a session read for the first time after it ended still says whether
@@ -1663,7 +1664,7 @@ async fn loopback_covers_datagram_stream_and_stats_paths() {
                 .await
                 .err()
                 .expect("no bidi handler")
-                .reason,
+                .to_string(),
             "E_SESSION_CLOSED"
         );
         assert_eq!(
@@ -1671,7 +1672,7 @@ async fn loopback_covers_datagram_stream_and_stats_paths() {
                 .await
                 .err()
                 .expect("no uni handler")
-                .reason,
+                .to_string(),
             "E_SESSION_CLOSED"
         );
     }
@@ -1696,7 +1697,7 @@ async fn loopback_covers_datagram_stream_and_stats_paths() {
     )
     .await
     .unwrap_err();
-    assert_eq!(deadline_err.reason, "E_BACKPRESSURE_TIMEOUT");
+    assert_eq!(deadline_err.to_string(), "E_BACKPRESSURE_TIMEOUT");
 
     // No budget: the synchronous send declines instead of waiting, and only
     // the fallback pays for a promise — which is exactly what the counter
@@ -1718,7 +1719,7 @@ async fn loopback_covers_datagram_stream_and_stats_paths() {
     let timeout_err = send_datagram_for_session(&client_id, b"a")
         .await
         .unwrap_err();
-    assert_eq!(timeout_err.reason, "E_BACKPRESSURE_TIMEOUT");
+    assert_eq!(timeout_err.to_string(), "E_BACKPRESSURE_TIMEOUT");
     assert_eq!(
         metrics
             .datagram_sends_async
@@ -1730,7 +1731,8 @@ async fn loopback_covers_datagram_stream_and_stats_paths() {
         .await
         .unwrap_err();
     assert_eq!(
-        too_large_err.reason, "E_QUEUE_FULL",
+        too_large_err.to_string(),
+        "E_QUEUE_FULL",
         "a send larger than the session budget can never wait its way in"
     );
     crate::server_metrics::ServerMetrics::release_session_queued_bytes(
@@ -3042,7 +3044,7 @@ async fn another_session_releases_the_global_stream_slot() {
                 .await
                 .err()
                 .expect("global cap must refuse second stream");
-        assert_eq!(refused.reason, "E_LIMIT_EXCEEDED");
+        assert_eq!(refused.to_string(), "E_LIMIT_EXCEEDED");
         let mut wait = std::pin::pin!(wait_session_stream_capacity(
             Arc::from(b.id.as_str()),
             500,
@@ -3219,7 +3221,7 @@ async fn stream_open_retries_count_only_the_first_local_cap_refusal() {
             .await
             .err()
             .expect("bidi cap remains enforced");
-            assert_eq!(error.reason, "E_LIMIT_EXCEEDED");
+            assert_eq!(error.to_string(), "E_LIMIT_EXCEEDED");
             assert_eq!(
                 session.metrics.limit_exceeded_count.load(Ordering::Acquire),
                 expected,
@@ -3234,7 +3236,7 @@ async fn stream_open_retries_count_only_the_first_local_cap_refusal() {
             .await
             .err()
             .expect("uni cap remains enforced");
-            assert_eq!(error.reason, "E_LIMIT_EXCEEDED");
+            assert_eq!(error.to_string(), "E_LIMIT_EXCEEDED");
             assert_eq!(
                 session.metrics.limit_exceeded_count.load(Ordering::Acquire),
                 expected,
@@ -3554,25 +3556,26 @@ async fn stream_capacity_after_writer_observed_session_loss() {
         let Poll::Ready(Err(err)) = wait.as_mut().poll(&mut cx) else {
             panic!("closed uni capacity still waiting");
         };
-        assert_eq!(err.reason, "E_SESSION_CLOSED");
+        assert_eq!(err.to_string(), "E_SESSION_CLOSED");
         let err =
             wait_session_stream_capacity(Arc::from(id), 50, crate::client_stream::StreamKind::Bidi)
                 .await
                 .expect_err("closed session incorrectly reported spare capacity");
         assert_eq!(
-            err.reason, "E_SESSION_CLOSED",
+            err.to_string(),
+            "E_SESSION_CLOSED",
             "spare capacity after lifecycle close"
         );
         let err = create_bidi_stream_for_session(id, crate::session_registry::OpenAttempt::First)
             .await
             .err()
             .expect("closed bidi admission");
-        assert_eq!(err.reason, "E_SESSION_CLOSED");
+        assert_eq!(err.to_string(), "E_SESSION_CLOSED");
         let err = create_uni_stream_for_session(id, crate::session_registry::OpenAttempt::First)
             .await
             .err()
             .expect("closed uni admission");
-        assert_eq!(err.reason, "E_SESSION_CLOSED");
+        assert_eq!(err.to_string(), "E_SESSION_CLOSED");
         assert_eq!(
             session.metrics.limit_exceeded_count.load(Ordering::Acquire),
             0,
@@ -3644,10 +3647,11 @@ async fn stream_open_rechecks_session_after_receiving_a_created_handle() {
             .await
             .err()
             .expect("stale handle escaped after close");
-        assert_eq!(err.reason, "E_SESSION_CLOSED");
+        assert_eq!(err.to_string(), "E_SESSION_CLOSED");
         let err = retry.await.err().expect("closed retry succeeded");
         assert_eq!(
-            err.reason, "E_SESSION_CLOSED",
+            err.to_string(),
+            "E_SESSION_CLOSED",
             "stale retry error after close"
         );
         assert_eq!(session.metrics.streams_active.load(Ordering::Acquire), 0);

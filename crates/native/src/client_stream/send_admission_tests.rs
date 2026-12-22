@@ -327,7 +327,7 @@ impl Half {
             handle
                 .write_bytes(vec![7; len as usize])
                 .await
-                .map_err(|e| e.reason)
+                .map_err(|e| e.to_string())
         })
     }
 
@@ -430,7 +430,7 @@ async fn sub_step_stream_cap_makes_progress_and_restarts_the_deadline() {
     let err = poll_once(&mut write)
         .expect("stalled final step must settle")
         .unwrap_err();
-    assert_eq!(err.reason, "E_BACKPRESSURE_TIMEOUT");
+    assert_eq!(err.to_string(), "E_BACKPRESSURE_TIMEOUT");
     drop(third);
     assert_eq!(s.queued(), 0);
     assert!(s.line().is_empty());
@@ -542,7 +542,8 @@ async fn a_place_that_times_out_or_is_dropped_passes_the_turn_r7() {
                 .expect("expires at 300ms")
                 .unwrap_err();
             assert_eq!(
-                err.reason, "E_BACKPRESSURE_TIMEOUT",
+                err.to_string(),
+                "E_BACKPRESSURE_TIMEOUT",
                 "exact parked write timeout"
             );
         }
@@ -723,7 +724,7 @@ async fn session_end_at_grant_refunds_before_enqueue() {
         assert_eq!(s.session.lifecycle.is_closed(), close);
         if close {
             assert_eq!(
-                result.unwrap_err().reason,
+                result.unwrap_err().to_string(),
                 "E_SESSION_CLOSED",
                 "close at grant must be terminal"
             );
@@ -1054,7 +1055,7 @@ async fn zero_shared_byte_caps_disable_both_directions_without_joining_the_line(
             |bytes| poll_once(half.handle.write_bytes(bytes)).expect("disabled writes never park");
         write(Vec::new()).expect("empty write");
         assert_eq!(
-            write(vec![42]).unwrap_err().reason,
+            write(vec![42]).unwrap_err().to_string(),
             "E_LIMIT_EXCEEDED: stream write budget cannot admit a byte"
         );
         assert!(
@@ -1072,9 +1073,9 @@ async fn zero_shared_byte_caps_disable_both_directions_without_joining_the_line(
         assert!(half.rx.is_empty());
         assert_eq!(s.queued(), 0);
         s.session.lifecycle.close();
-        assert_eq!(write(vec![42]).unwrap_err().reason, "E_SESSION_CLOSED");
+        assert_eq!(write(vec![42]).unwrap_err().to_string(), "E_SESSION_CLOSED");
         half.handle.reset(0).expect("local reset");
-        assert_eq!(write(vec![42]).unwrap_err().reason, "E_STREAM_RESET");
+        assert_eq!(write(vec![42]).unwrap_err().to_string(), "E_STREAM_RESET");
     }
 }
 
@@ -1150,7 +1151,7 @@ async fn a_client_stream_write_that_times_out_on_its_budget_is_logged_once() {
                 .await
                 .expect("bounded write")
                 .unwrap_err()
-                .reason,
+                .to_string(),
             "E_BACKPRESSURE_TIMEOUT"
         );
         assert_eq!(start.elapsed(), Duration::from_millis(100));

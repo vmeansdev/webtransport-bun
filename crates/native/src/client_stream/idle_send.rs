@@ -2,18 +2,18 @@
 //! ends it on the peer's STOP_SENDING without a write bridge.
 
 use super::*;
+use crate::error::{WtError, WtResult};
 use crate::stream_fault::{StreamFault, peer_app_code, wire_code};
-use napi::Result;
 use std::sync::Arc;
 use std::sync::atomic::Ordering;
 use tokio::sync::oneshot;
 
 impl BidiStreamCore {
-    pub(super) fn write_state_or_init(&self) -> Result<WriteErrorSlot> {
+    pub(super) fn write_state_or_init(&self) -> WtResult<WriteErrorSlot> {
         let mut slot = self
             .write_error_slot
             .lock()
-            .map_err(|_| napi::Error::from_reason("E_INTERNAL: write error lock poisoned"))?;
+            .map_err(|_| WtError::exact("E_INTERNAL: write error lock poisoned"))?;
         Ok(slot
             .get_or_insert_with(|| WriteState::new(self.bridge_runtime))
             .clone())
@@ -67,13 +67,11 @@ impl BidiStreamCore {
 /// Whether a read result means the receive half is over for JavaScript: its
 /// end or a stream error, not data. A session that ended takes the send half
 /// with it, so there is nothing to watch for then.
-pub(super) fn read_ended_receive_half<T>(result: &Result<Option<T>>) -> bool {
+pub(super) fn read_ended_receive_half<T>(result: &WtResult<Option<T>>) -> bool {
     match result {
         Ok(Some(_)) => false,
         Ok(None) => true,
-        Err(error) => !error
-            .reason
-            .starts_with(crate::stream_fault::E_SESSION_CLOSED),
+        Err(error) => error.code != crate::error::WtCode::ESessionClosed,
     }
 }
 

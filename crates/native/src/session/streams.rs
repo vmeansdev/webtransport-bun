@@ -7,15 +7,15 @@ use super::*;
 // waiting for a place in the stream creation channel.
 async fn while_stream_session_open<T>(
     sm: &SessionMetrics,
-    operation: impl std::future::Future<Output = Result<T>>,
-) -> Result<T> {
+    operation: impl std::future::Future<Output = WtResult<T>>,
+) -> WtResult<T> {
     let closing = sm.lifecycle.closing();
     if sm.lifecycle.is_closed() {
-        return Err(napi::Error::from_reason("E_SESSION_CLOSED"));
+        return Err(WtError::exact("E_SESSION_CLOSED"));
     }
     tokio::select! {
         biased;
-        _=closing=>Err(napi::Error::from_reason("E_SESSION_CLOSED")),
+        _=closing=>Err(WtError::exact("E_SESSION_CLOSED")),
         result=operation=> result,
     }
 }
@@ -24,8 +24,8 @@ async fn request_stream<T>(
     id: &str,
     tx: tokio::sync::mpsc::Sender<session_registry::CreateRequest<T>>,
     attempt: session_registry::OpenAttempt,
-) -> Result<T> {
-    let closed = || napi::Error::from_reason("E_SESSION_CLOSED");
+) -> WtResult<T> {
+    let closed = || WtError::exact("E_SESSION_CLOSED");
     let sm = session_registry::get_session_metrics(id).ok_or_else(closed)?;
     let (reply, response) = tokio::sync::oneshot::channel();
     while_stream_session_open(&sm, async {
@@ -46,14 +46,14 @@ async fn request_stream<T>(
 pub(crate) async fn create_bidi_stream_for_session(
     id: &str,
     attempt: session_registry::OpenAttempt,
-) -> Result<ClientBidiStreamHandle> {
+) -> WtResult<ClientBidiStreamHandle> {
     let Some(session_registry::SessionHandles {
         metrics,
         create_bi_tx,
         ..
     }) = session_registry::get(id)
     else {
-        return Err(napi::Error::from_reason("E_SESSION_CLOSED"));
+        return Err(WtError::exact("E_SESSION_CLOSED"));
     };
     let start = std::time::Instant::now();
     let result = request_stream(id, create_bi_tx, attempt).await;
@@ -92,7 +92,7 @@ async fn accept_while_live<T>(
 
 pub(crate) async fn accept_bidi_stream_for_session(
     id: &str,
-) -> Result<Option<ClientBidiStreamHandle>> {
+) -> WtResult<Option<ClientBidiStreamHandle>> {
     let Some(session_registry::StreamAcceptState {
         bidi_rx,
         closed: lifecycle_closed,
@@ -115,7 +115,7 @@ pub(crate) async fn accept_bidi_stream_for_session(
 /// Handle one ordered bidi probe without materializing an N-API stream object.
 /// The load/evidence harness calls this only for the two protocol probes that
 /// precede its steady-state stream workload.
-pub(crate) async fn handle_bidi_probe_for_session(id: &str) -> Result<bool> {
+pub(crate) async fn handle_bidi_probe_for_session(id: &str) -> WtResult<bool> {
     let Some(stream) = accept_bidi_stream_for_session(id).await? else {
         return Ok(false);
     };
@@ -126,14 +126,14 @@ pub(crate) async fn handle_bidi_probe_for_session(id: &str) -> Result<bool> {
 pub(crate) async fn create_uni_stream_for_session(
     id: &str,
     attempt: session_registry::OpenAttempt,
-) -> Result<ClientUniSendHandle> {
+) -> WtResult<ClientUniSendHandle> {
     let Some(session_registry::SessionHandles {
         metrics,
         create_uni_tx,
         ..
     }) = session_registry::get(id)
     else {
-        return Err(napi::Error::from_reason("E_SESSION_CLOSED"));
+        return Err(WtError::exact("E_SESSION_CLOSED"));
     };
     let start = std::time::Instant::now();
     let result = request_stream(id, create_uni_tx, attempt).await;
@@ -145,7 +145,9 @@ pub(crate) async fn create_uni_stream_for_session(
     result
 }
 
-pub(crate) async fn accept_uni_stream_for_session(id: &str) -> Result<Option<ClientUniRecvHandle>> {
+pub(crate) async fn accept_uni_stream_for_session(
+    id: &str,
+) -> WtResult<Option<ClientUniRecvHandle>> {
     let Some(session_registry::StreamAcceptState {
         uni_rx,
         closed: lifecycle_closed,
@@ -168,7 +170,7 @@ pub(crate) async fn accept_uni_stream_for_session(id: &str) -> Result<Option<Cli
 /// Handle one ordered uni probe without crossing the N-API stream-wrapper
 /// boundary. The return value is `0` when no stream was accepted, `1` when an
 /// incoming probe was handled, and `2` when it also emitted the uni echo.
-pub(crate) async fn handle_uni_probe_for_session(id: &str) -> Result<u32> {
+pub(crate) async fn handle_uni_probe_for_session(id: &str) -> WtResult<u32> {
     let Some(stream) = accept_uni_stream_for_session(id).await? else {
         return Ok(0);
     };
@@ -191,9 +193,9 @@ pub(crate) async fn wait_session_stream_capacity(
     id: std::sync::Arc<str>,
     timeout_ms: u32,
     kind: crate::client_stream::StreamKind,
-) -> Result<()> {
+) -> WtResult<()> {
     let sm = session_registry::get_session_metrics(&id)
-        .ok_or_else(|| napi::Error::from_reason("E_SESSION_CLOSED"))?;
+        .ok_or_else(|| WtError::exact("E_SESSION_CLOSED"))?;
     while_stream_session_open(
         &sm,
         wait_stream_kind_capacity_with_timeout(timeout_ms, kind, &mut || {

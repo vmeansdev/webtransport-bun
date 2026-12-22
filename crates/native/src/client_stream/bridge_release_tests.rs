@@ -103,7 +103,7 @@ impl Rig {
         bytes: Vec<u8>,
     ) -> tokio::task::JoinHandle<std::result::Result<(), String>> {
         let handle = Arc::clone(&self.handle);
-        tokio::spawn(async move { handle.write_bytes(bytes).await.map_err(|e| e.reason) })
+        tokio::spawn(async move { handle.write_bytes(bytes).await.map_err(|e| e.to_string()) })
     }
 
     pub(super) async fn wait_for_parked_write(&self) {

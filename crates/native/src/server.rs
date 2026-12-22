@@ -2,7 +2,7 @@
 //! Bind/retry live in `server_spawn.rs` (outside coverage floors).
 //! NAPI bindings live in `server_napi.rs`. Coverage floors target this module.
 
-use napi::Result;
+use crate::error::{WtError, WtResult};
 use serde::Deserialize;
 use std::future::IntoFuture;
 use std::sync::Arc;
@@ -130,20 +130,18 @@ pub(crate) struct ServerRuntimeState {
     pub(crate) explicit_default_cert: bool,
 }
 
-pub(crate) fn ensure_explicit_default_cert(state: &ServerRuntimeState) -> Result<()> {
+pub(crate) fn ensure_explicit_default_cert(state: &ServerRuntimeState) -> WtResult<()> {
     if state.explicit_default_cert {
         return Ok(());
     }
-    Err(napi::Error::from_reason(
+    Err(WtError::exact(
         "E_INVALID_ARGUMENT: tls rotation failed: SNI management requires a non-empty default certPem/keyPem",
     ))
 }
 
-pub(crate) fn ensure_server_open(state: &ServerRuntimeState) -> Result<()> {
+pub(crate) fn ensure_server_open(state: &ServerRuntimeState) -> WtResult<()> {
     if state.shutdown_tx.is_none() {
-        return Err(napi::Error::from_reason(
-            "E_SESSION_CLOSED: server is closed",
-        ));
+        return Err(WtError::exact("E_SESSION_CLOSED: server is closed"));
     }
     Ok(())
 }
@@ -151,22 +149,24 @@ pub(crate) fn ensure_server_open(state: &ServerRuntimeState) -> Result<()> {
 /// A TLS rotation refused with the code its cause maps to. Bad certificate or
 /// key material is `E_TLS`, as it is for `createServer`; a malformed request
 /// (bad JSON, name or policy) is `E_INVALID_ARGUMENT`.
-pub(crate) fn map_tls_rotation_error(refusal: TlsRefusal) -> napi::Error {
-    napi::Error::from_reason(format!(
+pub(crate) fn map_tls_rotation_error(refusal: TlsRefusal) -> WtError {
+    WtError::exact(format!(
         "{}: tls rotation failed: {}",
         refusal.code, refusal.detail
     ))
 }
 
-pub(crate) fn map_tls_material_rotation_error(detail: impl std::fmt::Display) -> napi::Error {
+pub(crate) fn map_tls_material_rotation_error(detail: impl std::fmt::Display) -> WtError {
     map_tls_rotation_error(TlsRefusal::material(detail.to_string()))
 }
 
-pub(crate) fn map_certificate_rotation_error(detail: impl std::fmt::Display) -> napi::Error {
-    napi::Error::from_reason(format!("E_TLS: certificate rotation failed: {}", detail))
+pub(crate) fn map_certificate_rotation_error(detail: impl std::fmt::Display) -> WtError {
+    WtError::exact(format!("E_TLS: certificate rotation failed: {}", detail))
 }
 
-pub(super) fn normalize_name_for_rotation(server_name: &str) -> Result<crate::server_tls::SniName> {
+pub(super) fn normalize_name_for_rotation(
+    server_name: &str,
+) -> WtResult<crate::server_tls::SniName> {
     crate::server_tls::normalize_server_name(server_name)
         .map_err(|detail| map_tls_rotation_error(TlsRefusal::invalid_argument(detail)))
 }
@@ -176,7 +176,7 @@ pub(super) fn normalize_name_for_rotation(server_name: &str) -> Result<crate::se
 /// key material is `E_TLS`, as it is for `createServer`.
 pub(super) fn build_sni_certs(
     sni_certs: &[crate::server_tls::SniCertConfig],
-) -> Result<std::collections::HashMap<crate::server_tls::SniName, Arc<rustls::sign::CertifiedKey>>>
+) -> WtResult<std::collections::HashMap<crate::server_tls::SniName, Arc<rustls::sign::CertifiedKey>>>
 {
     if sni_certs.len() > crate::server_tls::MAX_SNI_ENTRIES {
         return Err(map_tls_rotation_error(crate::server_tls::sni_cap_refusal()));

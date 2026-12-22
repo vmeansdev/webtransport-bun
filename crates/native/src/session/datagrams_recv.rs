@@ -85,7 +85,7 @@ pub(super) async fn read_datagram_batch_from_state(
 pub(crate) async fn read_datagram_batch_for_session(
     id: &str,
     max: u32,
-) -> Result<Option<Vec<bytes::Bytes>>> {
+) -> WtResult<Option<Vec<bytes::Bytes>>> {
     let Some(session_registry::DatagramReadState {
         rx: dgram_rx,
         closed: lifecycle_closed,
@@ -99,7 +99,7 @@ pub(crate) async fn read_datagram_batch_for_session(
 
 /// The one-datagram lane: the batch read with `max = 1`, without the batch's
 /// allocation on every datagram.
-pub(crate) async fn read_datagram_for_session(id: &str) -> Result<Option<bytes::Bytes>> {
+pub(crate) async fn read_datagram_for_session(id: &str) -> WtResult<Option<bytes::Bytes>> {
     let Some(session_registry::DatagramReadState {
         rx: dgram_rx,
         closed: lifecycle_closed,
@@ -163,7 +163,7 @@ fn discard_ready(
 pub(crate) async fn discard_datagram_for_session(
     id: &str,
     timeout: Option<Duration>,
-) -> Result<Option<bool>> {
+) -> WtResult<Option<bool>> {
     let Some(session_registry::DatagramReadState {
         rx: dgram_rx,
         closed: lifecycle_closed,
@@ -224,7 +224,7 @@ pub(crate) async fn discard_datagram_for_session(
 pub(crate) async fn discard_datagrams_for_session(
     id: &str,
     timeout: Option<Duration>,
-) -> Result<Option<u64>> {
+) -> WtResult<Option<u64>> {
     let Some(session_registry::DatagramReadState {
         rx: dgram_rx,
         closed: lifecycle_closed,

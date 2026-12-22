@@ -244,7 +244,7 @@ pub(crate) async fn run_feeder<F, Fut>(
 ) -> Option<String>
 where
     F: FnMut() -> Fut,
-    Fut: std::future::Future<Output = Result<Option<FeedChunk>>>,
+    Fut: std::future::Future<Output = crate::error::WtResult<Option<FeedChunk>>>,
 {
     let credit = match group.claim(key) {
         Registration::Fed(credit) => credit,
@@ -284,7 +284,7 @@ where
                 break;
             }
             Err(error) => {
-                group.push_fed(key, &credit, GroupPayload::Error(error.reason));
+                group.push_fed(key, &credit, GroupPayload::Error(error.to_string()));
                 break;
             }
         }

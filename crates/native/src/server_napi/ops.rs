@@ -1,6 +1,7 @@
 //! ServerHandle lifecycle, TLS rotation, metrics snapshot, and datagram reflector helpers.
 
 use super::*;
+use crate::error::WtError;
 use crate::promise_napi::SpawnSettled;
 
 /// What a TLS rotation's promise rejects with when its task ends without
@@ -9,13 +10,13 @@ const ROTATION_UNSETTLED: &str = "E_INTERNAL: server TLS rotation ended unsettle
 
 fn with_core_state<T>(
     core: &ServerCore,
-    f: impl FnOnce(&mut ServerRuntimeState) -> Result<T> + std::panic::UnwindSafe,
-) -> Result<T> {
+    f: impl FnOnce(&mut ServerRuntimeState) -> WtResult<T> + std::panic::UnwindSafe,
+) -> WtResult<T> {
     panic_guard::catch_panic(|| {
         let mut state = core
             .state
             .lock()
-            .map_err(|_| napi::Error::from_reason("E_INTERNAL: server state lock poisoned"))?;
+            .map_err(|_| WtError::exact("E_INTERNAL: server state lock poisoned"))?;
         f(&mut state)
     })
 }
@@ -23,8 +24,8 @@ fn with_core_state<T>(
 impl ServerHandle {
     pub(super) fn with_state<T>(
         &self,
-        f: impl FnOnce(&mut ServerRuntimeState) -> Result<T> + std::panic::UnwindSafe,
-    ) -> Result<T> {
+        f: impl FnOnce(&mut ServerRuntimeState) -> WtResult<T> + std::panic::UnwindSafe,
+    ) -> WtResult<T> {
         with_core_state(&self.core, f)
     }
 
@@ -35,15 +36,21 @@ impl ServerHandle {
     pub(super) fn rotate(
         &self,
         env: &Env,
-        f: impl FnOnce(&mut ServerRuntimeState) -> Result<()> + std::panic::UnwindSafe + Send + 'static,
+        f: impl FnOnce(&mut ServerRuntimeState) -> WtResult<()>
+        + std::panic::UnwindSafe
+        + Send
+        + 'static,
     ) -> Result<JsObject> {
         env.spawn_settled(ROTATION_UNSETTLED, self.rotation(f))
     }
 
     /// The rotation's task: owns the core, so it can outlive the handle.
-    pub(super) fn rotation<F>(&self, f: F) -> impl Future<Output = Result<()>> + Send + use<F>
+    pub(super) fn rotation<F>(&self, f: F) -> impl Future<Output = WtResult<()>> + Send + use<F>
     where
-        F: FnOnce(&mut ServerRuntimeState) -> Result<()> + std::panic::UnwindSafe + Send + 'static,
+        F: FnOnce(&mut ServerRuntimeState) -> WtResult<()>
+            + std::panic::UnwindSafe
+            + Send
+            + 'static,
     {
         let core = Arc::clone(&self.core);
         async move { with_core_state(&core, f) }
@@ -58,7 +65,7 @@ impl ServerHandle {
     /// reads intact.
     pub(super) fn begin_closing(
         &self,
-    ) -> Result<impl Future<Output = Option<String>> + Send + 'static> {
+    ) -> WtResult<impl Future<Output = Option<String>> + Send + 'static> {
         self.core.closing.store(true, Ordering::Release);
         let close_log = panic_guard::catch_panic(|| Ok(self.core.begin_close()))?;
         let core = Arc::clone(&self.core);
@@ -83,12 +90,15 @@ impl ServerHandle {
         finish_close(&self.core.runtime, begun, made)
     }
 
-    pub(super) fn metrics_snapshot_impl(&self) -> WtResult<crate::metrics::ServerMetricsSnapshot> {
+    pub(super) fn metrics_snapshot_impl(
+        &self,
+    ) -> NapiReturn<crate::metrics::ServerMetricsSnapshot> {
         panic_guard::catch_panic(|| {
-            let state =
-                self.core.state.lock().map_err(|_| {
-                    napi::Error::from_reason("E_INTERNAL: server state lock poisoned")
-                })?;
+            let state = self
+                .core
+                .state
+                .lock()
+                .map_err(|_| WtError::exact("E_INTERNAL: server state lock poisoned"))?;
             // First, so the counters read below include the live sessions'
             // receive-buffer evictions it folds in.
             let quic = crate::session_registry::owner_quic_aggregate(self.core.server_id);
@@ -124,7 +134,7 @@ impl ServerHandle {
             snapshot.quic_packets_lost = Some(quic.packets_lost as f64);
             Ok(snapshot)
         })
-        .map_err(wt_from_reason)
+        .into_napi()
     }
 }
 
@@ -155,6 +165,7 @@ impl ServerHandle {
             wt_from_reason(format!(
                 "E_INTERNAL: cannot start datagram reflector: {error}"
             ))
+            .into_napi()
         })
     }
 }
@@ -162,8 +173,8 @@ impl ServerHandle {
 /// Keep the drain alive even if the caller cannot receive a promise.
 pub(super) fn finish_close<P>(
     runtime: &tokio::runtime::Handle,
-    begun: Result<impl Future<Output = Option<String>> + Send + 'static>,
-    made: Result<(P, impl FnOnce(Result<()>) + Send + 'static)>,
+    begun: WtResult<impl Future<Output = Option<String>> + Send + 'static>,
+    made: Result<(P, impl FnOnce(WtResult<()>) + Send + 'static)>,
 ) -> Result<P> {
     let (promise, settle) = match made {
         Ok(made) => made,
@@ -180,11 +191,11 @@ pub(super) fn finish_close<P>(
                 settle(
                     drain
                         .await
-                        .map_or(Ok(()), |reason| Err(napi::Error::from_reason(reason))),
+                        .map_or(Ok(()), |reason| Err(WtError::exact(reason))),
                 );
             });
         }
-        Err(err) => settle(Err(napi::Error::from_reason(err.reason))),
+        Err(err) => settle(Err(err)),
     }
     Ok(promise)
 }

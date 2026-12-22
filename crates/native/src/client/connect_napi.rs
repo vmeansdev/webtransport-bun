@@ -7,6 +7,8 @@ use super::{
     report_client_registry_recovery, run_connect,
 };
 use crate::CLIENT_RUNTIME;
+use crate::error::{WtError, WtResult};
+use crate::napi_error::IntoNapi;
 use crate::tsfn_slot::{Abandon, TsfnSlot};
 use napi::threadsafe_function::{ErrorStrategy, ThreadsafeFunction, ThreadsafeFunctionCallMode};
 use napi::{Env, JsFunction, Result};
@@ -18,10 +20,12 @@ use std::sync::Arc;
 /// the process-wide knobs the session workers read. JavaScript's
 /// `process.env` writes call `setenv` without Rust's environment lock, so a
 /// knob first read on a worker could race one; read here, it cannot.
-pub(super) fn parse_connect_request(opts_json: &str) -> Result<(serde_json::Value, ClientLimits)> {
+pub(super) fn parse_connect_request(
+    opts_json: &str,
+) -> WtResult<(serde_json::Value, ClientLimits)> {
     super::datagrams::client_datagram_retain_enabled();
-    let opts = parse_client_options(opts_json).map_err(napi::Error::from_reason)?;
-    let client_limits = parse_client_limits(&opts).map_err(napi::Error::from_reason)?;
+    let opts = parse_client_options(opts_json).map_err(WtError::exact)?;
+    let client_limits = parse_client_limits(&opts).map_err(WtError::exact)?;
     Ok((opts, client_limits))
 }
 
@@ -41,7 +45,7 @@ pub fn connect(
 ) -> Result<()> {
     let mut env = env;
     let env_key = super::env_teardown::watch_env(&mut env)?;
-    crate::panic_guard::catch_panic(|| {
+    crate::napi_error::catch_panic(|| {
         connect_inner(env_key, url, opts_json, on_closed, callback, log)
     })
 }
@@ -98,7 +102,7 @@ fn connect_inner(
             },
         )?;
 
-    let (opts, client_limits) = parse_connect_request(&opts_json)?;
+    let (opts, client_limits) = parse_connect_request(&opts_json).into_napi()?;
     let bp_timeout_ms = client_limits.limits.backpressure_timeout_ms;
     let on_closed = Arc::new(TsfnSlot::new(on_closed_tsfn));
     let mut callbacks: Vec<Arc<dyn Abandon>> = vec![Arc::clone(&on_closed) as Arc<dyn Abandon>];
@@ -122,12 +126,12 @@ fn connect_inner(
         let connect = async {
             match run_connect(&url, opts, client_limits.clone())
                 .await
-                .map_err(|e| {
-                    let error = napi::Error::from(e);
+                .map_err(|error| {
+                    let error = error.to_string();
                     if let Some(chan) = &log_channel {
                         chan.for_connect(&crate::client_log::connect_target(&url))
                             .emit(crate::client_log::ClientLogEvent::ConnectFailed {
-                                message: &error.reason,
+                                message: &error,
                             });
                     }
                     error
@@ -154,7 +158,7 @@ fn connect_inner(
                     id
                 }) {
                 std::result::Result::Ok(id) => ConnectResult::Ok(id),
-                std::result::Result::Err(msg) => ConnectResult::Err(msg.to_string()),
+                std::result::Result::Err(msg) => ConnectResult::Err(msg),
             }
         };
         let result = connect_outcome(&registered, connect).await;
@@ -172,7 +176,7 @@ fn connect_inner(
 /// Take the client session handle from the registry. Call after connect callback succeeds.
 #[napi]
 pub fn take_client_session(handle_id: String) -> Result<Option<ClientSessionHandle>> {
-    crate::panic_guard::catch_panic(|| take_client_session_inner(handle_id))
+    crate::napi_error::catch_panic(|| take_client_session_inner(handle_id))
 }
 
 /// A taken session stays noted under its environment until it ends; one that

@@ -8,7 +8,7 @@ use wtransport::error::ConnectingError;
 
 /// What `connect` hands JavaScript for a failed connect.
 fn wire(error: WtError) -> String {
-    napi::Error::from(error).reason
+    crate::napi_error::IntoNapi::into_napi(error).reason
 }
 
 fn peer_close(code: quinn_proto::TransportErrorCode) -> ConnectingError {

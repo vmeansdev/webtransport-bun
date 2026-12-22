@@ -1,8 +1,8 @@
 //! ClientUniRecvHandle constructors, lazy read-bridge startup, and disposal.
 
 use super::*;
+use crate::error::{WtError, WtResult};
 use crate::read_ownership::ReadOwnership;
-use napi::Result;
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
 use tokio::sync::Notify;
@@ -140,11 +140,11 @@ impl UniRecvCore {
         }
     }
 
-    pub(super) async fn ensure_deferred_read_bridge(&self) -> Result<()> {
+    pub(super) async fn ensure_deferred_read_bridge(&self) -> WtResult<()> {
         let has_pending = self
             .deferred_recv
             .lock()
-            .map_err(|_| napi::Error::from_reason("E_INTERNAL: deferred stream lock poisoned"))?
+            .map_err(|_| WtError::exact("E_INTERNAL: deferred stream lock poisoned"))?
             .is_some();
         if !has_pending {
             return bridge_claim_refused(self.read_ownership.state());
@@ -166,9 +166,7 @@ impl UniRecvCore {
             Ok(mut slot) => slot.take(),
             Err(_) => {
                 self.read_ownership.mark_consumed();
-                return Err(napi::Error::from_reason(
-                    "E_INTERNAL: deferred stream lock poisoned",
-                ));
+                return Err(WtError::exact("E_INTERNAL: deferred stream lock poisoned"));
             }
         };
         let Some((recv_stream, mut guard)) = pending else {
@@ -188,12 +186,12 @@ impl UniRecvCore {
     }
 
     #[cfg(test)]
-    pub(crate) async fn start_read_bridge_for_test(&self) -> Result<()> {
+    pub(crate) async fn start_read_bridge_for_test(&self) -> WtResult<()> {
         self.ensure_deferred_read_bridge().await
     }
 
     /// Read one ordered load/evidence uni probe without creating a JS wrapper.
-    pub(crate) async fn read_native_probe(&self) -> Result<Vec<u8>> {
+    pub(crate) async fn read_native_probe(&self) -> WtResult<Vec<u8>> {
         probe::request(|| self.read_deferred_direct(), true).await
     }
 

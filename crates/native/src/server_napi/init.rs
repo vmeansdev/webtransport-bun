@@ -47,7 +47,7 @@ impl ServerHandle {
     ) -> Result<Self> {
         // Before the server exists, so a refused hook refuses the create.
         let env_key = super::teardown::watch_env(&mut env)?;
-        panic_guard::catch_panic(|| {
+        crate::napi_error::catch_panic(|| {
             let session_sink = session_callback_bridge(&on_session)?;
             let log_sink = crate::log_callback_bridge(&log_fn)?;
             let callbacks = vec![session_sink.abandon_handle(), log_sink.abandon_handle()];
@@ -85,7 +85,8 @@ impl ServerHandle {
                 &_rate_limits_json,
                 debug,
                 port,
-            )?;
+            )
+            .into_napi()?;
 
             let server_id = SERVER_ID_COUNTER.fetch_add(1, Ordering::Relaxed);
             let tls_config = parse_tls_resolver_config(&tls_config_json)

@@ -284,7 +284,7 @@ Rules for every phase:
 - A phase ends green on the gates in §9 and lands as its own PR into `development`.
 - No 1.0.0 candidate is frozen until phase 6. Release fixes found meanwhile land first and are
   merged into this work, not the other way round.
-- Until phase 4, `index.d.ts`, the addon's runtime exports and error strings stay byte-identical.
+- Until phase 4, the typings `napi-derive` emits, the addon's runtime exports and error strings stay byte-identical. The committed `index.d.ts` is empty, so compare the emitted definitions: run `cargo check -p native` with `TYPE_DEF_TMP_PATH` set to a new file, once at the base commit and once at the step.
 - Test first where behaviour changes. Never delete a test to make a move pass.
 
 ### Phase 0: Preconditions and baseline
@@ -293,7 +293,7 @@ Rules for every phase:
 |---|---|
 | 0.1 | Land `codex/10k-recovery` on `development` by PR, then rebase this branch onto it. Phase 1 may start before that merge, but no phase PR opens until it is done. |
 | 0.2 | Mark 1.0.0 as held in `docs/RELEASE_1.0_STATUS.md`, and list the other branches that touch `crates/native` with a decision for each: land first or rebase later. |
-| 0.3 | Record the baseline: generated `index.d.ts`, `Object.keys()` of the loaded addon, test counts, floored lines and `bench:regress` results. |
+| 0.3 | Record the baseline: emitted typings, `Object.keys()` of the loaded addon, test counts, floored lines and `bench:regress` results. |
 | 0.4 | Remove dead code from the files phase 1 touches. Separate commit. |
 | 0.5 | Add a core boundary rule to `scripts/check-structure.ts`, with a list of every file that references N-API (`scripts/checks/structure/napi-files.json`). It fails on a new entry, and on one that is no longer needed. |
 
@@ -303,7 +303,7 @@ Baseline at `4150284d` on macOS arm64, Rust 1.100.1:
 
 | Item | Value |
 |---|---|
-| Generated `index.d.ts` | the committed file, unchanged by a build |
+| Emitted typings | 56 definitions from `TYPE_DEF_TMP_PATH` at `4150284d`; the committed `index.d.ts` is empty |
 | Addon runtime exports | 27 |
 | `cargo test --workspace` | 1,316 passed, 0 failed, 0 ignored |
 | Production files that reference N-API | 66 |

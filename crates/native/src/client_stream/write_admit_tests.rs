@@ -5,6 +5,7 @@
 use super::send_budget::SendChunk;
 use super::write_admit::{WriteTarget, admit_write};
 use super::*;
+use crate::error::WtResult;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::time::Duration;
@@ -106,7 +107,7 @@ impl Half {
             handle
                 .write_bytes(vec![7; len as usize])
                 .await
-                .map_err(|e| e.reason)
+                .map_err(|e| e.to_string())
         })
     }
 
@@ -358,7 +359,7 @@ async fn a_first_write_on_an_accepted_bidi_stream_joins_the_sessions_line() {
         writer
             .write_bytes(vec![9; 1024])
             .await
-            .map_err(|e| e.reason)
+            .map_err(|e| e.to_string())
     });
     s.wait_until("the bidi write is in line", |s| s.line_len() == 2)
         .await;
@@ -558,14 +559,16 @@ async fn a_waiting_write_settles_on_local(end: LocalEnd, bidi: bool) {
             writer
                 .write_bytes(vec![1; 1024])
                 .await
-                .map_err(|e| e.reason)
+                .map_err(|e| e.to_string())
         });
         ended = Box::new(move || {
             let handle = Arc::clone(&handle);
             tokio::spawn(async move {
                 match end {
                     LocalEnd::Finish => handle.finish_inner().map_err(|e| e.to_string()),
-                    LocalEnd::FinishWait => handle.finish_wait_inner().await.map_err(|e| e.reason),
+                    LocalEnd::FinishWait => {
+                        handle.finish_wait_inner().await.map_err(|e| e.to_string())
+                    }
                     LocalEnd::Dispose => handle.dispose().map_err(|e| e.to_string()),
                 }
             })
@@ -581,14 +584,16 @@ async fn a_waiting_write_settles_on_local(end: LocalEnd, bidi: bool) {
             writer
                 .write_bytes(vec![1; 1024])
                 .await
-                .map_err(|e| e.reason)
+                .map_err(|e| e.to_string())
         });
         ended = Box::new(move || {
             let handle = Arc::clone(&handle);
             tokio::spawn(async move {
                 match end {
                     LocalEnd::Finish => handle.finish().map_err(|e| e.to_string()),
-                    LocalEnd::FinishWait => handle.finish_wait_inner().await.map_err(|e| e.reason),
+                    LocalEnd::FinishWait => {
+                        handle.finish_wait_inner().await.map_err(|e| e.to_string())
+                    }
                     LocalEnd::Dispose => handle.dispose().map_err(|e| e.to_string()),
                 }
             })
@@ -684,7 +689,7 @@ impl Gated {
             handle
                 .write_bytes(vec![fill; len as usize])
                 .await
-                .map_err(|e| e.reason)
+                .map_err(|e| e.to_string())
         })
     }
 
@@ -756,7 +761,7 @@ async fn a_gate_waiter_fails_at_its_own_deadline() {
             handle
                 .write_bytes(vec![1; 8 * STEP as usize])
                 .await
-                .map_err(|e| e.reason)
+                .map_err(|e| e.to_string())
         })
     };
     s.wait_until("the first writer holds the gate", |s| s.line_len() == 1)
@@ -764,7 +769,12 @@ async fn a_gate_waiter_fails_at_its_own_deadline() {
     let started = tokio::time::Instant::now();
     let waiter = {
         let handle = Arc::clone(&handle);
-        tokio::spawn(async move { handle.write_bytes(vec![2; 10]).await.map_err(|e| e.reason) })
+        tokio::spawn(async move {
+            handle
+                .write_bytes(vec![2; 10])
+                .await
+                .map_err(|e| e.to_string())
+        })
     };
     let drained = drain(rx, Duration::from_millis(100));
     let outcome = settled(waiter).await;
@@ -807,11 +817,11 @@ async fn a_gate_waiter_settles_at_once_on_reset() {
     g.handle.reset(3).expect("reset");
     let result =
         poll_once(waiter.as_mut()).expect("waiter observes reset with the gate still held");
-    assert_eq!(result.unwrap_err().reason, "E_STREAM_RESET");
+    assert_eq!(result.unwrap_err().to_string(), "E_STREAM_RESET");
     assert!(!g.state.gate.is_free());
     let result =
         poll_once(holder.as_mut()).expect("holder observes reset with the channel still full");
-    assert_eq!(result.unwrap_err().reason, "E_STREAM_RESET");
+    assert_eq!(result.unwrap_err().to_string(), "E_STREAM_RESET");
     assert!(g.state.gate.is_free());
 }
 
@@ -914,7 +924,7 @@ async fn writes_racing_for_one_gate_never_interleave_or_stall() {
                     handle
                         .write_bytes(vec![fill; (STEP + 100) as usize])
                         .await
-                        .map_err(|e| e.reason)
+                        .map_err(|e| e.to_string())
                 })
             })
             .collect();
@@ -1071,11 +1081,10 @@ impl Gated {
     }
 }
 
-type Pinned<'a> =
-    std::pin::Pin<Box<dyn std::future::Future<Output = napi::Result<()>> + Send + 'a>>;
+type Pinned<'a> = std::pin::Pin<Box<dyn std::future::Future<Output = WtResult<()>> + Send + 'a>>;
 
 /// Poll `fut` by hand every millisecond until it is ready or `until` holds.
-async fn drive(fut: &mut Pinned<'_>, until: impl Fn() -> bool) -> Option<napi::Result<()>> {
+async fn drive(fut: &mut Pinned<'_>, until: impl Fn() -> bool) -> Option<WtResult<()>> {
     let deadline = tokio::time::Instant::now() + BOUND;
     loop {
         if let Some(done) = poll_once(fut.as_mut()) {
@@ -1154,7 +1163,7 @@ async fn finish_cannot_queue_a_fin_after_the_writer_it_woke_has_reset() {
     let (done, outcome) = std::sync::mpsc::channel();
     tokio::spawn(async move {
         let result = writer.write_bytes(vec![1; 3 * STEP as usize]).await;
-        done.send(result.map_err(|e| e.reason)).unwrap();
+        done.send(result.map_err(|e| e.to_string())).unwrap();
     });
     let prefix = tokio::time::timeout(BOUND, rx.recv())
         .await
@@ -1207,7 +1216,7 @@ async fn finish_wait_waits_for_the_write_in_flight() {
         poll_once(finishing.as_mut()).is_none(),
         "finish must wait for the in-flight write"
     );
-    let finishing = tokio::spawn(async move { finishing.await.map_err(|e| e.reason) });
+    let finishing = tokio::spawn(async move { finishing.await.map_err(|e| e.to_string()) });
     g.drop_fillers(STREAM_CHANNEL_CAPACITY);
     settled(write).await.expect("the write completes");
     s.wait_until("the FIN is queued", |_| g.rx.len() >= 2).await;
@@ -1230,7 +1239,7 @@ async fn finish_wait_behind_a_truncated_write_reports_the_reset() {
     .await;
     let handle = Arc::clone(&g.handle);
     let finishing =
-        tokio::spawn(async move { handle.finish_wait_inner().await.map_err(|e| e.reason) });
+        tokio::spawn(async move { handle.finish_wait_inner().await.map_err(|e| e.to_string()) });
     assert_eq!(settled(write).await.unwrap_err(), "E_STREAM_RESET");
     let outcome = settled(finishing).await;
     assert_eq!(outcome.unwrap_err(), "E_STREAM_RESET");
@@ -1342,7 +1351,7 @@ async fn a1_finish_while_the_next_writer_is_mid_write_resets_instead_of_fin() {
     );
     g.handle.finish().expect("finish");
     let outcome = drive(&mut waiter, || false).await.expect("settles");
-    assert_eq!(outcome.unwrap_err().reason, "E_STREAM_RESET");
+    assert_eq!(outcome.unwrap_err().to_string(), "E_STREAM_RESET");
     assert_eq!(
         g.seen(),
         vec![Seen::Data(1, 10), Seen::Data(2, STEP as usize)],
@@ -1458,7 +1467,7 @@ async fn a_write_waiting_for_the_gate_and_then_for_bytes_counts_one_wait() {
             handle
                 .write_bytes(vec![fill; 4 * STEP as usize])
                 .await
-                .map_err(|e| e.reason)
+                .map_err(|e| e.to_string())
         })
     };
     let first = write(1);
@@ -1528,14 +1537,19 @@ async fn a_write_timing_out_at_the_gate_counts_a_wait_and_a_timeout() {
             handle
                 .write_bytes(vec![1; 8 * STEP as usize])
                 .await
-                .map_err(|e| e.reason)
+                .map_err(|e| e.to_string())
         })
     };
     s.wait_until("the long write waits for room", |s| s.line_len() == 1)
         .await;
     let waiter = {
         let handle = Arc::clone(&handle);
-        tokio::spawn(async move { handle.write_bytes(vec![2; 10]).await.map_err(|e| e.reason) })
+        tokio::spawn(async move {
+            handle
+                .write_bytes(vec![2; 10])
+                .await
+                .map_err(|e| e.to_string())
+        })
     };
     let drained = drain(rx, Duration::from_millis(100));
     assert!(timed_out(&settled(waiter).await));
@@ -1607,7 +1621,7 @@ async fn a1_finish_between_holder_and_waiter_the_waiter_past_its_deadline_safety
         poll_once(waiter.as_mut())
             .expect("ended")
             .unwrap_err()
-            .reason,
+            .to_string(),
         "E_STREAM_RESET"
     );
     drop(waiter);
@@ -1656,7 +1670,7 @@ async fn a_gate_waiter_fails_at_its_own_deadline_safety() {
             .await
             .unwrap()
             .unwrap_err()
-            .reason,
+            .to_string(),
         "E_BACKPRESSURE_TIMEOUT"
     );
     assert!(!state.gate.is_free());
@@ -1713,7 +1727,7 @@ async fn a_write_timing_out_at_the_gate_counts_a_wait_and_a_timeout_safety() {
                 poll_once(waiter.as_mut())
                     .expect("the waiter's deadline passed")
                     .unwrap_err()
-                    .reason,
+                    .to_string(),
                 "E_BACKPRESSURE_TIMEOUT"
             );
             assert!(!state.gate.is_free(), "the long write still holds it");
@@ -1760,7 +1774,7 @@ async fn writes_racing_for_one_gate_never_interleave_or_stall_safety() {
                 writer
                     .write_bytes(vec![fill; size])
                     .await
-                    .map_err(|e| e.reason)
+                    .map_err(|e| e.to_string())
             });
             assert!(poll_once(write.as_mut()).is_none());
             writes.push(tokio::spawn(write));

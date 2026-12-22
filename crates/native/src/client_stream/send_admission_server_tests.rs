@@ -595,7 +595,7 @@ impl Half {
             handle
                 .write_bytes(vec![7; len as usize])
                 .await
-                .map_err(|e| e.reason)
+                .map_err(|e| e.to_string())
         })
     }
 
@@ -685,7 +685,10 @@ async fn the_front_session_closed_after_its_wake_passes_the_turn_s5() {
     held.release_part(STEP as usize);
     a.session.lifecycle.close();
     let closed = poll_once(&mut front).expect("a settles at once");
-    assert_eq!(closed.map_err(|e| e.reason), Err("E_SESSION_CLOSED".into()));
+    assert_eq!(
+        closed.map_err(|e| e.to_string()),
+        Err("E_SESSION_CLOSED".into())
+    );
     quickly(wb, "b").await.expect("b is admitted");
     assert_eq!(rig.line().len(), 0);
 }
@@ -1213,7 +1216,7 @@ fn controlled_write(
         handle
             .write_bytes(vec![7; len as usize])
             .await
-            .map_err(|e| e.reason)
+            .map_err(|e| e.to_string())
     }
 }
 

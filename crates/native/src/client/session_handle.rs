@@ -5,7 +5,7 @@ use super::{
     AcceptBiReq, AcceptUniReq, ClientMetrics, ClientSendLine, OpenBiReq, OpenUniReq,
     SessionTransport, effective_max_datagram_size,
 };
-use crate::error::WtResult;
+use crate::napi_error::{IntoNapi, NapiReturn};
 use crate::promise_napi::SpawnSettled;
 use napi::bindgen_prelude::{Buffer, Either, Uint8Array};
 use napi::{Env, JsObject, Result};
@@ -79,7 +79,7 @@ impl ClientSessionHandle {
     }
 
     #[napi]
-    pub fn connection_stats(&self) -> WtResult<Option<crate::metrics::QuicConnectionStats>> {
+    pub fn connection_stats(&self) -> NapiReturn<Option<crate::metrics::QuicConnectionStats>> {
         if self.closed.load(Ordering::Relaxed) {
             return Ok(None);
         }
@@ -113,7 +113,7 @@ impl ClientSessionHandle {
     }
 
     #[napi]
-    pub fn path_max_datagram_size(&self) -> WtResult<Option<u32>> {
+    pub fn path_max_datagram_size(&self) -> NapiReturn<Option<u32>> {
         Ok(self.transport.max_datagram_size().map(|n| n as u32))
     }
 
@@ -154,13 +154,13 @@ impl ClientSessionHandle {
     }
 
     #[napi]
-    pub fn close(&self, code: Option<u32>, reason: Option<String>) -> WtResult<()> {
+    pub fn close(&self, code: Option<u32>, reason: Option<String>) -> NapiReturn<()> {
         self.initiate_close(code.unwrap_or(0), reason.unwrap_or_default());
         Ok(())
     }
 
     #[napi]
-    pub fn drain(&self) -> WtResult<()> {
+    pub fn drain(&self) -> NapiReturn<()> {
         if let Some(conn) = self.transport.conn() {
             conn.drain_session();
         }
@@ -173,8 +173,8 @@ impl ClientSessionHandle {
     }
 
     #[napi]
-    pub fn metrics_snapshot(&self) -> WtResult<crate::metrics::SessionMetricsSnapshot> {
-        self.metrics_snapshot_inner()
+    pub fn metrics_snapshot(&self) -> NapiReturn<crate::metrics::SessionMetricsSnapshot> {
+        self.metrics_snapshot_inner().into_napi()
     }
 
     #[napi(ts_return_type = "Promise<ClientBidiStreamHandle | string>")]
@@ -183,7 +183,7 @@ impl ClientSessionHandle {
         env.spawn_settled(UNSETTLED, async move {
             Ok(match opened.await {
                 Ok(handle) => Either::A(handle),
-                Err(error) => Either::B(error.reason),
+                Err(error) => Either::B(error.to_string()),
             })
         })
     }
@@ -194,7 +194,7 @@ impl ClientSessionHandle {
         env.spawn_settled(UNSETTLED, async move {
             Ok(match opened.await {
                 Ok(handle) => Either::A(handle),
-                Err(error) => Either::B(error.reason),
+                Err(error) => Either::B(error.to_string()),
             })
         })
     }

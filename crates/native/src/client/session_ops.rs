@@ -52,7 +52,7 @@ impl ClientSessionHandle {
                 .send_one(bytes, deadline, Some(&place))
                 .await
                 .err()
-                .map(|error| error.reason))
+                .map(|error| error.to_string()))
         })
     }
 
@@ -99,7 +99,7 @@ impl ClientSessionHandle {
                     state
                         .send_one(bytes, deadline, place)
                         .await
-                        .map_err(|err| err.reason)
+                        .map_err(|err| err.to_string())
                 }
             })
             .await)
@@ -194,10 +194,10 @@ impl ClientSessionHandle {
     // down with the request in flight finalizes it).
     pub(super) fn create_bidi_stream_inner(
         &self,
-    ) -> impl Future<Output = Result<ClientBidiStreamHandle>> + Send + use<> {
+    ) -> impl Future<Output = WtResult<ClientBidiStreamHandle>> + Send + use<> {
         let reply = request(&self.stream_open_bi_tx, &self.closed);
         async move {
-            let handle = reply.await?.map_err(napi::Error::from)?;
+            let handle = reply.await??;
             handle.mark_delivered();
             Ok(handle)
         }
@@ -205,10 +205,10 @@ impl ClientSessionHandle {
 
     pub(super) fn create_uni_stream_inner(
         &self,
-    ) -> impl Future<Output = Result<ClientUniSendHandle>> + Send + use<> {
+    ) -> impl Future<Output = WtResult<ClientUniSendHandle>> + Send + use<> {
         let reply = request(&self.stream_open_uni_tx, &self.closed);
         async move {
-            let handle = reply.await?.map_err(napi::Error::from)?;
+            let handle = reply.await??;
             handle.mark_delivered();
             Ok(handle)
         }
@@ -216,7 +216,7 @@ impl ClientSessionHandle {
 
     pub(super) fn accept_bidi_stream_inner(
         &self,
-    ) -> impl Future<Output = Result<Option<ClientBidiStreamHandle>>> + Send + use<> {
+    ) -> impl Future<Output = WtResult<Option<ClientBidiStreamHandle>>> + Send + use<> {
         let reply = request(&self.stream_accept_bi_tx, &self.closed);
         async move {
             match reply.await? {
@@ -232,7 +232,7 @@ impl ClientSessionHandle {
 
     pub(super) fn accept_uni_stream_inner(
         &self,
-    ) -> impl Future<Output = Result<Option<ClientUniRecvHandle>>> + Send + use<> {
+    ) -> impl Future<Output = WtResult<Option<ClientUniRecvHandle>>> + Send + use<> {
         let reply = request(&self.stream_accept_uni_tx, &self.closed);
         async move {
             match reply.await? {
@@ -273,19 +273,19 @@ impl ClientSessionHandle {
 pub(super) fn request<R: Send + 'static>(
     requests: &mpsc::Sender<oneshot::Sender<R>>,
     closed: &std::sync::atomic::AtomicBool,
-) -> impl Future<Output = Result<R>> + Send + use<R> {
+) -> impl Future<Output = WtResult<R>> + Send + use<R> {
     // The close callback can run before the forwarder drains and the
     // request workers exit. Reject at invocation even if the queue is live.
     let requests = (!closed.load(Ordering::Acquire)).then(|| requests.clone());
     async move {
-        let requests = requests.ok_or_else(|| napi::Error::from_reason("E_SESSION_CLOSED"))?;
+        let requests = requests.ok_or_else(|| crate::error::WtError::exact("E_SESSION_CLOSED"))?;
         let (reply_tx, reply_rx) = oneshot::channel();
         requests
             .send(reply_tx)
             .await
-            .map_err(|_| napi::Error::from_reason("E_SESSION_CLOSED"))?;
+            .map_err(|_| crate::error::WtError::exact("E_SESSION_CLOSED"))?;
         reply_rx
             .await
-            .map_err(|_| napi::Error::from_reason("E_SESSION_CLOSED"))
+            .map_err(|_| crate::error::WtError::exact("E_SESSION_CLOSED"))
     }
 }

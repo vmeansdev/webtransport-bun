@@ -2,8 +2,8 @@
 
 use super::*;
 use crate::error::from_reason as wt_from_reason;
+use crate::error::{WtError, WtResult};
 use crate::stream_fault::StreamFault;
-use napi::Result;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use tokio::sync::{Notify, mpsc, oneshot};
@@ -170,7 +170,7 @@ pub(super) async fn enqueue_before(
     deadline: Option<tokio::time::Instant>,
     state: Option<&WriteState>,
     budget: Option<&StreamBudget>,
-) -> Result<()> {
+) -> WtResult<()> {
     let sent = match remaining_until(deadline) {
         None => tx.send(cmd).await,
         Some(left) => match tokio::time::timeout(left, tx.send(cmd)).await {
@@ -190,15 +190,15 @@ pub(super) async fn enqueue_before(
 /// so a half the session's end cut off reports E_SESSION_CLOSED even when a
 /// teardown reset or finish lands after it, else E_STREAM_RESET for a local
 /// reset or finish.
-pub(super) fn ended_half_error(state: Option<&WriteState>) -> napi::Error {
+pub(super) fn ended_half_error(state: Option<&WriteState>) -> WtError {
     state
         .and_then(WriteState::fault)
         .unwrap_or(StreamFault::Code("E_STREAM_RESET"))
-        .into_napi()
+        .into_error()
 }
 
-pub(super) fn session_closed_error() -> napi::Error {
-    StreamFault::Code(crate::stream_fault::E_SESSION_CLOSED).into_napi()
+pub(super) fn session_closed_error() -> WtError {
+    StreamFault::Code(crate::stream_fault::E_SESSION_CLOSED).into_error()
 }
 
 /// The point by which one admission step (reservation or enqueue) must finish.

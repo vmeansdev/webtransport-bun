@@ -2,8 +2,8 @@
 
 use super::*;
 use crate::error::from_reason as wt_from_reason;
+use crate::error::{WtError, WtResult};
 use crate::stream_fault::{DiscardFault, StreamFault};
-use napi::Result;
 use once_cell::sync::Lazy;
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::{Arc, Mutex};
@@ -104,10 +104,10 @@ pub(super) fn should_reset_on_oversized_chunk(sz: u64, budget: Option<&StreamBud
 /// first use. Whichever half of the stream is touched first — a read or a write
 /// — installs the budget; the send half derives its own counter from it with
 /// [`StreamBudget::for_send`].
-pub(super) fn installed_budget(budget: &Mutex<BudgetSlot>) -> Result<Option<StreamBudget>> {
+pub(super) fn installed_budget(budget: &Mutex<BudgetSlot>) -> WtResult<Option<StreamBudget>> {
     let mut slot = budget
         .lock()
-        .map_err(|_| napi::Error::from_reason("E_INTERNAL: stream budget lock poisoned"))?;
+        .map_err(|_| WtError::exact("E_INTERNAL: stream budget lock poisoned"))?;
     if matches!(*slot, BudgetSlot::Deferred(_))
         && let BudgetSlot::Deferred(config) = std::mem::replace(&mut *slot, BudgetSlot::None)
     {
@@ -168,7 +168,7 @@ pub(crate) mod await_probe {
 pub(super) async fn acquire_deferred_read_bridge_permit(
     read_abort: &Notify,
     read_aborted: &AtomicBool,
-) -> Result<OwnedSemaphorePermit> {
+) -> WtResult<OwnedSemaphorePermit> {
     // Armed before the flag is read; see `read_deferred_direct_batch`.
     let notified = read_abort.notified();
     tokio::pin!(notified);
@@ -204,21 +204,21 @@ pub(super) struct ReadBridgeSlots<'a> {
 pub(super) fn install_read_bridge(
     slots: ReadBridgeSlots<'_>,
     (read_rx, stop_tx, error_slot): ReadBridgeParts,
-) -> Result<()> {
+) -> WtResult<()> {
     slots
         .read_rx
         .lock()
-        .map_err(|_| napi::Error::from_reason("E_INTERNAL: stream read lock poisoned"))?
+        .map_err(|_| WtError::exact("E_INTERNAL: stream read lock poisoned"))?
         .replace(Arc::new(TokioMutex::new(read_rx)));
     slots
         .stop_tx
         .lock()
-        .map_err(|_| napi::Error::from_reason("E_INTERNAL: stream stop lock poisoned"))?
+        .map_err(|_| WtError::exact("E_INTERNAL: stream stop lock poisoned"))?
         .replace(stop_tx);
     slots
         .error_slot
         .lock()
-        .map_err(|_| napi::Error::from_reason("E_INTERNAL: deferred error lock poisoned"))?
+        .map_err(|_| WtError::exact("E_INTERNAL: deferred error lock poisoned"))?
         .replace(error_slot);
     if !slots.read_aborted.load(Ordering::Acquire) {
         return Ok(());

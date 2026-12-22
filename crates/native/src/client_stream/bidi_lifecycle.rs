@@ -1,18 +1,18 @@
 //! ClientBidiStreamHandle lazy read-bridge startup, sink control, stop_sending, and disposal.
 
 use super::*;
-use crate::error::WtResult;
 use crate::error::from_reason as wt_from_reason;
+use crate::error::{WtError, WtResult};
 use crate::stream_sink::{NativeStreamSinkOptions, StreamSinkOpenInfo};
-use napi::{Env, JsTypedArray, Result};
+use napi::{Env, JsTypedArray};
 use std::sync::atomic::Ordering;
 
 impl BidiStreamCore {
-    pub(super) async fn ensure_deferred_read_bridge(&self) -> Result<()> {
+    pub(super) async fn ensure_deferred_read_bridge(&self) -> WtResult<()> {
         let has_pending = self
             .deferred_recv
             .lock()
-            .map_err(|_| napi::Error::from_reason("E_INTERNAL: deferred stream lock poisoned"))?
+            .map_err(|_| WtError::exact("E_INTERNAL: deferred stream lock poisoned"))?
             .is_some();
         if !has_pending {
             return bridge_claim_refused(self.read_ownership.state());
@@ -38,9 +38,7 @@ impl BidiStreamCore {
             Ok(mut slot) => slot.take(),
             Err(_) => {
                 self.read_ownership.mark_consumed();
-                return Err(napi::Error::from_reason(
-                    "E_INTERNAL: deferred stream lock poisoned",
-                ));
+                return Err(WtError::exact("E_INTERNAL: deferred stream lock poisoned"));
             }
         };
         let Some((recv_stream, mut guard)) = pending else {

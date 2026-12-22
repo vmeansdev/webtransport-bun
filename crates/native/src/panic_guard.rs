@@ -1,7 +1,7 @@
 //! Panic containment: wrap Rust entrypoints so wtransport/quinn panics
 //! never take down the Bun process. Translate to E_INTERNAL + log.
 
-use napi::Result;
+use crate::error::{WtError, WtResult};
 use std::panic::{self, AssertUnwindSafe};
 use std::sync::atomic::{AtomicBool, Ordering};
 
@@ -74,9 +74,9 @@ pub(crate) fn poison<T>(lock: &std::sync::Mutex<T>) {
 
 /// Run a closure, catching panics and converting to `Err(E_INTERNAL: ...)`.
 /// Logs the panic for debugging.
-pub fn catch_panic<R, F>(f: F) -> Result<R>
+pub fn catch_panic<R, F>(f: F) -> WtResult<R>
 where
-    F: FnOnce() -> Result<R> + std::panic::UnwindSafe,
+    F: FnOnce() -> WtResult<R> + std::panic::UnwindSafe,
 {
     match panic::catch_unwind(AssertUnwindSafe(f)) {
         Ok(inner) => inner,
@@ -100,10 +100,7 @@ where
             } else {
                 "panic (redacted)".to_string()
             };
-            Err(napi::Error::from_reason(format!(
-                "{}{}",
-                E_INTERNAL_PREFIX, out_msg
-            )))
+            Err(WtError::exact(format!("{}{}", E_INTERNAL_PREFIX, out_msg)))
         }
     }
 }
@@ -193,7 +190,7 @@ fn panic_guard_reports_sync_and_task_failures_with_opt_in_detail() {
         std::panic::set_hook(Box::new(|_| {}));
         let err = catch_panic::<(), _>(|| panic!("sync-probe")).unwrap_err();
         assert_eq!(
-            err.reason,
+            err.to_string(),
             if verbose {
                 "E_INTERNAL: sync-probe"
             } else {

@@ -123,6 +123,7 @@ pub mod histogram;
 pub mod limits;
 pub mod metrics;
 mod napi_diagnostics;
+mod napi_error;
 pub mod native_memory;
 pub mod panic_guard;
 pub mod payload_buffer;

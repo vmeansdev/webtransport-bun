@@ -138,11 +138,11 @@ fn peer_fault_messages_keep_the_code_prefix_the_parsers_read() {
 #[test]
 fn into_napi_preserves_the_bare_code_message() {
     assert_eq!(
-        StreamFault::Code("E_STREAM_RESET").into_napi().reason,
+        StreamFault::Code("E_STREAM_RESET").into_error().to_string(),
         "E_STREAM_RESET"
     );
     assert_eq!(
-        StreamFault::PeerReset(42).into_napi().reason,
+        StreamFault::PeerReset(42).into_error().to_string(),
         "E_STREAM_RESET: stream reset by peer (code 42)"
     );
 }

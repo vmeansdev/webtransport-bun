@@ -105,10 +105,12 @@ impl StreamFault {
         }
     }
 
-    pub(crate) fn into_napi(self) -> napi::Error {
+    pub(crate) fn into_error(self) -> crate::error::WtError {
         match self {
             Self::Code(code) => crate::error::from_static_code(code),
-            Self::PeerReset(_) | Self::PeerStopped(_) => napi::Error::from_reason(self.message()),
+            Self::PeerReset(_) | Self::PeerStopped(_) => {
+                crate::error::WtError::exact(self.message())
+            }
         }
     }
 }

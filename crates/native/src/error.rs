@@ -31,13 +31,19 @@ pub(crate) fn caller_visible_code(message: &str) -> &'static str {
 pub struct WtError {
     pub code: WtCode,
     pub detail: String,
+    /// The detail is the whole message; see [`Self::exact`].
+    exact: bool,
 }
 
 const INTERNAL_MESSAGE_PREFIX: &str = "codeless: ";
 
 impl WtError {
     pub fn new(code: WtCode, detail: String) -> Self {
-        Self { code, detail }
+        Self {
+            code,
+            detail,
+            exact: false,
+        }
     }
 
     pub fn from_detail(detail: String) -> Self {
@@ -73,6 +79,18 @@ impl WtError {
     /// space) and `E_CODE: E_CODE`.
     pub fn from_wire(text: String) -> Self {
         Self::leading(&text).unwrap_or_else(|| Self::foreign(text))
+    }
+
+    /// A message to report exactly as written. A leading code is kept as the
+    /// code. Text without one, such as the experimental `E_SINK_*` codes that
+    /// are not in [`WtCode`], reads as `E_INTERNAL` and still prints as is.
+    pub fn exact(text: impl Into<String>) -> Self {
+        let text = text.into();
+        Self {
+            code: WtCode::parse(&text).unwrap_or(WtCode::EInternal),
+            detail: text,
+            exact: true,
+        }
     }
 
     /// An error from outside the addon (wtransport, the OS, napi), classified
@@ -113,47 +131,35 @@ impl WtError {
     }
 }
 
-impl WtError {
-    /// The `E_CODE: detail` wire message, or the bare code when the detail is
-    /// the code itself (`E_CODE`, never `E_CODE: E_CODE`).
-    fn napi_message(&self) -> String {
-        self.to_string()
-    }
-}
-
+/// Prints the `E_CODE: detail` wire message, or the bare code when the detail
+/// is the code itself (`E_CODE`, never `E_CODE: E_CODE`).
 impl fmt::Display for WtError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         let code = self.code.as_str();
-        if self.detail == code {
-            f.write_str(code)
+        if self.exact || self.detail == code {
+            f.write_str(&self.detail)
         } else {
             write!(f, "{}: {}", code, self.detail)
         }
     }
 }
 
-pub type WtResult<T> = std::result::Result<T, napi::Error>;
+pub type WtResult<T> = std::result::Result<T, WtError>;
 
-impl From<WtError> for napi::Error {
-    fn from(err: WtError) -> Self {
-        // Sync napi entrypoints require `Error` (Status), not `Error<String>`.
-        // Preserve `E_CODE: detail` so JS classification stays message-stable.
-        napi::Error::from_reason(err.napi_message())
-    }
-}
+impl std::error::Error for WtError {}
 
-pub fn from_reason(detail: impl std::fmt::Display) -> napi::Error {
-    WtError::from_detail(detail.to_string()).into()
+pub fn from_reason(detail: impl std::fmt::Display) -> WtError {
+    WtError::from_detail(detail.to_string())
 }
 
 /// A bare `&'static` code as the whole message, skipping the parse walk.
-pub fn from_static_code(code: &'static str) -> napi::Error {
+pub fn from_static_code(code: &'static str) -> WtError {
     debug_assert!(WtCode::parse(code).is_some(), "unknown wire code {code}");
-    napi::Error::from_reason(code)
+    WtError::exact(code)
 }
 
-pub fn from_code(code: WtCode, detail: impl std::fmt::Display) -> napi::Error {
-    WtError::with_code(code, detail.to_string()).into()
+pub fn from_code(code: WtCode, detail: impl std::fmt::Display) -> WtError {
+    WtError::with_code(code, detail.to_string())
 }
 
 fn contains_ignore_ascii_case(haystack: &str, needle: &str) -> bool {
@@ -177,8 +183,8 @@ pub fn upstream_error_message(detail: impl std::fmt::Display) -> String {
     WtError::foreign(detail.to_string()).to_string()
 }
 
-pub fn from_upstream_error(detail: impl std::fmt::Display) -> napi::Error {
-    napi::Error::from_reason(upstream_error_message(detail))
+pub fn from_upstream_error(detail: impl std::fmt::Display) -> WtError {
+    WtError::foreign(detail.to_string())
 }
 
 /// Wire message for a failed connection operation, mapped from the typed
@@ -186,7 +192,7 @@ pub fn from_upstream_error(detail: impl std::fmt::Display) -> napi::Error {
 /// ends with their own codes; anything else is an unexpected transport
 /// failure.
 pub fn connection_error_message(err: &wtransport::error::ConnectionError) -> String {
-    connection_error(err).napi_message()
+    connection_error(err).to_string()
 }
 
 /// [`connection_error_message`] as a value.
