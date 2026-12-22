@@ -1304,10 +1304,11 @@ unstable `__TESTING__.serverInternals(server)` accessor (`docs/SPEC.md`,
 
 - A native server's UDP socket no longer outlives `server.close()` by as long
   as its slowest peer takes to finish closing (52.7 and 62.9 s were measured
-  under stress). The server now ends its QUIC endpoint 1 s after it is idle, or
-  after a close that had to abort sessions, so the port is free by then unless
-  something inside the server still holds a connection. `close()` still waits
-  about 1 s at most: 1 s plus one 50 ms poll. See `docs/OPERATIONS.md`.
+  under stress). The server now ends its QUIC endpoint at most 5 s after it is
+  idle, or after a close that had to abort sessions, unless something inside
+  the server still holds a connection. `close()` itself still waits about 1 s
+  at most, so on a slow or lossy path the port can stay bound for a few seconds
+  after it resolves. See `docs/OPERATIONS.md`.
 
 - A native client refuses an invalid URL or `serverName` before it reads the
   system trust store. The first read can be slow, and a short

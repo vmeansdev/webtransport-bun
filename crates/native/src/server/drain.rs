@@ -68,6 +68,12 @@ impl CloseDrainTiming {
     }
 }
 
+/// How long the endpoint driver outlives a drain at most. Until its closing
+/// period ends (three probe timeouts, about 3 s before a round trip was
+/// measured), a closed connection answers a peer that missed the close, and
+/// only a live driver can. So `close()` does not wait for this.
+pub(crate) const ENDPOINT_LINGER: Duration = Duration::from_secs(5);
+
 pub(crate) const SOCKET_HELD_LOG: &str =
     "server close: the UDP socket was still held after the drain; close resolved without it";
 
@@ -103,10 +109,10 @@ pub(crate) fn server_runtime_is_idle(
 /// Waits for this server's tasks, sessions and N-API promises to finish,
 /// aborting them after the grace period. After a drain that needed no abort it
 /// also waits for the endpoint's UDP socket to close, so the port can be bound
-/// again at once; that wait ends one poll after the phase deadline or
-/// `socket_release` after the drain went idle, whichever is first, and its
-/// expiry is not an error. `log` hears, once, that it expired. Either way the
-/// endpoint driver ends `socket_release` after the drain went idle or aborted.
+/// again at once; that wait ends at the phase deadline or `socket_release`
+/// after the drain went idle, whichever is first, and its expiry is not an
+/// error. `log` hears, once, that it expired. Either way the endpoint driver
+/// ends at most [`ENDPOINT_LINGER`] after the drain went idle or aborted.
 pub(crate) async fn wait_for_server_drain(
     metrics: &ServerMetrics,
     server_id: u64,
@@ -155,7 +161,7 @@ pub(crate) async fn wait_for_server_drain(
                 // get their closes before the driver goes.
                 metrics
                     .endpoint_cut
-                    .arm(tokio::time::Instant::now() + timing.socket_release);
+                    .arm(tokio::time::Instant::now() + ENDPOINT_LINGER);
                 abort_attempted = true;
                 phase_deadline = now + timing.abort_period;
             } else {
@@ -186,15 +192,14 @@ async fn wait_for_socket_release(
     phase_deadline: tokio::time::Instant,
     log: &Option<tokio::sync::mpsc::Sender<crate::LogEvent>>,
 ) {
-    // Never cut short by the phase: a peer's close may still be on its way out
-    // when close() returns.
+    // Outlasts this wait and the phase: a peer that missed its close is told
+    // again after close() returned.
     metrics
         .endpoint_cut
-        .arm(tokio::time::Instant::now() + timing.socket_release);
+        .arm(tokio::time::Instant::now() + ENDPOINT_LINGER);
     let limit = phase_deadline.min(tokio::time::Instant::now() + timing.socket_release);
-    let mut past_limit = false;
     while !metrics.udp_socket.released() {
-        if past_limit {
+        if tokio::time::Instant::now() >= limit {
             // The text names no peer, so it is never redacted.
             crate::emit_log(
                 log,
@@ -207,16 +212,7 @@ async fn wait_for_socket_release(
             );
             return;
         }
-        let now = tokio::time::Instant::now();
-        // The driver is cut at the limit, so the socket goes just after it.
-        past_limit = now >= limit;
-        let next_poll = now + timing.poll_interval;
-        tokio::time::sleep_until(if past_limit {
-            next_poll
-        } else {
-            next_poll.min(limit)
-        })
-        .await;
+        tokio::time::sleep(timing.poll_interval).await;
     }
 }
 

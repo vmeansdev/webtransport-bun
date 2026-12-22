@@ -1,7 +1,7 @@
-//! Real servers and clients: a close releases the UDP socket in bound, and no
-//! peer loses its close code to that bound.
+//! Real servers and clients: a closed server releases the UDP socket in bound,
+//! and no peer loses its close code to that bound.
 
-use super::{CloseDrainTiming, SOCKET_HELD_LOG, wait_for_server_drain};
+use super::{CloseDrainTiming, ENDPOINT_LINGER, SOCKET_HELD_LOG, wait_for_server_drain};
 use crate::server_metrics::ServerMetrics;
 use crate::server_spawn::{ServerSpawn, spawn_server_instance};
 use crate::{SERVER_CLOSING_CLOSE_CODE, SERVER_CLOSING_CLOSE_REASON, SessionEvent};
@@ -103,6 +103,14 @@ impl Server {
 
     fn released(&self) -> bool {
         self.metrics.udp_socket.released()
+    }
+
+    /// Call it once the drain has armed the cut.
+    async fn released_by_the_linger(&self) {
+        until("the socket is released", ENDPOINT_LINGER + SLACK, || {
+            self.released()
+        })
+        .await;
     }
 
     fn close_counters(&self) -> [u64; 3] {
@@ -266,33 +274,34 @@ fn in_every_socket_mode(scenario: impl Future<Output = ()>) {
             .block_on(scenario);
         return;
     }
-    for (recv_runtime, batch) in [
-        ("shared", "0"),
-        ("shared", "16"),
-        ("dedicated", "0"),
-        ("dedicated", "16"),
-    ] {
+    let run = |test: &str, recv_runtime: &str, batch: &str| {
         let mut command = std::process::Command::new(std::env::current_exe().expect("test binary"));
         command
             .env(CHILD, "1")
             .env("WEBTRANSPORT_NATIVE_SERVER_RECV_RUNTIME", recv_runtime)
             .env("WEBTRANSPORT_NATIVE_UDP_SEND_BATCH", batch)
             .env("WEBTRANSPORT_NATIVE_UDP_SEND_EAGAIN_MODE", "wait");
-        crate::lib_tests::run_exact_child(
-            command,
-            std::thread::current().name().expect("test name"),
-            Duration::from_secs(60),
-        )
-        .unwrap_or_else(|e| panic!("recv runtime {recv_runtime}, batch {batch}: {e}"));
-    }
+        crate::lib_tests::run_exact_child(command, test, Duration::from_secs(60))
+            .unwrap_or_else(|e| panic!("recv runtime {recv_runtime}, batch {batch}: {e}"));
+    };
+    let caller = std::thread::current();
+    let test = caller.name().expect("test name");
+    std::thread::scope(|modes| {
+        for recv_runtime in ["shared", "dedicated"] {
+            for batch in ["0", "16"] {
+                modes.spawn(move || run(test, recv_runtime, batch));
+            }
+        }
+    });
 }
 
-/// A 600 ms round trip makes the closing period (three probe timeouts) last
-/// far longer than the limit, and the endpoint driver with it.
-const SLOW_PATH: Duration = Duration::from_millis(300);
+/// A 1.6 s round trip makes the closing period (three probe timeouts) last
+/// about 8 to 10 s, far longer than the linger. At 600 ms it ends by itself
+/// before the linger does, and no test here would need the cut.
+const SLOW_PATH: Duration = Duration::from_millis(800);
 
 #[test]
-fn a_slow_peer_neither_holds_the_socket_past_the_limit_nor_loses_its_close_code() {
+fn a_slow_peer_neither_holds_the_socket_past_the_linger_nor_loses_its_close_code() {
     in_every_socket_mode(async {
         let mut server = Server::start(u64::MAX - 0x5201);
         let relay = Relay::start(server.port, SLOW_PATH).await;
@@ -301,22 +310,23 @@ fn a_slow_peer_neither_holds_the_socket_past_the_limit_nor_loses_its_close_code(
         let addr = SocketAddr::from(([127, 0, 0, 1], server.port));
 
         server.begin_close();
+        server.until_idle().await;
+        let idle = Instant::now();
         let (took, notes) = server.drain(TIMING).await;
 
-        assert!(
-            server.released(),
-            "the socket outlived close(), which took {took:?}"
-        );
-        assert!(
-            took >= TIMING.socket_release,
-            "the peer's closing period ended early ({took:?}), so this tested nothing"
-        );
         assert!(
             took < TIMING.socket_release + TIMING.poll_interval * 3 + SLACK,
             "close() took {took:?}"
         );
-        assert_eq!(notes, Vec::<String>::new());
-        std::net::UdpSocket::bind(addr).expect("the port is free once close() resolves");
+        assert!(!server.released(), "the server still answers its slow peer");
+        assert_eq!(notes, [SOCKET_HELD_LOG]);
+        server.released_by_the_linger().await;
+        let held = idle.elapsed();
+        assert!(
+            held >= ENDPOINT_LINGER,
+            "the peer's closing period ended early ({held:?}), so this tested nothing"
+        );
+        std::net::UdpSocket::bind(addr).expect("the port is free after the linger");
         assert_eq!(
             peer.close_code().await,
             Some(u64::from(SERVER_CLOSING_CLOSE_CODE))
@@ -339,7 +349,7 @@ async fn the_cut_adds_no_closed_event_and_changes_no_close_counter() {
     assert_eq!(counters, [0, 1, 0], "one reaped session");
     assert!(!server.released(), "the cut is still to come");
     server.drain(TIMING).await;
-    until("the socket is released", SLACK, || server.released()).await;
+    server.released_by_the_linger().await;
     tokio::time::sleep(Duration::from_millis(100)).await;
 
     assert_eq!(server.close_counters(), counters);
@@ -372,7 +382,7 @@ async fn tell_again_after_a_lost_close(peers: &[Peer], relay: &Relay) {
 const LOSSY_PATH: Duration = Duration::from_millis(100);
 
 /// The phase deadline caps only how long close() waits. A drain that goes
-/// idle just before it still leaves the driver the full limit.
+/// idle just before it still leaves the driver the full linger.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_drain_idle_just_before_the_grace_deadline_still_tells_every_peer() {
     let mut server = Server::start(u64::MAX - 0x5203);
@@ -395,12 +405,7 @@ async fn a_drain_idle_just_before_the_grace_deadline_still_tells_every_peer() {
     tell_again_after_a_lost_close(&peers, &relay).await;
 
     assert_every_peer_sees_the_close(&peers).await;
-    until(
-        "the socket is released after close() returned",
-        TIMING.socket_release + SLACK,
-        || server.released(),
-    )
-    .await;
+    server.released_by_the_linger().await;
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -427,12 +432,7 @@ async fn an_aborting_close_does_not_wait_and_still_tells_every_peer() {
 
     assert_every_peer_sees_the_close(&direct).await;
     assert_every_peer_sees_the_close(&lossy).await;
-    until(
-        "the socket is released after close() returned",
-        TIMING.socket_release + SLACK,
-        || server.released(),
-    )
-    .await;
+    server.released_by_the_linger().await;
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -447,7 +447,7 @@ async fn a_second_server_keeps_its_sessions_and_its_socket() {
 
     closing.begin_close();
     closing.drain(TIMING).await;
-    until("the closed server's socket", SLACK, || closing.released()).await;
+    closing.released_by_the_linger().await;
 
     assert!(!other.released());
     let before = other.metrics.datagrams_in.load(Ordering::SeqCst);

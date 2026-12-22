@@ -1,6 +1,6 @@
 use super::{EndpointCut, Task};
 use crate::quic_runtime::SplitRuntime;
-use crate::server::{CloseDrainTiming, wait_for_server_drain};
+use crate::server::{CloseDrainTiming, ENDPOINT_LINGER, wait_for_server_drain};
 use crate::server_metrics::ServerMetrics;
 use crate::udp_send_batch::BatchedRuntime;
 use std::sync::Arc;
@@ -140,13 +140,13 @@ async fn drained(owner: u64, busy: bool, timing: CloseDrainTiming) -> (Duration,
 }
 
 #[tokio::test(start_paused = true)]
-async fn a_clean_close_cuts_the_driver_at_the_limit_and_looks_once_more() {
+async fn a_clean_close_returns_long_before_it_cuts_the_driver() {
     let (cut_after, took) = drained(u64::MAX - 0xec1, false, TIMING).await;
+    assert_eq!(cut_after, ENDPOINT_LINGER, "the driver is cut at its limit");
     assert_eq!(
-        cut_after, TIMING.socket_release,
-        "the driver is cut at its limit"
+        took, TIMING.socket_release,
+        "close() waits for its own limit"
     );
-    assert_eq!(took, TIMING.socket_release + TIMING.poll_interval);
 }
 
 #[tokio::test(start_paused = true)]
@@ -157,10 +157,13 @@ async fn the_phase_deadline_caps_the_wait_but_never_the_cut() {
     };
     let (cut_after, took) = drained(u64::MAX - 0xec2, false, timing).await;
     assert_eq!(
-        cut_after, TIMING.socket_release,
+        cut_after, ENDPOINT_LINGER,
         "the phase deadline leaves the cut alone"
     );
-    assert_eq!(took, timing.grace_period + TIMING.poll_interval);
+    assert!(
+        took >= timing.grace_period && took <= timing.grace_period + TIMING.poll_interval,
+        "close() took {took:?}"
+    );
 }
 
 /// Real time: the aborted task has to be dropped by its own runtime.
@@ -169,14 +172,10 @@ async fn an_aborting_close_cuts_the_driver_only_after_the_limit() {
     let timing = CloseDrainTiming {
         grace_period: Duration::ZERO,
         poll_interval: Duration::from_millis(1),
-        socket_release: Duration::from_millis(500),
         ..TIMING
     };
     let (cut_after, took) = drained(u64::MAX - 0xec3, true, timing).await;
     assert!(took < timing.socket_release, "no socket wait: {took:?}");
-    assert!(cut_after >= timing.socket_release, "cut at {cut_after:?}");
-    assert!(
-        cut_after < timing.socket_release * 3,
-        "cut at {cut_after:?}"
-    );
+    assert!(cut_after >= ENDPOINT_LINGER, "cut at {cut_after:?}");
+    assert!(cut_after < ENDPOINT_LINGER * 2, "cut at {cut_after:?}");
 }
