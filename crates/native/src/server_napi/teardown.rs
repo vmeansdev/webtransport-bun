@@ -111,7 +111,9 @@ impl ServerCore {
         if let Some(tx) = state.shutdown_tx.take() {
             let _ = tx.send(());
         }
-        crate::rate_limit::cleanup_server_entries(self.server_id);
+        crate::host::engine()
+            .limiter
+            .cleanup_server_entries(self.server_id);
         crate::datagram_reflector::clear_owner(self.server_id);
         crate::host::sessions().close_all_for_owner(
             self.server_id,
@@ -143,7 +145,9 @@ impl ServerCore {
         drop(log);
         // Sessions that were still draining re-created bucket entries for this
         // server after the first cleanup; nothing can add more once drained.
-        crate::rate_limit::cleanup_server_entries(self.server_id);
+        crate::host::engine()
+            .limiter
+            .cleanup_server_entries(self.server_id);
         close_err
     }
 }

@@ -7,6 +7,7 @@ use crate::async_ops::AsyncOps;
 use crate::client::ClosingConnections;
 use crate::client_pool::ClientPoolManager;
 use crate::client_stream::DEFERRED_READ_BRIDGE_CAPACITY;
+use crate::rate_limit::RateLimiter;
 use crate::server_bridges::ServerBridges;
 use crate::session_registry::SessionRegistry;
 use crate::spawn_tracked::TrackedTasks;
@@ -36,6 +37,7 @@ pub struct EngineState {
     pub(crate) tasks: TrackedTasks,
     pub(crate) bridges: ServerBridges,
     pub(crate) async_ops: AsyncOps,
+    pub(crate) limiter: RateLimiter,
     pub(crate) client_pool: Arc<ClientPoolManager>,
     pub(crate) closing: ClosingConnections,
     pub(crate) zero_rtt: ZeroRttState,
@@ -52,6 +54,7 @@ impl EngineState {
             tasks: TrackedTasks::default(),
             bridges: ServerBridges::default(),
             async_ops: AsyncOps::default(),
+            limiter: RateLimiter::default(),
             client_pool: Arc::new(ClientPoolManager::new()),
             closing: ClosingConnections::default(),
             zero_rtt: ZeroRttState::default(),

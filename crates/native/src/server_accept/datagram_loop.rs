@@ -3,8 +3,7 @@
 use super::session_end::SessionEnd;
 use crate::close_info::{extract_close_info, resolve_close_info};
 use crate::{
-    datagram_reflector, panic_guard, rate_limit, server_metrics, session, session_registry,
-    spawn_tracked,
+    datagram_reflector, panic_guard, server_metrics, session, session_registry, spawn_tracked,
 };
 use std::sync::Arc;
 use std::sync::atomic::Ordering;
@@ -150,7 +149,7 @@ pub(super) fn spawn_datagram_receive_loop(
                         let received_at = std::time::Instant::now();
                         m_dgram.datagrams_in.fetch_add(1, Ordering::Relaxed);
                         sm_dgram.datagrams_in.fetch_add(1, Ordering::Relaxed);
-                        if !rate_limit::try_acquire_datagram_ingress(owner_server_id, peer_ip_for_release, rl_dgram.datagrams_per_sec, rl_dgram.datagrams_burst) {
+                        if !engine.limiter.try_acquire_datagram_ingress(owner_server_id, peer_ip_for_release, rl_dgram.datagrams_per_sec, rl_dgram.datagrams_burst) {
                             m_dgram.record_datagram_drop(server_metrics::DatagramDropReason::RateLimited);
                             continue;
                         }

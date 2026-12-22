@@ -2,7 +2,7 @@
 
 use crate::engine::EngineRef;
 use crate::runtime_events::{SESSION_ID_COUNTER, SESSION_ID_SEED};
-use crate::{rate_limit, server_metrics};
+use crate::server_metrics;
 use std::sync::Arc;
 use std::sync::atomic::Ordering;
 
@@ -51,7 +51,9 @@ impl SessionCounters {
         }
         self.released = true;
         self.engine.sessions.remove(&self.id);
-        rate_limit::release_per_ip_session(self.owner_server_id, self.peer_ip);
+        self.engine
+            .limiter
+            .release_per_ip_session(self.owner_server_id, self.peer_ip);
         self.metrics.sessions_active.fetch_sub(1, Ordering::SeqCst);
     }
 }

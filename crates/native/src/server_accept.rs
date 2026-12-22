@@ -14,9 +14,7 @@ pub(crate) use session_counters::SessionCounters;
 #[cfg(test)]
 pub(crate) use stream_accept::{DISCARD_DRAIN_CONCURRENCY, run_bounded_discard};
 
-use crate::runtime_events::{
-    LogLevel, LogText, RATE_LIMIT_CLEANUP_ONCE, emit_log, send_startup_result,
-};
+use crate::runtime_events::{LogLevel, LogText, emit_log, send_startup_result};
 use crate::{
     ack_cadence, client, limits, panic_guard, quic_lb, quic_runtime, rate_limit,
     reuseport_steering, server_metrics, server_spawn, server_tls, transport_memory, udp_send_batch,
@@ -52,15 +50,7 @@ pub(crate) fn spawn_wtransport_server(
     }
     let owner_server_id = spawn.server_id;
 
-    RATE_LIMIT_CLEANUP_ONCE.call_once(|| {
-        spawn.engine.server_runtime().spawn(async {
-            let mut interval = tokio::time::interval(std::time::Duration::from_secs(60));
-            loop {
-                interval.tick().await;
-                rate_limit::cleanup_stale_entries(300.0);
-            }
-        });
-    });
+    rate_limit::RateLimiter::start_sweeper(&spawn.engine);
 
     let runtime = spawn.engine.server_runtime().clone();
     runtime.spawn(async move {

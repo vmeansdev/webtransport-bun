@@ -3,7 +3,6 @@
 
 use crate::error::{WtCode, WtError, WtResult};
 use dashmap::DashMap;
-use once_cell::sync::Lazy;
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Instant;
@@ -13,10 +12,6 @@ use std::time::Instant;
 /// burst against one server must not throttle or exhaust the other's limits).
 /// Keyed by `IpAddr` (Copy) so per-datagram lookups never allocate.
 pub(super) type ScopedKey = (u64, IpAddr);
-
-pub(super) static PER_IP_SESSIONS: Lazy<DashMap<ScopedKey, AtomicU64>> = Lazy::new(DashMap::new);
-pub(super) static PER_PREFIX_SESSIONS: Lazy<DashMap<ScopedKey, AtomicU64>> =
-    Lazy::new(DashMap::new);
 
 /// Token bucket entry: (mutex(tokens, last_refill), rate_per_sec, burst).
 pub(super) type BucketEntry = (std::sync::Mutex<(f64, Instant)>, f64, f64);
@@ -116,17 +111,30 @@ impl BucketTable {
         self.map.iter().filter(|e| e.key().0 == server_id).count()
             + usize::from(self.overflow.contains_key(&server_id))
     }
-
-    #[cfg(test)]
-    pub(super) fn clear(&self) {
-        self.map.clear();
-        self.overflow.clear();
-    }
 }
 
-pub(super) static HANDSHAKE_BUCKETS: Lazy<BucketTable> = Lazy::new(BucketTable::new);
-pub(super) static STREAM_BUCKETS: Lazy<BucketTable> = Lazy::new(BucketTable::new);
-pub(super) static DGRAM_BUCKETS: Lazy<BucketTable> = Lazy::new(BucketTable::new);
+/// The session counts and token buckets of one engine's servers.
+pub struct RateLimiter {
+    pub(super) per_ip: DashMap<ScopedKey, AtomicU64>,
+    pub(super) per_prefix: DashMap<ScopedKey, AtomicU64>,
+    pub(super) handshakes: BucketTable,
+    pub(super) streams: BucketTable,
+    pub(super) datagrams: BucketTable,
+    sweeper: std::sync::Once,
+}
+
+impl Default for RateLimiter {
+    fn default() -> Self {
+        Self {
+            per_ip: DashMap::new(),
+            per_prefix: DashMap::new(),
+            handshakes: BucketTable::new(),
+            streams: BucketTable::new(),
+            datagrams: BucketTable::new(),
+            sweeper: std::sync::Once::new(),
+        }
+    }
+}
 
 pub(super) const DEFAULT_HANDSHAKES_BURST_PER_IP: u64 = 40;
 pub(super) const DEFAULT_HANDSHAKES_BURST_PER_PREFIX: u64 = 100;
@@ -198,7 +206,7 @@ pub(super) fn v6_slash64(a: Ipv6Addr) -> IpAddr {
 /// The /24 (IPv4) or /64 (IPv6) prefix as a masked address, allocation-free.
 /// An IPv4-mapped IPv6 address (what a dual-stack socket reports for an IPv4
 /// peer) counts as its IPv4 address. Prefixes live only as
-/// `PER_PREFIX_SESSIONS` keys (a separate map), so a masked address can never
+/// `RateLimiter::per_prefix` keys (a separate map), so a masked address can never
 /// collide with a literal peer address.
 pub fn ip_prefix(peer_ip: IpAddr) -> IpAddr {
     match peer_ip.to_canonical() {
@@ -220,19 +228,8 @@ pub(super) fn bucket_key(peer_ip: IpAddr) -> IpAddr {
     }
 }
 
-/// Check if this IP (and its prefix) can accept a new session. Returns true if allowed.
-/// Increments both per-IP and per-prefix counters; caller must call release_per_ip_session when session closes.
-pub fn try_acquire_per_ip_session(server_id: u64, peer_ip: IpAddr, burst_limit: u64) -> bool {
-    try_acquire_per_ip_session_with_prefix(
-        server_id,
-        peer_ip,
-        burst_limit,
-        DEFAULT_HANDSHAKES_BURST_PER_PREFIX,
-    )
-}
-
 mod acquire;
-pub use acquire::*;
+use acquire::take_token;
 
 #[cfg(test)]
 #[path = "rate_limit_tests.rs"]

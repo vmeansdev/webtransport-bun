@@ -124,7 +124,7 @@ pub(super) async fn handle_incoming_session(
     let (peer_ip, peer_port) = (peer_ip_addr.to_string(), peer_addr.port() as u32);
     let rl = &ctx.rate_limits;
 
-    if !rate_limit::try_acquire_handshake(
+    if !ctx.engine.limiter.try_acquire_handshake(
         ctx.owner_server_id,
         peer_ip_addr,
         rl.handshakes_per_sec,
@@ -141,7 +141,7 @@ pub(super) async fn handle_incoming_session(
         let _ = handshake.bound(session_request.too_many_requests()).await;
         return;
     }
-    if !rate_limit::try_acquire_per_ip_session_with_prefix(
+    if !ctx.engine.limiter.try_acquire_per_ip_session_with_prefix(
         ctx.owner_server_id,
         peer_ip_addr,
         rl.handshakes_burst_per_ip,

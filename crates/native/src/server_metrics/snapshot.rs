@@ -17,7 +17,7 @@ impl ServerMetrics {
         crate::metrics::ServerMetricsSnapshot {
             native_session_registry_entries: engine.sessions.owner_entry_count(server_id) as u32,
             native_tracked_tasks: engine.tasks.server_task_count(server_id) as u32,
-            native_rate_limit_entries: crate::rate_limit::owner_entry_count(server_id) as u32,
+            native_rate_limit_entries: engine.limiter.owner_entry_count(server_id) as u32,
             native_async_ops_pending: engine
                 .async_ops
                 .owner_pending(server_id)

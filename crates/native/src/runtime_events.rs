@@ -32,7 +32,6 @@ pub(crate) static SESSION_ID_SEED: Lazy<u64> = Lazy::new(|| {
     std::process::id().hash(&mut h);
     h.finish()
 });
-pub(crate) static RATE_LIMIT_CLEANUP_ONCE: std::sync::Once = std::sync::Once::new();
 #[cfg(test)]
 pub(crate) static CHANNEL_DELIVERY_FAILURE_COUNT: std::sync::atomic::AtomicUsize =
     std::sync::atomic::AtomicUsize::new(0);

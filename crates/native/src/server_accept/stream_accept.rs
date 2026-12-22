@@ -1,7 +1,7 @@
 //! Server-side bidi/uni stream accept loops and bounded black-hole discard drains.
 
 use crate::runtime_events::report_channel_closed;
-use crate::{client_stream, panic_guard, rate_limit, session_registry, spawn_tracked};
+use crate::{client_stream, panic_guard, session_registry, spawn_tracked};
 use std::sync::Arc;
 use std::sync::atomic::Ordering;
 
@@ -67,7 +67,7 @@ pub(super) fn spawn_bidi_accept_loop(
                     _ = conn_bidi.closed() => break,
                     res = conn_bidi.accept_bi() => {
                         let Ok((send, recv)) = res else { break };
-                        if !rate_limit::try_acquire_stream_open(owner_server_id, peer_ip_bidi, rl_bidi.streams_per_sec, rl_bidi.streams_burst) {
+                        if !engine.limiter.try_acquire_stream_open(owner_server_id, peer_ip_bidi, rl_bidi.streams_per_sec, rl_bidi.streams_burst) {
                             m_bidi.rate_limited_count.fetch_add(1, Ordering::Relaxed);
                             client_stream::refuse_peer_bidi((send, recv));
                             continue;
@@ -183,7 +183,7 @@ pub(super) fn spawn_uni_accept_loop(
                     _ = conn_uni.closed() => break,
                     res = conn_uni.accept_uni() => {
                         let Ok(recv) = res else { break };
-                        if !rate_limit::try_acquire_stream_open(owner_server_id, peer_ip_uni, rl_uni.streams_per_sec, rl_uni.streams_burst) {
+                        if !engine.limiter.try_acquire_stream_open(owner_server_id, peer_ip_uni, rl_uni.streams_per_sec, rl_uni.streams_burst) {
                             m_uni.rate_limited_count.fetch_add(1, Ordering::Relaxed);
                             recv.stop(0);
                             continue;

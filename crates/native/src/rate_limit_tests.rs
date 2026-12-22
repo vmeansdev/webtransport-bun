@@ -45,76 +45,66 @@ fn test_ip_prefix_v6() {
 
 #[test]
 fn test_per_ip_session_burst() {
+    let limiter = RateLimiter::default();
     let ip = unique_ip();
     let limit = 3u64;
     for _ in 0..3 {
-        assert!(try_acquire_per_ip_session(1, ip, limit));
+        assert!(limiter.try_acquire_per_ip_session(1, ip, limit));
     }
-    assert!(!try_acquire_per_ip_session(1, ip, limit));
-    release_per_ip_session(1, ip);
-    assert!(try_acquire_per_ip_session(1, ip, limit));
+    assert!(!limiter.try_acquire_per_ip_session(1, ip, limit));
+    limiter.release_per_ip_session(1, ip);
+    assert!(limiter.try_acquire_per_ip_session(1, ip, limit));
 }
 
 #[test]
 fn test_per_prefix_burst() {
+    let limiter = RateLimiter::default();
     let base = (TEST_COUNTER.fetch_add(10, Ordering::SeqCst) & 0xFF) as u8;
     let ip1 = IpAddr::V4(Ipv4Addr::new(200, base, 0, 1));
     let ip2 = IpAddr::V4(Ipv4Addr::new(200, base, 0, 2));
     let ip3 = IpAddr::V4(Ipv4Addr::new(200, base, 0, 3));
     let ip_burst = 100u64;
     let prefix_burst = 2u64;
-    assert!(try_acquire_per_ip_session_with_prefix(
-        1,
-        ip1,
-        ip_burst,
-        prefix_burst
-    ));
-    assert!(try_acquire_per_ip_session_with_prefix(
-        1,
-        ip2,
-        ip_burst,
-        prefix_burst
-    ));
-    assert!(!try_acquire_per_ip_session_with_prefix(
-        1,
-        ip3,
-        ip_burst,
-        prefix_burst
-    ));
+    assert!(limiter.try_acquire_per_ip_session_with_prefix(1, ip1, ip_burst, prefix_burst));
+    assert!(limiter.try_acquire_per_ip_session_with_prefix(1, ip2, ip_burst, prefix_burst));
+    assert!(!limiter.try_acquire_per_ip_session_with_prefix(1, ip3, ip_burst, prefix_burst));
 }
 
 #[test]
 fn test_stream_token_bucket() {
+    let limiter = RateLimiter::default();
     let ip = unique_ip();
     let rate = 0.0; // Test capacity independently of scheduler delays.
     let burst = 5.0;
     for _ in 0..5 {
-        assert!(try_acquire_stream_open(1, ip, rate, burst));
+        assert!(limiter.try_acquire_stream_open(1, ip, rate, burst));
     }
-    assert!(!try_acquire_stream_open(1, ip, rate, burst));
+    assert!(!limiter.try_acquire_stream_open(1, ip, rate, burst));
 }
 
 #[test]
 fn test_datagram_token_bucket() {
+    let limiter = RateLimiter::default();
     let ip = unique_ip();
     // Deterministic test: no refill during assertions.
     let rate = 0.0;
     let burst = 10.0;
     for _ in 0..10 {
-        assert!(try_acquire_datagram_ingress(1, ip, rate, burst));
+        assert!(limiter.try_acquire_datagram_ingress(1, ip, rate, burst));
     }
-    assert!(!try_acquire_datagram_ingress(1, ip, rate, burst));
+    assert!(!limiter.try_acquire_datagram_ingress(1, ip, rate, burst));
 }
 
 #[test]
 fn test_different_ips_independent() {
+    let limiter = RateLimiter::default();
     let ip_a = unique_ip();
     let ip_b = unique_ip();
     let limit = 2u64;
-    assert!(try_acquire_per_ip_session(1, ip_a, limit));
-    assert!(try_acquire_per_ip_session(1, ip_a, limit));
-    assert!(!try_acquire_per_ip_session(1, ip_a, limit));
-    assert!(try_acquire_per_ip_session(1, ip_b, limit));
+    assert!(limiter.try_acquire_per_ip_session(1, ip_a, limit));
+    assert!(limiter.try_acquire_per_ip_session(1, ip_a, limit));
+    assert!(!limiter.try_acquire_per_ip_session(1, ip_a, limit));
+    assert!(limiter.try_acquire_per_ip_session(1, ip_b, limit));
 }
 
 // Two ServerHandles (distinct server_id) must not share per-IP budgets: a
@@ -122,100 +112,103 @@ fn test_different_ips_independent() {
 // budget for the same IP fully intact (no cross-server DoS amplification).
 #[test]
 fn test_per_server_isolation() {
+    let limiter = RateLimiter::default();
     let ip = unique_ip();
     let limit = 2u64;
     let server_a = 7000;
     let server_b = 7001;
     // Exhaust server A's per-IP session budget for this IP.
-    assert!(try_acquire_per_ip_session(server_a, ip, limit));
-    assert!(try_acquire_per_ip_session(server_a, ip, limit));
-    assert!(!try_acquire_per_ip_session(server_a, ip, limit));
+    assert!(limiter.try_acquire_per_ip_session(server_a, ip, limit));
+    assert!(limiter.try_acquire_per_ip_session(server_a, ip, limit));
+    assert!(!limiter.try_acquire_per_ip_session(server_a, ip, limit));
     // Server B's budget for the same IP is untouched.
-    assert!(try_acquire_per_ip_session(server_b, ip, limit));
-    assert!(try_acquire_per_ip_session(server_b, ip, limit));
-    assert!(!try_acquire_per_ip_session(server_b, ip, limit));
+    assert!(limiter.try_acquire_per_ip_session(server_b, ip, limit));
+    assert!(limiter.try_acquire_per_ip_session(server_b, ip, limit));
+    assert!(!limiter.try_acquire_per_ip_session(server_b, ip, limit));
 
     // Token buckets are likewise isolated.
     let rate = 0.0;
     let burst = 1.0;
-    assert!(try_acquire_stream_open(server_a, ip, rate, burst));
-    assert!(!try_acquire_stream_open(server_a, ip, rate, burst));
-    assert!(try_acquire_stream_open(server_b, ip, rate, burst));
+    assert!(limiter.try_acquire_stream_open(server_a, ip, rate, burst));
+    assert!(!limiter.try_acquire_stream_open(server_a, ip, rate, burst));
+    assert!(limiter.try_acquire_stream_open(server_b, ip, rate, burst));
 }
 
 // Malformed rates and bursts are refused rather than replaced by defaults:
 // NaN would hard-block all traffic and Infinity would disable the limiter.
 #[test]
 fn test_cleanup_removes_zero_sessions() {
+    let limiter = RateLimiter::default();
     let ip = unique_ip();
     let limit = 5u64;
-    assert!(try_acquire_per_ip_session(1, ip, limit));
-    release_per_ip_session(1, ip);
-    // Keep bucket entries intact to avoid interfering with other tests that
-    // share global token-bucket state and run in parallel.
-    cleanup_stale_entries(f64::MAX);
-    assert!(!PER_IP_SESSIONS.contains_key(&(1, ip)));
+    assert!(limiter.try_acquire_per_ip_session(1, ip, limit));
+    limiter.release_per_ip_session(1, ip);
+    limiter.cleanup_stale_entries(f64::MAX);
+    assert!(!limiter.per_ip.contains_key(&(1, ip)));
 }
 
 #[test]
 fn test_handshake_token_bucket() {
+    let limiter = RateLimiter::default();
     let ip = unique_ip();
     let rate = 0.0; // Refill is tested separately.
     let burst = 3.0;
     for _ in 0..3 {
-        assert!(try_acquire_handshake(1, ip, rate, burst));
+        assert!(limiter.try_acquire_handshake(1, ip, rate, burst));
     }
-    assert!(!try_acquire_handshake(1, ip, rate, burst));
+    assert!(!limiter.try_acquire_handshake(1, ip, rate, burst));
 }
 
 #[test]
 fn test_handshake_token_bucket_refill() {
+    let limiter = RateLimiter::default();
     let ip = unique_ip();
     let rate = 1000.0;
     let burst = 1.0;
     let sid = 9110;
-    assert!(try_acquire_handshake(sid, ip, rate, burst));
+    assert!(limiter.try_acquire_handshake(sid, ip, rate, burst));
     // At 1000/s even 1 ms of preemption can replenish the token. Set the
     // refill origin explicitly instead of racing the scheduler.
     let set_origin = |time| {
-        let entry = HANDSHAKE_BUCKETS.map.get(&(sid, ip)).unwrap();
+        let entry = limiter.handshakes.map.get(&(sid, ip)).unwrap();
         entry.0.lock().unwrap().1 = time;
     };
     set_origin(Instant::now() + std::time::Duration::from_secs(60));
-    assert!(!try_acquire_handshake(sid, ip, rate, burst));
+    assert!(!limiter.try_acquire_handshake(sid, ip, rate, burst));
     set_origin(Instant::now() - std::time::Duration::from_millis(5));
-    assert!(try_acquire_handshake(sid, ip, rate, burst));
-    cleanup_server_entries(sid);
+    assert!(limiter.try_acquire_handshake(sid, ip, rate, burst));
+    limiter.cleanup_server_entries(sid);
 }
 
 #[test]
 fn test_cleanup_server_entries_removes_all() {
+    let limiter = RateLimiter::default();
     let ip = unique_ip();
     let sid_a: u64 = 9000;
     let sid_b: u64 = 9001;
 
     // Populate all 5 maps for server 9000.
-    assert!(try_acquire_per_ip_session(sid_a, ip, 100));
-    assert!(try_acquire_handshake(sid_a, ip, 10.0, 10.0));
-    assert!(try_acquire_stream_open(sid_a, ip, 10.0, 10.0));
-    assert!(try_acquire_datagram_ingress(sid_a, ip, 10.0, 10.0));
+    assert!(limiter.try_acquire_per_ip_session(sid_a, ip, 100));
+    assert!(limiter.try_acquire_handshake(sid_a, ip, 10.0, 10.0));
+    assert!(limiter.try_acquire_stream_open(sid_a, ip, 10.0, 10.0));
+    assert!(limiter.try_acquire_datagram_ingress(sid_a, ip, 10.0, 10.0));
 
     // Populate server 9001 to prove isolation.
-    assert!(try_acquire_per_ip_session(sid_b, ip, 100));
+    assert!(limiter.try_acquire_per_ip_session(sid_b, ip, 100));
 
     // Cleanup server 9000.
-    cleanup_server_entries(sid_a);
+    limiter.cleanup_server_entries(sid_a);
 
     // All 9000 entries must be gone.
-    assert!(!PER_IP_SESSIONS.contains_key(&(sid_a, ip)));
+    assert!(!limiter.per_ip.contains_key(&(sid_a, ip)));
     let prefix = ip_prefix(ip);
-    assert!(!PER_PREFIX_SESSIONS.contains_key(&(sid_a, prefix)));
-    assert!(!HANDSHAKE_BUCKETS.map.contains_key(&(sid_a, ip)));
-    assert!(!STREAM_BUCKETS.map.contains_key(&(sid_a, ip)));
-    assert!(!DGRAM_BUCKETS.map.contains_key(&(sid_a, ip)));
+    assert!(!limiter.per_prefix.contains_key(&(sid_a, prefix)));
+    assert!(!limiter.handshakes.map.contains_key(&(sid_a, ip)));
+    assert!(!limiter.streams.map.contains_key(&(sid_a, ip)));
+    assert!(!limiter.datagrams.map.contains_key(&(sid_a, ip)));
 
     // 9001 entry must still be present.
-    assert!(PER_IP_SESSIONS.contains_key(&(sid_b, ip)));
+    assert!(limiter.per_ip.contains_key(&(sid_b, ip)));
 }
 
 fn v6(s: &str) -> IpAddr {
@@ -224,66 +217,65 @@ fn v6(s: &str) -> IpAddr {
 
 #[test]
 fn test_v6_same_slash64_shares_one_bucket() {
+    let limiter = RateLimiter::default();
     let sid = 9100;
     let a = v6("2001:db8:1:2::1");
     let b = v6("2001:db8:1:2:dead:beef:0:7");
-    assert!(try_acquire_handshake(sid, a, 0.0, 2.0));
-    assert!(try_acquire_handshake(sid, b, 0.0, 2.0));
+    assert!(limiter.try_acquire_handshake(sid, a, 0.0, 2.0));
+    assert!(limiter.try_acquire_handshake(sid, b, 0.0, 2.0));
     // Both addresses drew from one two-token bucket.
-    assert!(!try_acquire_handshake(sid, a, 0.0, 2.0));
-    assert!(!try_acquire_handshake(sid, b, 0.0, 2.0));
-    assert_eq!(HANDSHAKE_BUCKETS.owner_count(sid), 1);
-    for t in [&HANDSHAKE_BUCKETS, &STREAM_BUCKETS, &DGRAM_BUCKETS] {
+    assert!(!limiter.try_acquire_handshake(sid, a, 0.0, 2.0));
+    assert!(!limiter.try_acquire_handshake(sid, b, 0.0, 2.0));
+    assert_eq!(limiter.handshakes.owner_count(sid), 1);
+    for t in [&limiter.handshakes, &limiter.streams, &limiter.datagrams] {
         t.remove_server(sid);
     }
 }
 
 #[test]
 fn test_v6_different_slash64_are_separate_buckets() {
+    let limiter = RateLimiter::default();
     let sid = 9101;
     let a = v6("2001:db8:1:2::1");
     let b = v6("2001:db8:1:3::1");
-    assert!(try_acquire_stream_open(sid, a, 0.0, 1.0));
-    assert!(!try_acquire_stream_open(sid, a, 0.0, 1.0));
-    assert!(try_acquire_stream_open(sid, b, 0.0, 1.0));
-    assert_eq!(STREAM_BUCKETS.owner_count(sid), 2);
-    STREAM_BUCKETS.remove_server(sid);
+    assert!(limiter.try_acquire_stream_open(sid, a, 0.0, 1.0));
+    assert!(!limiter.try_acquire_stream_open(sid, a, 0.0, 1.0));
+    assert!(limiter.try_acquire_stream_open(sid, b, 0.0, 1.0));
+    assert_eq!(limiter.streams.owner_count(sid), 2);
+    limiter.streams.remove_server(sid);
 }
 
 #[test]
 fn test_v4_buckets_are_per_address() {
+    let limiter = RateLimiter::default();
     let sid = 9102;
     let a: IpAddr = "198.51.100.1".parse().unwrap();
     let b: IpAddr = "198.51.100.2".parse().unwrap();
-    assert!(try_acquire_datagram_ingress(sid, a, 0.0, 1.0));
-    assert!(!try_acquire_datagram_ingress(sid, a, 0.0, 1.0));
-    assert!(try_acquire_datagram_ingress(sid, b, 0.0, 1.0));
-    DGRAM_BUCKETS.remove_server(sid);
+    assert!(limiter.try_acquire_datagram_ingress(sid, a, 0.0, 1.0));
+    assert!(!limiter.try_acquire_datagram_ingress(sid, a, 0.0, 1.0));
+    assert!(limiter.try_acquire_datagram_ingress(sid, b, 0.0, 1.0));
+    limiter.datagrams.remove_server(sid);
 }
 
 #[test]
 fn test_v4_mapped_v6_is_the_v4_address() {
+    let limiter = RateLimiter::default();
     let sid = 9103;
     let plain: IpAddr = "198.51.100.9".parse().unwrap();
     let mapped = v6("::ffff:198.51.100.9");
-    assert!(try_acquire_handshake(sid, plain, 0.0, 1.0));
-    assert!(!try_acquire_handshake(sid, mapped, 0.0, 1.0));
-    assert_eq!(HANDSHAKE_BUCKETS.owner_count(sid), 1);
+    assert!(limiter.try_acquire_handshake(sid, plain, 0.0, 1.0));
+    assert!(!limiter.try_acquire_handshake(sid, mapped, 0.0, 1.0));
+    assert_eq!(limiter.handshakes.owner_count(sid), 1);
     // A different mapped address in the same /24 is still its own bucket.
-    assert!(try_acquire_handshake(
-        sid,
-        v6("::ffff:198.51.100.10"),
-        0.0,
-        1.0
-    ));
+    assert!(limiter.try_acquire_handshake(sid, v6("::ffff:198.51.100.10"), 0.0, 1.0));
     assert_eq!(ip_prefix(mapped), "198.51.100.0".parse::<IpAddr>().unwrap());
     // Session counters treat mapped and plain as one peer too.
-    assert!(try_acquire_per_ip_session(sid, plain, 1));
-    assert!(!try_acquire_per_ip_session(sid, mapped, 1));
-    release_per_ip_session(sid, mapped);
-    assert!(try_acquire_per_ip_session(sid, plain, 1));
-    release_per_ip_session(sid, plain);
-    cleanup_server_entries(sid);
+    assert!(limiter.try_acquire_per_ip_session(sid, plain, 1));
+    assert!(!limiter.try_acquire_per_ip_session(sid, mapped, 1));
+    limiter.release_per_ip_session(sid, mapped);
+    assert!(limiter.try_acquire_per_ip_session(sid, plain, 1));
+    limiter.release_per_ip_session(sid, plain);
+    limiter.cleanup_server_entries(sid);
 }
 
 #[test]
@@ -349,61 +341,65 @@ fn test_sweep_evicts_idle_buckets_and_overflow() {
 
 #[test]
 fn test_cleanup_server_entries_removes_prefix_keyed_and_overflow() {
+    let limiter = RateLimiter::default();
     let sid = 9108;
     let ip = v6("2001:db8:9:9::5");
-    assert!(try_acquire_handshake(sid, ip, 1.0, 1.0));
-    assert!(try_acquire_stream_open(sid, ip, 1.0, 1.0));
-    assert!(try_acquire_datagram_ingress(sid, ip, 1.0, 1.0));
-    HANDSHAKE_BUCKETS.overflow.insert(
+    assert!(limiter.try_acquire_handshake(sid, ip, 1.0, 1.0));
+    assert!(limiter.try_acquire_stream_open(sid, ip, 1.0, 1.0));
+    assert!(limiter.try_acquire_datagram_ingress(sid, ip, 1.0, 1.0));
+    limiter.handshakes.overflow.insert(
         sid,
         (std::sync::Mutex::new((1.0, Instant::now())), 1.0, 1.0),
     );
-    assert_eq!(owner_entry_count(sid), 4);
-    cleanup_server_entries(sid);
-    assert_eq!(owner_entry_count(sid), 0);
+    assert_eq!(limiter.owner_entry_count(sid), 4);
+    limiter.cleanup_server_entries(sid);
+    assert_eq!(limiter.owner_entry_count(sid), 0);
 }
 
 #[test]
 fn test_zero_burst_admits_nothing_in_both_limiters() {
+    let limiter = RateLimiter::default();
     let sid = 9109;
     let ip: IpAddr = "192.0.2.77".parse().unwrap();
-    assert!(!try_acquire_handshake(sid, ip, 20.0, 0.0));
-    assert!(!try_acquire_per_ip_session_with_prefix(sid, ip, 0, 100));
-    assert!(!try_acquire_per_ip_session_with_prefix(sid, ip, 40, 0));
+    assert!(!limiter.try_acquire_handshake(sid, ip, 20.0, 0.0));
+    assert!(!limiter.try_acquire_per_ip_session_with_prefix(sid, ip, 0, 100));
+    assert!(!limiter.try_acquire_per_ip_session_with_prefix(sid, ip, 40, 0));
     // Nothing was left counted by the refused attempts.
-    assert!(try_acquire_per_ip_session_with_prefix(sid, ip, 1, 1));
-    release_per_ip_session(sid, ip);
-    cleanup_server_entries(sid);
+    assert!(limiter.try_acquire_per_ip_session_with_prefix(sid, ip, 1, 1));
+    limiter.release_per_ip_session(sid, ip);
+    limiter.cleanup_server_entries(sid);
 }
 
 #[test]
 fn zero_ip_burst_refuses_without_allocating_session_keys() {
+    let limiter = RateLimiter::default();
     let owner = 0xfe10_0002;
     let ip: IpAddr = "198.51.100.41".parse().unwrap();
     let prefix: IpAddr = "198.51.100.0".parse().unwrap();
-    assert!(!try_acquire_per_ip_session_with_prefix(owner, ip, 0, 100));
+    assert!(!limiter.try_acquire_per_ip_session_with_prefix(owner, ip, 0, 100));
     assert!(
-        !PER_IP_SESSIONS.contains_key(&(owner, ip)),
+        !limiter.per_ip.contains_key(&(owner, ip)),
         "zero IP cap retained an address key"
     );
-    assert!(!PER_PREFIX_SESSIONS.contains_key(&(owner, prefix)));
-    assert!(try_acquire_per_ip_session_with_prefix(owner, ip, 1, 1));
-    release_per_ip_session(owner, ip);
+    assert!(!limiter.per_prefix.contains_key(&(owner, prefix)));
+    assert!(limiter.try_acquire_per_ip_session_with_prefix(owner, ip, 1, 1));
+    limiter.release_per_ip_session(owner, ip);
 }
 
 #[test]
 fn zero_prefix_burst_refuses_without_allocating_session_keys() {
+    let limiter = RateLimiter::default();
     let owner = 0xfe10_0003;
     let ip: IpAddr = "2001:db8:5:6:7::42".parse().unwrap();
     let prefix: IpAddr = "2001:db8:5:6::".parse().unwrap();
-    assert!(!try_acquire_per_ip_session_with_prefix(owner, ip, 40, 0));
+    assert!(!limiter.try_acquire_per_ip_session_with_prefix(owner, ip, 40, 0));
     assert!(
-        !PER_PREFIX_SESSIONS.contains_key(&(owner, prefix)),
+        !limiter.per_prefix.contains_key(&(owner, prefix)),
         "zero prefix cap retained a subnet key"
     );
-    assert!(!PER_IP_SESSIONS.contains_key(&(owner, ip)));
-    assert!(try_acquire_per_ip_session_with_prefix(owner, ip, 1, 1));
-    release_per_ip_session(owner, ip);
+    assert!(!limiter.per_ip.contains_key(&(owner, ip)));
+    assert!(limiter.try_acquire_per_ip_session_with_prefix(owner, ip, 1, 1));
+    limiter.release_per_ip_session(owner, ip);
 }
 
 /// Concurrent first arrivals must agree on one primary slot. A miss for
@@ -468,30 +464,33 @@ fn zero_primary_capacity_keeps_one_overflow_bucket_per_server() {
 
 #[test]
 fn last_release_reclaims_both_session_keys_without_discarding_live_counts() {
+    let limiter = RateLimiter::default();
     let ip = unique_ip();
     let prefix = ip_prefix(ip);
     let server = 0xfe10_0001;
     for _ in 0..2 {
-        assert!(try_acquire_per_ip_session_with_prefix(server, ip, 2, 2));
+        assert!(limiter.try_acquire_per_ip_session_with_prefix(server, ip, 2, 2));
     }
-    release_per_ip_session(server, ip);
+    limiter.release_per_ip_session(server, ip);
     assert_eq!(
-        PER_IP_SESSIONS
+        limiter
+            .per_ip
             .get(&(server, ip))
             .unwrap()
             .load(Ordering::SeqCst),
         1
     );
     assert_eq!(
-        PER_PREFIX_SESSIONS
+        limiter
+            .per_prefix
             .get(&(server, prefix))
             .unwrap()
             .load(Ordering::SeqCst),
         1
     );
-    release_per_ip_session(server, ip);
-    assert!(!PER_IP_SESSIONS.contains_key(&(server, ip)));
-    assert!(!PER_PREFIX_SESSIONS.contains_key(&(server, prefix)));
+    limiter.release_per_ip_session(server, ip);
+    assert!(!limiter.per_ip.contains_key(&(server, ip)));
+    assert!(!limiter.per_prefix.contains_key(&(server, prefix)));
 }
 
 #[cfg(miri)]
