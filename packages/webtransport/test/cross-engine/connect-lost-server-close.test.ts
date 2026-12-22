@@ -2,7 +2,8 @@
  * A closed server keeps answering a peer that missed its close. Here a client
  * loses everything the server sent before `server.close()` resolved, the close
  * included, so only an answer after that can end its connect before the
- * handshake timeout.
+ * handshake timeout. The same holds for a client that was already connected,
+ * which would otherwise notice only at its idle timeout.
  */
 import { describe, expect, test } from "bun:test";
 import { connect, createServer, WebTransportError } from "../../src/index.js";
@@ -32,17 +33,26 @@ const cert = wasm
 		) as { certPem: string; keyPem: string; hashBase64: string })
 	: null;
 
-/** One client's path to the server. Drops what the server sends until `heal`. */
-async function lossyPath(serverPort: number) {
+/**
+ * One client's path to the server, `oneWayMs` long. Drops what the server
+ * sends while lossy, which it is from the start unless `healed`.
+ */
+async function lossyPath(
+	serverPort: number,
+	{ oneWayMs = 0, healed = false } = {},
+) {
 	const serverSpoke = Promise.withResolvers<void>();
 	let clientPort = 0;
-	let healed = false;
-	const forward = (data: Uint8Array, port: number) => {
+	const send = (data: Uint8Array, port: number) => {
 		try {
 			socket.send(data, port, "127.0.0.1");
 		} catch {
 			// The port is gone; a real path loses the packet too.
 		}
+	};
+	const forward = (data: Uint8Array, port: number) => {
+		if (oneWayMs === 0) send(data, port);
+		else setTimeout(send, oneWayMs, Buffer.from(data), port);
 	};
 	const socket = await Bun.udpSocket({
 		hostname: "127.0.0.1",
@@ -66,6 +76,9 @@ async function lossyPath(serverPort: number) {
 		serverSpoke: serverSpoke.promise,
 		heal: () => {
 			healed = true;
+		},
+		lose: () => {
+			healed = false;
 		},
 		close: () => socket.close(),
 	};
@@ -132,4 +145,45 @@ describe.skipIf(!wasmAvailable)("a client that lost the server's close", () => {
 			}
 		}, 20_000);
 	}
+
+	test("a connected native client hears it too, not its idle timeout", async () => {
+		if (!cert) throw new Error("wasm pkg unavailable");
+		const server = createServer({
+			host: "127.0.0.1",
+			port: 0,
+			tls: { certPem: cert.certPem, keyPem: cert.keyPem },
+			onSession: () => {},
+		});
+		const path = await lossyPath(server.address.port, {
+			oneWayMs: 300,
+			healed: true,
+		});
+		let ping: ReturnType<typeof setInterval> | undefined;
+		try {
+			const value = Buffer.from(cert.hashBase64, "base64");
+			const session = await withTimeout(
+				connect(`https://127.0.0.1:${path.port}/`, {
+					serverCertificateHashes: [{ algorithm: "sha-256", value }],
+					limits: { idleTimeoutMs: 15_000 },
+				}),
+				10_000,
+				"connect",
+			);
+			// Only a packet from the client makes a closed server repeat its close.
+			ping = setInterval(() => {
+				session.sendDatagram(new Uint8Array(20)).catch(() => {});
+			}, 50);
+			path.lose();
+			await withTimeout(server.close(), 5000, "server close");
+			path.heal();
+			expect(await withTimeout(session.closed, 5000, "session end")).toEqual({
+				code: 3993,
+				reason: "E_SERVER_CLOSING",
+			});
+		} finally {
+			clearInterval(ping);
+			path.close();
+			await withTimeout(server.close(), 5000, "server cleanup");
+		}
+	}, 30_000);
 });
