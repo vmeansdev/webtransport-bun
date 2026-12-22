@@ -19649,16 +19649,16 @@
   ],
   "5764": [
     "crates/native/src/server_accept/stream_accept.rs",
-    "                            Some(budget),\n                            owner_server_id,\n                        );\n                        let send_handle = uni_accept_tx",
-    "                            Some(budget),\n                            0,\n                        );\n                        let send_handle = uni_accept_tx",
+    "                            Some(budget),\n                            client_stream::BridgeRuntime::Server {\n                                engine: Arc::clone(&engine),\n                                owner: owner_server_id,\n                            },\n                        );\n                        let send_handle = uni_accept_tx",
+    "                            Some(budget),\n                            client_stream::BridgeRuntime::Server {\n                                engine: Arc::clone(&engine),\n                                owner: 0,\n                            },\n                        );\n                        let send_handle = uni_accept_tx",
     "native",
     "session::tests::an_accepted_stream_bridge_is_aborted_with_its_server",
     "the read bridge belongs to its server"
   ],
   "5765": [
     "crates/native/src/client_stream.rs",
-    "            Self::Server { owner } => crate::server_bridges::spawn(&RUNTIME, owner, bridge),",
-    "            Self::Server { .. } => drop(RUNTIME.spawn(bridge)),",
+    "            Self::Server { owner, .. } => crate::server_bridges::spawn(self.get(), *owner, bridge),",
+    "            Self::Server { .. } => drop(self.get().spawn(bridge)),",
     "native",
     "session::tests::an_accepted_stream_bridge_is_aborted_with_its_server",
     "the read bridge belongs to its server"

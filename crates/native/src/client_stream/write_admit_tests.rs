@@ -175,7 +175,7 @@ async fn an_unparked_lone_writer_gets_whole_pieces() {
     let budget = s.budget(1 << 20, 256 * KIB, LONG_MS).for_send();
     let (tx, mut rx) = mpsc::channel(STREAM_CHANNEL_CAPACITY);
     let finished = AtomicBool::new(false);
-    let state = WriteState::new(BridgeRuntime::Server { owner: 0 });
+    let state = WriteState::new(BridgeRuntime::server_for_tests(0));
     let target = || WriteTarget {
         tx: &tx,
         budget: Some(&budget),
@@ -407,7 +407,7 @@ async fn a_waiting_write_settles_when(end: End) -> std::result::Result<(), Strin
         .expect("uni");
     let budget = s.budget(SESSION, 256 * KIB, LONG_MS);
     let (tx, state) = spawn_uni_send_bridge_on(
-        BridgeRuntime::Server { owner: 0 },
+        BridgeRuntime::server_for_tests(0),
         send,
         None,
         Some(budget.clone()),
@@ -677,7 +677,7 @@ impl Gated {
         Self::with_state(
             s,
             budget,
-            WriteState::new(BridgeRuntime::Server { owner: 0 }),
+            WriteState::new(BridgeRuntime::server_for_tests(0)),
         )
     }
 
@@ -686,7 +686,7 @@ impl Gated {
         let handle = Arc::new(UniSendStream::new_with_budget_and_slot(
             tx,
             Some(budget),
-            Some(Arc::clone(&state)),
+            Arc::clone(&state),
         ));
         let _ = s;
         Self { handle, rx, state }
@@ -1280,7 +1280,7 @@ async fn finish_between_a_holders_exit_and_the_next_waiters_poll(leaves: WaiterL
     // A full channel defers FIN. Give the fixture's Tokio runtime ownership
     // of that task so its workers are joined when this test ends. The addon
     // normally uses a process-lifetime runtime, which survives libtest exit.
-    let mut state = WriteState::new(BridgeRuntime::Server { owner: 0 });
+    let mut state = WriteState::new(BridgeRuntime::server_for_tests(0));
     Arc::get_mut(&mut state)
         .expect("unique before construction")
         .fixture_runtime = Some(tokio::runtime::Handle::current());
@@ -1606,13 +1606,13 @@ fn polling_send_counters_requires_both_observations_to_agree() {
 #[tokio::test(start_paused = true)]
 async fn a1_finish_between_holder_and_waiter_the_waiter_past_its_deadline_safety() {
     let s = Session::new();
-    let mut state = WriteState::new(BridgeRuntime::Server { owner: 0 });
+    let mut state = WriteState::new(BridgeRuntime::server_for_tests(0));
     Arc::get_mut(&mut state).unwrap().fixture_runtime = Some(tokio::runtime::Handle::current());
     let (tx, mut rx) = mpsc::channel(1);
     let handle = UniSendStream::new_with_budget_and_slot(
         tx,
         Some(s.budget(1024, 1024, 50)),
-        Some(Arc::clone(&state)),
+        Arc::clone(&state),
     );
     handle.write_bytes(vec![0]).await.unwrap();
     let mut holder = Box::pin(handle.write_bytes(vec![1; 10]));

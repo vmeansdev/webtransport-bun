@@ -47,7 +47,8 @@ export const RUNTIME_SOURCE_PATH = resolve(
 	"crates",
 	"native",
 	"src",
-	"lib.rs",
+	"engine",
+	"runtimes.rs",
 );
 export const SHA40 = /^[0-9a-f]{40}$/;
 export const SESSION_NAPI_SOURCE_PATH = resolve(

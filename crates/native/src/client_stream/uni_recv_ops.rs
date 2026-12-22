@@ -20,7 +20,7 @@ impl UniRecvCore {
                 deferred_terminal: &self.deferred_terminal,
                 direct_bytes_consumed: &self.direct_bytes_consumed,
                 sink: &self.sink,
-                runtime: self.bridge_runtime,
+                runtime: self.bridge_runtime.clone(),
             },
             options,
             lend,

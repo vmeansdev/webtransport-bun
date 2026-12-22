@@ -28,12 +28,17 @@ pub(in crate::client_stream) fn spawn_bidi_write_bridge_on(
 }
 
 pub(crate) fn spawn_uni_send_bridge(
+    engine: &EngineRef,
     owner: u64,
     send_stream: wtransport::SendStream,
     guard: Option<StreamGuard>,
     budget: Option<StreamBudget>,
-) -> (mpsc::Sender<StreamCmd>, Option<WriteErrorSlot>) {
-    spawn_uni_send_bridge_on(BridgeRuntime::Server { owner }, send_stream, guard, budget)
+) -> (mpsc::Sender<StreamCmd>, WriteErrorSlot) {
+    let runtime = BridgeRuntime::Server {
+        engine: Arc::clone(engine),
+        owner,
+    };
+    spawn_uni_send_bridge_on(runtime, send_stream, guard, budget)
 }
 
 pub(crate) fn spawn_uni_send_bridge_on(
@@ -41,9 +46,9 @@ pub(crate) fn spawn_uni_send_bridge_on(
     send_stream: wtransport::SendStream,
     guard: Option<StreamGuard>,
     budget: Option<StreamBudget>,
-) -> (mpsc::Sender<StreamCmd>, Option<WriteErrorSlot>) {
+) -> (mpsc::Sender<StreamCmd>, WriteErrorSlot) {
     let (write_tx, write_rx) = mpsc::channel::<StreamCmd>(STREAM_CHANNEL_CAPACITY);
-    let state = WriteState::new(runtime);
+    let state = WriteState::new(runtime.clone());
     let bridge_state = Arc::clone(&state);
     let bridge = run_write_bridge(send_stream, write_rx, bridge_state);
     runtime.spawn_bridge(async move {
@@ -53,5 +58,5 @@ pub(crate) fn spawn_uni_send_bridge_on(
         bridge.await;
     });
 
-    (write_tx, Some(state))
+    (write_tx, state)
 }

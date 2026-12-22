@@ -100,9 +100,6 @@ pub(crate) mod alloc_counter {
     }
 }
 
-use once_cell::sync::Lazy;
-use tokio::runtime::Runtime;
-
 pub mod ack_cadence;
 pub mod async_ops;
 pub mod client;
@@ -119,11 +116,13 @@ pub mod datagram_reflector;
 pub mod datagram_reflector_napi;
 pub mod egress_pacer;
 mod endpoint_cut;
+pub mod engine;
 mod env_teardown;
 pub mod error;
 mod event_batcher;
 mod event_sink_napi;
 pub mod histogram;
+mod host;
 pub mod limits;
 pub mod metrics;
 mod metrics_napi;
@@ -187,89 +186,9 @@ use runtime_events::{
 #[cfg(test)]
 use server_accept::{DISCARD_DRAIN_CONCURRENCY, SessionCounters, run_bounded_discard};
 
-// ---------------------------------------------------------------------------
-// Global Tokio runtime singleton
-// ---------------------------------------------------------------------------
-
-/// Default server worker count. Every measured alternative was worse (macOS:
-/// 89k/s at two, 82k/s at four, 48k/s at ten), so two remains the default and
-/// nothing derives it from `available_parallelism()`.
-pub(crate) const DEFAULT_SERVER_WORKER_THREADS: usize = 2;
-
 /// Report an invalid value of an unsupported internal tuning knob.
 pub(crate) fn warn_invalid_knob(message: &str, default: &str) {
     crate::runtime_events::report_stderr!(
         "webtransport-native: warning: {message}; ignoring it and using the default ({default})"
     );
 }
-
-/// Parse `WEBTRANSPORT_NATIVE_SERVER_WORKERS`. Unset is the measured default;
-/// a plain decimal integer in 1..=8 is honoured; everything else is an error
-/// the caller reports once and replaces with the default.
-fn parse_server_worker_threads(raw: Option<&str>) -> Result<usize, ()> {
-    let Some(raw) = raw else {
-        return Ok(DEFAULT_SERVER_WORKER_THREADS);
-    };
-    if raw.is_empty() || !raw.bytes().all(|b| b.is_ascii_digit()) {
-        return Err(());
-    }
-    match raw.parse::<usize>() {
-        Ok(n) if (1..=8).contains(&n) => Ok(n),
-        _ => Err(()),
-    }
-}
-
-/// Effective server worker count, resolved once per process.
-pub(crate) fn server_worker_threads() -> usize {
-    static RESOLVED: std::sync::OnceLock<usize> = std::sync::OnceLock::new();
-    *RESOLVED.get_or_init(|| {
-        let raw = std::env::var("WEBTRANSPORT_NATIVE_SERVER_WORKERS").ok();
-        match parse_server_worker_threads(raw.as_deref()) {
-            Ok(n) => n,
-            Err(()) => {
-                warn_invalid_knob(
-                    &format!(
-                        "WEBTRANSPORT_NATIVE_SERVER_WORKERS must be an integer 1..=8, got '{}'",
-                        raw.unwrap_or_default()
-                    ),
-                    "2",
-                );
-                DEFAULT_SERVER_WORKER_THREADS
-            }
-        }
-    })
-}
-
-/// Server runtime: drives the WebTransport server and all server-side stream bridges.
-/// `scripts/check-doc-truth.ts` pins the default and the resolver.
-pub(crate) static RUNTIME: Lazy<Runtime> = Lazy::new(|| {
-    tokio::runtime::Builder::new_multi_thread()
-        .worker_threads(server_worker_threads())
-        .enable_all()
-        .thread_name("wt-server")
-        .build()
-        .unwrap_or_else(|e| {
-            crate::runtime_events::report_stderr!(
-                "webtransport-native: FATAL E_INTERNAL: failed to create server Tokio runtime: {}",
-                e
-            );
-            std::process::abort();
-        })
-});
-
-/// Client runtime: drives client connections and client-side stream bridges.
-/// Isolated from server to avoid same-process deadlock when client+server share a process.
-pub(crate) static CLIENT_RUNTIME: Lazy<Runtime> = Lazy::new(|| {
-    tokio::runtime::Builder::new_multi_thread()
-        .worker_threads(1)
-        .enable_all()
-        .thread_name("wt-client")
-        .build()
-        .unwrap_or_else(|e| {
-            crate::runtime_events::report_stderr!(
-                "webtransport-native: FATAL E_INTERNAL: failed to create client Tokio runtime: {}",
-                e
-            );
-            std::process::abort();
-        })
-});

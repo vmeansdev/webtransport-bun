@@ -5,8 +5,8 @@ use super::{
     ConnectResult, connect_outcome, deliver_session_closed, handle_connect_callback_status,
     insert_registry_entry, remove_client_registry_entry, report_client_registry_recovery,
 };
-use crate::CLIENT_RUNTIME;
 use crate::error::WtResult;
+use crate::host::client_runtime;
 use crate::limits::Limits;
 use crate::napi_error::IntoNapi;
 use crate::options_json;
@@ -124,15 +124,16 @@ fn connect_inner(
         Some(log_fn) => {
             let sink = crate::event_sink_napi::log_callback_bridge(&log_fn)?;
             callbacks.push(sink.abandon_handle());
-            crate::client_log::open_client_log_channel(CLIENT_RUNTIME.handle(), Some(sink), debug)
+            crate::client_log::open_client_log_channel(client_runtime(), Some(sink), debug)
         }
         None => None,
     };
 
-    CLIENT_RUNTIME.spawn(async move {
+    client_runtime().spawn(async move {
         let registered = std::sync::OnceLock::new();
         let connect = async {
             let connected = ClientSession::connect(
+                crate::host::engine(),
                 &url,
                 config.as_ref().map_err(Clone::clone),
                 limits,

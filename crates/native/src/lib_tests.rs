@@ -1,11 +1,12 @@
 //! Unit tests for crate-root runtimes, knobs, channel reporting, discard drains, and session counters.
 
 use super::{
-    CHANNEL_DELIVERY_FAILURE_COUNT, CLIENT_RUNTIME, DEFAULT_SERVER_WORKER_THREADS,
-    DISCARD_DRAIN_CONCURRENCY, RUNTIME, SessionCounters, parse_server_udp_send_buffer_bytes,
-    parse_server_worker_threads, parse_stderr_warnings, report_channel_failure,
+    CHANNEL_DELIVERY_FAILURE_COUNT, DISCARD_DRAIN_CONCURRENCY, SessionCounters,
+    parse_server_udp_send_buffer_bytes, parse_stderr_warnings, report_channel_failure,
     run_bounded_discard, runtime_worker_count, send_startup_result,
 };
+use crate::engine::{DEFAULT_SERVER_WORKER_THREADS, parse_server_worker_threads};
+use crate::host::{client_runtime, server_runtime};
 use crate::server_metrics::ServerMetrics;
 use crate::session_registry::StreamDiscardState;
 use std::collections::HashSet;
@@ -45,7 +46,7 @@ fn server_runtime_has_two_workers() {
         return;
     }
     assert_eq!(
-        RUNTIME.metrics().num_workers(),
+        server_runtime().metrics().num_workers(),
         2,
         "server runtime must keep two workers; at one it drops 80-95% of \
          datagrams under sustained load"
@@ -65,7 +66,7 @@ fn server_runtime_runs_tasks_on_two_wt_server_threads() {
         let (release, wait) = std::sync::mpsc::channel::<()>();
         releases.push(release);
         let tx = tx.clone();
-        RUNTIME.spawn(async move {
+        server_runtime().spawn(async move {
             let thread = std::thread::current();
             let _ = tx.send((thread.id(), thread.name().unwrap_or_default().to_string()));
             let _ = wait.recv_timeout(Duration::from_secs(12));
@@ -94,7 +95,7 @@ fn server_runtime_runs_tasks_on_two_wt_server_threads() {
 
 #[test]
 fn client_runtime_stays_single_worker() {
-    assert_eq!(CLIENT_RUNTIME.metrics().num_workers(), 1);
+    assert_eq!(client_runtime().metrics().num_workers(), 1);
 }
 
 static CHANNEL_COUNTER_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());

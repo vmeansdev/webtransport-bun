@@ -58,6 +58,7 @@ async fn a_lost_endpoint_ends_the_accept_loop_and_closes_its_sessions() {
         let quic = server_ep.quic_endpoint().clone();
         let (_shutdown_tx, shutdown_rx) = tokio::sync::watch::channel(());
         let ctx = AcceptCtx {
+            engine: std::sync::Arc::clone(crate::engine::for_tests()),
             owner_server_id: owner,
             metrics: Arc::new(ServerMetrics::default()),
             limits: crate::limits::Limits::default(),

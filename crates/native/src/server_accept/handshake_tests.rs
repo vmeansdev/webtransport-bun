@@ -50,6 +50,7 @@ const LEVELS: [LogLevel; 4] = [
 
 fn ctx(log_tx: Option<tokio::sync::mpsc::Sender<LogEvent>>, log_text: LogText) -> AcceptCtx {
     AcceptCtx {
+        engine: std::sync::Arc::clone(crate::engine::for_tests()),
         owner_server_id: 0,
         metrics: Arc::new(server_metrics::ServerMetrics::default()),
         limits: limits::Limits::default(),

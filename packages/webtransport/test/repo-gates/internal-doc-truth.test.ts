@@ -166,19 +166,19 @@ describe("documentation truth policy", () => {
 		});
 		expect(result.status).toBe(1);
 		expect(result.stderr).toContain(
-			"must state the exact runtime constructor Builder::new_multi_thread().worker_threads(2) for RUNTIME",
+			"must state the exact runtime constructor Builder::new_multi_thread().worker_threads(2) for the server runtime",
 		);
 		expect(result.stderr).toContain(
-			"must state the exact runtime constructor Builder::new_multi_thread().worker_threads(1) for CLIENT_RUNTIME",
+			"must state the exact runtime constructor Builder::new_multi_thread().worker_threads(1) for the client runtime",
 		);
 	});
 
 	it("rejects source that drifts from the exact documented Tokio constructor", () => {
 		const result = runPolicy((_fixture, root) => {
 			writeFileSync(
-				join(root, "crates", "native", "src", "lib.rs"),
+				join(root, "crates", "native", "src", "engine", "runtimes.rs"),
 				readFileSync(
-					join(root, "crates", "native", "src", "lib.rs"),
+					join(root, "crates", "native", "src", "engine", "runtimes.rs"),
 					"utf8",
 				).replace(
 					"Builder::new_multi_thread()",
@@ -188,7 +188,7 @@ describe("documentation truth policy", () => {
 		});
 		expect(result.status).toBe(1);
 		expect(result.stderr).toContain(
-			"RUNTIME must build its runtime as Builder::new_multi_thread().worker_threads(server_worker_threads())",
+			"the server runtime must build its runtime as Builder::new_multi_thread().worker_threads(server_worker_threads())",
 		);
 	});
 
@@ -197,7 +197,14 @@ describe("documentation truth policy", () => {
 	// protecting the mitigation.
 	it("rejects a server runtime that reverts to a single worker", () => {
 		const result = runPolicy((_fixture, root) => {
-			const path = join(root, "crates", "native", "src", "lib.rs");
+			const path = join(
+				root,
+				"crates",
+				"native",
+				"src",
+				"engine",
+				"runtimes.rs",
+			);
 			writeFileSync(
 				path,
 				readFileSync(path, "utf8").replace(
@@ -208,13 +215,20 @@ describe("documentation truth policy", () => {
 		});
 		expect(result.status).toBe(1);
 		expect(result.stderr).toContain(
-			"RUNTIME must build its runtime as Builder::new_multi_thread().worker_threads(server_worker_threads())",
+			"the server runtime must build its runtime as Builder::new_multi_thread().worker_threads(server_worker_threads())",
 		);
 	});
 
 	it("rejects a server resolver whose default reverts to a single worker", () => {
 		const result = runPolicy((_fixture, root) => {
-			const path = join(root, "crates", "native", "src", "lib.rs");
+			const path = join(
+				root,
+				"crates",
+				"native",
+				"src",
+				"engine",
+				"runtimes.rs",
+			);
 			writeFileSync(
 				path,
 				readFileSync(path, "utf8").replace(
@@ -242,11 +256,11 @@ describe("documentation truth policy", () => {
 		});
 		expect(result.status).toBe(1);
 		expect(result.stderr).toContain(
-			"must state the exact runtime constructor Builder::new_multi_thread().worker_threads(2) for RUNTIME",
+			"must state the exact runtime constructor Builder::new_multi_thread().worker_threads(2) for the server runtime",
 		);
 	});
 
-	// Regression: the RUNTIME.spawn hop put every delivery on the server
+	// Regression: the server_runtime().spawn hop put every delivery on the server
 	// runtime's injection queue, capping datagram delivery near 5,000/s with
 	// 95% dropped. If this test stops failing, the hop can come back unnoticed.
 	it("rejects a datagram read that hops back onto the server runtime", () => {
@@ -256,7 +270,7 @@ describe("documentation truth policy", () => {
 				path,
 				readFileSync(path, "utf8").replace(
 					"Ok(read_datagram_for_session(&id).await?.map(PayloadBuffer::from))",
-					"RUNTIME.spawn(async move { read_datagram_for_session(&id).await }).await.map_err(wt_from_upstream_error)?",
+					"server_runtime().spawn(async move { read_datagram_for_session(&id).await }).await.map_err(wt_from_upstream_error)?",
 				),
 			);
 		});
@@ -273,7 +287,7 @@ describe("documentation truth policy", () => {
 				path,
 				readFileSync(path, "utf8").replace(
 					"Ok(read_datagram_batch_for_session(&id, max).await?.map(|batch| batch))",
-					"RUNTIME.spawn(async move { read_datagram_batch_for_session(&id, max).await }).await.map_err(wt_from_upstream_error)?",
+					"server_runtime().spawn(async move { read_datagram_batch_for_session(&id, max).await }).await.map_err(wt_from_upstream_error)?",
 				),
 			);
 		});
@@ -290,7 +304,7 @@ describe("documentation truth policy", () => {
 				path,
 				readFileSync(path, "utf8").replace(
 					"env.spawn_settled(UNSETTLED, async move { send_datagram_for_session(&id, &bytes).await })",
-					"env.spawn_settled(UNSETTLED, async move { RUNTIME.spawn(async move { send_datagram_for_session(&id, &bytes).await }).await })",
+					"env.spawn_settled(UNSETTLED, async move { server_runtime().spawn(async move { send_datagram_for_session(&id, &bytes).await }).await })",
 				),
 			);
 		});
@@ -307,7 +321,7 @@ describe("documentation truth policy", () => {
 				path,
 				readFileSync(path, "utf8").replace(
 					"env.spawn_settled(UNSETTLED, async move { discard_datagram_for_session(&id, timeout).await })",
-					"env.spawn_settled(UNSETTLED, async move { RUNTIME.spawn(async move { discard_datagram_for_session(&id, timeout).await }).await })",
+					"env.spawn_settled(UNSETTLED, async move { server_runtime().spawn(async move { discard_datagram_for_session(&id, timeout).await }).await })",
 				),
 			);
 		});
@@ -335,7 +349,7 @@ describe("documentation truth policy", () => {
 			const result = replaceClient(
 				"session_ops.rs",
 				`Ok(${call})`,
-				`CLIENT_RUNTIME\n                .spawn(async move { Ok(${call}) }).await?`,
+				`client_runtime()\n                .spawn(async move { Ok(${call}) }).await?`,
 			);
 			expect(result.status).toBe(1);
 			expect(result.stderr).toContain(
@@ -403,7 +417,7 @@ describe("documentation truth policy", () => {
 			writeFileSync(
 				path,
 				readFileSync(path, "utf8").replace(
-					"without `CLIENT_RUNTIME.spawn`",
+					"without `client_runtime().spawn`",
 					"using the client runtime",
 				),
 			);
@@ -418,7 +432,7 @@ describe("documentation truth policy", () => {
 			writeFileSync(
 				path,
 				readFileSync(path, "utf8").replace(
-					"readDatagram, readDatagramBatch, sendDatagram, and discardDatagram run on the N-API runtime and must not be wrapped in `RUNTIME.spawn`.",
+					"readDatagram, readDatagramBatch, sendDatagram, and discardDatagram run on the N-API runtime and must not be wrapped in `server_runtime().spawn`.",
 					"Datagram methods are dispatched onto the server runtime.",
 				),
 			);
@@ -431,7 +445,14 @@ describe("documentation truth policy", () => {
 
 	it("rejects a scheduler worker count derived from the host", () => {
 		const result = runPolicy((_fixture, root) => {
-			const path = join(root, "crates", "native", "src", "lib.rs");
+			const path = join(
+				root,
+				"crates",
+				"native",
+				"src",
+				"engine",
+				"runtimes.rs",
+			);
 			writeFileSync(
 				path,
 				readFileSync(path, "utf8").replace(
@@ -442,13 +463,20 @@ describe("documentation truth policy", () => {
 		});
 		expect(result.status).toBe(1);
 		expect(result.stderr, "host scheduler worker detection").toContain(
-			"RUNTIME must not derive its worker count from the host",
+			"the server runtime must not derive its worker count from the host",
 		);
 	});
 
 	it("rejects host sizing elsewhere in the runtime builder", () => {
 		const result = runPolicy((_fixture, root) => {
-			const path = join(root, "crates", "native", "src", "lib.rs");
+			const path = join(
+				root,
+				"crates",
+				"native",
+				"src",
+				"engine",
+				"runtimes.rs",
+			);
 			writeFileSync(
 				path,
 				readFileSync(path, "utf8").replace(
@@ -459,13 +487,20 @@ describe("documentation truth policy", () => {
 		});
 		expect(result.status).toBe(1);
 		expect(result.stderr).toContain(
-			"RUNTIME must not derive its worker count from the host",
+			"the server runtime must not derive its worker count from the host",
 		);
 	});
 
 	it("rejects a server resolver that derives its unset default from the host", () => {
 		const result = runPolicy((_fixture, root) => {
-			const path = join(root, "crates", "native", "src", "lib.rs");
+			const path = join(
+				root,
+				"crates",
+				"native",
+				"src",
+				"engine",
+				"runtimes.rs",
+			);
 			writeFileSync(
 				path,
 				readFileSync(path, "utf8").replace(

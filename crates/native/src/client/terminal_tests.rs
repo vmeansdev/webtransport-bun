@@ -38,6 +38,7 @@ async fn session(id: &str) -> Session {
         zero_rtt: None,
     };
     let handle = ClientSession::spawn_session_task(
+        crate::engine::for_tests(),
         connected,
         move |closed| {
             let _ = report.send(closed);

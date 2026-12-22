@@ -1,9 +1,10 @@
 //! Free N-API diagnostic, smoke-test, and memory-release exports.
 
+use crate::host::{client_runtime, server_runtime};
 use crate::napi_error::IntoNapi;
 use crate::{
-    CLIENT_RUNTIME, RUNTIME, client_pool, client_stream, metrics_napi, native_memory, panic_guard,
-    payload_buffer, transport_memory,
+    client_pool, client_stream, metrics_napi, native_memory, panic_guard, payload_buffer,
+    transport_memory,
 };
 use napi::{Env, JsObject};
 use napi_derive::napi;
@@ -12,7 +13,7 @@ use napi_derive::napi;
 #[napi]
 pub fn smoke_test() -> String {
     panic_guard::catch_panic(|| {
-        let _ = &*RUNTIME;
+        let _ = server_runtime();
         Ok("webtransport-native is alive!".to_string())
     })
     .unwrap_or_else(|_| "webtransport-native (panic recovered)".to_string())
@@ -36,10 +37,10 @@ pub fn client_pool_metrics_snapshot() -> napi::Result<metrics_napi::ClientPoolMe
 
 /// Returns the server runtime's worker-thread count, read from the live runtime
 /// rather than restated as a literal, so callers observe what was actually
-/// built. Expected to be 2; see the `RUNTIME` constructor.
+/// built. Expected to be 2; see `build_server_runtime`.
 #[napi]
 pub fn runtime_worker_count() -> u32 {
-    panic_guard::catch_panic(|| Ok(RUNTIME.metrics().num_workers() as u32)).unwrap_or(0)
+    panic_guard::catch_panic(|| Ok(server_runtime().metrics().num_workers() as u32)).unwrap_or(0)
 }
 
 /// Read process-wide native stream-handle ownership without retaining a
@@ -105,9 +106,9 @@ pub fn native_promise_probe(env: Env, mode: String) -> napi::Result<JsObject> {
         ))
     };
     match mode.as_str() {
-        "resolve" => drop(RUNTIME.spawn(async move { settle.settle(Ok(())) })),
-        "reject" => drop(RUNTIME.spawn(async move { settle.settle(rejected()) })),
-        "unsettled" => drop(RUNTIME.spawn(async move { drop(settle) })),
+        "resolve" => drop(server_runtime().spawn(async move { settle.settle(Ok(())) })),
+        "reject" => drop(server_runtime().spawn(async move { settle.settle(rejected()) })),
+        "unsettled" => drop(server_runtime().spawn(async move { drop(settle) })),
         _ => settle.settle(rejected()),
     }
     Ok(promise)
@@ -198,7 +199,7 @@ pub fn release_native_memory() -> bool {
     panic_guard::catch_panic(|| {
         let relief = native_memory::release_requested_memory();
         if relief.applied() {
-            for rt in [&*RUNTIME, &*CLIENT_RUNTIME] {
+            for rt in [server_runtime(), client_runtime()] {
                 let completed = native_memory::collect_workers(rt);
                 if completed < native_memory::collection_target(rt) {
                     crate::runtime_events::report_stderr!(

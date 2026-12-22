@@ -24,6 +24,7 @@ async fn refused_opens_keep_their_messages() {
         ..crate::limits::Limits::default()
     };
     let handle = ClientSession::spawn_session_task(
+        crate::engine::for_tests(),
         crate::client::ConnectedSession {
             id: "open-replies".into(),
             peer_ip: "127.0.0.1".into(),

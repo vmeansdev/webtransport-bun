@@ -7,9 +7,9 @@ use napi::bindgen_prelude::{Buffer, Uint8Array};
 use napi::{Env, JsObject, Result};
 use napi_derive::napi;
 
-use crate::RUNTIME;
 use crate::async_ops::{AsyncOpGuard, AsyncOpKind};
 use crate::error::{WtResult, from_upstream_error as wt_from_upstream_error};
+use crate::host::server_runtime;
 use crate::panic_guard;
 use crate::session::{
     accept_bidi_stream_for_session, accept_uni_stream_for_session, create_bidi_stream_for_session,

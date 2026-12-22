@@ -48,23 +48,21 @@ impl UniSendStream {
         write_tx: mpsc::Sender<StreamCmd>,
         budget: Option<StreamBudget>,
     ) -> Self {
-        Self::new_with_budget_and_slot(write_tx, budget, None)
+        let state = WriteState::new(BridgeRuntime::server_for_tests(0));
+        Self::new_with_budget_and_slot(write_tx, budget, state)
     }
 
     pub(crate) fn new_with_budget_and_slot(
         write_tx: mpsc::Sender<StreamCmd>,
         budget: Option<StreamBudget>,
-        write_error_slot: Option<WriteErrorSlot>,
+        write_error_slot: WriteErrorSlot,
     ) -> Self {
         LIVE_UNI_SEND_HANDLES.fetch_add(1, Ordering::Relaxed);
         let budget = budget.map(|b| b.for_send());
         let core = UniSendCore {
             write_tx: Mutex::new(Some(write_tx)),
             budget,
-            // A handle built without a bridge (tests) still gets the state a
-            // waiting write settles on.
-            write_error_slot: write_error_slot
-                .unwrap_or_else(|| WriteState::new(BridgeRuntime::Server { owner: 0 })),
+            write_error_slot,
             finished: AtomicBool::new(false),
             delivered: AtomicBool::new(true),
             released: AtomicBool::new(false),

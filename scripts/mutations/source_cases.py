@@ -6,7 +6,7 @@ SRC = "crates/native/src/"
 GEOMETRY = "stream_sink::tests::layout_validation_is_numeric_and_precedes_all_memory_access"
 SEND = "session_napi::tests::client_datagrams_stay_on_the_napi_runtime"
 DROP = "spawn_tracked::tests::"
-HOP = "CLIENT_RUNTIME.spawn(async {}).await.unwrap(); "
+HOP = "client_runtime().spawn(async {}).await.unwrap(); "
 
 # Source, unique insertion point, extra statement before that point.
 TARGETS = {
@@ -23,8 +23,8 @@ RUST = {
     1501: (GEOMETRY, ["geometry must contain only numeric checks and success"]),
     1502: (GEOMETRY, ["init must validate before accessing memory"]),
     1503: (DROP + "drop_guard_only_calls_the_installed_callback", ["DropGuard must have no other drop effects"]),
-    1504: (SEND, ["send_datagram_inner: body", "CLIENT_RUNTIME.spawn"]),
-    1505: (SEND, ["send_datagram_batch_inner: body", "CLIENT_RUNTIME.spawn"]),
+    1504: (SEND, ["send_datagram_inner: body", "client_runtime().spawn"]),
+    1505: (SEND, ["send_datagram_batch_inner: body", "client_runtime().spawn"]),
 }
 
 

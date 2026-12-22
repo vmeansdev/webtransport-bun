@@ -19,12 +19,18 @@ pub(super) struct StreamRequests {
     pub(super) accept_uni: mpsc::Receiver<AcceptUniReq>,
 }
 
+/// How many streams of each kind the session may have open.
+pub(super) struct StreamCaps {
+    pub(super) bidi: u64,
+    pub(super) uni: u64,
+}
+
 pub(super) fn spawn_client_stream_tasks<F>(
+    runtime: BridgeRuntime,
     conn: &wtransport::Connection,
     cm: &Arc<ClientMetrics>,
     make_budget: F,
-    max_streams_bidi: u64,
-    max_streams_uni: u64,
+    caps: StreamCaps,
     requests: StreamRequests,
     ended: &watch::Receiver<bool>,
 ) where
@@ -38,42 +44,47 @@ pub(super) fn spawn_client_stream_tasks<F>(
     } = requests;
     let budget = make_budget.clone();
     spawn_open_bi_task(
+        runtime.clone(),
         conn,
         cm,
         budget,
-        max_streams_bidi,
+        caps.bidi,
         open_bi_rx,
         ended.clone(),
     );
     let budget = make_budget.clone();
     spawn_open_uni_task(
+        runtime.clone(),
         conn,
         cm,
         budget,
-        max_streams_uni,
+        caps.uni,
         open_uni_rx,
         ended.clone(),
     );
     let budget = make_budget.clone();
     spawn_accept_bi_task(
+        runtime.clone(),
         conn,
         cm,
         budget,
-        max_streams_bidi,
+        caps.bidi,
         accept_bi_rx,
         ended.clone(),
     );
     spawn_accept_uni_task(
+        runtime.clone(),
         conn,
         cm,
         make_budget,
-        max_streams_uni,
+        caps.uni,
         accept_uni_rx,
         ended.clone(),
     );
 }
 
 fn spawn_open_bi_task<F>(
+    runtime: BridgeRuntime,
     conn: &wtransport::Connection,
     cm: &Arc<ClientMetrics>,
     make_budget: F,
@@ -110,7 +121,7 @@ fn spawn_open_bi_task<F>(
                             send,
                             slot,
                             make_budget(),
-                            BridgeRuntime::Client,
+                            runtime.clone(),
                         )
                         .pending_delivery()),
                         Err(e) => Err(stream_opening_error(&e)),
@@ -126,6 +137,7 @@ fn spawn_open_bi_task<F>(
 }
 
 fn spawn_open_uni_task<F>(
+    runtime: BridgeRuntime,
     conn: &wtransport::Connection,
     cm: &Arc<ClientMetrics>,
     make_budget: F,
@@ -161,7 +173,7 @@ fn spawn_open_uni_task<F>(
                             let slot_watch = guard.abandoned_watch();
                             let budget = make_budget();
                             let (write_tx, write_err_slot) = spawn_uni_send_bridge_on(
-                                BridgeRuntime::Client,
+                                runtime.clone(),
                                 send,
                                 Some(guard),
                                 Some(budget.clone()),
@@ -186,6 +198,7 @@ fn spawn_open_uni_task<F>(
 }
 
 fn spawn_accept_bi_task<F>(
+    runtime: BridgeRuntime,
     conn: &wtransport::Connection,
     cm: &Arc<ClientMetrics>,
     make_budget: F,
@@ -215,7 +228,7 @@ fn spawn_accept_bi_task<F>(
                         send,
                         guard,
                         make_budget(),
-                        BridgeRuntime::Client,
+                        runtime.clone(),
                     )
                     .pending_delivery()),
                     Err(e) => Err(AcceptRefusal::from_connection(&e)),
@@ -229,6 +242,7 @@ fn spawn_accept_bi_task<F>(
 }
 
 fn spawn_accept_uni_task<F>(
+    runtime: BridgeRuntime,
     conn: &wtransport::Connection,
     cm: &Arc<ClientMetrics>,
     make_budget: F,
@@ -257,7 +271,7 @@ fn spawn_accept_uni_task<F>(
                         recv,
                         guard,
                         make_budget(),
-                        BridgeRuntime::Client,
+                        runtime.clone(),
                     )
                     .pending_delivery()),
                     Err(e) => Err(AcceptRefusal::from_connection(&e)),

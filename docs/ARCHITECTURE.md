@@ -49,8 +49,9 @@ A disconnected flusher reports a broken pipe and clears a restored priority
 mark without waiting for capacity.
 
 ## Threading model
-- Two dedicated Tokio runtimes, each with an exact constructor contract:
-  - **RUNTIME** (`wt-server`), `Builder::new_multi_thread().worker_threads(2)`:
+- An `Engine` owns two dedicated Tokio runtimes, each started on first use
+  with an exact constructor contract. The addon keeps one engine per process:
+  - **Server runtime** (`wt-server`), `Builder::new_multi_thread().worker_threads(2)`:
     drives server accept loop, server-side sessions, and stream bridges. The
     count is resolved by `server_worker_threads()` rather than written as a
     literal: it is 2 unless `WEBTRANSPORT_NATIVE_SERVER_WORKERS` names another
@@ -60,7 +61,7 @@ mark without waiting for capacity.
     measured worse (macOS: 89k/s at two, 82k/s at four, 48k/s at ten). The
     effective value is readable through the internal
     `__TESTING__.serverInternals(server).serverWorkerThreads()`.
-  - **CLIENT_RUNTIME** (`wt-client`), `Builder::new_multi_thread().worker_threads(1)`:
+  - **Client runtime** (`wt-client`), `Builder::new_multi_thread().worker_threads(1)`:
     drives client connections and client-side stream bridges.
 - `new_multi_thread` is required for both. Synchronous N-API entry points call
   `Runtime::spawn` without a permanently driven `block_on`; replacing these
@@ -122,10 +123,10 @@ always present; the others exist only when their feature is in use:
 ### Datagram delivery must not hop between runtimes
 - `readDatagram`, `readDatagramBatch`, `sendDatagram`, and per-datagram
   `discardDatagram` run **directly on the N-API runtime** that
-  `Env::spawn_future` provides (`spawn_settled` spawns there). They must not be wrapped in `RUNTIME.spawn`,
-  and `scripts/check-doc-truth.ts` pins that. Client single and batch reads and sends stay on the N-API executor without `CLIENT_RUNTIME.spawn`. Reads await shared receive state directly. Sends reserve their place synchronously before awaiting backpressure. Waiting for connection drain remains a separate lifecycle operation.
-- Dispatching it as `env.spawn_future(async { RUNTIME.spawn(...).await })` was a
-  **root-cause availability defect**, not a performance nicety. `RUNTIME.spawn`
+  `Env::spawn_future` provides (`spawn_settled` spawns there). They must not be wrapped in `server_runtime().spawn`,
+  and `scripts/check-doc-truth.ts` pins that. Client single and batch reads and sends stay on the N-API executor without `client_runtime().spawn`. Reads await shared receive state directly. Sends reserve their place synchronously before awaiting backpressure. Waiting for connection drain remains a separate lifecycle operation.
+- Dispatching it as `env.spawn_future(async { server_runtime().spawn(...).await })` was a
+  **root-cause availability defect**, not a performance nicety. `server_runtime().spawn`
   called from the N-API runtime is a spawn from *outside* the server runtime, so
   every delivery landed in that runtime's **injection queue**. A worker reaches
   the injection queue either by running dry — which drains it in bulk — or on a

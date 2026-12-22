@@ -17,7 +17,7 @@ impl UniRecvStream {
         LIVE_UNI_RECV_HANDLES.fetch_add(1, Ordering::Relaxed);
         Self::from_core(UniRecvCore {
             read_ownership: ReadOwnership::bridged(),
-            bridge_runtime: BridgeRuntime::Server { owner: 0 },
+            bridge_runtime: BridgeRuntime::server_for_tests(0),
             direct_bytes_consumed: AtomicU64::new(0),
             sink: Mutex::new(None),
             read_rx: Mutex::new(Some(std::sync::Arc::new(tokio::sync::Mutex::new(read_rx)))),
@@ -42,12 +42,12 @@ impl UniRecvStream {
         recv_stream: wtransport::RecvStream,
         guard: StreamGuard,
         budget: Option<DeferredStreamBudgetConfig>,
-        owner: u64,
+        runtime: BridgeRuntime,
     ) -> Self {
         LIVE_UNI_RECV_HANDLES.fetch_add(1, Ordering::Relaxed);
         Self::from_core(UniRecvCore {
             read_ownership: ReadOwnership::deferred(),
-            bridge_runtime: BridgeRuntime::Server { owner },
+            bridge_runtime: runtime,
             direct_bytes_consumed: AtomicU64::new(0),
             sink: Mutex::new(None),
             read_rx: Mutex::new(None),
@@ -175,7 +175,7 @@ impl UniRecvCore {
         };
         let _ = self.slot_watch.set(guard.abandoned_watch());
         let parts = spawn_recv_bridge_on_with_permit(
-            self.bridge_runtime,
+            self.bridge_runtime.clone(),
             recv_stream,
             Some(guard),
             budget,

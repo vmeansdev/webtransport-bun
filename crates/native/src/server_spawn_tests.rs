@@ -44,6 +44,7 @@ fn spawn_server_instance_binds_ephemeral_port_and_shuts_down() {
     let resolver = build_default_dev_resolver().expect("dev resolver");
     // Bind port 0 and use the OS-reported port (no probe/drop TOCTOU).
     let (shutdown_tx, bound_port) = spawn_server_instance(crate::server_spawn::ServerSpawn {
+        engine: std::sync::Arc::clone(crate::engine::for_tests()),
         limits: limits.clone(),
         rate_limits: rate_limits.clone(),
         ..crate::server_spawn::ServerSpawn::local(server_id, Arc::clone(&metrics), resolver)
@@ -107,6 +108,7 @@ fn spawn_server_instance_reports_addr_in_use() {
     let server_id = u64::MAX - 21;
     let metrics = Arc::new(ServerMetrics::default());
     let err = spawn_server_instance(crate::server_spawn::ServerSpawn {
+        engine: std::sync::Arc::clone(crate::engine::for_tests()),
         port,
         ..crate::server_spawn::ServerSpawn::local(
             server_id,
@@ -242,6 +244,7 @@ fn two_server_instances_bind_the_same_port_with_reuse_port() {
         ..Default::default()
     };
     let (first_tx, port) = spawn_server_instance(crate::server_spawn::ServerSpawn {
+        engine: std::sync::Arc::clone(crate::engine::for_tests()),
         bind: bind.clone(),
         ..crate::server_spawn::ServerSpawn::local(
             u64::MAX - 24,
@@ -253,6 +256,7 @@ fn two_server_instances_bind_the_same_port_with_reuse_port() {
     let _first = ShutdownOnDrop(Some(first_tx));
 
     let (second_tx, second_port) = spawn_server_instance(crate::server_spawn::ServerSpawn {
+        engine: std::sync::Arc::clone(crate::engine::for_tests()),
         port,
         bind,
         ..crate::server_spawn::ServerSpawn::local(
@@ -283,6 +287,7 @@ async fn a_client_handshakes_against_an_endpoint_issuing_quic_lb_cids() {
     };
     let (session_tx, mut session_rx) = tokio::sync::mpsc::channel(4);
     let (shutdown_tx, port) = spawn_server_instance(crate::server_spawn::ServerSpawn {
+        engine: std::sync::Arc::clone(crate::engine::for_tests()),
         session_tx: Some(session_tx),
         bind,
         ..crate::server_spawn::ServerSpawn::local(
@@ -399,6 +404,7 @@ fn long_header_source_cid(packet: &[u8]) -> Option<Vec<u8>> {
 #[test]
 fn second_instance_without_reuse_port_still_reports_addr_in_use() {
     let (first_tx, port) = spawn_server_instance(crate::server_spawn::ServerSpawn {
+        engine: std::sync::Arc::clone(crate::engine::for_tests()),
         bind: BindOptions {
             sharing: super::PortSharing::ReusePort { steering: None },
             ..Default::default()
@@ -413,6 +419,7 @@ fn second_instance_without_reuse_port_still_reports_addr_in_use() {
     let _first = ShutdownOnDrop(Some(first_tx));
 
     let err = spawn_server_instance(crate::server_spawn::ServerSpawn {
+        engine: std::sync::Arc::clone(crate::engine::for_tests()),
         port,
         ..crate::server_spawn::ServerSpawn::local(
             u64::MAX - 27,
@@ -487,6 +494,7 @@ fn a_reuse_port_group_installs_its_steering_at_bind() {
         attach_prog_pin_path: None,
     };
     let err = spawn_server_instance(crate::server_spawn::ServerSpawn {
+        engine: std::sync::Arc::clone(crate::engine::for_tests()),
         bind: BindOptions {
             sharing: super::PortSharing::ReusePort {
                 steering: Some(steering),

@@ -49,7 +49,10 @@ impl SessionHandle {
         F: 'static + Send + std::future::Future<Output = WtResult<T>>,
     {
         self.spawn_counted(env, kind, async move {
-            RUNTIME.spawn(fut).await.map_err(wt_from_upstream_error)?
+            server_runtime()
+                .spawn(fut)
+                .await
+                .map_err(wt_from_upstream_error)?
         })
     }
 
@@ -60,7 +63,7 @@ impl SessionHandle {
             else {
                 return Ok(());
             };
-            RUNTIME
+            server_runtime()
                 .spawn(async move {
                     tokio::select! {
                         _ = conn.draining() => {}

@@ -102,7 +102,7 @@ fn apply_relief() {
     }
 }
 
-pub(crate) fn collection_target(rt: &tokio::runtime::Runtime) -> usize {
+pub(crate) fn collection_target(rt: &tokio::runtime::Handle) -> usize {
     // malloc_trim scans all arenas. Preserve the existing single dispatch.
     if cfg!(all(
         target_os = "linux",
@@ -118,7 +118,7 @@ pub(crate) fn collection_target(rt: &tokio::runtime::Runtime) -> usize {
 /// Mimalloc heaps belong to threads. An arbitrary spawn only collects one heap.
 /// Try bounded waves without making any runtime worker wait for another one.
 /// The caller counts only distinct workers which finished collecting.
-pub(crate) fn collect_workers(rt: &tokio::runtime::Runtime) -> usize {
+pub(crate) fn collect_workers(rt: &tokio::runtime::Handle) -> usize {
     use std::collections::HashSet;
     use std::sync::{Arc, Mutex, mpsc};
     use std::time::{Duration, Instant};
@@ -182,8 +182,8 @@ mod tests {
             .worker_threads(2)
             .build()
             .unwrap();
-        assert_eq!(collection_target(&rt), 1);
-        assert_eq!(collect_workers(&rt), 1);
+        assert_eq!(collection_target(rt.handle()), 1);
+        assert_eq!(collect_workers(rt.handle()), 1);
     }
 
     #[test]
@@ -193,13 +193,13 @@ mod tests {
             .build()
             .unwrap();
         std::thread::scope(|scope| {
-            let other = scope.spawn(|| collect_workers(&rt));
-            let first = collect_workers(&rt);
+            let other = scope.spawn(|| collect_workers(rt.handle()));
+            let first = collect_workers(rt.handle());
             let second = other.join().unwrap();
             // The scheduler need not use both workers in a bounded wave.
-            for count in [first, second, collect_workers(&rt)] {
+            for count in [first, second, collect_workers(rt.handle())] {
                 assert!(
-                    (1..=collection_target(&rt)).contains(&count),
+                    (1..=collection_target(rt.handle())).contains(&count),
                     "distinct completed workers: {count}"
                 );
             }
@@ -212,7 +212,7 @@ mod tests {
             .build()
             .unwrap();
         let start = std::time::Instant::now();
-        assert_eq!(collect_workers(&rt), 0);
+        assert_eq!(collect_workers(rt.handle()), 0);
         assert!(start.elapsed() < std::time::Duration::from_secs(3));
     }
 

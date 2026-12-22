@@ -4,7 +4,7 @@ use super::resolver::StaticSocketResolver;
 use super::{
     RunConnectResult, build_quic_transport_config, client_bind_config, map_connecting_error,
 };
-use crate::CLIENT_RUNTIME;
+use crate::engine::EngineRef;
 use crate::error::{WtCode, WtError};
 use std::sync::Arc;
 
@@ -21,6 +21,7 @@ use std::sync::Arc;
 /// handshake completion or connection loss, both bounded by the idle timeout,
 /// so no timer waits on a weaker event than it did before.
 pub(super) async fn run_connect_0rtt(
+    engine: &EngineRef,
     id: String,
     connect_url: &str,
     custom_resolver: Option<StaticSocketResolver>,
@@ -91,7 +92,7 @@ pub(super) async fn run_connect_0rtt(
     } else {
         let accepted_writer = Arc::clone(&accepted);
         let conn_watch = conn.clone();
-        CLIENT_RUNTIME.spawn(async move {
+        engine.client_runtime().spawn(async move {
             let result = conn_watch.handshake_confirmed().await;
             let _ = accepted_writer.set(result);
         });

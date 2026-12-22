@@ -15,7 +15,7 @@ impl BidiStreamCore {
             .lock()
             .map_err(|_| WtError::exact("E_INTERNAL: write error lock poisoned"))?;
         Ok(slot
-            .get_or_insert_with(|| WriteState::new(self.bridge_runtime))
+            .get_or_insert_with(|| WriteState::new(self.bridge_runtime.clone()))
             .clone())
     }
 

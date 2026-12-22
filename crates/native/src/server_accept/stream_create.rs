@@ -12,6 +12,7 @@ pub(super) fn spawn_create_bidi_loop(
     mut rx: tokio::sync::mpsc::Receiver<session_registry::CreateBiReq>,
 ) {
     let super::session_driver::SessionContext {
+        engine,
         id,
         owner_server_id,
         conn: conn_create_bi,
@@ -74,6 +75,7 @@ pub(super) fn spawn_create_bidi_loop(
                                 guard,
                                 budget,
                                 client_stream::BridgeRuntime::Server {
+                                    engine: Arc::clone(&engine),
                                     owner: owner_server_id,
                                 },
                             )
@@ -97,6 +99,7 @@ pub(super) fn spawn_create_uni_loop(
     mut rx: tokio::sync::mpsc::Receiver<session_registry::CreateUniReq>,
 ) {
     let super::session_driver::SessionContext {
+        engine,
         id,
         owner_server_id,
         conn: conn_create_uni,
@@ -155,6 +158,7 @@ pub(super) fn spawn_create_uni_loop(
                             };
                             let slot_watch = guard.abandoned_watch();
                             let (write_tx, write_err_slot) = client_stream::spawn_uni_send_bridge(
+                                &engine,
                                 owner_server_id,
                                 send,
                                 Some(guard),

@@ -140,9 +140,9 @@ impl WriteState {
             let runtime = self
                 .fixture_runtime
                 .as_ref()
-                .unwrap_or_else(|| self.runtime.get().handle());
+                .unwrap_or_else(|| self.runtime.get());
             #[cfg(not(test))]
-            let runtime = self.runtime.get().handle();
+            let runtime = self.runtime.get();
             runtime.spawn(async move {
                 let _ = tx.send(cmd).await;
             });

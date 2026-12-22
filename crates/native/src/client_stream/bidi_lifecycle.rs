@@ -47,7 +47,7 @@ impl BidiStreamCore {
         };
         let _ = self.slot_watch.set(guard.abandoned_watch());
         let parts = spawn_recv_bridge_on_with_permit(
-            self.bridge_runtime,
+            self.bridge_runtime.clone(),
             recv_stream,
             Some(guard),
             budget,
@@ -133,7 +133,7 @@ impl BidiStreamCore {
                 deferred_terminal: &self.deferred_terminal,
                 direct_bytes_consumed: &self.direct_bytes_consumed,
                 sink: &self.sink,
-                runtime: self.bridge_runtime,
+                runtime: self.bridge_runtime.clone(),
             },
             options,
             lend,

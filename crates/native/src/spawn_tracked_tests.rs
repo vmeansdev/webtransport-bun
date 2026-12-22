@@ -322,6 +322,7 @@ async fn panic_conn_scope_closes_connection() {
     let metrics = Arc::new(ServerMetrics::default());
     let (session_tx, mut session_rx) = tokio::sync::mpsc::channel(4);
     let (shutdown_tx, port) = spawn_server_instance(crate::server_spawn::ServerSpawn {
+        engine: std::sync::Arc::clone(crate::engine::for_tests()),
         session_tx: Some(session_tx),
         ..crate::server_spawn::ServerSpawn::local(
             server_id,
@@ -380,6 +381,7 @@ async fn a_panicking_connection_ends_alone_at_every_stage() {
         let metrics = Arc::new(ServerMetrics::default());
         let (session_tx, mut events) = tokio::sync::mpsc::channel(8);
         let (shutdown_tx, port) = spawn_server_instance(crate::server_spawn::ServerSpawn {
+            engine: std::sync::Arc::clone(crate::engine::for_tests()),
             session_tx: Some(session_tx),
             ..crate::server_spawn::ServerSpawn::local(
                 server_id,
@@ -509,6 +511,7 @@ async fn teardown_with_panicking_quinn_calls() {
     let metrics = Arc::new(ServerMetrics::default());
     let (session_tx, mut events) = tokio::sync::mpsc::channel(8);
     let (shutdown_tx, port) = spawn_server_instance(crate::server_spawn::ServerSpawn {
+        engine: std::sync::Arc::clone(crate::engine::for_tests()),
         session_tx: Some(session_tx),
         ..crate::server_spawn::ServerSpawn::local(
             server_id,

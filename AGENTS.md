@@ -22,7 +22,7 @@ Map and non-negotiable invariants for working in `webtransport-bun`. Detailed sp
 
 ## Non-negotiable invariants
 1. **Stream & datagram surfaces:** Expose streams as Node `Readable`/`Writable`/`Duplex` with standard backpressure; expose datagram sends as bounded Promises.
-2. **Tokio runtime isolation:** Native addon owns two dedicated multi-thread Tokio runtimes—`RUNTIME` (`wt-server`, default 2 workers, never `available_parallelism()`) and `CLIENT_RUNTIME` (`wt-client`, 1 worker). Per-datagram N-API paths (`read_datagram`, `read_datagram_batch`, `send_datagram`, `discard_datagram`) must run directly on the N-API runtime without `RUNTIME.spawn`.
+2. **Tokio runtime isolation:** The addon's one `Engine` owns two dedicated multi-thread Tokio runtimes—`server_runtime()` (`wt-server`, default 2 workers, never `available_parallelism()`) and `client_runtime()` (`wt-client`, 1 worker). Per-datagram N-API paths (`read_datagram`, `read_datagram_batch`, `send_datagram`, `discard_datagram`) must run directly on the N-API runtime without `server_runtime().spawn`.
 3. **Bounded memory & pull delivery:** Reserve global/per-session/per-stream byte budgets before enqueueing; never push per-packet TSFN callbacks into JS.
 4. **Deterministic shutdown:** Server/session/runtime close must leave zero leaked tasks, sockets, or unsettled Promises.
 5. **Abuse resistance & stable error codes:** Keep per-IP rate limits and session/stream/queue caps enabled by default (see [docs/OPERATIONS.md](docs/OPERATIONS.md)). Preserve stable `E_*` codes (`E_TLS`, `E_HANDSHAKE_TIMEOUT`, `E_SESSION_CLOSED`, `E_SESSION_IDLE_TIMEOUT`, `E_SERVER_CLOSING`, `E_STREAM_RESET`, `E_STOP_SENDING`, `E_QUEUE_FULL`, `E_BACKPRESSURE_TIMEOUT`, `E_LIMIT_EXCEEDED`, `E_RATE_LIMITED`, `E_INTERNAL`).

@@ -42,7 +42,7 @@ impl Reservation {
         Self(key)
     }
 
-    fn start<F>(self, rt: &tokio::runtime::Runtime, bridge: F)
+    fn start<F>(self, rt: &tokio::runtime::Handle, bridge: F)
     where
         F: std::future::Future<Output = ()> + Send + 'static,
     {
@@ -65,7 +65,7 @@ impl Reservation {
 }
 
 /// Spawn one server stream bridge on `rt`, abortable by `abort_owner(owner)`.
-pub(crate) fn spawn<F>(rt: &tokio::runtime::Runtime, owner: u64, bridge: F)
+pub(crate) fn spawn<F>(rt: &tokio::runtime::Handle, owner: u64, bridge: F)
 where
     F: std::future::Future<Output = ()> + Send + 'static,
 {

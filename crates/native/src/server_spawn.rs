@@ -169,6 +169,7 @@ pub(crate) fn map_startup_recv_timeout_error(err: std::sync::mpsc::RecvTimeoutEr
 
 /// Everything one server instance is started with.
 pub(crate) struct ServerSpawn {
+    pub engine: crate::engine::EngineRef,
     pub(crate) server_id: u64,
     pub(crate) metrics: Arc<ServerMetrics>,
     pub(crate) limits: Limits,
@@ -194,6 +195,7 @@ impl ServerSpawn {
         tls_resolver: Arc<crate::server_tls::LiveServerCertResolver>,
     ) -> Self {
         Self {
+            engine: Arc::clone(crate::engine::for_tests()),
             server_id,
             metrics,
             limits: Limits::default(),

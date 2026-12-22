@@ -18,7 +18,13 @@ fn parses_only_the_two_modes() {
 
 #[test]
 fn first_spawn_runs_on_the_reader_thread_and_later_spawns_on_the_shared_runtime() {
-    let split = SplitRuntime::new(7, Arc::default(), Arc::default()).expect("reader runtime");
+    let split = SplitRuntime::new(
+        crate::engine::for_tests().server_runtime().clone(),
+        7,
+        Arc::default(),
+        Arc::default(),
+    )
+    .expect("reader runtime");
     let (tx1, rx1) = std::sync::mpsc::channel::<String>();
     let (tx2, rx2) = std::sync::mpsc::channel::<String>();
     let name = || std::thread::current().name().unwrap_or("").to_string();
@@ -51,7 +57,12 @@ fn a_failed_reader_spawn_in_async_context_returns_its_error() {
         .expect("outer runtime");
     let result = outer.block_on(async {
         FAIL_SPAWN_FOR_TESTS.with(|fail| fail.set(true));
-        SplitRuntime::new(11, Arc::default(), Arc::default())
+        SplitRuntime::new(
+            crate::engine::for_tests().server_runtime().clone(),
+            11,
+            Arc::default(),
+            Arc::default(),
+        )
     });
     let error = result.expect_err("a failed spawn is an error");
     assert_eq!(error.to_string(), "injected reader spawn failure");
@@ -65,8 +76,13 @@ fn reader_runtimes_start_and_stop_from_async_context() {
         .expect("outer runtime");
     outer.block_on(async {
         for id in 20..28 {
-            let split =
-                SplitRuntime::new(id, Arc::default(), Arc::default()).expect("reader runtime");
+            let split = SplitRuntime::new(
+                crate::engine::for_tests().server_runtime().clone(),
+                id,
+                Arc::default(),
+                Arc::default(),
+            )
+            .expect("reader runtime");
             let (tx, rx) = tokio::sync::oneshot::channel::<String>();
             split.spawn(Box::pin(async move {
                 let name = std::thread::current().name().unwrap_or("").to_string();
@@ -84,7 +100,13 @@ fn reader_runtimes_start_and_stop_from_async_context() {
 
 #[test]
 fn dropping_the_runtime_stops_the_reader_thread() {
-    let split = SplitRuntime::new(9, Arc::default(), Arc::default()).expect("reader runtime");
+    let split = SplitRuntime::new(
+        crate::engine::for_tests().server_runtime().clone(),
+        9,
+        Arc::default(),
+        Arc::default(),
+    )
+    .expect("reader runtime");
     let (ready_tx, ready_rx) = std::sync::mpsc::channel();
     let (exit_tx, exit_rx) = std::sync::mpsc::channel();
     split.reader.spawn(async move {

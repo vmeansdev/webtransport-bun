@@ -73,7 +73,10 @@ async fn read_to_end(
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_uni_write_bridge_that_panics_mid_write_fails_every_writer_and_resets() {
-    for runtime in [BridgeRuntime::Server { owner: 0 }, BridgeRuntime::Client] {
+    for runtime in [
+        BridgeRuntime::server_for_tests(0),
+        BridgeRuntime::client_for_tests(),
+    ] {
         let (guard, active) = slot(false);
         let rig = Rig::on(runtime, Some(guard)).await;
         settled(rig.write(payload(CAP, 1))).await.expect("admitted");
@@ -106,7 +109,10 @@ async fn a_uni_write_bridge_that_panics_mid_write_fails_every_writer_and_resets(
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_bidi_write_bridge_that_panics_on_a_finish_fails_the_waiter() {
     let lb = loopback_pair_with(None).await;
-    for runtime in [BridgeRuntime::Server { owner: 0 }, BridgeRuntime::Client] {
+    for runtime in [
+        BridgeRuntime::server_for_tests(0),
+        BridgeRuntime::client_for_tests(),
+    ] {
         let opening = lb.client.open_bi().await.expect("open");
         let (mut send, _recv) = opening.await.expect("bidi");
         send.write_all(b"partial").await.expect("write");
@@ -117,7 +123,7 @@ async fn a_bidi_write_bridge_that_panics_on_a_finish_fails_the_waiter() {
             .expect("accept");
         let (guard, active) = slot(true);
         let shared = Arc::new(Mutex::new(Some(guard)));
-        let state = WriteState::new(runtime);
+        let state = WriteState::new(runtime.clone());
         arm(panic_owner(&*state), "write command");
         let (tx, rx) = mpsc::channel(4);
         let (done_tx, done_rx) = oneshot::channel();
@@ -137,7 +143,10 @@ async fn a_bidi_write_bridge_that_panics_on_a_finish_fails_the_waiter() {
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_read_bridge_that_panics_reports_the_fault_and_stops_the_peer() {
     let lb = loopback_pair_with(None).await;
-    for runtime in [BridgeRuntime::Server { owner: 0 }, BridgeRuntime::Client] {
+    for runtime in [
+        BridgeRuntime::server_for_tests(0),
+        BridgeRuntime::client_for_tests(),
+    ] {
         let mut peer = lb
             .client
             .open_uni()
@@ -151,7 +160,7 @@ async fn a_read_bridge_that_panics_reports_the_fault_and_stops_the_peer() {
             .expect("accept");
         let (guard, active) = slot(false);
         let (mut rx, _stop, fault) =
-            spawn_recv_bridge_on_with_permit(runtime, recv, Some(guard), None, None);
+            spawn_recv_bridge_on_with_permit(runtime.clone(), recv, Some(guard), None, None);
         let first = bounded("the first chunk", rx.recv()).await;
         assert!(first.is_some());
         let mark = report_mark();
@@ -184,7 +193,7 @@ async fn a_read_bridge_that_panics_reports_the_fault_and_stops_the_peer() {
 async fn bridges_aborted_at_server_close_report_the_session_closing_not_a_panic() {
     const CLOSED: StreamFault = StreamFault::Code("E_SESSION_CLOSED");
     let owner = u64::MAX - 0xb4;
-    let runtime = BridgeRuntime::Server { owner };
+    let runtime = BridgeRuntime::server_for_tests(owner);
     let lb = loopback_pair_with(None).await;
     let mut peer = lb
         .client
@@ -198,7 +207,7 @@ async fn bridges_aborted_at_server_close_report_the_session_closing_not_a_panic(
         .await
         .expect("accept");
     let (mut rx, _stop, read_fault) =
-        spawn_recv_bridge_on_with_permit(runtime, recv, None, None, None);
+        spawn_recv_bridge_on_with_permit(runtime.clone(), recv, None, None, None);
     assert!(bounded("the first chunk", rx.recv()).await.is_some());
     let send = lb
         .server
@@ -208,7 +217,6 @@ async fn bridges_aborted_at_server_close_report_the_session_closing_not_a_panic(
         .await
         .expect("uni");
     let (_tx, write_state) = spawn_uni_send_bridge_on(runtime, send, None, None);
-    let write_state = write_state.expect("write state");
 
     // Both bridges are parked: one on the peer, one on its next command.
     let mark = report_mark();
@@ -248,7 +256,7 @@ async fn a_write_bridge_dropped_before_its_first_poll_reports_the_session_closin
         .await
         .expect("uni");
     let (_tx, rx) = mpsc::channel(4);
-    let state = WriteState::new(BridgeRuntime::Server { owner: 0 });
+    let state = WriteState::new(BridgeRuntime::server_for_tests(0));
     let mark = report_mark();
     // What an abort does to a task that has not run yet.
     drop(run_write_bridge(send, rx, Arc::clone(&state)));

@@ -56,8 +56,11 @@ mod send_budget_tests;
 #[cfg(test)]
 mod write_admit_tests;
 
-use crate::RUNTIME;
+use crate::engine::EngineRef;
+#[cfg(test)]
+use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
+use tokio::runtime::Handle;
 
 pub use bidi_handle::BidiStream;
 pub use bidi_napi::ClientBidiStreamHandle;
@@ -117,31 +120,46 @@ use idle_send::watch_lazy_send_stop;
 #[cfg(test)]
 use state::SendAbort;
 
-/// Which tokio runtime a handle's lazily-created bridges spawn on. A server
-/// handle names the server whose close abort phase aborts its bridges.
-#[derive(Clone, Copy)]
+/// Which of an engine's runtimes a handle's lazily-created bridges spawn on. A
+/// server handle names the server whose close abort phase aborts its bridges.
+#[derive(Clone)]
 pub enum BridgeRuntime {
-    Server { owner: u64 },
-    Client,
+    Server { engine: EngineRef, owner: u64 },
+    Client { engine: EngineRef },
 }
 
 impl BridgeRuntime {
-    pub(super) fn get(self) -> &'static tokio::runtime::Runtime {
+    pub(super) fn get(&self) -> &Handle {
         match self {
-            Self::Server { .. } => &RUNTIME,
-            Self::Client => &crate::CLIENT_RUNTIME,
+            Self::Server { engine, .. } => engine.server_runtime(),
+            Self::Client { engine } => engine.client_runtime(),
         }
     }
 
     /// Spawn a read or write bridge. Server bridges are registered with their
     /// owner so close can abort them; client bridges end with their session.
-    pub(super) fn spawn_bridge<F>(self, bridge: F)
+    pub(super) fn spawn_bridge<F>(&self, bridge: F)
     where
         F: std::future::Future<Output = ()> + Send + 'static,
     {
         match self {
-            Self::Server { owner } => crate::server_bridges::spawn(&RUNTIME, owner, bridge),
-            Self::Client => drop(crate::CLIENT_RUNTIME.spawn(bridge)),
+            Self::Server { owner, .. } => crate::server_bridges::spawn(self.get(), *owner, bridge),
+            Self::Client { .. } => drop(self.get().spawn(bridge)),
+        }
+    }
+
+    #[cfg(test)]
+    pub(crate) fn server_for_tests(owner: u64) -> Self {
+        Self::Server {
+            engine: Arc::clone(crate::engine::for_tests()),
+            owner,
+        }
+    }
+
+    #[cfg(test)]
+    pub(crate) fn client_for_tests() -> Self {
+        Self::Client {
+            engine: Arc::clone(crate::engine::for_tests()),
         }
     }
 }

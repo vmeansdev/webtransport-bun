@@ -54,14 +54,14 @@ impl ServerHandle {
             let callbacks = vec![session_sink.abandon_handle(), log_sink.abandon_handle()];
 
             let session_tx = Some(crate::spawn_event_batcher(
-                crate::RUNTIME.handle(),
+                crate::host::server_runtime(),
                 512,
                 64,
                 5,
                 session_sink,
             ));
             let log_tx = Some(crate::spawn_event_batcher(
-                crate::RUNTIME.handle(),
+                crate::host::server_runtime(),
                 512,
                 128,
                 10,
@@ -108,6 +108,7 @@ impl ServerHandle {
             let server_id = SERVER_ID_COUNTER.fetch_add(1, Ordering::Relaxed);
             let (shutdown_tx, bound_port) =
                 spawn_server_instance(crate::server_spawn::ServerSpawn {
+                    engine: Arc::clone(crate::host::engine()),
                     server_id,
                     metrics: Arc::clone(&metrics),
                     limits,
@@ -151,7 +152,7 @@ impl ServerHandle {
                     tls_resolver,
                     explicit_default_cert: !tls.self_signed,
                 }),
-                runtime: crate::RUNTIME.handle().clone(),
+                runtime: crate::host::server_runtime().clone(),
                 callbacks,
                 closing: Default::default(),
             });

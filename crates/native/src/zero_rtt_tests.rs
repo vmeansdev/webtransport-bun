@@ -323,6 +323,7 @@ fn start_0rtt_server() -> (crate::server_spawn::ShutdownOnDrop, u16) {
     let metrics = Arc::new(crate::server_metrics::ServerMetrics::default());
     let (shutdown_tx, port) =
         crate::server_spawn::spawn_server_instance(crate::server_spawn::ServerSpawn {
+            engine: std::sync::Arc::clone(crate::engine::for_tests()),
             early_data: crate::server_spawn::EarlyData::ZeroRtt,
             ..crate::server_spawn::ServerSpawn::local(
                 NEXT_OWNER.fetch_add(1, std::sync::atomic::Ordering::Relaxed),

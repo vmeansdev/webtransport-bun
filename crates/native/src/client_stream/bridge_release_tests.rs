@@ -25,7 +25,7 @@ pub(super) struct Rig {
 
 impl Rig {
     async fn new() -> Self {
-        Self::on(BridgeRuntime::Server { owner: 0 }, None).await
+        Self::on(BridgeRuntime::server_for_tests(0), None).await
     }
 
     pub(super) async fn on(runtime: BridgeRuntime, guard: Option<StreamGuard>) -> Self {
@@ -52,7 +52,7 @@ impl Rig {
             .await
             .expect("uni");
         let (tx, state) = spawn_uni_send_bridge_on(runtime, send, guard, Some(budget.clone()));
-        let panic_owner = crate::panic_guard::panic_owner(&**state.as_ref().expect("write state"));
+        let panic_owner = crate::panic_guard::panic_owner(&*state);
         let handle = Arc::new(UniSendStream::new_with_budget_and_slot(
             tx,
             Some(budget.clone()),

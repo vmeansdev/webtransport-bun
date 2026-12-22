@@ -6,6 +6,7 @@ use super::{
 };
 use crate::client_log::{ClientLogChannel, ClientLogEvent, connect_target};
 use crate::client_pool::{self, PoolKey, PoolReleaseGuard};
+use crate::engine::EngineRef;
 use crate::error::{WtCode, WtError, WtResult};
 use once_cell::sync::Lazy;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -112,7 +113,11 @@ async fn connect_pooled(
     })
 }
 
-pub(super) async fn run_connect(url: &str, o: &ClientConfig) -> ConnectResult<RunConnectResult> {
+pub(super) async fn run_connect(
+    engine: &EngineRef,
+    url: &str,
+    o: &ClientConfig,
+) -> ConnectResult<RunConnectResult> {
     o.validate()?;
     // Before the trust store: its first read can outlast a short handshake
     // timeout, which would then hide an invalid URL or serverName.
@@ -139,6 +144,7 @@ pub(super) async fn run_connect(url: &str, o: &ClientConfig) -> ConnectResult<Ru
 
     if o.enable_0rtt {
         return run_connect_0rtt(
+            engine,
             id,
             &connect_url,
             custom_resolver,
@@ -184,6 +190,7 @@ impl ClientSession {
     /// Connect and start the session. `on_closed` runs once, when the session
     /// ends. The log hears of a connect that failed.
     pub(super) async fn connect(
+        engine: &EngineRef,
         url: &str,
         config: WtResult<&ClientConfig>,
         limits: crate::limits::Limits,
@@ -191,11 +198,12 @@ impl ClientSession {
         on_closed: impl FnOnce(ClientSessionClosed) + Send + 'static,
     ) -> WtResult<Self> {
         let connected = match config {
-            Ok(config) => run_connect(url, config).await,
+            Ok(config) => run_connect(engine, url, config).await,
             Err(refusal) => Err(refusal),
         };
         match connected {
             Ok(connected) => Ok(Self::spawn_session_task(
+                engine,
                 connected,
                 on_closed,
                 limits.backpressure_timeout_ms,

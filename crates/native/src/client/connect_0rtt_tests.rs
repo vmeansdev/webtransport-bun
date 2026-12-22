@@ -9,6 +9,7 @@ const SNI: &str = "one-ticket.test";
 fn start_0rtt_server(host: &str) -> (crate::server_spawn::ShutdownOnDrop, u16) {
     let (shutdown_tx, port) =
         crate::server_spawn::spawn_server_instance(crate::server_spawn::ServerSpawn {
+            engine: std::sync::Arc::clone(crate::engine::for_tests()),
             host: host.to_string(),
             early_data: crate::server_spawn::EarlyData::ZeroRtt,
             ..crate::server_spawn::ServerSpawn::local(
@@ -32,6 +33,7 @@ async fn connect(port: u16) -> RunConnectResult {
         ..super::config::ClientTransportOptions::insecure_loopback(&limits)
     };
     run_connect_0rtt(
+        crate::engine::for_tests(),
         "early".into(),
         &format!("https://{SNI}:{port}/"),
         Some(dial),

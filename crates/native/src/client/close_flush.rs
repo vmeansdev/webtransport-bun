@@ -1,6 +1,6 @@
 //! In-flight client CONNECTION_CLOSE drain tracking for clean process exit.
 
-use crate::CLIENT_RUNTIME;
+use crate::engine::EngineRef;
 use once_cell::sync::Lazy;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
@@ -104,6 +104,7 @@ fn closing_entry(
 /// Records a closing session and starts the watcher that retires it once the
 /// close is out or [`CLOSE_IN_FLIGHT_LIMIT`] passes, whichever is first.
 pub(super) fn note_closing_connection(
+    engine: &EngineRef,
     conn: &wtransport::Connection,
     endpoint: Option<&Arc<ClientEndpoint>>,
 ) {
@@ -112,7 +113,7 @@ pub(super) fn note_closing_connection(
         .lock()
         .unwrap_or_else(|e| e.into_inner())
         .push(entry);
-    CLIENT_RUNTIME.spawn(async move {
+    engine.client_runtime().spawn(async move {
         watch.await;
         prune_closing_connections();
     });

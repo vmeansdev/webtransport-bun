@@ -6,6 +6,7 @@ use super::{
     mark_client_closed_and_notify, note_closing_connection,
 };
 use crate::client_stream::{BidiStream, UniRecvStream, UniSendStream};
+use crate::engine::EngineRef;
 use crate::error::{AcceptRefusal, WtResult, from_upstream_error as wt_from_upstream_error};
 use std::future::Future;
 use std::sync::Arc;
@@ -16,6 +17,7 @@ use tokio::sync::{Mutex as TokioMutex, Notify, mpsc, oneshot, watch};
 /// the last of them is dropped.
 #[derive(Clone)]
 pub struct ClientSession {
+    pub(super) engine: EngineRef,
     pub(super) id: String,
     pub(super) peer_ip: String,
     pub(super) peer_port: u32,
@@ -202,7 +204,7 @@ impl ClientSession {
             crate::report_channel_closed("client close signal");
         }
         if let Some((conn, endpoint)) = self.transport.get() {
-            note_closing_connection(&conn, endpoint.as_ref());
+            note_closing_connection(&self.engine, &conn, endpoint.as_ref());
             conn.close_session(code, &reason);
         }
     }

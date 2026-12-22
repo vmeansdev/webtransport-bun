@@ -35,6 +35,7 @@ impl Server {
         let metrics = Arc::new(ServerMetrics::default());
         let (session_tx, events) = mpsc::channel(1024);
         let (shutdown, port) = spawn_server_instance(ServerSpawn {
+            engine: std::sync::Arc::clone(crate::engine::for_tests()),
             session_tx: Some(session_tx),
             rate_limits: crate::rate_limit::RateLimits {
                 handshakes_burst_per_ip: 1024,

@@ -33,7 +33,8 @@ async fn accepted_bidi(lb: &Loopback) -> (BidiStream, wtransport::SendStream) {
         .await
         .expect("accept");
     let (_slot, guard) = server_slot(true);
-    let handle = BidiStream::new_deferred(recv, send, guard, None, 0);
+    let handle =
+        BidiStream::new_deferred(recv, send, guard, None, BridgeRuntime::server_for_tests(0));
     handle.mark_delivered();
     (handle, peer_send)
 }
@@ -107,7 +108,7 @@ async fn a_bridge_started_under_a_stop_gives_its_queued_reservations_back_at_onc
         send,
         guard,
         budget.clone(),
-        BridgeRuntime::Server { owner: 0 },
+        BridgeRuntime::server_for_tests(0),
     );
     handle.mark_delivered();
     // The bridge start, cut where a stop can land: spawned, not installed.
@@ -118,7 +119,7 @@ async fn a_bridge_started_under_a_stop_gives_its_queued_reservations_back_at_onc
         .take()
         .expect("deferred");
     let parts = spawn_recv_bridge_on_with_permit(
-        handle.bridge_runtime,
+        handle.bridge_runtime.clone(),
         recv,
         Some(guard),
         Some(budget),

@@ -184,6 +184,7 @@ impl DatagramTestHarness {
         let closed = Arc::new(AtomicBool::new(false));
         let lifecycle_notify = Arc::new(Notify::new());
         let handle = ClientSession {
+            engine: std::sync::Arc::clone(crate::engine::for_tests()),
             id: id.to_string(),
             peer_ip: "127.0.0.1".to_string(),
             peer_port: 4433,
@@ -794,6 +795,7 @@ async fn failed_callback_close(status: napi::Status) -> (u32, String) {
     let (close_tx, mut close_rx) = watch::channel((0u32, String::new()));
     let closed_flag = Arc::new(AtomicBool::new(false));
     let handle = ClientSession {
+        engine: std::sync::Arc::clone(crate::engine::for_tests()),
         id: handle_id.clone(),
         peer_ip: "127.0.0.1".to_string(),
         peer_port: 4433,
@@ -865,6 +867,7 @@ fn remove_registry_entry_recovers_poison_and_removes_entry() {
     local_registry.lock().expect("seed local registry").insert(
         handle_id.clone(),
         ClientSession {
+            engine: std::sync::Arc::clone(crate::engine::for_tests()),
             id: handle_id.clone(),
             peer_ip: "127.0.0.1".to_string(),
             peer_port: 4433,
@@ -1846,7 +1849,7 @@ async fn udp_port_released(port: u16, deadline: std::time::Duration) -> bool {
 async fn a_recorded_close_lets_go_of_the_client_socket_without_a_later_close_or_flush() {
     let (conn, endpoint, port, accepted) = loopback_client_connection().await;
     let _server = accepted.await.expect("accept task");
-    super::note_closing_connection(&conn, Some(&Arc::new(endpoint)));
+    super::note_closing_connection(crate::engine::for_tests(), &conn, Some(&Arc::new(endpoint)));
     conn.close_session(0, "");
     drop(conn);
     assert!(
@@ -1859,7 +1862,7 @@ async fn a_recorded_close_lets_go_of_the_client_socket_without_a_later_close_or_
 async fn a_flush_returns_once_the_close_is_out_rather_than_at_the_age_limit() {
     let (conn, endpoint, _port, accepted) = loopback_client_connection().await;
     let _server = accepted.await.expect("accept task");
-    super::note_closing_connection(&conn, Some(&Arc::new(endpoint)));
+    super::note_closing_connection(crate::engine::for_tests(), &conn, Some(&Arc::new(endpoint)));
     conn.close_session(0, "");
     let started = std::time::Instant::now();
     let left = tokio::task::spawn_blocking(|| {
@@ -2415,6 +2418,7 @@ fn disconnected_client_close_reports_the_lost_signal() {
     let (tx, rx) = watch::channel((0u32, String::new()));
     drop(rx);
     let handle = ClientSession {
+        engine: std::sync::Arc::clone(crate::engine::for_tests()),
         id: "detached".into(),
         peer_ip: "127.0.0.1".into(),
         peer_port: 4433,
@@ -2464,7 +2468,7 @@ async fn connect_dispatch_retains_only_the_requested_endpoint_owner() {
             ..ClientConfig::default()
         };
         let url = format!("https://{addr}/");
-        let dial = super::run_connect(&url, &config);
+        let dial = super::run_connect(crate::engine::for_tests(), &url, &config);
         let (_peer, result) =
             tokio::time::timeout(Duration::from_secs(4), async { tokio::join!(accept, dial) })
                 .await

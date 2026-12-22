@@ -21,13 +21,13 @@ import { readText, report } from "./report.ts";
 // client remains a hardcoded literal.
 export const RUNTIME_CONTRACTS = [
 	{
-		name: "RUNTIME",
+		name: "server",
 		threadName: "wt-server",
 		workers: 2,
 		workerExpr: "server_worker_threads()",
 	},
 	{
-		name: "CLIENT_RUNTIME",
+		name: "client",
 		threadName: "wt-client",
 		workers: 1,
 		workerExpr: "1",
@@ -53,16 +53,6 @@ export const SERVER_WORKERS_REQUIRED_SOURCE = [
 
 export function exactConstructor(workers: number): string {
 	return `Builder::new_multi_thread().worker_threads(${workers})`;
-}
-
-export function runtimeBlock(
-	source: string,
-	name: "RUNTIME" | "CLIENT_RUNTIME",
-): string {
-	const start = source.indexOf(`static ${name}:`);
-	if (start < 0) return "";
-	const end = source.indexOf("\n});", start);
-	return source.slice(start, end < 0 ? source.length : end + 4);
 }
 
 /**
@@ -98,12 +88,15 @@ export function checkRuntimeContract(): void {
 		if (!architecture.includes(runtimeConstructor)) {
 			report(
 				relative(ROOT, ARCHITECTURE_PATH),
-				`must state the exact runtime constructor ${runtimeConstructor} for ${name}`,
+				`must state the exact runtime constructor ${runtimeConstructor} for the ${name} runtime`,
 			);
 		}
-		const block = runtimeBlock(source, name);
+		const block = fnBody(source, `fn build_${name}_runtime`);
 		if (!block) {
-			report(relative(ROOT, RUNTIME_SOURCE_PATH), `missing ${name} runtime`);
+			report(
+				relative(ROOT, RUNTIME_SOURCE_PATH),
+				`missing build_${name}_runtime()`,
+			);
 			continue;
 		}
 		const escapedExpr = workerExpr.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
@@ -116,7 +109,7 @@ export function checkRuntimeContract(): void {
 		) {
 			report(
 				relative(ROOT, RUNTIME_SOURCE_PATH),
-				`${name} must build its runtime as Builder::new_multi_thread().worker_threads(${workerExpr})`,
+				`the ${name} runtime must build its runtime as Builder::new_multi_thread().worker_threads(${workerExpr})`,
 			);
 		}
 		// Every measured alternative to the documented count was worse, so no
@@ -124,13 +117,13 @@ export function checkRuntimeContract(): void {
 		if (/available_parallelism/.test(block)) {
 			report(
 				relative(ROOT, RUNTIME_SOURCE_PATH),
-				`${name} must not derive its worker count from the host`,
+				`the ${name} runtime must not derive its worker count from the host`,
 			);
 		}
 		if (!block.includes(`.thread_name("${threadName}")`)) {
 			report(
 				relative(ROOT, RUNTIME_SOURCE_PATH),
-				`${name} must retain dedicated thread name ${threadName}`,
+				`the ${name} runtime must retain dedicated thread name ${threadName}`,
 			);
 		}
 	}
@@ -208,7 +201,7 @@ function directBody(
 		report(file, `missing ${name} entry point with N-API Env`);
 		return "";
 	}
-	if (/RUNTIME\.spawn|\.spawn\(|::spawn\(|\.spawn_on_runtime\(/.test(body)) {
+	if (/\.spawn\(|::spawn\(|\.spawn_on_runtime\(/.test(body)) {
 		report(
 			file,
 			`${name} must not hop onto the ${path === SESSION_NAPI_SOURCE_PATH ? "server" : "client"} runtime: keep datagram work on the N-API executor`,
@@ -229,16 +222,18 @@ export function checkDatagramDeliveryPath(): void {
 	const source = datagramSource(SESSION_NAPI_SOURCE_PATH);
 	const handle = datagramSource(CLIENT_SESSION_HANDLE_PATH);
 	const ops = datagramSource(CLIENT_SESSION_OPS_PATH);
-	if (!/must\s+not be wrapped in `RUNTIME\.spawn`/.test(architecture)) {
+	if (
+		!/must\s+not be wrapped in `server_runtime\(\)\.spawn`/.test(architecture)
+	) {
 		report(
 			relative(ROOT, ARCHITECTURE_PATH),
-			"must document that readDatagram, readDatagramBatch, sendDatagram, and discardDatagram run on the N-API runtime and must not be wrapped in `RUNTIME.spawn`",
+			"must document that readDatagram, readDatagramBatch, sendDatagram, and discardDatagram run on the N-API runtime and must not be wrapped in `server_runtime().spawn`",
 		);
 	}
-	if (!/without\s+`CLIENT_RUNTIME\.spawn`/.test(architecture)) {
+	if (!/without\s+`client_runtime\(\)\.spawn`/.test(architecture)) {
 		report(
 			relative(ROOT, ARCHITECTURE_PATH),
-			"must document client datagram delivery without `CLIENT_RUNTIME.spawn`",
+			"must document client datagram delivery without `client_runtime().spawn`",
 		);
 	}
 	for (const [name, label] of [

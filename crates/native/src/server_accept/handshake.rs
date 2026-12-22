@@ -12,6 +12,7 @@ use wtransport::VarInt;
 
 #[derive(Clone)]
 pub(super) struct AcceptCtx {
+    pub(super) engine: crate::engine::EngineRef,
     pub(super) owner_server_id: u64,
     pub(super) metrics: Arc<server_metrics::ServerMetrics>,
     pub(super) limits: limits::Limits,

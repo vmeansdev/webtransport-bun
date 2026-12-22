@@ -9,7 +9,7 @@
 //!
 //! `SplitRuntime` routes that first spawn onto a dedicated single-thread
 //! runtime owned by the server, and everything after it onto the shared
-//! `crate::RUNTIME`, so the reader never waits behind connection work. The
+//! the server runtime, so the reader never waits behind connection work. The
 //! `shared` mode is byte-for-byte today's behaviour (`TokioRuntime` on the
 //! shared runtime) and stays the default; the knob exists for campaign A/B
 //! measurement, exactly like `WEBTRANSPORT_NATIVE_SERVER_WORKERS`.
@@ -78,6 +78,8 @@ pub(crate) fn server_recv_runtime_mode() -> RecvRuntimeMode {
 /// dedicated current-thread runtime and whose later spawns (connection
 /// drivers) land on the shared server runtime.
 pub(crate) struct SplitRuntime {
+    /// Runs everything but the endpoint driver.
+    driver: tokio::runtime::Handle,
     reader: tokio::runtime::Handle,
     shutdown: std::sync::Mutex<Option<tokio::sync::oneshot::Sender<()>>>,
     spawns: AtomicUsize,
@@ -101,6 +103,7 @@ impl SplitRuntime {
     /// where dropping a runtime panics. The caller blocks until the build
     /// reports back, once per server start.
     pub(crate) fn new(
+        driver: tokio::runtime::Handle,
         server_id: u64,
         socket: Arc<crate::socket_witness::SocketWitness>,
         cut: Arc<crate::endpoint_cut::EndpointCut>,
@@ -129,6 +132,7 @@ impl SplitRuntime {
             io::Error::other("the QUIC receive thread exited before building its runtime")
         })??;
         Ok(Arc::new(Self {
+            driver,
             reader,
             shutdown: std::sync::Mutex::new(Some(shutdown_tx)),
             spawns: AtomicUsize::new(0),
@@ -185,7 +189,7 @@ impl Runtime for SplitRuntime {
         if index == 0 {
             self.reader.spawn(self.cut.bound(future));
         } else {
-            crate::RUNTIME.spawn(future);
+            self.driver.spawn(future);
         }
     }
 

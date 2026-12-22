@@ -1,14 +1,14 @@
 //! Client session task bootstrap (datagram send/recv forwarders and close settle).
 
-use super::session_streams::{StreamRequests, spawn_client_stream_tasks};
+use super::session_streams::{StreamCaps, StreamRequests, spawn_client_stream_tasks};
 use super::terminal::ClientTerminal;
 use super::{
     AcceptBiReq, AcceptUniReq, CLIENT_DATAGRAM_RECV_CAPACITY, ClientMetrics, ClientSession,
     ClientSessionClosed, ForwarderDoneGuard, OpenBiReq, OpenUniReq, SessionTransport,
     client_recv_payload, run_client_datagram_forwarder, run_client_datagram_sender,
 };
-use crate::CLIENT_RUNTIME;
-use crate::client_stream::StreamBudget;
+use crate::client_stream::{BridgeRuntime, StreamBudget};
+use crate::engine::EngineRef;
 use crate::panic_guard::catch_task_panic;
 use crate::server_metrics::ServerMetrics;
 use std::sync::Arc;
@@ -17,6 +17,7 @@ use tokio::sync::{Mutex as TokioMutex, mpsc, watch};
 
 impl ClientSession {
     pub(crate) fn spawn_session_task(
+        engine: &EngineRef,
         connected: super::ConnectedSession,
         on_closed: impl FnOnce(ClientSessionClosed) + Send + 'static,
         backpressure_timeout_ms: u64,
@@ -67,6 +68,7 @@ impl ClientSession {
         let (ended_tx, ended_rx) = watch::channel(false);
 
         let handle = Self {
+            engine: Arc::clone(engine),
             id: id.clone(),
             peer_ip,
             peer_port,
@@ -113,7 +115,10 @@ impl ClientSession {
             close: None,
             on_closed: Some(on_closed),
         };
-        CLIENT_RUNTIME.spawn(async move {
+        let runtime = BridgeRuntime::Client {
+            engine: Arc::clone(engine),
+        };
+        engine.client_runtime().spawn(async move {
             let _guard = _release_guard;
             // The only strong sender left once connect has returned: it goes
             // when this task ends, and with it the batcher and the JS callback.
@@ -164,11 +169,14 @@ impl ClientSession {
                 );
 
                 spawn_client_stream_tasks(
+                    runtime,
                     &conn,
                     &cm,
                     make_budget,
-                    max_streams_bidi,
-                    max_streams_uni,
+                    StreamCaps {
+                        bidi: max_streams_bidi,
+                        uni: max_streams_uni,
+                    },
                     StreamRequests {
                         open_bi: open_bi_rx,
                         open_uni: open_uni_rx,

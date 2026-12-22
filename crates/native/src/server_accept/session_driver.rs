@@ -17,6 +17,7 @@ pub(super) async fn drive_accepted_session(
     ctx: super::handshake::AcceptCtx,
 ) {
     let super::handshake::AcceptCtx {
+        engine,
         owner_server_id,
         metrics,
         limits,
@@ -113,6 +114,7 @@ pub(super) async fn drive_accepted_session(
     }
 
     let ctx = SessionContext {
+        engine,
         id,
         owner_server_id,
         peer_addr,
@@ -154,6 +156,7 @@ pub(super) async fn drive_accepted_session(
 /// What every loop of one accepted session shares.
 #[derive(Clone)]
 pub(super) struct SessionContext {
+    pub(super) engine: crate::engine::EngineRef,
     pub(super) id: Arc<str>,
     pub(super) owner_server_id: u64,
     pub(super) peer_addr: std::net::SocketAddr,

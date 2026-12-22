@@ -156,7 +156,7 @@ impl ServerHandle {
 
     #[napi]
     pub fn server_worker_threads(&self) -> u32 {
-        panic_guard::catch_panic(|| Ok(crate::server_worker_threads() as u32)).unwrap_or(0)
+        panic_guard::catch_panic(|| Ok(crate::engine::server_worker_threads() as u32)).unwrap_or(0)
     }
 
     #[napi]

@@ -883,6 +883,7 @@ fn start_loopback_server(
 
     let metrics = Arc::new(ServerMetrics::default());
     let (shutdown_tx, port) = spawn_server_instance(crate::server_spawn::ServerSpawn {
+        engine: std::sync::Arc::clone(crate::engine::for_tests()),
         limits: limits.clone(),
         session_tx: Some(session_tx),
         ..crate::server_spawn::ServerSpawn::local(
@@ -1496,6 +1497,7 @@ async fn loopback_covers_datagram_stream_and_stats_paths() {
     let (session_tx, mut session_rx) = tokio::sync::mpsc::channel(8);
 
     let (shutdown_tx, port) = spawn_server_instance(crate::server_spawn::ServerSpawn {
+        engine: std::sync::Arc::clone(crate::engine::for_tests()),
         session_tx: Some(session_tx),
         ..crate::server_spawn::ServerSpawn::local(
             server_id,

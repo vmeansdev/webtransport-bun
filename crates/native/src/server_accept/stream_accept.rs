@@ -39,6 +39,7 @@ pub(super) fn spawn_bidi_accept_loop(
     bidi_accept_tx: tokio::sync::mpsc::Sender<Box<client_stream::BidiStream>>,
 ) {
     let super::session_driver::SessionContext {
+        engine,
         id,
         owner_server_id,
         peer_addr,
@@ -119,7 +120,10 @@ pub(super) fn spawn_bidi_accept_loop(
                             send,
                             guard,
                             Some(budget),
-                            owner_server_id,
+                            client_stream::BridgeRuntime::Server {
+                                engine: Arc::clone(&engine),
+                                owner: owner_server_id,
+                            },
                         );
                         let send_handle = bidi_accept_tx.send(Box::new(handle));
                         tokio::pin!(send_handle);
@@ -146,6 +150,7 @@ pub(super) fn spawn_uni_accept_loop(
     uni_accept_tx: tokio::sync::mpsc::Sender<Box<client_stream::UniRecvStream>>,
 ) {
     let super::session_driver::SessionContext {
+        engine,
         id,
         owner_server_id,
         peer_addr,
@@ -224,7 +229,10 @@ pub(super) fn spawn_uni_accept_loop(
                             recv,
                             guard,
                             Some(budget),
-                            owner_server_id,
+                            client_stream::BridgeRuntime::Server {
+                                engine: Arc::clone(&engine),
+                                owner: owner_server_id,
+                            },
                         );
                         let send_handle = uni_accept_tx.send(Box::new(handle));
                         tokio::pin!(send_handle);

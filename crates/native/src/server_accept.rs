@@ -18,7 +18,7 @@ use crate::runtime_events::{
     LogLevel, LogText, RATE_LIMIT_CLEANUP_ONCE, emit_log, send_startup_result,
 };
 use crate::{
-    RUNTIME, ack_cadence, client, limits, panic_guard, quic_lb, quic_runtime, rate_limit,
+    ack_cadence, client, limits, panic_guard, quic_lb, quic_runtime, rate_limit,
     reuseport_steering, server_metrics, server_spawn, server_tls, transport_memory, udp_send_batch,
 };
 use std::sync::Arc;
@@ -53,7 +53,7 @@ pub(crate) fn spawn_wtransport_server(
     let owner_server_id = spawn.server_id;
 
     RATE_LIMIT_CLEANUP_ONCE.call_once(|| {
-        RUNTIME.spawn(async {
+        spawn.engine.server_runtime().spawn(async {
             let mut interval = tokio::time::interval(std::time::Duration::from_secs(60));
             loop {
                 interval.tick().await;
@@ -62,7 +62,8 @@ pub(crate) fn spawn_wtransport_server(
         });
     });
 
-    RUNTIME.spawn(async move {
+    let runtime = spawn.engine.server_runtime().clone();
+    runtime.spawn(async move {
         panic_guard::spawn_quic_task_scoped(
             panic_guard::PanicScope::Server(owner_server_id),
             async move {
@@ -72,6 +73,7 @@ pub(crate) fn spawn_wtransport_server(
                 };
                 let built = build_server_endpoint(&spawn);
                 let server_spawn::ServerSpawn {
+                    engine,
                     metrics,
                     limits,
                     rate_limits,
@@ -114,6 +116,7 @@ pub(crate) fn spawn_wtransport_server(
                     shutdown_rx.clone(),
                     handshake::AcceptCtx {
                         shutdown: shutdown_rx,
+                        engine,
                         owner_server_id,
                         metrics,
                         limits,
@@ -133,6 +136,7 @@ fn build_server_endpoint(
     spawn: &server_spawn::ServerSpawn,
 ) -> std::result::Result<(Endpoint<wtransport::endpoint::endpoint_side::Server>, u16), String> {
     let server_spawn::ServerSpawn {
+        engine,
         server_id: owner_server_id,
         limits,
         host,
@@ -244,6 +248,7 @@ fn build_server_endpoint(
     let split_runtime = match quic_runtime::server_recv_runtime_mode() {
         quic_runtime::RecvRuntimeMode::Dedicated => Some(
             quic_runtime::SplitRuntime::new(
+                engine.server_runtime().clone(),
                 owner_server_id,
                 Arc::clone(&metrics.udp_socket),
                 Arc::clone(&metrics.endpoint_cut),

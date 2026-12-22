@@ -5,7 +5,7 @@ fn server_spawn_sites_match_the_lexical_smoke_fixture() {
     let source = format!("{API}\n{OPS}");
     let compact: String = source.split_whitespace().collect();
     assert_eq!(compact.matches(".spawn(").count(), 2);
-    assert!(compact.contains("self.spawn_counted(env,kind,asyncmove{RUNTIME.spawn(fut)"));
+    assert!(compact.contains("self.spawn_counted(env,kind,asyncmove{server_runtime().spawn(fut)"));
     assert!(!compact.contains("tokio::spawn("));
     assert_eq!(source.matches("env.spawn_settled(").count(), 1);
     assert!(!source.contains("spawn_future"));
@@ -72,8 +72,8 @@ const SERVER: &[Contract] = &[
 #[rustfmt::skip]
 const HELPERS: &[Contract] = &[
     ("spawn_counted", OBJECT, "env.spawn_settled", "guard kind { await }"),
-    ("spawn_on_runtime", OBJECT, "self.spawn_counted", "kind { await RUNTIME.spawn }"),
-    ("wait_draining_impl", OBJECT, "self.spawn_counted", "Lifecycle { return await RUNTIME.spawn { draining_or_closed } }"),
+    ("spawn_on_runtime", OBJECT, "self.spawn_counted", "kind { await ?.spawn server_runtime }"),
+    ("wait_draining_impl", OBJECT, "self.spawn_counted", "Lifecycle { return await ?.spawn server_runtime { draining_or_closed } }"),
     ("send_datagram_batch_impl", OBJECT, "self.spawn_counted", "batch_charge data.iter item.len begin_datagram_batch prepare_batch Datagram { return new refusal.code await send_datagram_batch_for_session }"),
     ("discard_count_impl", OBJECT, "self.spawn_on_runtime", "kind { await op }"),
     ("connection_stats_impl", STATS, "", "return quic_stats_from_conn"),
@@ -236,7 +236,7 @@ fn rejects_wrong_promise_annotation_receiver_kind_or_operation() {
         ),
         (
             "send.finish(&bytes).await",
-            "let _ = || RUNTIME.spawn(fut); send.finish(&bytes).await",
+            "let _ = || server_runtime().spawn(fut); send.finish(&bytes).await",
             "send_datagram: body",
         ),
     ] {
@@ -255,8 +255,8 @@ fn detects_nested_runtime_and_counting_bypasses_inside_helpers() {
             "spawn_counted: counter guard lifetime",
         ),
         (
-            "RUNTIME.spawn(fut)",
-            "CLIENT_RUNTIME.spawn(fut)",
+            "server_runtime()\n                .spawn(fut)",
+            "client_runtime()\n                .spawn(fut)",
             "spawn_on_runtime: body",
         ),
         (
@@ -266,7 +266,7 @@ fn detects_nested_runtime_and_counting_bypasses_inside_helpers() {
         ),
         (
             "let outcome = send_datagram_batch_for_session",
-            "let _ = RUNTIME.spawn(fut); let outcome = send_datagram_batch_for_session",
+            "let _ = server_runtime().spawn(fut); let outcome = send_datagram_batch_for_session",
             "send_datagram_batch_impl: body",
         ),
     ] {
@@ -289,10 +289,10 @@ fn client_single_and_batch_reject_nested_dispatch_independently() {
     );
     #[rustfmt::skip]
     let cases = [
-        ("let (state, place, bytes) = match parked", "CLIENT_RUNTIME.spawn(async {}).await.unwrap(); let (state, place, bytes) = match parked", "send_datagram_inner: body"),
+        ("let (state, place, bytes) = match parked", "client_runtime().spawn(async {}).await.unwrap(); let (state, place, bytes) = match parked", "send_datagram_inner: body"),
         ("let (state, place, prepared) = match admitted", "tokio::spawn(async {}).await.unwrap(); let (state, place, prepared) = match admitted", "send_datagram_batch_inner: body"),
-        (".read_one()", ".read_one().map(|v| CLIENT_RUNTIME.spawn(v))", "read_datagram_inner: body"),
-        ("state.read_batch(max)", "CLIENT_RUNTIME.spawn(state.read_batch(max))", "read_datagram_batch_inner: body"),
+        (".read_one()", ".read_one().map(|v| client_runtime().spawn(v))", "read_datagram_inner: body"),
+        ("state.read_batch(max)", "client_runtime().spawn(state.read_batch(max))", "read_datagram_batch_inner: body"),
         ("state.read_batch(max)", "tokio::spawn(state.read_batch(max))", "read_datagram_batch_inner: body"),
         ("state.read_batch(max)", "other.read_batch(max)", "read_datagram_batch_inner: body"),
         ("state.read_batch(max)", "state.read_batch(1)", "read_datagram_batch_inner: body"),

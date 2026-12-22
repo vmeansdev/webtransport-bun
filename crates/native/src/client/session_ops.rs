@@ -1,10 +1,10 @@
 //! The datagram and drain promises of [`ClientSessionHandle`].
 
 use super::{ClientSendLine, ClientSessionHandle};
-use crate::CLIENT_RUNTIME;
 use crate::datagram_batch::BatchOutcome;
 use crate::datagram_batch_napi::DatagramBatchResult;
 use crate::error::from_upstream_error as wt_from_upstream_error;
+use crate::host::client_runtime;
 use crate::promise_napi::SpawnSettled;
 use napi::bindgen_prelude::{Buffer, Uint8Array};
 use napi::{Env, JsObject, Result};
@@ -129,7 +129,7 @@ impl ClientSessionHandle {
         let conn = self.session.transport.conn();
         env.spawn_settled(UNSETTLED, async move {
             let Some(conn) = conn else { return Ok(()) };
-            CLIENT_RUNTIME
+            client_runtime()
                 .spawn(async move { conn.draining().await })
                 .await
                 .map_err(wt_from_upstream_error)?;

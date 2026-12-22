@@ -33,7 +33,7 @@ fn transport_failure(code: quinn_proto::TransportErrorCode, reason: &str) -> Con
 }
 
 async fn connect_failure(url: &str, config: &ClientConfig) -> String {
-    match run_connect(url, config).await {
+    match run_connect(crate::engine::for_tests(), url, config).await {
         Ok(_) => panic!("connect to {url} must fail"),
         Err(error) => wire(error),
     }
@@ -140,7 +140,11 @@ fn an_invalid_server_name_is_refused_before_the_trust_store_is_read() {
         ..ClientConfig::default()
     };
     let first_poll = runtime.block_on(async {
-        let mut connect = std::pin::pin!(run_connect("https://localhost:1/", &config));
+        let mut connect = std::pin::pin!(run_connect(
+            crate::engine::for_tests(),
+            "https://localhost:1/",
+            &config
+        ));
         std::future::poll_fn(|cx| std::task::Poll::Ready(connect.as_mut().poll(cx))).await
     });
     let std::task::Poll::Ready(Err(error)) = first_poll else {

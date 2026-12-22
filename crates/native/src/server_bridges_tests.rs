@@ -18,7 +18,7 @@ async fn until_unregistered(owner: u64, what: &str) {
 async fn a_finished_bridge_leaves_the_registry() {
     let owner = u64::MAX - 0xb1;
     for _ in 0..64 {
-        spawn(&crate::RUNTIME, owner, async {});
+        spawn(crate::engine::for_tests().server_runtime(), owner, async {});
     }
     until_unregistered(owner, "a finished bridge stayed registered").await;
 }
@@ -33,7 +33,11 @@ async fn only_the_close_abort_phase_aborts_a_parked_bridge() {
         poll_interval: Duration::from_millis(1),
         socket_release: Duration::ZERO,
     };
-    spawn(&crate::RUNTIME, owner, std::future::pending());
+    spawn(
+        crate::engine::for_tests().server_runtime(),
+        owner,
+        std::future::pending(),
+    );
     assert_eq!(registered_for(owner), 1);
 
     // An idle server closes cleanly without waiting for or aborting it.
@@ -68,6 +72,9 @@ async fn an_abort_between_registration_and_spawn_still_aborts_the_bridge() {
         1,
         "a bridge whose spawner has not stored its handle yet is counted"
     );
-    reservation.start(&crate::RUNTIME, std::future::pending());
+    reservation.start(
+        crate::engine::for_tests().server_runtime(),
+        std::future::pending(),
+    );
     until_unregistered(owner, "an abort before the handle was stored was lost").await;
 }

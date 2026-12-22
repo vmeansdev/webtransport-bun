@@ -106,7 +106,13 @@ async fn the_shared_runtime_cuts_only_the_endpoint_driver() {
 #[tokio::test]
 async fn the_dedicated_runtime_cuts_only_the_endpoint_driver() {
     let cut = Arc::<EndpointCut>::default();
-    let runtime = SplitRuntime::new(0xc07, Arc::default(), Arc::clone(&cut)).expect("runtime");
+    let runtime = SplitRuntime::new(
+        crate::engine::for_tests().server_runtime().clone(),
+        0xc07,
+        Arc::default(),
+        Arc::clone(&cut),
+    )
+    .expect("runtime");
     assert_only_the_endpoint_driver_is_cut(&*runtime, &cut).await;
 }
 
