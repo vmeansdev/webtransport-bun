@@ -1,6 +1,7 @@
 //! Owned UDP transmit buffers, byte budgets, and BatchedRuntime wrapper.
 
 use super::*;
+use std::sync::atomic::AtomicBool;
 
 /// A transmit copied out of quinn's send buffer so it can outlive the
 /// driver's poll.
@@ -154,11 +155,23 @@ pub(crate) fn wrap(
 pub(crate) struct BatchedRuntime<R> {
     inner: R,
     socket: Arc<crate::socket_witness::SocketWitness>,
+    cut: Arc<crate::endpoint_cut::EndpointCut>,
+    /// quinn spawns the endpoint driver first, then only connection drivers.
+    driver_spawned: AtomicBool,
 }
 
 impl<R> BatchedRuntime<R> {
-    pub(crate) fn new(inner: R, socket: Arc<crate::socket_witness::SocketWitness>) -> Self {
-        Self { inner, socket }
+    pub(crate) fn new(
+        inner: R,
+        socket: Arc<crate::socket_witness::SocketWitness>,
+        cut: Arc<crate::endpoint_cut::EndpointCut>,
+    ) -> Self {
+        Self {
+            inner,
+            socket,
+            cut,
+            driver_spawned: AtomicBool::new(false),
+        }
     }
 }
 
@@ -179,7 +192,11 @@ impl<R: wtransport::quinn::Runtime> wtransport::quinn::Runtime for BatchedRuntim
     }
 
     fn spawn(&self, future: std::pin::Pin<Box<dyn std::future::Future<Output = ()> + Send>>) {
-        self.inner.spawn(future)
+        if self.driver_spawned.swap(true, Ordering::Relaxed) {
+            self.inner.spawn(future);
+        } else {
+            self.inner.spawn(self.cut.bound(future));
+        }
     }
 
     fn wrap_udp_socket(&self, sock: std::net::UdpSocket) -> io::Result<Arc<dyn AsyncUdpSocket>> {

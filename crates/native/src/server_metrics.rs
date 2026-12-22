@@ -145,6 +145,8 @@ pub struct ServerMetrics {
     abandoned_stream_log: std::sync::OnceLock<tokio::sync::mpsc::WeakSender<crate::LogEvent>>,
     /// The UDP socket the endpoint wrapped, which `close()` waits for.
     pub(crate) udp_socket: Arc<crate::socket_witness::SocketWitness>,
+    /// Ends the endpoint driver some time after a close, so it frees that socket.
+    pub(crate) endpoint_cut: Arc<crate::endpoint_cut::EndpointCut>,
     /// Sessions the QUIC idle timeout ended — the peer stopped speaking and
     /// never came back.
     pub sessions_closed_by_idle: AtomicU64,

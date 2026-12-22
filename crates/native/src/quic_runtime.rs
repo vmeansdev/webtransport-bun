@@ -83,6 +83,7 @@ pub(crate) struct SplitRuntime {
     spawns: AtomicUsize,
     inner: TokioRuntime,
     socket: Arc<crate::socket_witness::SocketWitness>,
+    cut: Arc<crate::endpoint_cut::EndpointCut>,
 }
 
 impl std::fmt::Debug for SplitRuntime {
@@ -102,6 +103,7 @@ impl SplitRuntime {
     pub(crate) fn new(
         server_id: u64,
         socket: Arc<crate::socket_witness::SocketWitness>,
+        cut: Arc<crate::endpoint_cut::EndpointCut>,
     ) -> io::Result<Arc<Self>> {
         let name = format!("wt-quic-recv-{server_id}");
         let (handle_tx, handle_rx) = std::sync::mpsc::sync_channel(1);
@@ -132,6 +134,7 @@ impl SplitRuntime {
             spawns: AtomicUsize::new(0),
             inner: TokioRuntime,
             socket,
+            cut,
         }))
     }
 
@@ -180,7 +183,7 @@ impl Runtime for SplitRuntime {
     fn spawn(&self, future: Pin<Box<dyn Future<Output = ()> + Send>>) {
         let index = self.spawns.fetch_add(1, Ordering::SeqCst);
         if index == 0 {
-            self.reader.spawn(future);
+            self.reader.spawn(self.cut.bound(future));
         } else {
             crate::RUNTIME.spawn(future);
         }

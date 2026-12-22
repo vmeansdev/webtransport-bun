@@ -26,8 +26,8 @@
   },
   "file/crates/native/src/server/drain.rs": {
     "decision": "registered",
-    "digest": "93857650544946561849696dd82d1295b42283dbe359e51d4e8e2533b22c3a1c",
-    "reason": "crates/native/src/server/drain.rs: wave 2 — 215414b9 Record the wave-2 exceptions at their sites; 3e03138e Type log levels and redaction and copy the peer's authority only where a line shows it; 436efcda Abort server stream bridges at the close abort phase. native.closeSocketRelease keeps its 1 s value; no other default changes; phase 8h session promises — 344805d9 Settle session promises through spawn_settled: comment names a session operation's promise instead of spawn_future. No shipped default is added or changed"
+    "digest": "766b82d7b6559078345427e29f7890174c8ea5f9771e8e010d44f2ca3cd84feb",
+    "reason": "Arm the endpoint cut at native.closeSocketRelease after the drain goes idle or aborts, and look at the socket once more after the wait. The grace, abort, poll and socket values are unchanged."
   },
   "file/crates/native/src/server_accept/handshake.rs": {
     "decision": "no-default",
@@ -36,8 +36,8 @@
   },
   "file/crates/native/src/server_metrics.rs": {
     "decision": "no-default",
-    "digest": "9b1972c3ccafa6524a8cb0cfc89b6094706b0aa01f5bc998dbe697d9900092fd",
-    "reason": "crates/native/src/server_metrics.rs: No shipped default value changes. Commits: Wait, bounded, for the UDP socket before server close resolves; Wake datagram sends when stream data frees the global budget so none waits for its deadline; phase 6 native edition 2024 — 2ade8854 Reformat the native crate under rustfmt style edition 2024 and re-anchor probe 5676. No shipped default is added or changed."
+    "digest": "0763be496b82fc613bc72a059cdbf3cab8dd602e74069796ccad8660dd114650",
+    "reason": "Keep the endpoint cut beside the socket witness on the server's shared state. No shipped default is added or changed."
   },
   "file/crates/native/src/server_metrics/snapshot.rs": {
     "decision": "no-default",
@@ -781,8 +781,8 @@
   },
   "file/crates/native/src/udp_send_batch_tests.rs": {
     "decision": "no-default",
-    "digest": "5eaeb98b79704c12ad3d4eb8d9b6eb2c7c157b878a970cd4b0a96d3ccdbf47bf",
-    "reason": "crates/native/src/udp_send_batch_tests.rs: Check runtime socket lifetime separately with batching disabled and enabled so a release token cannot mask a missing descriptor witness."
+    "digest": "17b54488ef4359fd73f493ad2cce2764ca85aecef7969158816764543b296acd",
+    "reason": "Pass the new endpoint-cut argument to BatchedRuntime::new in two socket tests. No shipped default changes."
   },
   "file/vendor/quinn-proto-fork/src/connection/cid_state.rs": {
     "decision": "no-default",
@@ -1321,8 +1321,8 @@
   },
   "file/crates/native/src/lib.rs": {
     "decision": "no-default",
-    "digest": "020011380afc22747712c7f2e885b67413f7643cbe9020c12cac61cfc3e7f949",
-    "reason": "crates/native/src/lib.rs: wave 2 — 3e03138e Type log levels and redaction and copy the peer's authority only where a line shows it; 436efcda Abort server stream bridges at the close abort phase. No shipped default is added or changed.; phase 6 native edition 2024 — 2ade8854 Reformat the native crate under rustfmt style edition 2024 and re-anchor probe 5676. No shipped default is added or changed; phase 7 native — [workspace.lints] repairs and opt-in for the native crate (pub(crate) narrowing, panic-free replacements for production expect, one unsafe operation per documented block, reasoned #[expect] sites); no shipped default is added or changed; phase 8 core and IO — 01331c2e Re-exports the event sink types in place of deliver_to_tsfn. No shipped default is added or changed; phase 8e server environment teardown — declares the shared env_teardown module. No shipped default is added or changed.; phase 8e review fixes — registers the promise_napi and tsfn_slot modules. No shipped default is added or changed."
+    "digest": "66699ee7369720f69f18f9dfb624f2e2ad791cbe3124ef33d6b0e28062b21a9c",
+    "reason": "Declare the endpoint_cut module. No shipped default is added or changed."
   },
   "file/crates/native/src/limits.rs": {
     "decision": "no-default",
@@ -1356,8 +1356,8 @@
   },
   "file/crates/native/src/quic_runtime.rs": {
     "decision": "no-default",
-    "digest": "e98c8e34972ab064338be2a228cc5b5e15d060a6a6d670bd96c6f65d28b463c9",
-    "reason": "crates/native/src/quic_runtime.rs: wave 2 — 66cbafc5 Build the dedicated reader runtime on its own thread. No shipped default is added or changed.; phase 6 native edition 2024 — 29dce022 Move the native crate and the root workspace to edition 2024 with resolver 3 and collapse nested ifs into let chains; 2ade8854 Reformat the native crate under rustfmt style edition 2024 and re-anchor probe 5676. No shipped default is added or changed."
+    "digest": "dfcb0e869fce5cff026e39924580ccdb64e9022b94242716742bb4cf1544553f",
+    "reason": "Bound the endpoint driver on the dedicated reader runtime by the server's endpoint cut. The runtime mode default is unchanged."
   },
   "file/crates/native/src/read_group.rs": {
     "decision": "no-default",
@@ -1411,8 +1411,8 @@
   },
   "file/crates/native/src/server_accept.rs": {
     "decision": "no-default",
-    "digest": "b1cf43c18c096f22d9931e69429edd775e6a2ceb7c7b9c53fbf9c57277b085ee",
-    "reason": "crates/native/src/server_accept.rs: phase 8 audit — ff153fe9 Move WriteError and SessionEnd into their own modules so write_gate.rs and session_driver.rs fit the 300-line structure cap. No shipped default is added or changed."
+    "digest": "26ded1263afaededbb731ba6862933dc934153568eb46ab9387a28ca0b3f5a1d",
+    "reason": "Hand the server's endpoint cut to both quinn runtime wrappers. Endpoint construction defaults are unchanged."
   },
   "file/crates/native/src/server_accept/datagram_loop.rs": {
     "decision": "no-default",
@@ -1581,8 +1581,8 @@
   },
   "file/crates/native/src/udp_send_batch/transmit.rs": {
     "decision": "no-default",
-    "digest": "fc5949c065dd8df6f3d64e2a653a80c3493c61a5e2abfd008ce9da3592c421eb",
-    "reason": "crates/native/src/udp_send_batch/transmit.rs: No shipped default value changes. Commits: Wait, bounded, for the UDP socket before server close resolves"
+    "digest": "a557da9ef1462c5e9d806486aec0421e220685bcc6f6308c611a5b95d27cb782",
+    "reason": "Bound the first spawn of the shared-mode runtime wrapper, the endpoint driver, by the endpoint cut. Batch size and wait defaults are unchanged."
   },
   "file/crates/native/src/zero_rtt.rs": {
     "decision": "no-default",
@@ -1931,8 +1931,8 @@
   },
   "id/native.closeSocketRelease": {
     "decision": "registered",
-    "digest": "0f5954fccc739adaae55449e1efb2000e995fc593792c14496f39ae9a7ea17fd",
-    "reason": "native.closeSocketRelease: new register entry for the 3.19 socket wait limit in CloseDrainTiming::production()."
+    "digest": "e125cfd3523891ce96459a3649c97633580d58eb805eacd2c1f4e3ed13fb6314",
+    "reason": "native.closeSocketRelease: the same 1 s now also bounds the endpoint driver after a close, and the wait looks once more after it; value unchanged."
   },
   "file/crates/native/src/client/close_flush.rs": {
     "decision": "no-default",
@@ -2011,8 +2011,8 @@
   },
   "file/crates/native/src/quic_runtime_tests.rs": {
     "decision": "no-default",
-    "digest": "84f18fdbb8b0adb8216df981a649af500e4fccab49717de5fd95a7ad545f5f49",
-    "reason": "crates/native/src/quic_runtime_tests.rs: wave 2 — 66cbafc5 Build the dedicated reader runtime on its own thread. No shipped default is added or changed."
+    "digest": "23bc9b765199abd123689f872a08bcb5f207a737ae3efcb073e065eba297a6c6",
+    "reason": "Pass the new endpoint-cut argument to SplitRuntime::new in the reader runtime tests. No shipped default changes."
   },
   "file/crates/native/src/rate_limit.rs": {
     "decision": "no-default",
@@ -2728,5 +2728,20 @@
     "decision": "no-default",
     "digest": "e86ad988f2df74bfa5f78e73b9fc495a1f4c4f6125970922b982845f0a7c3d2a",
     "reason": "Move payload reservation ownership and release into a receive queue that respects stop during replay. WASM lifecycle behavior only. Queue limits are unchanged."
+  },
+  "file/crates/native/src/endpoint_cut.rs": {
+    "decision": "no-default",
+    "digest": "14b38448d704e6dc0b51f4b8bb223477fcc31c63d5f52fce130bbb09bcaf1985",
+    "reason": "Add the per-server deadline that drops a closed server's endpoint driver. It holds no default: the deadline comes from native.closeSocketRelease."
+  },
+  "file/crates/native/src/endpoint_cut_tests.rs": {
+    "decision": "no-default",
+    "digest": "2bdb774bb8adb3331d961a4107bfcd24958e351660bdab2d450733107ef0ff26",
+    "reason": "Test the endpoint cut under paused time with fixed fixture durations. No shipped default is added or changed."
+  },
+  "file/crates/native/src/server/socket_release_tests.rs": {
+    "decision": "no-default",
+    "digest": "6021b94d595191e357dee024cc4bb573cfc6470f51f17355c2e0d8de364e79ed",
+    "reason": "Test the bounded socket release with real servers over delayed and lossy relays; rate limits and delays are fixture values only."
   }
 }
