@@ -18,18 +18,14 @@ FOCUSED = [
 # Changes to the native timing inventory require explicit review, even when
 # the replacement list happens to contain the same number of unique names.
 INVENTORY_SHA256 = "bedd1c6a39d9182baefd1da7291082ebd76830fe171c5cf2f18112dd47ccbfcc"
-SHARED = {
-    "client_stream::write_admit_tests::a_write_timing_out_at_the_gate_counts_a_wait_and_a_timeout",
-    "session_registry::tests::parked_datagram_sends_hold_at_most_the_session_budget_and_release_it",
-}
 
 
 def pairs():
     lines = Path(__file__).with_name("miri-deadlines.txt").read_text().splitlines()
     digest = hashlib.sha256(("\n".join(lines) + "\n").encode()).hexdigest()
-    if digest != INVENTORY_SHA256 or len(set(lines)) != 21 or not SHARED.issubset(lines):
+    if digest != INVENTORY_SHA256 or len(set(lines)) != 21:
         raise ValueError("unexpected native timing inventory")
-    mapped = [(name, name if name in SHARED else name + "_safety") for name in lines]
+    mapped = [(name, name + "_safety") for name in lines]
     if len({safety for _, safety in mapped}) != len(lines):
         raise ValueError("duplicate interpreter case")
     return mapped

@@ -769,6 +769,66 @@ async fn parked_datagram_sends_hold_at_most_the_session_budget_and_release_it() 
     assert_eq!(sm.datagram_bytes_waiting.load(Ordering::Relaxed), 0);
 }
 
+/// The parked sends' budget and deadline facts, polled by hand on a paused
+/// clock: awaiting one would move the clock and hide that it still waits.
+#[tokio::test(start_paused = true)]
+async fn parked_datagram_sends_hold_at_most_the_session_budget_and_release_it_safety() {
+    use std::task::{Context, Poll, Waker};
+    let (metrics, sm) = full_session_budget(100);
+    let closed = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let limits = parking_limits(100, 50);
+    let deadline = Instant::now() + Duration::from_millis(50);
+    let waiting = || sm.datagram_bytes_waiting.load(Ordering::Relaxed);
+
+    let park = |bytes| {
+        Box::pin(reserve_datagram_capacity(
+            DatagramCapacity {
+                metrics: &metrics,
+                session_metrics: &sm,
+                lifecycle_closed: &closed,
+                limits: &limits,
+            },
+            bytes,
+            deadline,
+            None,
+            || true,
+        ))
+    };
+    let mut cx = Context::from_waker(Waker::noop());
+    let mut first = park(60);
+    assert_eq!(first.as_mut().poll(&mut cx), Poll::Pending);
+    assert_eq!(waiting(), 60);
+
+    assert_eq!(
+        park(41).as_mut().poll(&mut cx),
+        Poll::Ready(Err(DatagramCapacityError::QueueFull)),
+        "41 more would pass the session budget"
+    );
+    assert_eq!(waiting(), 60, "a refused send leaves no charge");
+
+    let mut second = park(40);
+    assert_eq!(second.as_mut().poll(&mut cx), Poll::Pending);
+    assert_eq!(waiting(), 100);
+
+    tokio::time::advance(Duration::from_millis(49)).await;
+    assert_eq!(first.as_mut().poll(&mut cx), Poll::Pending);
+    assert_eq!(second.as_mut().poll(&mut cx), Poll::Pending);
+    assert_eq!(waiting(), 100, "both wait until the deadline");
+
+    tokio::time::advance(Duration::from_millis(2)).await;
+    assert_eq!(
+        first.as_mut().poll(&mut cx),
+        Poll::Ready(Err(DatagramCapacityError::Timeout))
+    );
+    assert_eq!(waiting(), 40, "a timed out send gives its bytes back");
+    assert_eq!(
+        second.as_mut().poll(&mut cx),
+        Poll::Ready(Err(DatagramCapacityError::Timeout))
+    );
+    assert_eq!(waiting(), 0);
+    assert!(sm.datagram_send_line.is_empty());
+}
+
 /// Five 25-byte sends made in order against a full 100-byte session: the
 /// waiting-bytes cap refuses the fifth at its call, and the four parked
 /// ones take freed budget in call order even though their futures first

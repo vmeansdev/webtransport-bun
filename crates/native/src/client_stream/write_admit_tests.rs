@@ -1682,6 +1682,67 @@ async fn a_gate_waiter_fails_at_its_own_deadline_safety() {
     assert_eq!((s.queued(), s.line_len()), (0, 0));
 }
 
+/// The gate waiter times out while the long write, admitted a step at a time,
+/// lives past the same 300 ms: each admitted step restarts its deadline.
+#[tokio::test(start_paused = true)]
+async fn a_write_timing_out_at_the_gate_counts_a_wait_and_a_timeout_safety() {
+    let s = Session::new();
+    let Gated {
+        handle,
+        mut rx,
+        state,
+    } = Gated::new(&s, s.budget(STEP, 256 * KIB, 300));
+    let mut take_step = || match rx.try_recv() {
+        Ok(StreamCmd::Data(c)) => {
+            assert_eq!(c.as_bytes(), [1; STEP as usize], "only the long write");
+        }
+        _ => panic!("one step of the long write"),
+    };
+    assert_eq!(s.write_counts(), (0, 0));
+    let mut long = Box::pin(handle.write_bytes(vec![1; 8 * STEP as usize]));
+    assert!(poll_once(long.as_mut()).is_none());
+    assert_eq!((s.write_counts(), s.line_len()), ((1, 0), 1));
+    let mut waiter = Box::pin(handle.write_bytes(vec![2; 10]));
+    assert!(poll_once(waiter.as_mut()).is_none());
+    assert_eq!(s.write_counts(), (2, 0), "the gate wait counts at once");
+    // Every 100 ms the bridge gives one step back; at 300 ms the waiter is out.
+    for step in 1..=7 {
+        tokio::time::advance(Duration::from_millis(100)).await;
+        if step == 3 {
+            assert_eq!(
+                poll_once(waiter.as_mut())
+                    .expect("the waiter's deadline passed")
+                    .unwrap_err()
+                    .reason,
+                "E_BACKPRESSURE_TIMEOUT"
+            );
+            assert!(!state.gate.is_free(), "the long write still holds it");
+            assert_eq!(s.write_counts(), (2, 1), "one timeout");
+        } else if step < 3 {
+            assert!(poll_once(waiter.as_mut()).is_none());
+        }
+        take_step();
+        let done = poll_once(long.as_mut());
+        if step < 7 {
+            assert!(done.is_none(), "the long write ended at step {step}");
+        } else {
+            done.expect("the last piece is in")
+                .expect("the long write completes");
+        }
+    }
+    take_step();
+    assert_eq!(s.write_counts(), (2, 1));
+    drop((long, waiter));
+    drop(handle);
+    assert!(matches!(
+        rx.try_recv(),
+        Err(mpsc::error::TryRecvError::Disconnected)
+    ));
+    assert_eq!(state.abort.code(), None);
+    assert!(state.gate.is_free());
+    assert_eq!((s.queued(), s.line_len()), (0, 0));
+}
+
 #[tokio::test(start_paused = true)]
 async fn writes_racing_for_one_gate_never_interleave_or_stall_safety() {
     let s = Session::new();

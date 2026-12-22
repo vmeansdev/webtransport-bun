@@ -322,16 +322,18 @@ call sites and count. The shipping addon must use settled promises throughout.
 
 Manual qualification runs the 21 entries in `scripts/miri-deadlines.txt` under
 stable Rust with the original workloads, deadlines and performance assertions.
-Each also has an exact-name Miri check. The gate-timeout counter and parked
-datagram budget cases run unchanged in both environments. For the other 19,
-the interpreter runs the sibling test ending in `_safety`. These siblings also
-run in the native workspace suite.
+Each also has an exact-name Miri check: the interpreter runs the sibling test
+ending in `_safety`, never the original. Miri's virtual clock and fixed seed
+make a real-time test's outcome depend on the build, not on the code under
+test. The siblings also run in the native workspace suite. Schedules that need
+several worker threads and real deadlines are therefore exercised natively only.
 
 | Native scenario | Interpreter check |
 | --- | --- |
 | First trust store read | Block the loader until another task makes progress, then verify initialization |
 | Session and writer admission | Stage queue joins, credit release, cancellation and close, verify ordering, progress and byte accounting |
 | Concurrent relief and cross-session wakes | Synchronize real threads, join them and check surviving entries or returned credit |
+| Parked datagram budget | Poll each send by hand around its deadline, check the waiting bytes, the refusal over the cap and both timeouts |
 | Write gate and FIN | Poll parked writes, advance Tokio time at known boundaries, verify data, errors, counters and cleanup |
 | Pacer microbenchmark | Feed 2,000 instants through the production scheduler, including debt and reset boundaries |
 | Stalled event consumer | Saturate the backlog, acknowledge batches and check ordered delivery and cleanup |
