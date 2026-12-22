@@ -1309,6 +1309,11 @@ unstable `__TESTING__.serverInternals(server)` accessor (`docs/SPEC.md`,
   something inside the server still holds a connection. `close()` still waits
   about 1 s at most: 1 s plus one 50 ms poll. See `docs/OPERATIONS.md`.
 
+- A native client refuses an invalid URL or `serverName` before it reads the
+  system trust store. The first read can be slow, and a short
+  `handshakeTimeoutMs` could expire first and hide the real error. When both
+  the name and the trust store are bad, the name is now the error reported.
+
 - Closing a WASM stream sink now wakes a blocked producer and waits for
   its active reservation release before reporting exit. Concurrent close
   calls wait for the same cleanup, including after a reset or session end.

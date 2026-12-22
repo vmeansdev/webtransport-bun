@@ -121,6 +121,49 @@ async fn every_connect_failure_keeps_its_wire_message() {
     }
 }
 
+/// The first trust store read can outlast a short handshake timeout, so a bad
+/// serverName must not wait for it. The store is process-wide, so this runs
+/// alone in a child process.
+#[test]
+fn an_invalid_server_name_is_refused_before_the_trust_store_is_read() {
+    if std::env::var_os("WT_TEST_DIAGNOSTIC_CHILD").is_none() {
+        let mut command = std::process::Command::new(std::env::current_exe().unwrap());
+        command.env("WT_TEST_DIAGNOSTIC_CHILD", "1");
+        crate::lib_tests::run_exact_child(
+            command,
+            std::thread::current().name().unwrap(),
+            std::time::Duration::from_secs(30),
+        )
+        .unwrap_or_else(|reason| panic!("{reason}"));
+        return;
+    }
+    assert!(
+        !super::tls::platform_root_store_parsed(),
+        "the child parsed the store before the connect"
+    );
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .expect("runtime");
+    let opts = json!({"tls": {"serverName": "127.0.0.1"}});
+    let client = super::parse_client_limits(&opts).expect("valid limits");
+    let first_poll = runtime.block_on(async {
+        let mut connect = std::pin::pin!(run_connect("https://localhost:1/", opts, client));
+        std::future::poll_fn(|cx| std::task::Poll::Ready(connect.as_mut().poll(cx))).await
+    });
+    let std::task::Poll::Ready(Err(error)) = first_poll else {
+        panic!("the refusal waited for the trust store");
+    };
+    assert_eq!(
+        wire(error),
+        "E_INVALID_ARGUMENT: invalid serverName for SNI: 127.0.0.1"
+    );
+    assert!(
+        !super::tls::platform_root_store_parsed(),
+        "the refused connect read the trust store"
+    );
+}
+
 #[test]
 fn every_handshake_failure_keeps_its_wire_message() {
     use quinn_proto::TransportErrorCode as T;

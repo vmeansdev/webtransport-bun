@@ -194,12 +194,13 @@ pub(super) async fn run_connect(
     client: ClientLimits,
 ) -> ConnectResult<RunConnectResult> {
     let o = parse_connect_options(opts, client)?;
+    // Before the trust store: its first read can outlast a short handshake
+    // timeout, which would then hide an invalid URL or serverName.
+    let target =
+        connect_url_and_resolver(url, o.server_name.as_deref()).map_err(WtError::from_wire)?;
     super::tls::preload_platform_roots(o.trust.insecure_skip_verify())
         .await
         .map_err(|e| WtError::foreign(e.to_string()))?;
-    let server_name = o.server_name.as_deref();
-
-    let target = connect_url_and_resolver(url, server_name).map_err(WtError::from_wire)?;
 
     let id = format!(
         "client-{:016x}",
