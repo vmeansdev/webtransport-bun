@@ -2275,10 +2275,10 @@
     "kind": "derived",
     "origin": "270044faf0f60628a57522eab2b620acf5705a2b",
     "motivation": "Let server.close() resolve only once the UDP socket is closed, so the port can be bound again at once.",
-    "justification": "native.closeSocketRelease — after the drain goes idle, close() waits at most this long, plus one poll interval, for the endpoint driver and the batched flusher to drop the socket, and never past the current drain phase plus that poll; set by the Critic in the 3.19 review, shorter than the maintainer-approved bound (the existing drain deadline). The same time after the drain went idle, or after the abort phase aborted what was left, the server drops the endpoint driver, always in full, so peers still get their closes. The exact threshold remains uncalibrated.",
-    "tradeoff": "A longer wait delays close() when a peer keeps the endpoint driver busy; a shorter one lets close() resolve with the port still bound and gives peers less time to hear the close before the endpoint driver is dropped.",
+    "justification": "native.closeSocketRelease — after the drain goes idle, close() waits at most this long for the endpoint driver and the batched flusher to drop the socket, checking every poll interval, and never past the current drain phase; set by the Critic in the 3.19 review, shorter than the maintainer-approved bound (the existing drain deadline). It does not bound the endpoint driver: native.closeEndpointLinger does. The exact threshold remains uncalibrated.",
+    "tradeoff": "A longer wait delays close() when a peer keeps the endpoint driver busy; a shorter one lets close() resolve with the port still bound more often.",
     "trigger": "Recheck after changes to native.closeSocketRelease, the drain phases, the endpoint driver's shutdown or the batched send path.",
-    "workload": "Source audit plus a 5-round rebind test in both socket modes and a 600 ms round-trip release test in all four socket modes on macOS",
+    "workload": "Source audit plus a 5-round rebind test in both socket modes and a 1.6 s round-trip release test in all four socket modes on macOS",
     "environment": "macOS arm64 local only; no Linux or Windows qualification",
     "network": "Loopback only",
     "confidence": "uncalibrated",
@@ -2287,6 +2287,30 @@
       [
         "crates/native/src/server/drain.rs",
         "socket_release: Duration::from_secs(1),"
+      ]
+    ],
+    "class": "resource"
+  },
+  {
+    "id": "native.closeEndpointLinger",
+    "scope": "native",
+    "units": "milliseconds",
+    "effective": "5000",
+    "kind": "derived",
+    "origin": "c62dd2dbb420b0fb7d89a36358c1f066942ce2dc",
+    "motivation": "Free a closed server's UDP socket in bounded time without silencing peers that missed its close.",
+    "justification": "native.closeEndpointLinger — after the drain went idle, or after the abort phase aborted what was left, the server drops its endpoint driver this much later, whatever close() waited for. It must outlast the closing period of a connection with no measured round trip (three probe timeouts, about 3 s), in which a client still in its handshake asks again and is told the server closed; 1 s left such clients to their handshake timeout. The margin above 3 s remains uncalibrated.",
+    "tradeoff": "A longer linger keeps the port bound after close() on slow or lossy paths; a shorter one leaves peers that lost the close to their own timeout.",
+    "trigger": "Recheck after changes to native.closeEndpointLinger, the drain phases, the initial round-trip estimate or the endpoint driver's shutdown.",
+    "workload": "A 1.6 s round-trip release test in all four socket modes on macOS, plus native and WASM clients that lose every packet sent before close() resolved on macOS and Linux",
+    "environment": "macOS arm64 and a Linux arm64 container, local only; no Windows qualification",
+    "network": "Loopback only",
+    "confidence": "uncalibrated",
+    "evidence": "crates/native/src/server/drain.rs",
+    "anchors": [
+      [
+        "crates/native/src/server/drain.rs",
+        "ENDPOINT_LINGER: Duration = Duration::from_secs(5);"
       ]
     ],
     "class": "resource"

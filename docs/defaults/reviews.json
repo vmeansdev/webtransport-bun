@@ -26,8 +26,8 @@
   },
   "file/crates/native/src/server/drain.rs": {
     "decision": "registered",
-    "digest": "766b82d7b6559078345427e29f7890174c8ea5f9771e8e010d44f2ca3cd84feb",
-    "reason": "Arm the endpoint cut at native.closeSocketRelease after the drain goes idle or aborts, and look at the socket once more after the wait. The grace, abort, poll and socket values are unchanged."
+    "digest": "d2a8311de9fce6597128c812bb316a5eafe4465988e5ad1b18cacbddbf4c91f1",
+    "reason": "Give the endpoint cut its own 5 s linger, registered as native.closeEndpointLinger, and return the socket wait to its plain 1 s poll loop."
   },
   "file/crates/native/src/server_accept/handshake.rs": {
     "decision": "no-default",
@@ -226,8 +226,8 @@
   },
   "file/crates/native/src/session_registry_tests.rs": {
     "decision": "no-default",
-    "digest": "7b718f99d905ba9cf9eccc91efb5661810b5248a8acc033a053b91e3f29736d1",
-    "reason": "crates/native/src/session_registry_tests.rs: exception 4.38 fix — 357a14b4 wakes a parked datagram waiter only for what can free it: tests for the targeted wakes (counting wakers, behind-the-line send, same-session stream release); test code only. No shipped default is added or changed."
+    "digest": "f236bf7c66ac932bc2bfcefb1359e0e0a1ab328aa92d448a4d5acfc9c4012924",
+    "reason": "Add the paused-clock sibling of the parked datagram budget test; its 100-byte cap and 50 ms wait are fixture values."
   },
   "file/crates/wasm/src/endpoint_tests/helpers.rs": {
     "decision": "no-default",
@@ -431,8 +431,8 @@
   },
   "file/crates/native/src/client_stream/write_admit_tests.rs": {
     "decision": "no-default",
-    "digest": "0580eb610a5ccd3c18b2dc4f7d2e6cb937312c314624dc7c618f9be058264add",
-    "reason": "crates/native/src/client_stream/write_admit_tests.rs: Exercise gate deadlines, FIN delivery and writer ordering with test-local virtual time."
+    "digest": "3580492b6635fe4e5f63b36f9960a0d008d05a772b5c021888c3a336ce862821",
+    "reason": "Add the paused-clock sibling of the gate-timeout counter test; its 300 ms budget is a fixture value."
   },
   "file/vendor/quinn-proto-fork/src/packet.rs": {
     "decision": "no-default",
@@ -1111,8 +1111,8 @@
   },
   "file/crates/native/src/client/connect.rs": {
     "decision": "no-default",
-    "digest": "bb25d025e6a449ce696f693fb7f1d48af4e4c72c4e6ea8bb6598637c54c56bd6",
-    "reason": "crates/native/src/client/connect.rs: phase 8 maintainer decisions — cff27dbe Make ClientTrust an enum that refuses mixed trust inputs so a direct addon caller cannot silently lose a CA or a pin; 3aa29594 Give the addon's certificate-hash refusals stable codes so a direct caller can tell an unsupported algorithm from a malformed pin; 89402447 Refuse an unknown congestionControl in the addon with E_INVALID_ARGUMENT so direct callers get the facade's code. Earlier: phase 8 audit — 777e51e8 Parse a client connect's trust options and URL once so connect, the pool key and the 0-RTT vault cannot disagree. No shipped default is added or changed."
+    "digest": "cb9f6870247652b3a31ec41f4276045ed97d85b06d379078e4f25cf895e2de0d",
+    "reason": "Resolve the URL and serverName before the trust store preload; statement order only, the handshake timeout and every other value stay."
   },
   "file/crates/native/src/client/connect_0rtt.rs": {
     "decision": "no-default",
@@ -1406,8 +1406,8 @@
   },
   "file/crates/native/src/server.rs": {
     "decision": "no-default",
-    "digest": "9c47d015c6b37f17127cd897fdeeedd7889af0e816affdb2da5bbde7b652fa93",
-    "reason": "crates/native/src/server.rs: phase 8 audit — 721f293d Drop the error type from TLS resolver writes and the snapshot because none of them can fail. No shipped default is added or changed."
+    "digest": "bc326fe969c77e8d315269739c0f020eb0d734133312bc29e3c6d109909b936c",
+    "reason": "Export ENDPOINT_LINGER to the crate's tests; the value itself lives in drain.rs."
   },
   "file/crates/native/src/server_accept.rs": {
     "decision": "no-default",
@@ -1931,8 +1931,8 @@
   },
   "id/native.closeSocketRelease": {
     "decision": "registered",
-    "digest": "e125cfd3523891ce96459a3649c97633580d58eb805eacd2c1f4e3ed13fb6314",
-    "reason": "native.closeSocketRelease: the same 1 s now also bounds the endpoint driver after a close, and the wait looks once more after it; value unchanged."
+    "digest": "44f9b6d62ff2e6afc0f3afb4f161d6e766c31126b85566e5a263a9e8070a8cfe",
+    "reason": "native.closeSocketRelease: bounds only the time close() waits for the socket again; the endpoint driver has its own registered linger. Value unchanged at 1 s."
   },
   "file/crates/native/src/client/close_flush.rs": {
     "decision": "no-default",
@@ -1941,8 +1941,8 @@
   },
   "file/crates/native/src/client/connect_error_tests.rs": {
     "decision": "no-default",
-    "digest": "ef96777eee412232f71496b2f355631eeb9b0a664c895d76f26943df2df08479",
-    "reason": "crates/native/src/client/connect_error_tests.rs: phase 8 maintainer decisions — 3aa29594 Give the addon's certificate-hash refusals stable codes so a direct caller can tell an unsupported algorithm from a malformed pin; 89402447 Refuse an unknown congestionControl in the addon with E_INVALID_ARGUMENT so direct callers get the facade's code. Earlier: wave 2 — 49712996 Carry WtError through the client connect chain; 195e9135 Read the client connect timeouts once from the validated limits. No shipped default is added or changed."
+    "digest": "2acf378f59d53b0ee0257032c7f3948ec4684a3b6d235d5de74affd9a0bad91c",
+    "reason": "Add a one-poll child-process test that a bad serverName is refused before the platform roots are read; a test, no runtime default."
   },
   "file/crates/native/src/client/open_reply_tests.rs": {
     "decision": "no-default",
@@ -2746,12 +2746,17 @@
   },
   "file/crates/native/src/endpoint_cut_tests.rs": {
     "decision": "no-default",
-    "digest": "2bdb774bb8adb3331d961a4107bfcd24958e351660bdab2d450733107ef0ff26",
-    "reason": "Test the endpoint cut under paused time with fixed fixture durations. No shipped default is added or changed."
+    "digest": "a9b4db01b13c3b90ccbaddf1eb684f5dac61f38bfe3e7fad8f7198ff0c66b4b0",
+    "reason": "Expect the endpoint cut at the linger instead of close()'s socket wait; assertions only."
   },
   "file/crates/native/src/server/socket_release_tests.rs": {
     "decision": "no-default",
-    "digest": "6021b94d595191e357dee024cc4bb573cfc6470f51f17355c2e0d8de364e79ed",
-    "reason": "Test the bounded socket release with real servers over delayed and lossy relays; rate limits and delays are fixture values only."
+    "digest": "59055b980291755c3582d66ee4a42b069e27c88ddba96dbf4cf90192e51775e9",
+    "reason": "Raise the slow path to 800 ms one way and expect the socket at the linger; the four socket modes now run side by side. Fixture values only."
+  },
+  "id/native.closeEndpointLinger": {
+    "decision": "registered",
+    "digest": "a38ece3cef2d1186e94a88af39486d5320cf626792a2c09c574761f22c1ba854",
+    "reason": "native.closeEndpointLinger: new 5 s bound on a closed server's endpoint driver, split from closeSocketRelease because 1 s silenced clients that had lost the close."
   }
 }

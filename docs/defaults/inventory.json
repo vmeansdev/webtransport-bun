@@ -201,7 +201,7 @@
     ]
   },
   "crates/native/src/client/connect.rs": {
-    "sha256": "41cec454ee097e1cd09886e1a7887911ddc312e5aebd706acb18561bff207690",
+    "sha256": "43123fdb4688a8de20cbe574f79cefbc3d05996f0d87bdede3b2afeb1b7f1795",
     "candidates": [
       ".unwrap_or(false);",
       ".unwrap_or(false);",
@@ -224,9 +224,10 @@
     ]
   },
   "crates/native/src/client/connect_error_tests.rs": {
-    "sha256": "fdfcc941f9848ce7f4d1347c6ba6a715079c5afe1e01fd1009b7b5bbe20e6745",
+    "sha256": "ad0c52949b119648be078bdfb5821b2c7c91e9ef5fe6be8ca5827dfceca2dcf9",
     "candidates": [
-      ".unwrap_or_else(|_| panic!(\"{branch}: connect did not settle\"));"
+      ".unwrap_or_else(|_| panic!(\"{branch}: connect did not settle\"));",
+      ".unwrap_or_else(|reason| panic!(\"{reason}\"));"
     ]
   },
   "crates/native/src/client/connect_napi.rs": {
@@ -816,7 +817,7 @@
     ]
   },
   "crates/native/src/client_stream/write_admit_tests.rs": {
-    "sha256": "829bd2b10e40c2927bc24eb29723e64b0cfd9ef13b944cb900c23906428dc55c",
+    "sha256": "2c500bddb472602cf0b622d3ea03c39fe4b3ccae87bc3d87d767480dd4f8c573",
     "candidates": [
       "const KIB: u64 = 1024;",
       "const STEP: u64 = 16 * KIB;",
@@ -1077,7 +1078,7 @@
     ]
   },
   "crates/native/src/endpoint_cut_tests.rs": {
-    "sha256": "2eac4cf39707287ca75e5200817cf780d6e4601a025ecd53fc4411e3b0d71e30",
+    "sha256": "1e195a51734f8449000994b666621856d36711893dc28bae199e8781bc7c29d5",
     "candidates": [
       "const SECOND: Duration = Duration::from_secs(1);",
       "let cut = EndpointCut::default();",
@@ -1575,19 +1576,20 @@
     ]
   },
   "crates/native/src/server.rs": {
-    "sha256": "97c832f8a935e1ede6d2a1347aea59dd286773ef6b0dd2b23daeb52499052d97",
+    "sha256": "723423b5392f89362256f536c2d5963460de3c047461dca928978848cb9ef9c2",
     "candidates": [
       "match value.unwrap_or(\"reject\") {"
     ]
   },
   "crates/native/src/server/drain.rs": {
-    "sha256": "65761be4902cdf106da55b562c678f6434b6de8bce9ca4e2f596e5aa10a6945e",
+    "sha256": "1660c979f8e15762cfb68f04196d2277f942c4376e89e5b9fd850b8810a7daad",
     "candidates": [
+      "pub(crate) const ENDPOINT_LINGER: Duration = Duration::from_secs(5);",
       "pub(crate) const SOCKET_HELD_LOG: &str ="
     ]
   },
   "crates/native/src/server/socket_release_tests.rs": {
-    "sha256": "38ef048bc7d1548b0a970fb67345dc2f6afb5c750e2534dcd111bca15b7c8f01",
+    "sha256": "0e2fb231f5445b5aa999e49a386abf586864a2cd0482f6bee83164e650b038f8",
     "candidates": [
       "const TIMING: CloseDrainTiming = CloseDrainTiming::production();",
       "const BOUND: Duration = Duration::from_secs(20);",
@@ -1605,7 +1607,7 @@
       "const CHILD: &str = \"WT_TEST_SOCKET_RELEASE_CHILD\";",
       ".worker_threads(2)",
       ".unwrap_or_else(|e| panic!(\"recv runtime {recv_runtime}, batch {batch}: {e}\"));",
-      "const SLOW_PATH: Duration = Duration::from_millis(300);",
+      "const SLOW_PATH: Duration = Duration::from_millis(800);",
       "const LOSSY_PATH: Duration = Duration::from_millis(100);"
     ]
   },
@@ -2082,7 +2084,7 @@
     ]
   },
   "crates/native/src/session_registry_tests.rs": {
-    "sha256": "351a9fe22f0caaa24ab9ac85e8f96c40ded07fb8cb21808f9fa9ce55405ab461",
+    "sha256": "b3d3e40ba10f7762600b90aa4e7f56b1f2dd59dcf923046c97477f24c05bd809",
     "candidates": [
       "const GLOBAL_MAX: u64 = 1 << 20;",
       "const SESSION_MAX: u64 = 1 << 18;",
