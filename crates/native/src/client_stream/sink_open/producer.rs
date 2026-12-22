@@ -1,7 +1,7 @@
 //! A sink producer whose owner can synchronously revoke its ring.
 //!
 //! Stop alone is insufficient: even a stopped sink writes a terminal record.
-//! Cleanup must drop the future before the host frees the SAB. The mutex
+//! Cleanup must drop the future before the host frees the memory. The mutex
 //! spans one poll only. Fire stop first so a continuously readable peer
 //! cannot prolong that poll. No wait for Tokio to schedule another poll.
 
@@ -20,17 +20,17 @@ struct State {
 }
 
 #[derive(Default)]
-pub(super) struct Producer {
+pub(crate) struct Producer {
     state: Mutex<State>,
     stop: Arc<SinkStop>,
 }
 
 impl Producer {
-    pub(super) fn stop_signal(&self) -> Arc<SinkStop> {
+    pub(crate) fn stop_signal(&self) -> Arc<SinkStop> {
         Arc::clone(&self.stop)
     }
 
-    pub(super) fn start(
+    pub(crate) fn start(
         self: &Arc<Self>,
         task: impl Future<Output = ()> + Send + 'static,
     ) -> Driver {
@@ -41,7 +41,7 @@ impl Producer {
         Driver(Arc::clone(self))
     }
 
-    pub(super) fn cancel(&self) {
+    pub(crate) fn cancel(&self) {
         self.stop.fire();
         let mut state = self.state.lock().unwrap_or_else(PoisonError::into_inner);
         // Keep the lock until the ring and its exit guard are gone, even
@@ -55,7 +55,7 @@ impl Producer {
     }
 }
 
-pub(super) struct Driver(Arc<Producer>);
+pub(crate) struct Driver(Arc<Producer>);
 
 impl Future for Driver {
     type Output = ();

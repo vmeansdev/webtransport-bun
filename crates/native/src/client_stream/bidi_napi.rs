@@ -1,11 +1,13 @@
 //! The N-API class over [`BidiStream`]: method bodies settle promises and hand over payloads.
 
+use super::sink_napi::{
+    NativeStreamSinkOptions, SinkPin, StreamSinkOpenInfo, StreamSinkStatsSnapshot,
+};
 use super::*;
 use crate::error::WtResult;
 use crate::napi_error::{IntoNapi, NapiReturn};
 use crate::payload_buffer::Delivered;
 use crate::promise_napi::SpawnSettled;
-use crate::stream_sink::{NativeStreamSinkOptions, StreamSinkOpenInfo, StreamSinkStatsSnapshot};
 use napi::bindgen_prelude::Either;
 use napi::{Env, JsObject, JsTypedArray, Result};
 use napi_derive::napi;
@@ -16,11 +18,15 @@ pub(super) const STREAM_UNSETTLED: &str = "E_INTERNAL: stream operation ended un
 #[napi]
 pub struct ClientBidiStreamHandle {
     stream: BidiStream,
+    sink_pin: SinkPin,
 }
 
 impl From<BidiStream> for ClientBidiStreamHandle {
     fn from(stream: BidiStream) -> Self {
-        Self { stream }
+        Self {
+            stream,
+            sink_pin: SinkPin::default(),
+        }
     }
 }
 
@@ -78,7 +84,11 @@ impl ClientBidiStreamHandle {
         sab: JsTypedArray,
         opts: NativeStreamSinkOptions,
     ) -> Either<StreamSinkOpenInfo, String> {
-        self.stream.open_read_sink_inner(env, sab, opts)
+        self.sink_pin.open(env, sab, |lender| {
+            self.stream.open_sink(&opts.into(), |options, producer| {
+                lender.lend(options, producer)
+            })
+        })
     }
 
     #[napi]
@@ -96,12 +106,13 @@ impl ClientBidiStreamHandle {
 
     #[napi]
     pub fn sink_release_buffer(&self, env: Env) -> bool {
-        super::sink_release_buffer_common(env, &self.stream.sink)
+        self.sink_pin
+            .release(env, sink_memory_is_free(&self.stream.sink))
     }
 
     #[napi]
     pub fn sink_stats(&self) -> Option<StreamSinkStatsSnapshot> {
-        super::sink_stats_common(&self.stream.sink)
+        sink_stats_of(&self.stream.sink).map(Into::into)
     }
 
     /// Reset the send half (RESET_STREAM) and nothing else: the receive half

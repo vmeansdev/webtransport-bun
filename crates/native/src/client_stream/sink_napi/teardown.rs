@@ -1,7 +1,7 @@
 //! Revoke sink producers and callbacks on their environment's JS thread.
 
-use super::producer::Producer;
-use super::{SinkBufferRef, release_sink_buffer_ref};
+use super::super::sink_open::Producer;
+use super::pin::{SinkBufferRef, release_sink_buffer_ref};
 use crate::env_teardown::EnvTeardown;
 use crate::tsfn_slot::TsfnSlot;
 use napi::threadsafe_function::{ErrorStrategy, ThreadsafeFunction, ThreadsafeFunctionCallMode};

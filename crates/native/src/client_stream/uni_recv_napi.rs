@@ -1,10 +1,12 @@
 //! The N-API class over [`UniRecvStream`]: method bodies settle promises and hand over payloads.
 
 use super::bidi_napi::{STREAM_UNSETTLED, read_outcome};
+use super::sink_napi::{
+    NativeStreamSinkOptions, SinkPin, StreamSinkOpenInfo, StreamSinkStatsSnapshot,
+};
 use super::*;
 use crate::napi_error::{IntoNapi, NapiReturn};
 use crate::promise_napi::SpawnSettled;
-use crate::stream_sink::{NativeStreamSinkOptions, StreamSinkOpenInfo, StreamSinkStatsSnapshot};
 use napi::bindgen_prelude::Either;
 use napi::{Env, JsObject, JsTypedArray, Result};
 use napi_derive::napi;
@@ -12,11 +14,15 @@ use napi_derive::napi;
 #[napi]
 pub struct ClientUniRecvHandle {
     stream: UniRecvStream,
+    sink_pin: SinkPin,
 }
 
 impl From<UniRecvStream> for ClientUniRecvHandle {
     fn from(stream: UniRecvStream) -> Self {
-        Self { stream }
+        Self {
+            stream,
+            sink_pin: SinkPin::default(),
+        }
     }
 }
 
@@ -60,7 +66,11 @@ impl ClientUniRecvHandle {
         sab: JsTypedArray,
         opts: NativeStreamSinkOptions,
     ) -> Either<StreamSinkOpenInfo, String> {
-        self.stream.open_read_sink_inner(env, sab, opts)
+        self.sink_pin.open(env, sab, |lender| {
+            self.stream.open_sink(&opts.into(), |options, producer| {
+                lender.lend(options, producer)
+            })
+        })
     }
 
     #[napi]
@@ -78,12 +88,13 @@ impl ClientUniRecvHandle {
 
     #[napi]
     pub fn sink_release_buffer(&self, env: Env) -> bool {
-        super::sink_release_buffer_common(env, &self.stream.sink)
+        self.sink_pin
+            .release(env, sink_memory_is_free(&self.stream.sink))
     }
 
     #[napi]
     pub fn sink_stats(&self) -> Option<StreamSinkStatsSnapshot> {
-        super::sink_stats_common(&self.stream.sink)
+        sink_stats_of(&self.stream.sink).map(Into::into)
     }
 
     #[napi]

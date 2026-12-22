@@ -3,8 +3,8 @@
 use super::*;
 use crate::error::from_reason as wt_from_reason;
 use crate::error::{WtError, WtResult};
-use crate::stream_sink::{NativeStreamSinkOptions, StreamSinkOpenInfo};
-use napi::{Env, JsTypedArray};
+use crate::stream_sink::{ResolvedSinkOptions, SinkOpened, SinkOptions};
+use std::sync::Arc;
 use std::sync::atomic::Ordering;
 
 impl BidiStreamCore {
@@ -120,16 +120,13 @@ impl BidiStreamCore {
         self.release_live_counter();
     }
 
-    pub(super) fn open_read_sink_inner(
+    /// Open a native read sink on this stream (RFC_STREAM_SINK).
+    pub(super) fn open_sink<F: FnOnce() + Send + 'static>(
         &self,
-        env: Env,
-        sab: JsTypedArray,
-        options: NativeStreamSinkOptions,
-    ) -> napi::bindgen_prelude::Either<StreamSinkOpenInfo, String> {
-        let opened = open_read_sink_common(
-            env,
-            sab,
-            options,
+        options: &SinkOptions,
+        lend: impl FnOnce(&ResolvedSinkOptions, &Arc<Producer>) -> Result<SinkLease<F>, String>,
+    ) -> Result<SinkOpened, String> {
+        let opened = open_sink(
             SinkOpenCtx {
                 ownership: &self.read_ownership,
                 deferred_recv: &self.deferred_recv,
@@ -138,17 +135,16 @@ impl BidiStreamCore {
                 sink: &self.sink,
                 runtime: self.bridge_runtime,
             },
+            options,
+            lend,
         );
         self.watch_after_sink_open(&opened);
         opened
     }
 
-    pub(super) fn watch_after_sink_open(
-        &self,
-        opened: &napi::bindgen_prelude::Either<StreamSinkOpenInfo, String>,
-    ) {
-        // Only a successful handoff prevents JS reads from observing the end.
-        if matches!(opened, napi::bindgen_prelude::Either::A(_)) {
+    pub(super) fn watch_after_sink_open(&self, opened: &Result<SinkOpened, String>) {
+        // Only a successful handoff prevents reads from observing the end.
+        if opened.is_ok() {
             self.watch_idle_send_half();
         }
     }

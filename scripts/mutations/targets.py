@@ -26,7 +26,7 @@ TARGETS = {
     792: ('crates/wasm/src/governor/budget_tokens.rs', None, 'candidate == start'),
     794: ('crates/wasm/src/governor/budget_tokens.rs', None, '*value <= bytes'),
     5800: ('crates/native/src/session_napi/ops.rs', 'crate::session::begin_datagram_batch(&id, charge)', 'charge'),
-    5867: ('crates/native/src/client_stream/sink_ref.rs', 'Ok(detachable)', 'detachable'),
+    5867: ('crates/native/src/client_stream/sink_napi/pin.rs', 'Ok(detachable)', 'detachable'),
     5894: ('crates/native/src/event_batcher.rs', None, 'taken.await'),
     5909: ('crates/native/src/event_batcher.rs', None, 'self.callback.tsfn.release()'),
     5911: ('crates/native/src/promise_napi.rs', None, 'JsError::from(err).into_unknown(*env)'),

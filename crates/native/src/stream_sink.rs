@@ -28,7 +28,6 @@
 //! worst terminal commit is WRAP (<= 56) + terminal (64) = 120 bytes. A pure
 //! WRAP rule would allow WRAP (<= 88) + terminal = 152 and overrun it.
 
-use napi_derive::napi;
 use once_cell::sync::Lazy;
 use std::sync::atomic::{AtomicU32, AtomicU64, Ordering};
 
@@ -43,7 +42,7 @@ pub const RESERVED_TAIL_BYTES: u32 = 128;
 /// Terminal payloads (error code strings) are capped so the reserve bound
 /// holds: 32-byte header + 32-byte payload = one 64-byte record.
 pub const MAX_TERMINAL_PAYLOAD_BYTES: usize = 32;
-/// Structural bounds for the data region. The napi layer imposes the
+/// Structural bounds for the data region. Opening a sink imposes the
 /// product minimum (64 KiB ring); the core only needs room for its own
 /// geometry, which keeps unit tests on small rings honest.
 pub const MIN_DATA_CAPACITY: u32 = 1024;
@@ -212,10 +211,7 @@ mod source;
 mod task;
 
 pub use framing::{Deframer, FrameFault, FramingConfig, ValidFraming};
-pub use options::{
-    NativeStreamSinkOptions, ResolvedSinkOptions, StreamSinkFramingOptions, StreamSinkOpenInfo,
-    StreamSinkStatsSnapshot, resolve_sink_options,
-};
+pub use options::{ResolvedSinkOptions, SinkOpened, SinkOptions, SinkStats, resolve_sink_options};
 pub use ring::SinkRing;
 pub(crate) use ring::ring_base;
 pub use source::{SinkSource, SinkStop, SinkTaskConfig, SinkWireError};

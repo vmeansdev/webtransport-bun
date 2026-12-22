@@ -37,7 +37,7 @@ impl std::fmt::Display for FrameFault {
 /// Declarative length-prefix framing (RFC §3 `StreamSinkFraming`), as the
 /// caller supplied it. `validate` turns it into a `ValidFraming`, the only
 /// form the deframer takes.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Copy)]
 pub struct FramingConfig {
     pub header_bytes: usize,
     pub length_offset: usize,

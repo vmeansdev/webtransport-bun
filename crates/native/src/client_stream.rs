@@ -21,7 +21,8 @@ mod read_single;
 mod send_admission;
 mod send_admission_server;
 mod send_budget;
-mod sink_bridge;
+mod sink_napi;
+mod sink_open;
 mod sink_ref;
 mod state;
 mod uni_recv_handle;
@@ -72,8 +73,8 @@ pub use guard::{StreamGuard, StreamKind};
 pub(crate) use guard::{open_with_credit, refuse_peer_bidi};
 pub(crate) use send_admission::StreamSendLine;
 pub(crate) use send_admission_server::ServerSendLine;
+pub use sink_napi::sink_buffer_refs_live_for_tests;
 pub(crate) use sink_ref::ActiveSink;
-pub use sink_ref::sink_buffer_refs_live_for_tests;
 pub(crate) use state::StreamCmd;
 pub use state::WriteState;
 pub use uni_recv_handle::UniRecvStream;
@@ -98,13 +99,10 @@ use read_batch::{
     BatchStep, BridgeReadCtx, DirectReadCtx, TerminalLatch, classify_batch_poll, read_bridge_batch,
 };
 use read_direct::read_deferred_direct_batch;
-use sink_bridge::{
-    open_read_sink_common, sink_release_buffer_common, sink_stats_common, wait_sink_exit,
+use sink_open::{
+    Producer, SinkLease, open_sink, sink_memory_is_free, sink_stats_of, wait_sink_exit,
 };
-use sink_ref::{
-    CountedRef, SinkBufferRef, SinkOpenCtx, fire_sink_stop, is_detachable, release_sink_buffer_ref,
-    sink_of,
-};
+use sink_ref::{SinkOpenCtx, fire_sink_stop, sink_of};
 use state::{
     LazySend, ReadBridgeParts, ReadErrorSlot, SendSlot, WriteErrorSlot, abortable,
     admission_deadline, ended_half_error, enqueue_before, release_send_slot,

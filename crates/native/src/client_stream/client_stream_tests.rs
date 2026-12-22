@@ -2422,7 +2422,6 @@ async fn pending_sink_exit_times_out_before_observing_the_sticky_signal() {
         stop: Arc::new(crate::stream_sink::SinkStop::new()),
         exited: Arc::new(crate::stream_sink::SinkStop::new()),
         counters: Arc::default(),
-        buffer_ref: Arc::default(),
     });
     assert!(!wait_sink_exit(sink.clone(), 1.0).await);
     sink.exited.fire();
@@ -2439,7 +2438,6 @@ async fn an_unbounded_sink_exit_wait_ends_at_the_exit() {
         stop: Arc::new(crate::stream_sink::SinkStop::new()),
         exited: Arc::new(crate::stream_sink::SinkStop::new()),
         counters: Arc::default(),
-        buffer_ref: Arc::default(),
     });
     let waiter = tokio::spawn(wait_sink_exit(sink.clone(), f64::INFINITY));
     tokio::time::sleep(std::time::Duration::from_millis(20)).await;
@@ -2682,21 +2680,20 @@ async fn read_group_selects_the_requested_read_and_forwards_the_batch_budget() {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn only_a_successful_sink_handoff_arms_the_idle_send_watch() {
-    use crate::stream_sink::StreamSinkOpenInfo;
-    use napi::bindgen_prelude::Either;
+    use crate::stream_sink::SinkOpened;
 
     let lb = loopback_pair().await;
     let (_slot, handle) = deferred_server_bidi(&lb).await;
-    handle.watch_after_sink_open(&Either::B("E_SINK_LIMIT".into()));
+    handle.watch_after_sink_open(&Err("E_SINK_LIMIT".into()));
     assert!(
         handle.idle_send_watch.lock().unwrap().is_none(),
         "refused sink leaves the reader in charge"
     );
-    handle.watch_after_sink_open(&Either::A(StreamSinkOpenInfo {
+    handle.watch_after_sink_open(&Ok(SinkOpened {
         data_capacity: 1024,
         flags: 0,
-        monotonic_anchor_us: 0.0,
-        wall_anchor_us: 0.0,
+        monotonic_anchor_ns: 0,
+        wall_anchor_ns: 0,
     }));
     assert!(
         handle.idle_send_watch.lock().unwrap().is_some(),
@@ -2728,30 +2725,19 @@ fn reset_signals_a_parked_bidi_bridge_without_queue_space() {
 
 #[test]
 fn sink_pin_release_requires_producer_exit_even_after_stop() {
-    use sink_bridge::release_after_exit;
-
     let sink = Arc::new(ActiveSink {
         stop: Arc::new(crate::stream_sink::SinkStop::new()),
         exited: Arc::new(crate::stream_sink::SinkStop::new()),
         counters: Arc::default(),
-        buffer_ref: Arc::default(),
     });
     let slot = std::sync::Mutex::new(Some(sink.clone()));
-    let mut releases = Vec::new();
-    for stopping in [false, true] {
-        if stopping {
-            sink.stop.fire();
-        }
-        let done = release_after_exit(&slot, |pin| releases.push(pin.clone()));
-        assert!(releases.is_empty(), "pin must outlive the producer");
-        assert!(!done);
-    }
+    assert!(!sink_memory_is_free(&slot), "pin must outlive the producer");
+    sink.stop.fire();
+    assert!(!sink_memory_is_free(&slot), "pin must outlive the producer");
     sink.exited.fire();
-    assert!(release_after_exit(&slot, |pin| releases.push(pin.clone())));
-    assert_eq!(releases.len(), 1);
-    assert!(Arc::ptr_eq(&releases[0], &sink.buffer_ref));
+    assert!(sink_memory_is_free(&slot));
     *slot.lock().unwrap() = None;
-    assert!(release_after_exit(&slot, |_| panic!("no pin after detach")));
+    assert!(sink_memory_is_free(&slot), "no sink, nothing to wait for");
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]

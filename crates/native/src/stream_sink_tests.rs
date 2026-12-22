@@ -572,7 +572,7 @@ fn deframer_cuts_frames_at_every_split_point() {
         frames.push(frame);
     }
     for split in 0..=wire.len() {
-        let mut owned = Deframer::new(config.clone().validate().unwrap());
+        let mut owned = Deframer::new(config.validate().unwrap());
         let mut output = Vec::new();
         for part in [&wire[..split], &wire[split..]] {
             owned
@@ -595,7 +595,7 @@ fn deframer_variants_and_faults() {
         length_includes_header: true,
         max_frame_bytes: 64,
     };
-    let mut deframer = Deframer::new(config.clone().validate().unwrap());
+    let mut deframer = Deframer::new(config.validate().unwrap());
     let mut frame = 12u32.to_be_bytes().to_vec();
     frame.extend(patterned(9, 8));
     let mut out = Vec::new();
@@ -605,7 +605,7 @@ fn deframer_variants_and_faults() {
     assert_eq!(out.len(), 1);
     assert_eq!(out[0].len(), 12);
     // Claimed length below header size is a wire fault.
-    let mut deframer = Deframer::new(config.clone().validate().unwrap());
+    let mut deframer = Deframer::new(config.validate().unwrap());
     assert_eq!(
         deframer.push_bytes(
             &bytes::Bytes::copy_from_slice(&2u32.to_be_bytes()),
@@ -674,7 +674,7 @@ fn encode_len(value: u64, little_endian: bool) -> [u8; 8] {
 /// Run a header through the whole-chunk and the staged path, require the
 /// same frame fault from both, and return it.
 fn assert_frame_fault(config: &FramingConfig, header: [u8; 8]) -> FrameFault {
-    let mut deframer = Deframer::new(config.clone().validate().unwrap());
+    let mut deframer = Deframer::new(config.validate().unwrap());
     let mut out = Vec::new();
     let fault = deframer
         .push_bytes(&bytes::Bytes::copy_from_slice(&header), &mut out)
@@ -685,7 +685,7 @@ fn assert_frame_fault(config: &FramingConfig, header: [u8; 8]) -> FrameFault {
     );
     assert!(out.is_empty());
     // Same header arriving split across the staging path.
-    let mut deframer = Deframer::new(config.clone().validate().unwrap());
+    let mut deframer = Deframer::new(config.validate().unwrap());
     deframer
         .push_bytes(&bytes::Bytes::copy_from_slice(&header[..3]), &mut out)
         .unwrap();
@@ -720,7 +720,7 @@ fn frame_len_rejects_wrapping_and_oversized_lengths() {
             );
         }
         // Exactly at the cap is accepted.
-        let framing = config.clone().validate().unwrap();
+        let framing = config.validate().unwrap();
         let ok = config.max_frame_bytes as u64 - header;
         assert_eq!(
             framing.frame_len(&encode_len(ok, little_endian)),
@@ -1054,7 +1054,7 @@ async fn task_delivers_every_complete_frame_before_a_fault_at_any_split() {
             cap,
             FLAG_FRAMING,
             OverflowMode::Block,
-            Some(framing.clone()),
+            Some(framing),
             std::time::Duration::from_secs(5),
             None,
         );

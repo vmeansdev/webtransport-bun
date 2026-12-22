@@ -2,7 +2,7 @@
 
 TARGETS = {
     82: ("crates/native/src/client_stream/bidi_lifecycle.rs", None,
-         "matches!(opened, napi::bindgen_prelude::Either::A(_))"),
+         "opened.is_ok()"),
     91: ("crates/native/src/client_stream/bidi_write.rs", None,
          "self.ensure_write_tx().is_ok()"),
     231: ("crates/native/src/egress_pacer/worker.rs", None,

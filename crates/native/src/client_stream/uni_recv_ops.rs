@@ -2,23 +2,18 @@
 
 use super::*;
 use crate::error::{WtResult, from_reason as wt_from_reason};
-use crate::stream_sink::{NativeStreamSinkOptions, StreamSinkOpenInfo};
-use napi::{Env, JsTypedArray};
+use crate::stream_sink::{ResolvedSinkOptions, SinkOpened, SinkOptions};
+use std::sync::Arc;
 use std::sync::atomic::Ordering;
 
 impl UniRecvCore {
-    /// Open a native read sink on this stream (RFC_STREAM_SINK); see the
-    /// bidi handle's twin for the contract.
-    pub(super) fn open_read_sink_inner(
+    /// Open a native read sink on this stream; see the bidi stream's twin.
+    pub(super) fn open_sink<F: FnOnce() + Send + 'static>(
         &self,
-        env: Env,
-        sab: JsTypedArray,
-        options: NativeStreamSinkOptions,
-    ) -> napi::bindgen_prelude::Either<StreamSinkOpenInfo, String> {
-        open_read_sink_common(
-            env,
-            sab,
-            options,
+        options: &SinkOptions,
+        lend: impl FnOnce(&ResolvedSinkOptions, &Arc<Producer>) -> Result<SinkLease<F>, String>,
+    ) -> Result<SinkOpened, String> {
+        open_sink(
             SinkOpenCtx {
                 ownership: &self.read_ownership,
                 deferred_recv: &self.deferred_recv,
@@ -27,6 +22,8 @@ impl UniRecvCore {
                 sink: &self.sink,
                 runtime: self.bridge_runtime,
             },
+            options,
+            lend,
         )
     }
 
