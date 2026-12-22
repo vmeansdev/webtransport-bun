@@ -8,6 +8,23 @@ Durable engineering conventions for automated and human contributors working in 
 - Use Node only for an explicitly requested Node-compatibility check, and use the bundled Node installation—never a mise-managed Node installation.
 - Rust uses the version pinned in `rust-toolchain.toml` and `.github/release-toolchain.json`. If an exported `RUSTUP_TOOLCHAIN` overrides it, pass `cargo +<version>`.
 
+## Building Rust with Forge
+
+[Forge](https://github.com/0xtlt/forge) wraps Cargo and compiles with its own backend instead of LLVM. Use it for local builds and tests:
+
+```bash
+export CARGO_TARGET_DIR="$PWD/target/forge"
+rforge test --locked --workspace
+CARGO="$(command -v rforge)" bun run build:native
+```
+
+- **Always set a target directory of its own.** Cargo and Forge write the same file names, so sharing one can put Forge output into a Cargo build. The machine-local `.cargo/config.toml` may point every worktree at one shared directory.
+- Install a pinned release under the name `rforge`, because other tools are also called `forge`: download `install.sh` at the tag you want, read it, then run `FORGE_BIN_NAME=rforge sh install.sh --version v0.2.3`. Put `~/.forge/bin` on `PATH`. `rforge doctor` checks the setup. It must support the version in `rust-toolchain.toml`; v0.2.3 supports 1.100.1.
+- **Use plain Cargo (LLVM) for** released binaries, release evidence, coverage, sanitizers, fuzzing, Miri, mutation runs and any performance number you report. Forge has no sanitizers, and its Windows support is experimental.
+- Forge pays off for the addon: after a one-line edit a release rebuild took 6 s against 15 s with Cargo, and a clean build 15 s against 34 s (Apple Silicon, 10 cores, 2026-12-22). For Rust unit tests after a small edit the two are about equal, so either is fine.
+- [relax](https://github.com/makepad/relax), a Rust JIT, was tried the same day at `a1de1bdd` and not adopted. It refuses a `cdylib`-only crate, an edit plus the related tests took 8.6 s against 4 to 5 s, and about 40 of 1,087 `native` tests failed that pass with Cargo and Forge, mostly because its test runner rejects `--color`. It is worth another look once `crates/core` is a plain library.
+- CI builds with Cargo, so run `bun run check:rust` and `cargo test --workspace` before you push. If a test fails only under Forge, repeat it with Cargo before you look for a bug in our code.
+
 ## Mutation addon builds
 
 On macOS, the mutation runner passes `-C strip=none` to the final disposable addon crate. Rust's automatic debuginfo stripping can leave the Mach-O LINKEDIT string pool misaligned on macOS 27. The runner retains normal signing and loader validation. Other platforms, Rust test binaries, dependencies and production builds keep their usual build policies.
