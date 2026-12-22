@@ -6,7 +6,7 @@ import { report } from "./report.ts";
 import { ROOT } from "./root.ts";
 import { containsNapiWrapper, rustImports } from "./rust-imports.ts";
 
-function stripRustCommentsAndStrings(source: string): string {
+export function stripRustCommentsAndStrings(source: string): string {
 	let out = "";
 	let i = 0;
 	let blockDepth = 0;

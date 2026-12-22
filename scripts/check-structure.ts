@@ -11,10 +11,13 @@
  *     modules stay free of #[napi] and napi::Env bindings).
  *  4. WASM sans-IO crate purity in crates/wasm/src (no napi/tokio/wtransport)
  *     and wasm32 portability (no std clocks or threads outside test sources).
- *  5. No runtime (value) import cycles among packages/webtransport/src modules.
+ *  5. No new N-API reference in crates/native/src: files that still have one are
+ *     listed in checks/structure/napi-files.json, and the list only shrinks.
+ *  6. No runtime (value) import cycles among packages/webtransport/src modules.
  */
 import { resolve } from "node:path";
 import { readTsImports } from "./checks/structure/ts-imports.ts";
+import { checkCoreBoundary } from "./checks/structure/core-boundary.ts";
 import { checkFileSizes } from "./checks/structure/line-cap.ts";
 import { violations } from "./checks/structure/report.ts";
 import { ROOT, rootOverride } from "./checks/structure/root.ts";
@@ -38,6 +41,7 @@ const imports = readTsImports(resolve(ROOT, "packages/webtransport/src"));
 checkTsLayering(imports);
 checkTsRuntimeCycles(imports);
 checkRustBoundaries();
+checkCoreBoundary();
 checkWasmPortability();
 
 if (violations.length > 0) {

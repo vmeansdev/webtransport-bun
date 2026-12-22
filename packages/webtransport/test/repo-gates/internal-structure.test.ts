@@ -531,4 +531,45 @@ describe("resolved structural boundaries", () => {
 			);
 		}, 25000);
 	}
+
+	describe("N-API file list", () => {
+		const LIST = "scripts/checks/structure/napi-files.json";
+		const LISTED = "crates/native/src/listed.rs";
+		const NEW = "crates/native/src/new.rs";
+		const usesNapi = "pub fn f() -> napi::Result<()> { Ok(()) }\n";
+
+		it("accepts listed files, and mentions in comments, strings and tests", () => {
+			const res = runStructure({
+				[LIST]: JSON.stringify([LISTED]),
+				[LISTED]: usesNapi,
+				[NEW]: '// napi::Error\npub const NAME: &str = "napi";\n',
+				"crates/native/src/new_tests.rs": usesNapi,
+			});
+			expect(res.stderr).toBe("");
+			expect(res.status).toBe(0);
+		}, 25_000);
+
+		it("rejects an unlisted file for every form of reference", () => {
+			for (const code of [
+				usesNapi,
+				"use napi::bindgen_prelude::*;\n",
+				"use napi_derive::napi as export;\n",
+				"#[napi]\npub fn f() {}\n",
+			]) {
+				const res = runStructure({ [LIST]: "[]", [NEW]: code });
+				expect(res.status, code).toBe(1);
+				expect(res.stderr, code).toContain(`${NEW}: references napi`);
+			}
+		}, 100_000);
+
+		it("rejects entries that are no longer needed", () => {
+			const res = runStructure({
+				[LIST]: JSON.stringify([LISTED, "crates/native/src/gone.rs"]),
+				[LISTED]: "pub fn f() {}\n",
+			});
+			expect(res.status).toBe(1);
+			expect(res.stderr).toContain(`${LISTED}: no longer references napi`);
+			expect(res.stderr).toContain("gone.rs: no longer references napi");
+		}, 25_000);
+	});
 });
