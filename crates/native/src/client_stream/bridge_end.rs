@@ -35,9 +35,7 @@ impl Abandoned {
             return;
         }
         note_reported(owner);
-        crate::runtime_events::report_stderr!(
-            "webtransport-native: stream {half} task panicked (contained)"
-        );
+        crate::process::report!("webtransport-native: stream {half} task panicked (contained)");
     }
 }
 

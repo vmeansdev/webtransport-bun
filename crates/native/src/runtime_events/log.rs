@@ -64,9 +64,7 @@ fn stderr_warnings_enabled() -> bool {
     static ENABLED: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
     *ENABLED.get_or_init(|| {
         parse_stderr_warnings(
-            std::env::var("WEBTRANSPORT_NATIVE_STDERR_WARNINGS")
-                .ok()
-                .as_deref(),
+            crate::process::knob("WEBTRANSPORT_NATIVE_STDERR_WARNINGS").as_deref(),
         )
     })
 }
@@ -104,7 +102,7 @@ pub(crate) fn emit_log(
     // exists to capture can neither be dropped under a connect storm nor
     // perturb the server the way a JS log hook would.
     if level.reaches_stderr() && stderr_warnings_enabled() {
-        report_stderr!(
+        crate::process::report!(
             "webtransport-native: [{}] {msg}{}{}",
             level.as_str(),
             session_id
@@ -156,10 +154,14 @@ fn report_dropped_event() {
     static DROPS: LineThrottle = LineThrottle::new();
     match DROPS.record(process_clock_ns()) {
         Some(ThrottledLine::First) => {
-            report_stderr!("webtransport-native: log event dropped (queue full or closed)");
+            crate::process::report!(
+                "webtransport-native: log event dropped (queue full or closed)"
+            );
         }
         Some(ThrottledLine::Summary(n)) => {
-            report_stderr!("webtransport-native: {n} log events dropped (queue full or closed)");
+            crate::process::report!(
+                "webtransport-native: {n} log events dropped (queue full or closed)"
+            );
         }
         None => {}
     }
@@ -172,7 +174,7 @@ fn report_dropped_event() {
 fn report_bare_error() {
     static ERRORS: LineThrottle = LineThrottle::new();
     if let Some(line) = ERRORS.record(process_clock_ns()) {
-        report_stderr!("{}", bare_error_line(line));
+        crate::process::report!("{}", bare_error_line(line));
     }
 }
 

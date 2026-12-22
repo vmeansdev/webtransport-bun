@@ -51,13 +51,11 @@ pub(crate) fn configured_ring_bypass_mode() -> ReflectRingBypassMode {
     static RESOLVED: OnceLock<ReflectRingBypassMode> = OnceLock::new();
     *RESOLVED.get_or_init(|| {
         match parse_ring_bypass_mode(
-            std::env::var("WEBTRANSPORT_NATIVE_REFLECT_RING_BYPASS")
-                .ok()
-                .as_deref(),
+            crate::process::knob("WEBTRANSPORT_NATIVE_REFLECT_RING_BYPASS").as_deref(),
         ) {
             Ok(value) => value,
             Err(message) => {
-                crate::warn_invalid_knob(&message, "0");
+                crate::process::warn_invalid_knob(&message, "0");
                 ReflectRingBypassMode::Off
             }
         }

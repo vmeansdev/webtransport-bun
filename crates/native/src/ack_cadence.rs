@@ -63,11 +63,11 @@ pub(crate) fn parse_ack_cadence_mode(raw: Option<&str>) -> Result<AckCadenceMode
 pub(crate) fn server_ack_cadence_mode() -> AckCadenceMode {
     static RESOLVED: std::sync::OnceLock<AckCadenceMode> = std::sync::OnceLock::new();
     *RESOLVED.get_or_init(|| {
-        let raw = std::env::var("WEBTRANSPORT_NATIVE_ACK_CADENCE").ok();
+        let raw = crate::process::knob("WEBTRANSPORT_NATIVE_ACK_CADENCE");
         match parse_ack_cadence_mode(raw.as_deref()) {
             Ok(mode) => mode,
             Err(()) => {
-                crate::warn_invalid_knob(
+                crate::process::warn_invalid_knob(
                     &format!(
                         "WEBTRANSPORT_NATIVE_ACK_CADENCE must be 'default' or 'relaxed', got '{}'",
                         raw.unwrap_or_default()

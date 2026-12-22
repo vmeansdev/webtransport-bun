@@ -1,6 +1,6 @@
 //! Reporting a JavaScript callback that could not be delivered.
 
-use crate::runtime_events::{log_expected_closes, report_stderr};
+use crate::runtime_events::log_expected_closes;
 
 #[cfg(test)]
 static TSFN_DELIVERY_FAILURE_COUNT: std::sync::atomic::AtomicUsize =
@@ -15,7 +15,7 @@ pub(crate) fn report_tsfn_status(context: &str, status: napi::Status) {
         TSFN_DELIVERY_FAILURE_COUNT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
     }
     if let Some(message) = tsfn_status_message(context, status, log_expected_closes()) {
-        report_stderr!("{message}");
+        crate::process::report!("{message}");
     }
 }
 

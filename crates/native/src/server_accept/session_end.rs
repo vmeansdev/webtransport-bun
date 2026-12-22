@@ -121,7 +121,7 @@ impl SessionEnd {
                 .await
                 .is_err()
             {
-                crate::runtime_events::report_stderr!(
+                crate::process::report!(
                     "webtransport-native: {} event dropped for id={} (listener gone)",
                     label,
                     self.counters.id

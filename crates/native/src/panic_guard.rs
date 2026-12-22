@@ -55,9 +55,7 @@ pub(crate) async fn catch_task_panic<T>(
     })
     .await;
     if outcome.is_none() {
-        crate::runtime_events::report_stderr!(
-            "webtransport-native: {what} task panicked (contained)"
-        );
+        crate::process::report!("webtransport-native: {what} task panicked (contained)");
     }
     outcome
 }
@@ -89,12 +87,9 @@ where
                 .unwrap_or_else(|| "panic (no message)".to_string());
             let verbose = PANIC_LOG_VERBOSE.load(Ordering::Relaxed);
             if verbose {
-                crate::runtime_events::report_stderr!(
-                    "webtransport-native: panic contained: {}",
-                    msg
-                );
+                crate::process::report!("webtransport-native: panic contained: {}", msg);
             } else {
-                crate::runtime_events::report_stderr!("webtransport-native: panic contained");
+                crate::process::report!("webtransport-native: panic contained");
             }
             let out_msg = if verbose {
                 msg
@@ -175,14 +170,12 @@ pub(crate) fn report_contained_panic(scope: PanicScope, error: &tokio::task::Joi
         PanicScope::LogOnly => {}
     }
     if panic_payload_wanted() {
-        crate::runtime_events::report_stderr!(
+        crate::process::report!(
             "webtransport-native: QUIC task panicked (contained): {:?}",
             error
         );
     } else {
-        crate::runtime_events::report_stderr!(
-            "webtransport-native: QUIC task panicked (contained)"
-        );
+        crate::process::report!("webtransport-native: QUIC task panicked (contained)");
     }
 }
 
@@ -193,7 +186,7 @@ fn panic_payload_wanted() -> bool {
     // effect. Expiry: when the addon snapshots its environment knobs on the
     // JavaScript thread at module load.
     PANIC_LOG_VERBOSE.load(Ordering::Relaxed)
-        || std::env::var("WEBTRANSPORT_VERBOSE_PANICS").ok().as_deref() == Some("1")
+        || crate::process::knob("WEBTRANSPORT_VERBOSE_PANICS").as_deref() == Some("1")
 }
 
 /// Legacy unscoped spawn: log-only containment. Prefer `spawn_quic_task_scoped`.

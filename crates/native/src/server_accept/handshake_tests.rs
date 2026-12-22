@@ -70,7 +70,7 @@ fn report_cells() {
     for (cell, text) in CELLS {
         let (tx, mut rx) = tokio::sync::mpsc::channel(16);
         let ctx = ctx(text.map(|_| tx), text.unwrap_or(LogText::Redacted));
-        crate::runtime_events::report_stderr!("authority {cell} {}", ctx.shows_authority());
+        crate::process::report!("authority {cell} {}", ctx.shows_authority());
         for level in LEVELS {
             let marker = format!("m-{cell}-{}", level.as_str());
             ctx.log(
@@ -86,7 +86,7 @@ fn report_cells() {
                 }
             }
             let gate = renders_text(&ctx.log_tx, ctx.log_text, level);
-            crate::runtime_events::report_stderr!("gate {cell} {} {gate} {js}", level.as_str());
+            crate::process::report!("gate {cell} {} {gate} {js}", level.as_str());
         }
     }
 }

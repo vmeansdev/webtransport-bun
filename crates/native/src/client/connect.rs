@@ -197,6 +197,7 @@ impl ClientSession {
         log: Option<ClientLogChannel>,
         on_closed: impl FnOnce(ClientSessionClosed) + Send + 'static,
     ) -> WtResult<Self> {
+        engine.start_client_runtime()?;
         let connected = match config {
             Ok(config) => run_connect(engine, url, config).await,
             Err(refusal) => Err(refusal),

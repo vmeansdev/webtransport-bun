@@ -74,7 +74,7 @@ impl ReflectQueue {
                     if std::panic::catch_unwind(AssertUnwindSafe(|| job.run())).is_err() {
                         static REPORTED: std::sync::Once = std::sync::Once::new();
                         REPORTED.call_once(|| {
-                            crate::runtime_events::report_stderr!(
+                            crate::process::report!(
                                 "webtransport-native: a reflected datagram send panicked; \
                                  the reply was dropped and the sender thread keeps draining"
                             );

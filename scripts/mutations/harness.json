@@ -18544,9 +18544,9 @@
     "JavaScript must hear the session ended"
   ],
   "5625": [
-    "crates/native/src/runtime_events.rs",
-    "        let _ = writeln!(std::io::stderr().lock(), $($arg)*);",
-    "        eprintln!($($arg)*);",
+    "crates/native/src/host.rs",
+    "    let _ = writeln!(std::io::stderr().lock(), \"{line}\");",
+    "    eprintln!(\"{line}\");",
     "native",
     "lib_tests::panic_containment_and_teardown_survive_a_broken_stderr",
     "fails once stderr is broken"
@@ -20281,16 +20281,16 @@
   ],
   "5845": [
     "crates/native/src/panic_guard.rs",
-    "std::env::var(\"WEBTRANSPORT_VERBOSE_PANICS\").ok().as_deref() == Some(\"1\")",
-    "std::env::var(\"WEBTRANSPORT_VERBOSE_PANICS\").ok().as_deref() == Some(\"never\")",
+    "crate::process::knob(\"WEBTRANSPORT_VERBOSE_PANICS\").as_deref() == Some(\"1\")",
+    "crate::process::knob(\"WEBTRANSPORT_VERBOSE_PANICS\").as_deref() == Some(\"never\")",
     "native",
     "spawn_tracked::tests::either_verbosity_switch_prints_the_payload_for_both_spawns",
     "env: the scoped-probe payload was not printed"
   ],
   "5846": [
     "crates/native/src/panic_guard.rs",
-    "    PANIC_LOG_VERBOSE.load(Ordering::Relaxed)\n        || std::env",
-    "    false\n        || std::env",
+    "    PANIC_LOG_VERBOSE.load(Ordering::Relaxed)\n        || crate::process::knob",
+    "    false\n        || crate::process::knob",
     "native",
     "spawn_tracked::tests::either_verbosity_switch_prints_the_payload_for_both_spawns",
     "debug: the scoped-probe payload was not printed"
@@ -20298,7 +20298,7 @@
   "5847": [
     "crates/native/src/spawn_tracked.rs",
     "            panic_guard::report_contained_panic(scope, &e);",
-    "            drop(scope);\n            crate::runtime_events::report_stderr!(\"webtransport-native: QUIC task panicked (contained)\");",
+    "            drop(scope);\n            crate::process::report!(\"webtransport-native: QUIC task panicked (contained)\");",
     "native",
     "spawn_tracked::tests::either_verbosity_switch_prints_the_payload_for_both_spawns",
     "debug: the tracked-probe payload was not printed"
@@ -20673,7 +20673,7 @@
   ],
   "5896": [
     "crates/native/src/server_napi/teardown.rs",
-    "            runtime.spawn(async move {\n                if let Some(msg) = core.drain(log, CloseDrainTiming::production()).await {\n                    report_stderr!(\n                        \"webtransport-native: server close at environment teardown: {msg}\"\n                    );\n                }\n            });",
+    "            runtime.spawn(async move {\n                if let Some(msg) = core.drain(log, CloseDrainTiming::production()).await {\n                    crate::process::report!(\n                        \"webtransport-native: server close at environment teardown: {msg}\"\n                    );\n                }\n            });",
     "            drop((runtime, log));",
     "native",
     "server_napi::tests::an_environment_teardown_closes_the_servers_it_never_closed",

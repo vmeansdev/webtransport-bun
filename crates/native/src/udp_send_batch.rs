@@ -95,13 +95,11 @@ pub(crate) fn configured_eagain_mode() -> SendEagainMode {
     static RESOLVED: OnceLock<SendEagainMode> = OnceLock::new();
     *RESOLVED.get_or_init(|| {
         match parse_eagain_mode(
-            std::env::var("WEBTRANSPORT_NATIVE_UDP_SEND_EAGAIN_MODE")
-                .ok()
-                .as_deref(),
+            crate::process::knob("WEBTRANSPORT_NATIVE_UDP_SEND_EAGAIN_MODE").as_deref(),
         ) {
             Ok(value) => value,
             Err(message) => {
-                crate::warn_invalid_knob(&message, "wait");
+                crate::process::warn_invalid_knob(&message, "wait");
                 SendEagainMode::Wait
             }
         }
@@ -141,13 +139,11 @@ fn configured_wait() -> Duration {
     static RESOLVED: OnceLock<Duration> = OnceLock::new();
     *RESOLVED.get_or_init(|| {
         match parse_wait(
-            std::env::var("WEBTRANSPORT_NATIVE_UDP_SEND_BATCH_WAIT_US")
-                .ok()
-                .as_deref(),
+            crate::process::knob("WEBTRANSPORT_NATIVE_UDP_SEND_BATCH_WAIT_US").as_deref(),
         ) {
             Ok(value) => value,
             Err(message) => {
-                crate::warn_invalid_knob(&message, &format!("{DEFAULT_WAIT_US}"));
+                crate::process::warn_invalid_knob(&message, &format!("{DEFAULT_WAIT_US}"));
                 Duration::from_micros(DEFAULT_WAIT_US)
             }
         }
@@ -159,14 +155,10 @@ fn configured_wait() -> Duration {
 pub(crate) fn configured_batch() -> Option<usize> {
     static RESOLVED: OnceLock<Option<usize>> = OnceLock::new();
     *RESOLVED.get_or_init(|| {
-        match parse_batch(
-            std::env::var("WEBTRANSPORT_NATIVE_UDP_SEND_BATCH")
-                .ok()
-                .as_deref(),
-        ) {
+        match parse_batch(crate::process::knob("WEBTRANSPORT_NATIVE_UDP_SEND_BATCH").as_deref()) {
             Ok(value) => value,
             Err(message) => {
-                crate::warn_invalid_knob(&message, "0");
+                crate::process::warn_invalid_knob(&message, "0");
                 None
             }
         }

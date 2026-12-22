@@ -57,11 +57,11 @@ pub(crate) fn parse_recv_runtime_mode(raw: Option<&str>) -> Result<RecvRuntimeMo
 pub(crate) fn server_recv_runtime_mode() -> RecvRuntimeMode {
     static RESOLVED: std::sync::OnceLock<RecvRuntimeMode> = std::sync::OnceLock::new();
     *RESOLVED.get_or_init(|| {
-        let raw = std::env::var("WEBTRANSPORT_NATIVE_SERVER_RECV_RUNTIME").ok();
+        let raw = crate::process::knob("WEBTRANSPORT_NATIVE_SERVER_RECV_RUNTIME");
         match parse_recv_runtime_mode(raw.as_deref()) {
             Ok(mode) => mode,
             Err(()) => {
-                crate::warn_invalid_knob(
+                crate::process::warn_invalid_knob(
                     &format!(
                         "WEBTRANSPORT_NATIVE_SERVER_RECV_RUNTIME must be 'shared' or 'dedicated', got '{}'",
                         raw.unwrap_or_default()

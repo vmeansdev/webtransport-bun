@@ -54,7 +54,7 @@ fn release_with(before_collect: impl FnOnce()) -> Relief {
     // runs only on an explicit releaseNativeMemory() request, and memoizing it
     // would change when the knob takes effect. Expiry: when the addon snapshots
     // its environment knobs on the JavaScript thread at module load.
-    if std::env::var_os("WEBTRANSPORT_DISABLE_ALLOCATOR_RELIEF").is_some_and(|v| v == "1") {
+    if crate::process::knob("WEBTRANSPORT_DISABLE_ALLOCATOR_RELIEF").as_deref() == Some("1") {
         return Relief::Disabled;
     }
     before_collect();

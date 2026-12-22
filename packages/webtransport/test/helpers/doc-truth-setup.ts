@@ -360,7 +360,7 @@ export function createDocTruthRunner() {
 	  }
 	}
 	pub(crate) fn server_worker_threads() -> usize {
-	  let raw = std::env::var("WEBTRANSPORT_NATIVE_SERVER_WORKERS").ok();
+	  let raw = crate::process::knob("WEBTRANSPORT_NATIVE_SERVER_WORKERS");
 	  match parse_server_worker_threads(raw.as_deref()) {
 	    Ok(n) => n,
 	    Err(()) => {

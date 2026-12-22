@@ -195,7 +195,7 @@ pub(super) fn finish_stream_discard(
     if let Some(fault) = outcome.first_failure
         && !fault.is_expected()
     {
-        crate::runtime_events::report_stderr!(
+        crate::process::report!(
             "webtransport-native: {} discard completed {} stream(s) with {} error(s); first: {}",
             kind.label(),
             outcome.completed,

@@ -47,11 +47,11 @@ pub(crate) fn parse_priority(nice: Option<&str>, sched: Option<&str>) -> Priorit
 pub(super) fn priority_request() -> &'static PriorityRequest {
     static REQUEST: OnceLock<PriorityRequest> = OnceLock::new();
     REQUEST.get_or_init(|| {
-        let nice = std::env::var("WEBTRANSPORT_PACER_NICE").ok();
-        let sched = std::env::var("WEBTRANSPORT_PACER_SCHED").ok();
+        let nice = crate::process::knob("WEBTRANSPORT_PACER_NICE");
+        let sched = crate::process::knob("WEBTRANSPORT_PACER_SCHED");
         let request = parse_priority(nice.as_deref(), sched.as_deref());
         if request.malformed {
-            crate::warn_invalid_knob(
+            crate::process::warn_invalid_knob(
                 &format!(
                     "WEBTRANSPORT_PACER_NICE must be an integer and WEBTRANSPORT_PACER_SCHED must be rr:<prio>, got '{}' / '{}'",
                     nice.unwrap_or_default(),

@@ -11,7 +11,6 @@
 
 use super::*;
 use crate::env_teardown::EnvTeardown;
-use crate::runtime_events::report_stderr;
 use crate::server::wait_for_server_drain;
 use crate::tsfn_slot::Abandon;
 use once_cell::sync::Lazy;
@@ -88,7 +87,7 @@ pub(super) fn release_env(env_key: usize) {
             let runtime = core.runtime.clone();
             runtime.spawn(async move {
                 if let Some(msg) = core.drain(log, CloseDrainTiming::production()).await {
-                    report_stderr!(
+                    crate::process::report!(
                         "webtransport-native: server close at environment teardown: {msg}"
                     );
                 }

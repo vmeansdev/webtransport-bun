@@ -110,7 +110,11 @@ Every `static` is one of three kinds:
 | Process | Read groups, BPF steering maps | Group ids are process-unique; maps belong to the kernel |
 | Adapter | The process's one `Engine`, client handle registry, environment teardown lists, sink buffer references, payload delivery mode, callback failure counts | They exist only because of JavaScript |
 
-Environment variables read into a `static` become configuration in step 2.4.
+The core reads no environment variable and writes to no stream itself. Its host installs a
+`ProcessConfig` once, before anything else: a lookup for the unsupported `WEBTRANSPORT_*` tuning
+knobs, and a writer for reports nobody else hears. The addon installs one as it is loaded. Without
+one, every knob is unset and nothing is written. A runtime that cannot start is an `E_INTERNAL`
+refusal, not an abort.
 
 ### 4.2 Execution rule for datagrams
 

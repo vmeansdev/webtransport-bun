@@ -49,6 +49,7 @@ impl ServerHandle {
         // Before the server exists, so a refused hook refuses the create.
         let env_key = super::teardown::watch_env(&mut env)?;
         crate::napi_error::catch_panic(|| {
+            crate::host::engine().start_server_runtime().into_napi()?;
             let session_sink = crate::event_sink_napi::session_callback_bridge(&on_session)?;
             let log_sink = crate::event_sink_napi::log_callback_bridge(&log_fn)?;
             let callbacks = vec![session_sink.abandon_handle(), log_sink.abandon_handle()];

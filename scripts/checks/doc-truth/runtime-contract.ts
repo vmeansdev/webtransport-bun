@@ -44,7 +44,7 @@ export const SERVER_WORKERS_RESOLVER_FNS = [
 ] as const;
 export const SERVER_WORKERS_REQUIRED_SOURCE = [
 	"pub(crate) const DEFAULT_SERVER_WORKER_THREADS: usize = 2;",
-	`std::env::var("${SERVER_WORKERS_ENV}")`,
+	`process::knob("${SERVER_WORKERS_ENV}")`,
 	"(1..=8).contains(&n)",
 	// An invalid override warns once and falls back to the default; it never
 	// clamps and never aborts the process.

@@ -1,18 +1,8 @@
 //! Runtime logging, startup reporting, and UDP buffer knob.
 
-use crate::warn_invalid_knob;
+use crate::process::warn_invalid_knob;
 use once_cell::sync::Lazy;
 use std::sync::atomic::AtomicU64;
-
-/// `eprintln!` that ignores a failed write. The host may have closed stderr,
-/// and a report must not panic inside a panic handler or a session's teardown.
-macro_rules! report_stderr {
-    ($($arg:tt)*) => {{
-        use std::io::Write as _;
-        let _ = writeln!(std::io::stderr().lock(), $($arg)*);
-    }};
-}
-pub(crate) use report_stderr;
 
 mod log;
 #[cfg(test)]
@@ -73,7 +63,7 @@ pub(crate) fn parse_server_udp_send_buffer_bytes(
 pub(crate) fn server_udp_send_buffer_bytes() -> Option<usize> {
     static RESOLVED: std::sync::OnceLock<Option<usize>> = std::sync::OnceLock::new();
     *RESOLVED.get_or_init(|| {
-        let raw = std::env::var("WEBTRANSPORT_NATIVE_SERVER_UDP_SNDBUF_BYTES").ok();
+        let raw = crate::process::knob("WEBTRANSPORT_NATIVE_SERVER_UDP_SNDBUF_BYTES");
         // Like every other unsupported knob, a malformed value warns once
         // and falls back to the default (the untouched bind path) instead
         // of failing every createServer in the process. A valid value the
@@ -91,10 +81,7 @@ pub(crate) fn server_udp_send_buffer_bytes() -> Option<usize> {
 // Expiry: when the addon snapshots its environment knobs on the JavaScript
 // thread at module load.
 pub(crate) fn log_expected_closes() -> bool {
-    std::env::var("WEBTRANSPORT_LOG_EXPECTED_CHANNEL_CLOSES")
-        .ok()
-        .as_deref()
-        == Some("1")
+    crate::process::knob("WEBTRANSPORT_LOG_EXPECTED_CHANNEL_CLOSES").as_deref() == Some("1")
 }
 
 pub(crate) fn report_channel_failure(context: &str) {
@@ -102,7 +89,7 @@ pub(crate) fn report_channel_failure(context: &str) {
     {
         CHANNEL_DELIVERY_FAILURE_COUNT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
     }
-    report_stderr!("webtransport-native: {} channel delivery failed", context);
+    crate::process::report!("webtransport-native: {} channel delivery failed", context);
     #[cfg(test)]
     match context {
         "create_bidi response" => {
@@ -121,7 +108,7 @@ pub(crate) fn report_channel_closed(context: &str) {
         CHANNEL_DELIVERY_FAILURE_COUNT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
     }
     if log_expected_closes() {
-        report_stderr!("webtransport-native: {} channel closed (expected)", context);
+        crate::process::report!("webtransport-native: {} channel closed (expected)", context);
     }
 }
 

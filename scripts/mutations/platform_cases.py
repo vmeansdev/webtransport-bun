@@ -8,7 +8,7 @@ LINUX = frozenset({389, 390, 535})
 WINDOWS = frozenset({252, 393})
 
 TARGETS = {
-    252: (NATIVE + "native_memory.rs", None, 'std::env::var_os("WEBTRANSPORT_DISABLE_ALLOCATOR_RELIEF").is_some_and(|v| v == "1")'),
+    252: (NATIVE + "native_memory.rs", None, 'crate::process::knob("WEBTRANSPORT_DISABLE_ALLOCATOR_RELIEF").as_deref() == Some("1")'),
     389: (OPTIONS, "if reuse_port {", "reuse_port"),
     390: (NATIVE + "server_config.rs", "if self.quic_lb.is_none() {", "self.quic_lb.is_none()"),
     393: (NATIVE + "server_spawn.rs", "#[cfg(not(unix))]\n    if sharing == SocketSharing::ReusePort {",

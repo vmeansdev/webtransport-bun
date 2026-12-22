@@ -118,6 +118,7 @@ fn connect_inner(
         debug,
         config,
     } = parse_connect_request(&opts_json).into_napi()?;
+    crate::host::engine().start_client_runtime().into_napi()?;
     let on_closed = Arc::new(TsfnSlot::new(on_closed_tsfn));
     let mut callbacks: Vec<Arc<dyn Abandon>> = vec![Arc::clone(&on_closed) as Arc<dyn Abandon>];
     let log_channel = match log {

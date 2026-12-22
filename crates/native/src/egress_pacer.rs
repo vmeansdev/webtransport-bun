@@ -104,7 +104,7 @@ pub(crate) fn config() -> Option<&'static PacerConfig> {
 /// (this runs once, behind `CONFIG`) and falls back to its default: off for
 /// the rate, 32 for the clump, 250 for the window.
 fn config_from_env() -> Option<PacerConfig> {
-    let env = |name: &str| std::env::var(name).ok();
+    let env = crate::process::knob;
     let pps = match parse_knob(
         "WEBTRANSPORT_PACER_PPS",
         env("WEBTRANSPORT_PACER_PPS").as_deref(),
@@ -114,7 +114,7 @@ fn config_from_env() -> Option<PacerConfig> {
         Knob::Unset | Knob::Value(0) => return None,
         Knob::Value(v) => v,
         Knob::Invalid(msg) => {
-            crate::warn_invalid_knob(&msg, "0, pacer off");
+            crate::process::warn_invalid_knob(&msg, "0, pacer off");
             return None;
         }
     };
@@ -127,7 +127,7 @@ fn config_from_env() -> Option<PacerConfig> {
         Knob::Value(v) => Some(v),
         Knob::Unset => None,
         Knob::Invalid(msg) => {
-            crate::warn_invalid_knob(&msg, &CLUMP_DEFAULT.to_string());
+            crate::process::warn_invalid_knob(&msg, &CLUMP_DEFAULT.to_string());
             None
         }
     };
@@ -140,7 +140,7 @@ fn config_from_env() -> Option<PacerConfig> {
         Knob::Value(v) => Some(v),
         Knob::Unset => None,
         Knob::Invalid(msg) => {
-            crate::warn_invalid_knob(&msg, &QUEUE_MS_DEFAULT.to_string());
+            crate::process::warn_invalid_knob(&msg, &QUEUE_MS_DEFAULT.to_string());
             None
         }
     };

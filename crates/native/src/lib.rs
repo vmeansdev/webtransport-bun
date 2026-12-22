@@ -132,6 +132,7 @@ pub mod native_memory;
 pub(crate) mod options_json;
 pub mod panic_guard;
 pub mod payload_buffer;
+pub mod process;
 mod promise_napi;
 pub mod quic_lb;
 pub mod quic_runtime;
@@ -185,10 +186,3 @@ use runtime_events::{
 };
 #[cfg(test)]
 use server_accept::{DISCARD_DRAIN_CONCURRENCY, SessionCounters, run_bounded_discard};
-
-/// Report an invalid value of an unsupported internal tuning knob.
-pub(crate) fn warn_invalid_knob(message: &str, default: &str) {
-    crate::runtime_events::report_stderr!(
-        "webtransport-native: warning: {message}; ignoring it and using the default ({default})"
-    );
-}

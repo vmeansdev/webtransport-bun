@@ -1,5 +1,6 @@
 //! The two Tokio runtimes an engine owns.
 
+use crate::error::{WtCode, WtError, WtResult};
 use std::sync::{Mutex, OnceLock};
 use tokio::runtime::{Handle, Runtime};
 
@@ -28,11 +29,11 @@ pub(crate) fn parse_server_worker_threads(raw: Option<&str>) -> Result<usize, ()
 pub(crate) fn server_worker_threads() -> usize {
     static RESOLVED: std::sync::OnceLock<usize> = std::sync::OnceLock::new();
     *RESOLVED.get_or_init(|| {
-        let raw = std::env::var("WEBTRANSPORT_NATIVE_SERVER_WORKERS").ok();
+        let raw = crate::process::knob("WEBTRANSPORT_NATIVE_SERVER_WORKERS");
         match parse_server_worker_threads(raw.as_deref()) {
             Ok(n) => n,
             Err(()) => {
-                crate::warn_invalid_knob(
+                crate::process::warn_invalid_knob(
                     &format!(
                         "WEBTRANSPORT_NATIVE_SERVER_WORKERS must be an integer 1..=8, got '{}'",
                         raw.unwrap_or_default()
@@ -92,20 +93,31 @@ impl RuntimeSlot {
         }
     }
 
+    /// Starts the runtime unless it already runs.
+    pub(super) fn start(&self) -> WtResult<&Handle> {
+        // Held while building, so two first users share one runtime.
+        let mut owned = self.owned.lock().unwrap_or_else(|e| e.into_inner());
+        if self.handle.get().is_none() {
+            let runtime = (self.build)().map_err(|e| {
+                let detail = format!("failed to start the {} runtime: {e}", self.name);
+                WtError::new(WtCode::EInternal, detail)
+            })?;
+            let _ = self.handle.set(runtime.handle().clone());
+            *owned = Some(runtime);
+        }
+        drop(owned);
+        Ok(self.handle())
+    }
+
+    /// The runtime, started on first use. Panics if it cannot start; an entry
+    /// point that can refuse calls [`Self::start`] first.
     pub(super) fn handle(&self) -> &Handle {
-        self.handle.get_or_init(|| {
-            let runtime = (self.build)().unwrap_or_else(|e| {
-                crate::runtime_events::report_stderr!(
-                    "webtransport-native: FATAL E_INTERNAL: failed to create {} Tokio runtime: {}",
-                    self.name,
-                    e
-                );
-                std::process::abort();
-            });
-            let handle = runtime.handle().clone();
-            *self.owned.lock().unwrap_or_else(|e| e.into_inner()) = Some(runtime);
-            handle
-        })
+        if self.handle.get().is_none()
+            && let Err(error) = self.start()
+        {
+            panic!("{error}");
+        }
+        self.handle.get().expect("started above")
     }
 }
 
@@ -117,5 +129,32 @@ impl Drop for RuntimeSlot {
         if let Some(runtime) = owned.take() {
             runtime.shutdown_background();
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_runtime_that_cannot_start_is_refused_and_can_be_tried_again() {
+        static STARTS: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+        let slot = RuntimeSlot::new("probe", || {
+            match STARTS.fetch_add(1, std::sync::atomic::Ordering::Relaxed) {
+                0 => Err(std::io::Error::other("no threads left")),
+                _ => build_client_runtime(),
+            }
+        });
+        assert_eq!(
+            slot.start().unwrap_err().to_string(),
+            "E_INTERNAL: failed to start the probe runtime: no threads left"
+        );
+        let (first, second) = std::thread::scope(|scope| {
+            let start = || slot.start().unwrap().id();
+            let other = scope.spawn(start);
+            (start(), other.join().unwrap())
+        });
+        assert_eq!(first, second, "two first users share one runtime");
+        assert_eq!(STARTS.load(std::sync::atomic::Ordering::Relaxed), 2);
     }
 }

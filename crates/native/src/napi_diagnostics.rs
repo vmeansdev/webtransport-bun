@@ -201,7 +201,7 @@ pub fn release_native_memory() -> bool {
             for rt in [server_runtime(), client_runtime()] {
                 let completed = native_memory::collect_workers(rt);
                 if completed < native_memory::collection_target(rt) {
-                    crate::runtime_events::report_stderr!(
+                    crate::process::report!(
                         "webtransport-native: allocator relief reached {completed}/{} workers",
                         native_memory::collection_target(rt)
                     );

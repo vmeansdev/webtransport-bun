@@ -158,13 +158,11 @@ pub(crate) fn enabled() -> bool {
     static ENABLED: OnceLock<bool> = OnceLock::new();
     *ENABLED.get_or_init(|| {
         match parse_enabled(
-            std::env::var("WEBTRANSPORT_NATIVE_SEND_PATH_DIAGNOSTICS")
-                .ok()
-                .as_deref(),
+            crate::process::knob("WEBTRANSPORT_NATIVE_SEND_PATH_DIAGNOSTICS").as_deref(),
         ) {
             Ok(value) => value,
             Err(message) => {
-                crate::warn_invalid_knob(message, "0");
+                crate::process::warn_invalid_knob(message, "0");
                 false
             }
         }

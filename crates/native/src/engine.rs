@@ -7,6 +7,7 @@ use crate::async_ops::AsyncOps;
 use crate::client::ClosingConnections;
 use crate::client_pool::ClientPoolManager;
 use crate::client_stream::DEFERRED_READ_BRIDGE_CAPACITY;
+use crate::error::WtResult;
 use crate::rate_limit::RateLimiter;
 use crate::server_bridges::ServerBridges;
 use crate::session_registry::SessionRegistry;
@@ -62,6 +63,16 @@ impl EngineState {
             server: RuntimeSlot::server(),
             client: RuntimeSlot::client(),
         })
+    }
+
+    /// Starts the runtime servers run on, for a caller that can refuse.
+    pub(crate) fn start_server_runtime(&self) -> WtResult<()> {
+        self.server.start().map(drop)
+    }
+
+    /// Starts the runtime clients run on, for a caller that can refuse.
+    pub(crate) fn start_client_runtime(&self) -> WtResult<()> {
+        self.client.start().map(drop)
     }
 
     pub fn server_runtime(&self) -> &Handle {

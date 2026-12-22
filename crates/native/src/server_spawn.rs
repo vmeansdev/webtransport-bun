@@ -226,6 +226,7 @@ pub(crate) fn spawn_server_instance(
     let (shutdown_tx, shutdown_rx) = watch::channel(());
     let (startup_tx, startup_rx) = std::sync::mpsc::channel::<std::result::Result<u16, String>>();
 
+    spawn.engine.start_server_runtime().map_err(|e| e.detail)?;
     crate::spawn_wtransport_server(spawn, shutdown_rx, startup_tx);
 
     match startup_rx.recv_timeout(Duration::from_secs(5)) {

@@ -4,7 +4,7 @@
 use super::HandshakeAdmission;
 use super::handshake::{AcceptCtx, handle_incoming_session};
 use crate::close_info::{SERVER_CLOSING_CLOSE_CODE, SERVER_CLOSING_CLOSE_REASON};
-use crate::runtime_events::{LogLevel, report_stderr};
+use crate::runtime_events::LogLevel;
 use crate::{panic_guard, server, spawn_tracked};
 use std::sync::Arc;
 use std::sync::atomic::Ordering;
@@ -58,7 +58,7 @@ async fn accept_loop(
                 // lost its driver (a fatal socket error). Close the sessions
                 // as a contained panic of this task would have.
                 let Some(incoming_session) = incoming_session else {
-                    report_stderr!(
+                    crate::process::report!(
                         "webtransport-native: QUIC endpoint driver lost; server {owner_server_id} stopped accepting"
                     );
                     ctx.engine.sessions.close_all_for_owner(owner_server_id, 0, b"panic teardown");
