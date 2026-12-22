@@ -316,9 +316,20 @@ Streams are exposed as Node streams implemented in JS:
    - close UDP socket: once the server is idle, `close()` waits for every
      holder of the socket (the endpoint driver and, with send batching, the
      flusher thread) to let go, for at most 1 s and never past the current
-     drain phase, so the port can be bound again as soon as `close()`
-     resolves. A wait that runs out is logged at debug level; it is not an
-     error. After the abort phase `close()` does not wait for the socket.
+     drain phase, plus one 50 ms poll, so the port can be bound again as soon
+     as `close()` resolves. A wait that runs out is logged at debug level; it
+     is not an error. After the abort phase `close()` does not wait for the
+     socket.
+   - end the endpoint driver: quinn keeps it, and the socket, until every
+     connection's closing period (three probe timeouts) is over, which on a
+     slow path takes far longer than 1 s. `EndpointCut` therefore drops the
+     driver 1 s after the server went idle, or after the abort phase aborted
+     what was left; quinn then ends every connection driver. The deadline is
+     always the full second, even when the drain phase ends the wait sooner:
+     a driver dropped at once would take most peers' closes with it. On
+     saturated workers a close may still not be sent before the cut, and that
+     peer falls back to its idle timeout. A retained connection clone keeps
+     the socket regardless; the wait's debug line reports it.
    - stream bridges (the tasks moving a server stream's bytes between QUIC
      and its handle) are not counted as work `close()` waits for; a close
      that reaches its abort phase aborts them after the session sweep, and

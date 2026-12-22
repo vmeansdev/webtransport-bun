@@ -410,7 +410,24 @@ for its UDP socket to close, so the same port can be bound again as soon as
 `close()` resolves. A socket still held when that second runs out (logged at
 debug level: "server close: the UDP socket was still held after the drain;
 close resolved without it"), or after a
-close that had to abort sessions, is released a moment later. A native client
+close that had to abort sessions, is released a moment later.
+
+The exact bound on that wait is 1 s plus one 50 ms poll. The server ends its
+QUIC endpoint driver 1 s after it went idle (or after it aborted what was left),
+even while a slow peer's connection is still in its closing period, and the
+extra poll sees the socket go. When the 5 s grace period ends sooner, `close()`
+resolves within 50 ms of that and the driver still gets its full second, so the
+port can stay bound for up to a second after `close()` resolves. Two limits
+remain:
+
+- A connection still referenced inside the server keeps the socket bound past
+  the bound. The debug line above is how that shows.
+- A peer that misses the server's close is told again only while the driver
+  runs. If the server's worker threads are saturated, a close may not be sent
+  at all in that second. Such a peer sees no `3993`; its session ends at its own
+  idle timeout.
+
+A native client
 that dials the port while the endpoint is still draining is refused at the
 QUIC level and rejects with `E_LIMIT_EXCEEDED` ("admission limit") at once;
 once the endpoint is gone the dial gets no answer and rejects with
