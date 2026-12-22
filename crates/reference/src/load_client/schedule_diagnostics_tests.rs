@@ -64,6 +64,7 @@ fn disabled_and_unsupported_shapes() {
             arrival,
             tick_hz: 0,
             latency_stamp: stamp,
+            datagram_group: 1,
             budgets: super::super::ErrorBudgets {
                 max_session_errors: 0,
                 max_datagram_errors: 0,
@@ -806,16 +807,13 @@ async fn mixed_datagrams_progress_while_stream_finish_is_blocked() {
                 test_stream_gate: Some(gate.clone()),
                 ..Default::default()
             });
-            let driver = super::super::session_load::start_driver(
-                &counters,
-                1,
-                ArrivalProfile::Uniform,
-                false,
-                0,
-                rate,
-                2,
-            )
-            .unwrap();
+            let options = super::super::RunOptions {
+                num_sessions: 1,
+                datagrams_per_sec: rate,
+                streams_per_sec: 2,
+                ..crate::tests::run_options()
+            };
+            let driver = super::super::session_load::start_driver(&counters, &options).unwrap();
             let mut work = load(grid(Instant::now() + Duration::from_millis(100)));
             work.schedule.period_ns = 1_000_000_000 / rate;
             work.datagrams_per_sec = rate;

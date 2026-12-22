@@ -13,6 +13,7 @@ use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::sync::atomic::{AtomicU32, Ordering};
+use std::sync::mpsc;
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
@@ -269,4 +270,114 @@ fn clients_of_a_live_reference_server_write_only_records() {
             load.stdout
         );
     }
+}
+
+const GROUPED_ARGS: [&str; 13] = [
+    "--sessions",
+    "1",
+    "--duration",
+    "3",
+    "--datagrams-per-sec",
+    "200",
+    "--streams-per-sec",
+    "2",
+    "--skip-probes",
+    "--datagram-group",
+    "12",
+    "--ramp-ms",
+    "0",
+];
+
+/// Runs the grouped scenario against a live server and returns the transcript
+/// and the arrival time of every datagram the server read.
+fn grouped_run() -> (Run, Vec<Instant>) {
+    let runtime = tokio::runtime::Runtime::new().expect("server runtime");
+    let server = {
+        let _context = runtime.enter();
+        let identity = wtransport::Identity::self_signed(["localhost"]).expect("identity");
+        let config = wtransport::ServerConfig::builder()
+            .with_bind_default(0)
+            .with_identity(identity)
+            .build();
+        wtransport::Endpoint::server(config).expect("server")
+    };
+    let port = server.local_addr().expect("bound address").port();
+    let (tx, arrivals) = mpsc::channel();
+    runtime.spawn(async move {
+        let request = server.accept().await.await.expect("session request");
+        let conn = request.accept().await.expect("session");
+        while conn.receive_datagram().await.is_ok() {
+            let _ = tx.send(Instant::now());
+        }
+        conn.closed().await;
+    });
+    let run = finish(spawn(
+        Command::new(env!("CARGO_BIN_EXE_load-client"))
+            .env_remove("LOAD_SOAK_ACCOUNTING")
+            .env_remove("LOAD_SCHEDULE_DIAGNOSTICS")
+            .args(["--url", &format!("https://127.0.0.1:{port}")])
+            .args(GROUPED_ARGS),
+    ));
+    runtime.shutdown_background();
+    (run, arrivals.try_iter().collect())
+}
+
+fn count(stdout: &str, prefix: &str) -> u64 {
+    let rest = stdout.lines().find_map(|line| line.strip_prefix(prefix));
+    rest.and_then(|rest| rest.split(' ').next()?.parse().ok())
+        .unwrap_or_else(|| panic!("no {prefix:?} count in\n{stdout}"))
+}
+
+#[test]
+fn a_grouped_load_client_reports_the_exact_scheduled_count() {
+    let (run, arrivals) = grouped_run();
+    assert_eq!(
+        run.code,
+        Some(0),
+        "stdout:\n{}\nstderr:\n{}",
+        run.stdout,
+        run.stderr
+    );
+    let lines: Vec<&str> = run.stdout.lines().collect();
+    assert_eq!(lines.len(), LOAD_RECORDS.len() + 1, "{}", run.stdout);
+    for (line, prefix) in lines.iter().zip(LOAD_RECORDS) {
+        assert!(line.starts_with(prefix), "{line:?} is not {prefix:?}");
+    }
+    // A stalled host may skip slots, but every scheduled datagram is counted.
+    let sent = count(&run.stdout, "load-client: datagrams sent=");
+    let skipped = count(&run.stdout, "load-client: skipped ticks=");
+    assert_eq!(sent + skipped, 600, "{}", run.stdout);
+    assert_eq!(sent % 12, 0, "{}", run.stdout);
+
+    // Groups arrive 60 ms apart, 48 ms while catching up; single datagrams
+    // would arrive every 5 ms.
+    let pauses = arrivals
+        .windows(2)
+        .filter(|pair| pair[1].duration_since(pair[0]) >= Duration::from_millis(30))
+        .count() as u64;
+    assert!(
+        pauses >= sent / 24,
+        "{pauses} pauses between {} arrivals of {sent} datagrams",
+        arrivals.len()
+    );
+}
+
+#[test]
+fn a_datagram_group_with_schedule_diagnostics_is_refused_before_any_output() {
+    let dir = ReadyDir::create();
+    let report = dir.0.join("schedule.jsonl");
+    let run = finish(spawn(
+        Command::new(env!("CARGO_BIN_EXE_load-client"))
+            .env("LOAD_SCHEDULE_DIAGNOSTICS", &report)
+            .args(GROUPED_ARGS),
+    ));
+    assert_eq!(run.code, Some(1), "stderr:\n{}", run.stderr);
+    assert_eq!(run.stdout, "", "output before the refusal");
+    assert!(
+        run.stderr
+            .contains("--datagram-group 12 cannot run with LOAD_SCHEDULE_DIAGNOSTICS"),
+        "{}",
+        run.stderr
+    );
+    assert!(!report.exists());
 }

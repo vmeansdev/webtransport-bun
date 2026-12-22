@@ -89,6 +89,7 @@ impl Lane {
         }
         if at >= self.eligible {
             let period = self.schedule.period_ns;
+            let burst = self.schedule.burst;
             let lag = at.duration_since(self.schedule.deadline()).as_nanos() as u64;
             counters.max_lag_ns.fetch_max(lag, Ordering::Relaxed);
             if lag >= period {
@@ -96,6 +97,8 @@ impl Lane {
                 if self.skip_stale {
                     // A stalled low-rate clock owes only the current slot.
                     // Never replay prior periods or extend the session.
+                    // Groups need a rate of 200 or more, so a slot here is
+                    // one datagram.
                     let stale = (lag / period).min(state.outstanding);
                     self.schedule.index += stale;
                     state.outstanding -= stale;
@@ -105,8 +108,11 @@ impl Lane {
                     }
                 }
             }
-            let success = (self.send)(state.sent);
-            record_datagram(counters, &mut state.sent, 0, success);
+            let sends = burst.min(state.outstanding);
+            for _ in 0..sends {
+                let success = (self.send)(state.sent);
+                record_datagram(counters, &mut state.sent, 0, success);
+            }
             self.schedule.index += 1;
             // Recover phase gradually, never in a burst. Preserve absolute
             // deadlines and skip stale work that cannot fit in the window.
@@ -120,8 +126,11 @@ impl Lane {
             // The cutoff is exclusive. A late lane can still use every slot
             // strictly before it, even when it cannot fully regain its phase.
             let capacity = remaining.as_nanos().saturating_sub(1) / spacing.as_nanos();
-            let pending = state.outstanding.saturating_sub(1);
-            let skipped = if lag > period.saturating_mul(250) {
+            let left = state.outstanding - sends;
+            let pending = left.div_ceil(burst);
+            // The stale cutoff is 250 datagram periods, not 250 slots.
+            let lag = lag.saturating_mul(burst);
+            let slots = if lag > period.saturating_mul(250) {
                 self.schedule.catch_up(finished).min(pending)
             } else {
                 let excess = (pending as u128).saturating_sub(capacity) as u64;
@@ -129,7 +138,8 @@ impl Lane {
                 excess
             };
             self.eligible = self.schedule.deadline().max(finished + spacing);
-            state.outstanding = state.outstanding.saturating_sub(1 + skipped);
+            let skipped = slots.saturating_mul(burst).min(left);
+            state.outstanding = left - skipped;
             counters.skipped.fetch_add(skipped, Ordering::Relaxed);
         }
         state.outstanding > 0 && self.eligible < self.end
@@ -162,31 +172,7 @@ pub(super) struct Driver {
 pub(super) struct Clock(SyncSender<Request>, usize, Arc<Counters>);
 
 impl Clock {
-    pub(super) fn start_session(
-        self,
-        schedule: DatagramSchedule,
-        start: Instant,
-        end: Instant,
-        rate: u64,
-        sender: wtransport::Connection,
-        token: Option<String>,
-    ) -> Option<Registration> {
-        // One buffer for the session's datagrams: this runs on the load clock's
-        // thread once per datagram.
-        let mut payload = String::new();
-        self.register_rate(schedule, start, end, rate, move |sequence| {
-            let bytes = match &token {
-                Some(id) => super::text_payload(&mut payload, format_args!("{id}:{sequence}")),
-                None => super::text_payload(
-                    &mut payload,
-                    format_args!("load:datagram:{}", super::next_probe_id()),
-                ),
-            };
-            sender.send_datagram(bytes).is_ok()
-        })
-    }
-
-    fn register_rate(
+    pub(super) fn register_rate(
         self,
         schedule: DatagramSchedule,
         start: Instant,

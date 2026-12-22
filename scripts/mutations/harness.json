@@ -189,7 +189,7 @@
     "at >= self.end",
     "load-client",
     "deadline::tests::spacing_begins_at_completion_and_cancellation_accounts_remaining_slots_once",
-    "cancelled lane submitted again"
+    "cancelled lane counted a late send"
   ],
   "1825": [
     "crates/reference/src/load_client/pacing.rs",
@@ -21166,5 +21166,69 @@
     "quinn-proto",
     "tests::close_in_the_first_packet_ends_the_connection",
     "left"
+  ],
+  "5979": [
+    "crates/reference/src/load_client/deadline.rs",
+    "let skipped = slots.saturating_mul(burst).min(left);",
+    "let skipped = slots.min(left);",
+    "load-client",
+    "deadline::tests::a_stall_skips_the_same_datagrams_grouped_or_not",
+    "single (260, 260) grouped"
+  ],
+  "5980": [
+    "crates/reference/src/load_client/deadline.rs",
+    "            let lag = lag.saturating_mul(burst);\n",
+    "",
+    "load-client",
+    "deadline::tests::the_grouped_stale_cutoff_is_250_datagram_periods",
+    "grouped stale cutoff lag=1250000001"
+  ],
+  "5981": [
+    "crates/reference/src/load_client/run.rs",
+    "    if group > 1 && driver.is_none() {\n        return Err(\"--datagram-group: no load clock started\".into());\n    }\n",
+    "",
+    "load-client",
+    "tests::a_grouped_run_without_a_load_clock_is_an_error",
+    "a grouped run started without its load clock"
+  ],
+  "5982": [
+    "tools/load/distributed-scale.ts",
+    "\t\t\t\tdatagramsPerSec: 0,\n",
+    "\t\t\t\tdatagramsPerSec: 0,\n\t\t\t\tdatagramGroup: config.datagramGroup,\n",
+    "tools/load/distributed-scale.test.ts",
+    "only the primary clients receive the group flag",
+    "warmup, primary, overload at 12"
+  ],
+  "5983": [
+    "tools/load/distributed-scale.ts",
+    "\t\tsummary.scenario === undefined &&\n",
+    "",
+    "tools/load/distributed-scale.test.ts",
+    "isPromotable rejects unresolved review-required diagnostics",
+    "Expected: false"
+  ],
+  "5984": [
+    "tools/load/distributed-scale.ts",
+    "residencyAudit() ||\n\t\t\tresolve(config.artifactPath).includes(\".release-evidence\"))",
+    "residencyAudit())",
+    "tools/load/distributed-scale.test.ts",
+    "refused grouped runs start no process and write no artifact",
+    "started a process"
+  ],
+  "5985": [
+    "tools/load/scale-residency.ts",
+    "\t\ts.scenario === undefined &&\n",
+    "",
+    "tools/load/scale-residency.test.ts",
+    "a grouped-datagram run cannot enter the calibration series",
+    "Expected: false"
+  ],
+  "5986": [
+    "tools/load/sign-cold-disposition.ts",
+    "if (\n\tartifact.summary?.scenario !== undefined ||\n\tartifact.summary?.datagramGroup !== undefined ||\n\tartifact.config?.datagramGroup !== undefined\n) {",
+    "if (false) {",
+    "tools/load/distributed-scale.test.ts",
+    "the cold disposition signer refuses either marker",
+    "\"signed\": true"
   ]
 }

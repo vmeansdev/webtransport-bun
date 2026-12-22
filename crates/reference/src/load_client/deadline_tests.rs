@@ -292,7 +292,14 @@ fn spacing_begins_at_completion_and_cancellation_accounts_remaining_slots_once()
         "spacing must begin at submission completion"
     );
     assert_eq!(reg.complete(), 1);
-    assert!(!lane.drive(&counters, || next));
+    // Late enough that a lane still running would count a late send.
+    let late = start + Duration::from_micros(4500);
+    assert!(!lane.drive(&counters, || late));
+    assert_eq!(
+        counters.late_sends.load(Ordering::Relaxed),
+        0,
+        "cancelled lane counted a late send"
+    );
     assert_eq!(counters.datagrams_sent.load(Ordering::Relaxed), 1);
     assert_eq!(counters.expired.load(Ordering::Relaxed), 4);
     assert_eq!(counters.skipped.load(Ordering::Relaxed), 4);
@@ -503,4 +510,179 @@ fn low_rate_stall_discards_past_slots_and_accounts_the_cutoff_once() {
     assert_eq!(reg.complete(), 1);
     assert_eq!(counters.skipped.load(Ordering::Acquire), 9);
     assert_eq!(counters.expired.load(Ordering::Acquire), 6);
+}
+
+/// A lane sending `burst` datagrams per slot at 200 a second for `window`.
+fn lane_at_200(
+    start: Instant,
+    burst: u64,
+    window: Duration,
+    counters: &Arc<Counters>,
+    send: impl FnMut(u64) -> bool + Send + 'static,
+) -> (Registration, Lane) {
+    let mut grid = schedule(start);
+    grid.index = 0;
+    grid.period_ns = 5_000_000 * burst;
+    grid.burst = burst;
+    let (tx, rx) = mpsc::sync_channel(1);
+    let reg = Clock(tx, 0, counters.clone())
+        .register_rate(grid, start, start + window, 200, send)
+        .unwrap();
+    let (_, lane) = rx.try_recv().unwrap().unwrap();
+    (reg, lane)
+}
+
+#[test]
+fn a_group_goes_out_in_one_slot_and_the_window_total_is_exact() {
+    let start = Instant::now();
+    let counters = Arc::new(Counters::default());
+    let (reg, mut lane) = lane_at_200(start, 12, Duration::from_secs(60), &counters, |_| true);
+    assert_eq!(lock(&reg.0).outstanding, 12_000);
+    for slot in 1..=1000 {
+        let at = lane.eligible;
+        assert_eq!(at, start + Duration::from_millis(60 * (slot - 1)));
+        assert_eq!(lane.drive(&counters, || at), slot < 1000);
+        assert_eq!(reg.sent(), 12 * slot, "sends per slot");
+    }
+    assert_eq!(reg.complete(), 12_000);
+    assert_eq!(counters.datagrams_sent.load(Ordering::Relaxed), 12_000);
+    assert_eq!(counters.skipped.load(Ordering::Relaxed), 0);
+    assert_eq!(counters.late_sends.load(Ordering::Relaxed), 0);
+}
+
+#[test]
+fn a_stall_skips_the_same_datagrams_grouped_or_not() {
+    let window = Duration::from_secs(60);
+    let run = |burst: u64, stall: Duration| {
+        let start = Instant::now();
+        let counters = Arc::new(Counters::default());
+        let (reg, mut lane) = lane_at_200(start, burst, window, &counters, |_| true);
+        let stalled = start + window / 2;
+        let mut at_stall = 0;
+        for _ in 0..12_000 {
+            let due = lane.eligible;
+            let late = due == stalled;
+            let at = if late { due + stall } else { due };
+            let more = lane.drive(&counters, || at);
+            if late {
+                at_stall = counters.skipped.load(Ordering::Relaxed);
+            }
+            if !more {
+                break;
+            }
+        }
+        let sent = reg.complete();
+        let skipped = counters.skipped.load(Ordering::Relaxed);
+        assert_eq!(sent + skipped, 12_000, "burst {burst} stall {stall:?}");
+        (at_stall, skipped)
+    };
+    for (ms, stale) in [
+        (1_000, 0),
+        (1_300, 260),
+        (2_000, 400),
+        (5_000, 1_000),
+        (10_000, 2_000),
+    ] {
+        let stall = Duration::from_millis(ms);
+        let (one, twelve) = (run(1, stall), run(12, stall));
+        assert_eq!(one, (stale, stale), "single stall {ms} ms");
+        assert!(
+            one.0.abs_diff(twelve.0) <= 12 && one.1.abs_diff(twelve.1) <= 12,
+            "stall {ms} ms: single {one:?} grouped {twelve:?}"
+        );
+    }
+}
+
+#[test]
+fn the_grouped_stale_cutoff_is_250_datagram_periods() {
+    for (lag_ns, skipped) in [(1_250_000_000, 0), (1_250_000_001, 240)] {
+        let start = Instant::now();
+        let counters = Arc::new(Counters::default());
+        let (reg, mut lane) = lane_at_200(start, 12, Duration::from_secs(60), &counters, |_| true);
+        assert!(lane.drive(&counters, || start + Duration::from_nanos(lag_ns)));
+        assert_eq!(reg.sent(), 12);
+        assert_eq!(
+            counters.skipped.load(Ordering::Relaxed),
+            skipped,
+            "grouped stale cutoff lag={lag_ns}"
+        );
+        assert_eq!(lane.schedule.index, 1 + skipped / 12);
+    }
+}
+
+#[test]
+fn a_failed_send_inside_a_group_uses_its_slot_but_not_its_sequence() {
+    let start = Instant::now();
+    let counters = Arc::new(Counters::default());
+    let (tx, sequences) = mpsc::channel();
+    let mut attempts = 0;
+    let (reg, mut lane) = lane_at_200(
+        start,
+        12,
+        Duration::from_millis(120),
+        &counters,
+        move |sequence| {
+            attempts += 1;
+            tx.send(sequence).unwrap();
+            attempts != 5
+        },
+    );
+    assert!(lane.drive(&counters, || start));
+    assert_eq!(lock(&reg.0).outstanding, 12);
+    assert_eq!(
+        sequences.try_iter().collect::<Vec<_>>(),
+        [0, 1, 2, 3, 4, 4, 5, 6, 7, 8, 9, 10]
+    );
+    let at = lane.eligible;
+    assert!(!lane.drive(&counters, || at));
+    assert_eq!(reg.complete(), 23);
+    assert_eq!(counters.datagrams_err.load(Ordering::Relaxed), 1);
+    assert_eq!(counters.skipped.load(Ordering::Relaxed), 0);
+}
+
+#[test]
+fn cancelling_between_groups_charges_the_remaining_datagrams_once() {
+    let start = Instant::now();
+    let counters = Arc::new(Counters::default());
+    let (reg, mut lane) = lane_at_200(start, 12, Duration::from_secs(3), &counters, |seq| {
+        assert!(seq < 12, "cancelled lane submitted another group");
+        true
+    });
+    assert!(lane.drive(&counters, || start));
+    let next = lane.eligible;
+    assert_eq!(reg.complete(), 12);
+    assert!(!lane.drive(&counters, || next));
+    assert_eq!(counters.datagrams_sent.load(Ordering::Relaxed), 12);
+    assert_eq!(counters.skipped.load(Ordering::Relaxed), 588);
+    assert_eq!(counters.expired.load(Ordering::Relaxed), 588);
+}
+
+#[test]
+fn a_partial_window_ends_with_a_partial_group() {
+    // 150 ms at 200/s is 30 datagrams: two whole groups and half of one.
+    let window = Duration::from_millis(150);
+    let start = Instant::now();
+    let counters = Arc::new(Counters::default());
+    let (reg, mut lane) = lane_at_200(start, 12, window, &counters, |_| true);
+    for (sent, more) in [(12, true), (24, true), (30, false)] {
+        let at = lane.eligible;
+        assert_eq!(lane.drive(&counters, || at), more);
+        assert_eq!(reg.sent(), sent);
+    }
+    assert_eq!(reg.complete(), 30);
+    assert_eq!(counters.skipped.load(Ordering::Relaxed), 0);
+
+    // A late lane skips whole slots, never more than what is left.
+    for (late_ms, skipped, sent) in [(60, 12, 18), (110, 18, 12)] {
+        let counters = Arc::new(Counters::default());
+        let (reg, mut lane) = lane_at_200(start, 12, window, &counters, |_| true);
+        let late = start + Duration::from_millis(late_ms);
+        if lane.drive(&counters, || late) {
+            let at = lane.eligible;
+            assert!(!lane.drive(&counters, || at));
+        }
+        assert_eq!(reg.complete(), sent, "{late_ms} ms late");
+        assert_eq!(counters.skipped.load(Ordering::Relaxed), skipped);
+        assert_eq!(counters.expired.load(Ordering::Relaxed), 0);
+    }
 }

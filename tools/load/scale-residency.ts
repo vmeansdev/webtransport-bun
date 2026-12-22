@@ -57,6 +57,8 @@ export function matchesProfile(a: Campaign): boolean {
 	const proof = s.sourceIdentityProof;
 	return (
 		!!artifactPath &&
+		config.datagramGroup === undefined &&
+		s.scenario === undefined &&
 		isDeepStrictEqual(config, fingerprint) &&
 		clientLaunches?.length === 10 &&
 		clientLaunches.every(

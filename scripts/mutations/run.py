@@ -146,7 +146,9 @@ from split_shards import SPLITS
 # the connect order and the deterministic wait siblings (5964-5969) open
 # rust-guide-35, the endpoint linger (5970-5972) opens rust-guide-36. The
 # early end of the draining state adds quinn-proto probes 5973-5978, which
-# open rust-guide-37.
+# open rust-guide-37. The grouped-datagram scenario adds load client probes
+# 5979-5981, which join rust-guide-ref-e, and harness probes 5982-5986, which
+# run in residency.
 def guide_suite(first, last, suite):
     return sorted(n for n, case in harness.CASES.items() if first <= n <= last and case[3] == suite)
 
@@ -217,6 +219,8 @@ def kind(number):
         return "rust-guide-35" if number <= 5969 else "rust-guide-36"
     if 5973 <= number <= 5978:
         return "rust-guide-37"
+    if 5979 <= number <= 5986:
+        return "rust-guide-ref-e" if number <= 5981 else "residency"
     if 5557 <= number <= 5563 or 5608 <= number <= 5611:
         return "repo-policy"
     for shard, ids in SPLITS.items():

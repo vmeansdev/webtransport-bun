@@ -77,6 +77,7 @@ struct Cli {
     arrival: ArrivalProfile,
     tick_hz: u64,
     latency_stamp: bool,
+    datagram_group: u64,
 }
 
 /// The stream timer's period is a whole number of nanoseconds.
@@ -99,6 +100,7 @@ fn parse_args(mut args: impl Iterator<Item = String>) -> Result<Cli, Box<dyn std
     let mut arrival = ArrivalProfile::Uniform;
     let mut tick_hz = DEFAULT_TICK_HZ;
     let mut latency_stamp = false;
+    let mut datagram_group = 1;
 
     while let Some(arg) = args.next() {
         match arg.as_str() {
@@ -165,6 +167,13 @@ fn parse_args(mut args: impl Iterator<Item = String>) -> Result<Cli, Box<dyn std
             "--arrival" => arrival = parse_arrival_profile(args.next().as_deref()),
             "--tick-hz" => tick_hz = parse_or_default("--tick-hz", args.next(), DEFAULT_TICK_HZ),
             "--latency-stamp" => latency_stamp = true,
+            "--datagram-group" => {
+                let group = args.next().ok_or("missing --datagram-group")?;
+                datagram_group = group.parse::<u64>()?;
+                if !(1..=64).contains(&datagram_group) {
+                    return Err("--datagram-group must be 1 to 64".into());
+                }
+            }
             other => return Err(format!("load-client: unknown flag {other}").into()),
         }
     }
@@ -179,7 +188,7 @@ fn parse_args(mut args: impl Iterator<Item = String>) -> Result<Cli, Box<dyn std
         return Err("--arrival tick needs --tick-hz > 0".into());
     }
 
-    Ok(Cli {
+    let cli = Cli {
         mode,
         url,
         sessions,
@@ -196,7 +205,11 @@ fn parse_args(mut args: impl Iterator<Item = String>) -> Result<Cli, Box<dyn std
         arrival,
         tick_hz,
         latency_stamp,
-    })
+        datagram_group,
+    };
+    let diagnostics = std::env::var_os("LOAD_SCHEDULE_DIAGNOSTICS").is_some();
+    check_datagram_group(&cli, diagnostics)?;
+    Ok(cli)
 }
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
@@ -217,6 +230,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         arrival,
         tick_hz,
         latency_stamp,
+        datagram_group,
     } = parse_args(std::env::args().skip(1))?;
 
     println!(
@@ -259,6 +273,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         arrival,
         tick_hz,
         latency_stamp,
+        datagram_group,
         budgets: ErrorBudgets {
             max_session_errors,
             max_datagram_errors,

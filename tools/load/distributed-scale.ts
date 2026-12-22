@@ -146,6 +146,8 @@ export type ScaleCampaignConfig = {
 	basePort: number;
 	datagramsPerSec: number;
 	streamsPerSec: number;
+	// Present only above 1, so an ungrouped run keeps its config and argv.
+	datagramGroup?: number;
 	workloadMode: ScaleWorkloadMode;
 	minDeliveryRatio: number;
 	minSuccessRate: number;
@@ -758,6 +760,8 @@ export type OverloadEvidence = {
 };
 
 export type RunSummary = {
+	scenario?: "grouped-datagrams";
+	datagramGroup?: number;
 	serverEndpoints?: { host: string; port: number }[];
 	/** Raw pre-close snapshots used to independently replay per-port latency. */
 	latencySnapshotsByPort?: {
@@ -2915,6 +2919,7 @@ async function runLoadClient(
 		rampMs?: number;
 		durationSec: number;
 		datagramsPerSec: number;
+		datagramGroup?: number;
 		streamsPerSec: number;
 		maxSessionErrors: number;
 		maxStreamErrors?: number;
@@ -2935,6 +2940,9 @@ async function runLoadClient(
 		...(options.rampMs ? ["--ramp-ms", String(options.rampMs)] : []),
 		"--datagrams-per-sec",
 		String(options.datagramsPerSec),
+		...(options.datagramGroup
+			? ["--datagram-group", String(options.datagramGroup)]
+			: []),
 		"--streams-per-sec",
 		String(options.streamsPerSec),
 		"--max-session-errors",
@@ -3776,6 +3784,7 @@ async function runOneCampaign(
 						rampMs,
 						durationSec: config.durationSec,
 						datagramsPerSec: config.datagramsPerSec,
+						datagramGroup: config.datagramGroup,
 						streamsPerSec: config.streamsPerSec,
 						maxSessionErrors: 0,
 						// A loose per-client ceiling so the client does not exit 1
@@ -4282,6 +4291,8 @@ export function h7Failures(
 		acknowledgedReviewRequested()
 	)
 		failures.push("invalid H7 workload");
+	if (c.datagramGroup !== undefined)
+		failures.push("H7 refuses grouped datagrams");
 	return failures;
 }
 
@@ -4292,6 +4303,16 @@ export async function runScaleCampaign(config: ScaleCampaignConfig) {
 	) {
 		throw new Error(
 			"LOAD_SCALE_ACK_REVIEW=1 is refused for artifacts under .release-evidence/: release evidence must never carry acknowledged review-required diagnostics",
+		);
+	}
+	if (
+		config.datagramGroup !== undefined &&
+		(process.env.LOAD_SCALE_H7_EVIDENCE === "1" ||
+			residencyAudit() ||
+			resolve(config.artifactPath).includes(".release-evidence"))
+	) {
+		throw new Error(
+			"LOAD_SCALE_DATAGRAM_GROUP is refused for H7 evidence, residency audits and artifacts under .release-evidence/: grouped datagrams are a diagnostic scenario",
 		);
 	}
 	let summary: RunSummary;
@@ -4362,6 +4383,10 @@ export async function runScaleCampaign(config: ScaleCampaignConfig) {
 			reviewRequired: ["campaign aborted before memory evidence"],
 		};
 	}
+	if (config.datagramGroup !== undefined) {
+		summary.scenario = "grouped-datagrams";
+		summary.datagramGroup = config.datagramGroup;
+	}
 	mkdirSync(dirname(config.artifactPath), { recursive: true });
 	writeFileSync(
 		config.artifactPath,
@@ -4420,12 +4445,18 @@ export function reportedSummary(summary: RunSummary) {
 /**
  * A summary is promotable only when it is fully green: any failure or any
  * unresolved review-required diagnostic blocks release-evidence promotion.
+ * A diagnostic scenario is never promotable.
  */
 export function isPromotable(summary: {
+	scenario?: string;
 	failures: string[];
 	reviewRequired: string[];
 }): boolean {
-	return summary.failures.length === 0 && summary.reviewRequired.length === 0;
+	return (
+		summary.scenario === undefined &&
+		summary.failures.length === 0 &&
+		summary.reviewRequired.length === 0
+	);
 }
 
 export function acknowledgedReviewRequested(): boolean {
@@ -4522,6 +4553,16 @@ export function buildArtifactDocument(
 	};
 }
 
+function datagramGroupFromEnv(): { datagramGroup?: number } {
+	const raw = process.env.LOAD_SCALE_DATAGRAM_GROUP;
+	if (raw === undefined || raw === "1") return {};
+	if (!/^[1-9]\d?$/.test(raw) || Number(raw) > 64)
+		throw new Error(
+			`LOAD_SCALE_DATAGRAM_GROUP must be an integer from 1 to 64, got ${JSON.stringify(raw)}`,
+		);
+	return { datagramGroup: Number(raw) };
+}
+
 export function configFromEnv(): ScaleCampaignConfig {
 	const launches: ClientLaunchConfig[] = (() => {
 		const raw = process.env.LOAD_SCALE_CLIENT_LAUNCHES_JSON?.trim();
@@ -4556,6 +4597,7 @@ export function configFromEnv(): ScaleCampaignConfig {
 		basePort: Number(process.env.LOAD_SCALE_BASE_PORT ?? "0"),
 		datagramsPerSec: Number(process.env.LOAD_SCALE_DATAGRAMS_PER_SEC ?? "200"),
 		streamsPerSec: Number(process.env.LOAD_SCALE_STREAMS_PER_SEC ?? "2"),
+		...datagramGroupFromEnv(),
 		workloadMode: (process.env.LOAD_SCALE_WORKLOAD_MODE ??
 			"probe") as ScaleWorkloadMode,
 		minDeliveryRatio: Number(
@@ -4614,6 +4656,10 @@ if (import.meta.main) {
 			console.log(JSON.stringify(summary, null, 2));
 			if (summary.failures.length > 0) {
 				process.exit(1);
+			}
+			if (summary.scenario) {
+				console.error("diagnostic scenario, not promotable");
+				process.exit(3);
 			}
 			if (!isPromotable(summary) && !acknowledgedReviewRequested()) {
 				console.error(

@@ -117,6 +117,66 @@ or any failed attempt. No numeric mixed-load limit is active. The first
 training campaign on `e9e0ae1a` missed the generator floor and exceeded
 1,024 MiB in independent RSS samples. Later trials cannot replace it.
 
+### Grouped datagrams (diagnostic)
+
+`LOAD_SCALE_DATAGRAM_GROUP=12` runs the distributed scale workload with each
+session submitting 12 datagrams back to back every 60 ms, not one every 5 ms.
+Sessions stay phase-staggered per client process. The scenario is not release
+evidence and does not replace `scale-10k-multisource`. The summary carries
+`scenario: "grouped-datagrams"` and `datagramGroup`, `promotable` is always
+false, and a run with no failures prints `diagnostic scenario, not promotable`
+and exits 3, also with `LOAD_SCALE_ACK_REVIEW=1`. The harness refuses to start
+it with H7 evidence, with a residency audit or with an artifact path under
+`.release-evidence/`. Thresholds are evaluated unchanged and reported.
+
+First record the packet counters of the interface that carries the campaign,
+on the server and on every client host. Start before the campaign and stop
+with Ctrl-C after it exits:
+
+```bash
+NIC=eth1
+while :; do
+  echo "$(date +%s) $NIC $(cat /sys/class/net/$NIC/statistics/rx_packets) $(cat /sys/class/net/$NIC/statistics/tx_packets)"
+  sleep 1
+done > "packets-$(hostname)-$NIC.txt"
+```
+
+Each line holds the time in seconds, the interface, and its received and sent
+packet totals. Then run the campaign with the client launches and target host
+of the ungrouped physical campaign:
+
+```bash
+LOAD_SCALE_DATAGRAM_GROUP=12 \
+LOAD_SCALE_ARTIFACT_OUT=grouped-datagrams-artifact.json \
+LOAD_SCALE_CLIENT_TARGET_HOST="$SERVER_ADDRESS" \
+LOAD_SCALE_CLIENT_LAUNCHES_JSON="$CLIENT_LAUNCHES" \
+bun tools/load/distributed-scale.ts
+```
+
+Keep the counter files beside the artifact as its companion packing evidence.
+The derived value is the datagrams received by the servers
+(`summary.serverDatagramsReceived` in the artifact) divided by the packets sent
+by the client hosts over the whole run (last minus first sent total, summed
+over the client hosts). Label it "all traffic; a lower bound on packing; also
+falls when datagrams are lost". Submitted counts from the transcripts are never
+the numerator: they include datagrams that were queued or evicted and never
+sent. Loopback values are not wire packing (offload merges packets).
+
+Even perfect packing may miss delivery on a DigitalOcean c-32. It receives at
+most about 166,667 packets/s, and 10,000 sessions at 200 datagrams/s need 12.0
+datagrams per packet with nothing left for the roughly 31,900 packets/s of
+stream traffic and ACKs. Reserving those takes 14.1 to 14.8 per packet. Such a
+miss says nothing about the server.
+
+Relative to its session's own start, the first datagram of a group is sent no
+later than in the gate. Sessions start up to about 55 ms later, because they
+spread over one 60 ms slot instead of 5 ms, and arrivals are burstier. Sender-
+side waiting, up to about 55 ms for data produced evenly, is not measured.
+Datagram p99 covers setup echoes only. The client's late count is in 60 ms
+slots and `maxSubmitNs` covers 12 sends, so neither compares with the gate. The
+gate's client is a rebuilt binary with the same command and the same send
+schedule, not the same bytes.
+
 ### Interop
 - `cd tools/interop && bun run playwright test` — Chromium WebTransport client connects to addon server: session establishment with cert hash pinning, datagram round-trip, bidi stream echo. P3.3: reconnect storms, mixed stream/datagram concurrency, close/reset semantics; `INTEROP_EVIDENCE=1` produces `interop-evidence.json` for per-release artifacts.
 
@@ -473,7 +533,7 @@ cannot split a result line. A diagnostic must follow a panic in either stream,
 or libtest's note that a `should_panic` test returned. The fixture shard
 requires the repository WASM build prerequisites. Timeouts fail the run.
 
-The manifest in `scripts/mutations/targets.py` selects 2770 probes from the
+The manifest in `scripts/mutations/targets.py` selects 2778 probes from the
 release audit. The JSON Lines ledger records the commit, ID, test, source
 file, three phase results and disposition. The adjacent logs and activation
 traces include subprocess results. Rust test identity and outcome come from
@@ -771,6 +831,7 @@ failure fails the suite.
 | 5964–5969 | Order and wait facts without real-time deadlines (the rust-guide-35 job): an invalid `serverName` is refused before the trust store is read (5964); each admitted step of a long write restarts its deadline (5965), and a write that times out at the gate counts its timeout (5966) and its wait (5967); a datagram send that times out gives back its waiting bytes (5968), and waiting bytes stay within the session budget (5969). |
 | 5970–5972 | A closed server's endpoint linger (the rust-guide-36 job): it outlasts the time `close()` waits (5970), `close()` does not wait for it (5971), and the cut does end a driver whose slow peer is still in its closing period (5972). |
 | 5973–5978 | Early end of a drained connection (the rust-guide-37 job): an established connection whose peer closed is dropped after 1 s (5973), one still in its handshake is not, so late Initials open no second connection (5974), nor is one whose peer has not confirmed the close (5975); the bound never extends the closing period (5976) and is not zero (5977); and a close in the first packet starts the closing period (5978). |
+| 5979–5986 | Grouped-datagram scenario (the rust-guide-ref-e and residency jobs): a stall skips the same datagrams at group 12 as at 1 (5979), the stale cutoff stays 250 datagram periods, not slots (5980), and a grouped run whose load clock never started is an error (5981); overload clients never carry the group flag (5982); and a grouped run is not promotable (5983), is refused under `.release-evidence/` before any process starts (5984), and cannot enter the residency calibration (5985) or receive a signed disposition (5986). |
 | 2003 | An extra bound UDP socket must fail the client cleanup census while stream handles remain referenced. |
 | 1941–1948 | Detect prohibited HTTP/3 frames on both CONNECT directions, including read-boundary promotion. |
 | 1949–1955 | Check steering capability, exact stream deadline, wake transfer and causal loss during blocked writes. |
@@ -825,7 +886,7 @@ returns `None`. Falling through reaches the next `!st.sid_read` check with
 no intervening write and returns the same value. Inverting `!finished`
 therefore changes neither state nor result. The runner requires both inputs
 in each phase and invalidates this proof when the source file changes.
-The combined expected result is 2769 detected mutations and this one equivalent case.
+The combined expected result is 2777 detected mutations and this one equivalent case.
 This focused suite supplements the broader audit inventory.
 
 ### Warmup traffic and latency evidence

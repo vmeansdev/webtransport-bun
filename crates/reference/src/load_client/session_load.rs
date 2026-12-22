@@ -92,6 +92,32 @@ pub(super) struct DirectStart<'a, 'd> {
     pub(super) start: Instant,
 }
 
+impl deadline::Clock {
+    fn start_session(
+        self,
+        schedule: DatagramSchedule,
+        start: Instant,
+        end: Instant,
+        rate: u64,
+        sender: wtransport::Connection,
+        token: Option<String>,
+    ) -> Option<deadline::Registration> {
+        // One buffer for the session's datagrams: this runs on the load clock's
+        // thread once per datagram.
+        let mut payload = String::new();
+        self.register_rate(schedule, start, end, rate, move |sequence| {
+            let bytes = match &token {
+                Some(id) => text_payload(&mut payload, format_args!("{id}:{sequence}")),
+                None => text_payload(
+                    &mut payload,
+                    format_args!("load:datagram:{}", next_probe_id()),
+                ),
+            };
+            sender.send_datagram(bytes).is_ok()
+        })
+    }
+}
+
 pub(super) fn start_direct(
     args: DirectStart<'_, '_>,
 ) -> Result<Option<deadline::Registration>, SessionEnded> {
@@ -133,14 +159,18 @@ pub(super) fn start_direct(
 
 pub(super) fn start_driver(
     counters: &Arc<Counters>,
-    sessions: usize,
-    arrival: ArrivalProfile,
-    stamped: bool,
-    payload: usize,
-    rate: u64,
-    streams: u64,
+    options: &RunOptions<'_>,
 ) -> std::io::Result<Option<deadline::Driver>> {
-    (counters.diagnostics.is_none() && deadline::eligible(arrival, stamped, payload, rate, streams))
-        .then(|| deadline::Driver::start(sessions, counters.clone()))
+    let clocked = options.mode == ClientMode::Load
+        && counters.diagnostics.is_none()
+        && deadline::eligible(
+            options.arrival,
+            options.latency_stamp,
+            options.payload_bytes,
+            options.datagrams_per_sec,
+            options.streams_per_sec,
+        );
+    clocked
+        .then(|| deadline::Driver::start(options.num_sessions, counters.clone()))
         .transpose()
 }

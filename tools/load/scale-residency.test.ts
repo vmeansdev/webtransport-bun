@@ -310,6 +310,20 @@ test("reject mislabeled workloads, source identities and allocator controls", ()
 	a.summary.sourceIdentityProof.identities[0] = "127.0.0.1";
 	expect(matchesProfile(a)).toBe(false);
 });
+test("a grouped-datagram run cannot enter the calibration series", () => {
+	const configured = fixture();
+	configured.config.datagramGroup = 12;
+	const marked = fixture();
+	marked.summary.scenario = "grouped-datagrams";
+	expect(matchesProfile(fixture())).toBe(true);
+	for (const a of [configured, marked]) {
+		expect(matchesProfile(a)).toBe(false);
+		expect(workloadFailures(a)).toEqual(["profile"]);
+		expect(() => proposal([a, fixture(2), fixture(3)])).toThrow(
+			"three independent passing campaigns",
+		);
+	}
+});
 test("hard failures cannot be erased by reporting an empty failure list", () => {
 	const a = fixture(),
 		s = a.summary;

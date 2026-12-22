@@ -1,10 +1,18 @@
 import { afterEach, describe, expect, spyOn, test } from "bun:test";
+import { spawnSync } from "node:child_process";
 import { EventEmitter } from "node:events";
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import {
+	existsSync,
+	mkdirSync,
+	mkdtempSync,
+	readFileSync,
+	rmSync,
+	writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { PassThrough } from "node:stream";
-import { pathToFileURL } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 import {
 	__TESTING__,
 	connect,
@@ -28,6 +36,7 @@ import {
 	closeCampaignServer,
 	coldResidencyDeltaCapMb,
 	coldStartDiagnosticThreshold,
+	configFromEnv,
 	diffWorkloadEvidence,
 	drainSessionStreamsBeforeDeadline,
 	echoProbeAndDrain,
@@ -98,10 +107,7 @@ const ZERO_GAUGES: FinalGauges = {
 	limitExceededCount: 0,
 };
 
-// Exercise the real control flow, including nested callbacks and finally.
-// Give copied declarations lexical test doubles in a temporary module. The
-// production module never accepts a test switch or a dependency override.
-async function campaignFixture() {
+async function scaleSource() {
 	const ts = await import("typescript");
 	const file = new URL("./distributed-scale.ts", import.meta.url);
 	const text = readFileSync(file, "utf8");
@@ -118,13 +124,21 @@ async function campaignFixture() {
 		if (!fn) throw new Error("missing campaign declaration " + name);
 		return fn.getText(tree).replace(/^export /, "");
 	};
-	const dir = mkdtempSync(join(tmpdir(), "scale-wiring-"));
-	TEMP_ROOTS.push(dir);
-	const path = join(dir, "campaign.ts");
 	const moduleText = text.replace(
 		/from "(\.\.?\/[^"]+)"/g,
 		(_, spec) => "from " + JSON.stringify(new URL(spec, file).href),
 	);
+	return { declaration, moduleText };
+}
+
+// Exercise the real control flow, including nested callbacks and finally.
+// Give copied declarations lexical test doubles in a temporary module. The
+// production module never accepts a test switch or a dependency override.
+async function campaignFixture() {
+	const { declaration, moduleText } = await scaleSource();
+	const dir = mkdtempSync(join(tmpdir(), "scale-wiring-"));
+	TEMP_ROOTS.push(dir);
+	const path = join(dir, "campaign.ts");
 	writeFileSync(
 		path,
 		moduleText +
@@ -148,6 +162,16 @@ async function campaignFixture() {
             ${declaration("runOneCampaign")}
             return runOneCampaign;
         }
+        export function launches({Bun, crypto, ensureClientBinary, generateLocalhostCert, createServer,
+            runCommandWithBoundedOutput, checkPrimary, sampleComparatorMemory, getMemorySample,
+            closeCampaignServer, runProbeStreamHandlers, echoProbeAndDrain,
+            drainSessionStreamsBeforeDeadline, drainSessionDatagramsBeforeDeadline}) {
+            ${declaration("runLoadClient")}
+            ${declaration("warmNativeServerForRssBaseline")}
+            ${declaration("runOverloadPhase")}
+            ${declaration("runOneCampaign")}
+            return runOneCampaign;
+        }
         export function isolatedPipes(spawn, reapPipeHolders) {
             const terminateProcessTree = () => { throw new Error("unexpected simulated process termination"); };
             ${declaration("runCommandWithBoundedOutput")}
@@ -166,6 +190,9 @@ async function campaignFixture() {
 			runtime: object,
 		): Promise<object>;
 		campaign(
+			mocks: object,
+		): (config: ScaleCampaignConfig) => Promise<RunSummary>;
+		launches(
 			mocks: object,
 		): (config: ScaleCampaignConfig) => Promise<RunSummary>;
 		isolatedPipes(
@@ -1948,6 +1975,9 @@ describe("Task 14 distributed scale evidence", () => {
 		expect(
 			h7Failures(c, source, { ...settings, batchSize: 32 }, sha),
 		).toContain("H7 requires default delivery with batch 64");
+		expect(
+			h7Failures({ ...c, datagramGroup: 12 }, source, settings, sha),
+		).toEqual(["H7 refuses grouped datagrams"]);
 	});
 	test("requires delivery-sensitive drain-all ratios", () => {
 		const input = {
@@ -2619,6 +2649,13 @@ describe("release promotion gating", () => {
 			false,
 		);
 		expect(isPromotable({ failures: [], reviewRequired: [] })).toBe(true);
+		expect(
+			isPromotable({
+				scenario: "grouped-datagrams",
+				failures: [],
+				reviewRequired: [],
+			}),
+		).toBe(false);
 	});
 
 	test("artifact document embeds promotable=false for review-required summaries", () => {
@@ -2739,6 +2776,364 @@ test("EOF before a probe cannot create delivery or echo credit", async () => {
 		(n) => seen.push(n),
 	);
 	expect(seen).toEqual([]);
+});
+
+async function withDatagramGroup<T>(
+	value: string | undefined,
+	run: () => T | Promise<T>,
+): Promise<T> {
+	const previous = process.env.LOAD_SCALE_DATAGRAM_GROUP;
+	const set = (v: string | undefined) => {
+		if (v === undefined) delete process.env.LOAD_SCALE_DATAGRAM_GROUP;
+		else process.env.LOAD_SCALE_DATAGRAM_GROUP = v;
+	};
+	set(value);
+	try {
+		return await run();
+	} finally {
+		set(previous);
+	}
+}
+
+function runScript(
+	path: string,
+	args: string[],
+	env: Record<string, string>,
+	cwd = fileURLToPath(new URL("../..", import.meta.url)),
+) {
+	const inherited = Object.fromEntries(
+		Object.entries(process.env).filter(([k]) => !k.startsWith("LOAD_SCALE_")),
+	);
+	return spawnSync(process.execPath, [path, ...args], {
+		cwd,
+		env: { ...inherited, ...env },
+		encoding: "utf8",
+		timeout: 20_000,
+	});
+}
+
+describe("grouped-datagrams scenario", () => {
+	test("the group size is absent at 1 and strict everywhere else", async () => {
+		const unset = await withDatagramGroup(undefined, configFromEnv);
+		expect(unset).not.toHaveProperty("datagramGroup");
+		const one = await withDatagramGroup("1", configFromEnv);
+		expect(JSON.stringify(one)).toBe(JSON.stringify(unset));
+		for (const n of [2, 12, 64])
+			expect(await withDatagramGroup(String(n), configFromEnv)).toEqual({
+				...unset,
+				datagramGroup: n,
+			});
+		for (const bad of [
+			"",
+			"0",
+			"65",
+			"100",
+			"-1",
+			"+12",
+			"012",
+			" 12",
+			"12.0",
+			"1e1",
+			"twelve",
+		])
+			await expect(
+				withDatagramGroup(bad, configFromEnv),
+				JSON.stringify(bad),
+			).rejects.toThrow("LOAD_SCALE_DATAGRAM_GROUP must be an integer");
+	});
+
+	test("only the primary clients receive the group flag", async () => {
+		const fixture = await campaignFixture();
+		for (const value of [undefined, "1", "12"]) {
+			const commands: string[][] = [];
+			let live = false;
+			let admit: () => void;
+			const memory = {
+				rssMb: 10,
+				heapUsedMb: 1,
+				externalMb: 1,
+				arrayBuffersMb: 0,
+			};
+			const run = fixture.launches({
+				crypto: { randomUUID: () => "fixture" },
+				Bun: {
+					sleep: () => new Promise<void>((resolve) => setImmediate(resolve)),
+				},
+				generateLocalhostCert: () => ({ cleanup() {} }),
+				ensureClientBinary: async () => "controlled-client",
+				getMemorySample: () => memory,
+				sampleComparatorMemory: async () => memory,
+				createServer: ({
+					onSession,
+				}: {
+					onSession: (session: unknown) => void;
+				}) => {
+					admit = () => onSession({ peer: { ip: "192.0.2.77" }, close() {} });
+					return {
+						address: { port: 4433 },
+						metricsSnapshot: () => ({
+							...ZERO_GAUGES,
+							sessionsActive: live ? 4 : 0,
+							streamTasksActive: live ? 20 : 0,
+						}),
+						close: async () => {},
+					};
+				},
+				checkPrimary: () => {},
+				runCommandWithBoundedOutput: async (command: string[]) => {
+					commands.push(command);
+					const n = command[command.indexOf("--sessions") + 1]!;
+					live = n === "4" || live;
+					admit();
+					return {
+						...validConfigClientSummary(),
+						stdout: `sessions ok=${n} err=0\ndatagrams sent=1 err=0\nstreams opened=1 err=0\n`,
+					};
+				},
+				drainSessionDatagramsBeforeDeadline: async (
+					_: unknown,
+					_deadline: number,
+					count: (n: number) => void,
+				) => count(1),
+				drainSessionStreamsBeforeDeadline: async (
+					_: unknown,
+					_deadline: number,
+					count: () => void,
+				) => count(),
+				echoProbeAndDrain: async () => {},
+				runProbeStreamHandlers: async () => {},
+				closeCampaignServer: async () => ({}),
+			});
+			const config = {
+				...(await withDatagramGroup(value, configFromEnv)),
+				...validConfig(),
+				overloadSessionsPerServer: 3,
+			};
+			await awaitWithTimeout("captured launches", run(config), 5000);
+			const { datagramsPerSec, streamsPerSec } = warmupWorkloadPerServer();
+			const argv = (
+				sessions: number,
+				duration: number,
+				datagrams: number,
+				streams: number,
+				sessionErrors: number,
+				group: string[],
+				tail: string[],
+			) => [
+				"controlled-client",
+				"--url",
+				"https://127.0.0.1:4433",
+				"--sessions",
+				String(sessions),
+				"--duration",
+				String(duration),
+				"--datagrams-per-sec",
+				String(datagrams),
+				...group,
+				"--streams-per-sec",
+				String(streams),
+				"--max-session-errors",
+				String(sessionErrors),
+				"--max-datagram-errors",
+				"0",
+				"--max-stream-errors",
+				"0",
+				...tail,
+			];
+			const group = value === "12" ? ["--datagram-group", "12"] : [];
+			expect(commands, `warmup, primary, overload at ${value}`).toEqual([
+				argv(
+					warmupSessionsPerServer(),
+					1,
+					datagramsPerSec,
+					streamsPerSec,
+					0,
+					[],
+					["--skip-probes"],
+				),
+				argv(4, 2, 10, 1, 0, group, []),
+				argv(3, 1, 0, 0, 3, [], ["--skip-probes"]),
+			]);
+		}
+	}, 15000);
+
+	test("a clean grouped run is marked, not promotable and exits 3", async () => {
+		const { declaration, moduleText } = await scaleSource();
+		const dir = mkdtempSync(join(tmpdir(), "scale-grouped-"));
+		TEMP_ROOTS.push(dir);
+		const script = join(dir, "campaign.ts");
+		const original = declaration("runOneCampaign");
+		expect(moduleText).toContain(original);
+		writeFileSync(
+			script,
+			moduleText.replace(
+				original,
+				() => `async function runOneCampaign() {
+					const outcome = JSON.parse(process.env.CONTROLLED_OUTCOME);
+					if (outcome.abort) throw new Error(outcome.abort);
+					return outcome;
+				}`,
+			),
+		);
+		let runs = 0;
+		const run = (group: string | null, outcome: object, ack = false) => {
+			const out = join(dir, `artifact-${runs++}.json`);
+			const child = runScript(script, [], {
+				LOAD_SCALE_ARTIFACT_OUT: out,
+				CONTROLLED_OUTCOME: JSON.stringify(outcome),
+				...(group ? { LOAD_SCALE_DATAGRAM_GROUP: group } : {}),
+				...(ack ? { LOAD_SCALE_ACK_REVIEW: "1" } : {}),
+			});
+			const { createdAt, ...artifact } = JSON.parse(readFileSync(out, "utf8"));
+			artifact.config.artifactPath = "";
+			return { status: child.status, stderr: child.stderr, artifact };
+		};
+		const clean = {
+			clientSummaries: [validConfigClientSummary()],
+			failures: [],
+			reviewRequired: [],
+		};
+		const marker = { scenario: "grouped-datagrams", datagramGroup: 12 };
+
+		const unset = run(null, clean);
+		const one = run("1", clean);
+		expect(unset.status).toBe(0);
+		expect(unset.artifact.promotable).toBe(true);
+		expect(unset.artifact.summary).toEqual(clean);
+		expect(unset.artifact.config).not.toHaveProperty("datagramGroup");
+		expect(one).toEqual(unset);
+
+		for (const ack of [false, true]) {
+			const grouped = run("12", clean, ack);
+			expect(grouped.status, `ACK=${ack}`).toBe(3);
+			expect(grouped.stderr).toContain("diagnostic scenario, not promotable");
+			expect(grouped.artifact.promotable).toBe(false);
+			expect(grouped.artifact.config.datagramGroup).toBe(12);
+			expect(grouped.artifact.summary).toEqual({ ...clean, ...marker });
+		}
+		const review = { ...clean, reviewRequired: ["cold-start review"] };
+		expect(run("12", review, true).status).toBe(3);
+
+		const failed = run("12", { ...clean, failures: ["missed delivery"] });
+		expect(failed.status).toBe(1);
+		expect(failed.artifact.summary).toMatchObject(marker);
+		const aborted = run("12", { abort: "controlled abort" });
+		expect(aborted.status).toBe(1);
+		expect(aborted.artifact.summary).toMatchObject({
+			...marker,
+			failures: ["controlled abort", "incomplete primary client statistics"],
+		});
+	}, 60000);
+
+	test.skipIf(process.platform === "win32")(
+		"refused grouped runs start no process and write no artifact",
+		() => {
+			const root = mkdtempSync(join(tmpdir(), "scale-refused-"));
+			TEMP_ROOTS.push(root);
+			const evidence = join(root, ".release-evidence");
+			const bin = join(root, "bin");
+			const log = join(root, "started.log");
+			mkdirSync(evidence);
+			mkdirSync(bin);
+			for (const name of ["git", "rustc", "cargo", "openssl", "client"])
+				writeFileSync(
+					join(bin, name),
+					`#!/bin/sh\necho ${name} >> '${log}'\nexit 1\n`,
+					{ mode: 0o755 },
+				);
+			const script = fileURLToPath(
+				new URL("./distributed-scale.ts", import.meta.url),
+			);
+			const run = (
+				env: Record<string, string>,
+				out = join(root, "out.json"),
+				cwd = root,
+			) =>
+				runScript(
+					script,
+					[],
+					{
+						PATH: bin,
+						LOAD_SCALE_CLIENT_BIN: join(bin, "client"),
+						LOAD_SCALE_ARTIFACT_OUT: out,
+						...env,
+					},
+					cwd,
+				);
+			const group = { LOAD_SCALE_DATAGRAM_GROUP: "12" };
+			const refusal = "LOAD_SCALE_DATAGRAM_GROUP is refused";
+			for (const [name, child, message] of [
+				["H7", run({ ...group, LOAD_SCALE_H7_EVIDENCE: "1" }), refusal],
+				[
+					"residency",
+					run({ ...group, LOAD_SCALE_RESIDENCY_AUDIT: "1" }),
+					refusal,
+				],
+				["evidence", run(group, join(evidence, "out.json")), refusal],
+				["relative evidence", run(group, "out.json", evidence), refusal],
+				[
+					"bad value",
+					run({ LOAD_SCALE_DATAGRAM_GROUP: "65" }),
+					"LOAD_SCALE_DATAGRAM_GROUP must be an integer",
+				],
+			] as const) {
+				expect(child.status, name).toBe(1);
+				expect(child.stderr, name).toContain(message);
+				expect(existsSync(log), `${name} started a process`).toBe(false);
+				expect(existsSync(join(root, "out.json")), name).toBe(false);
+				expect(existsSync(join(evidence, "out.json")), name).toBe(false);
+			}
+			// The same H7 run without a group gets far enough to ask git.
+			expect(run({ LOAD_SCALE_H7_EVIDENCE: "1" }).status).toBe(1);
+			expect(readFileSync(log, "utf8")).toContain("git");
+			expect(existsSync(join(root, "out.json"))).toBe(true);
+		},
+		60000,
+	);
+
+	test("the cold disposition signer refuses either marker", () => {
+		const dir = mkdtempSync(join(tmpdir(), "scale-signer-"));
+		TEMP_ROOTS.push(dir);
+		const script = fileURLToPath(
+			new URL("./sign-cold-disposition.ts", import.meta.url),
+		);
+		const sign = (name: string, config: object, marker: object) => {
+			const path = join(dir, `${name}.json`);
+			writeFileSync(
+				path,
+				JSON.stringify({
+					promotable: false,
+					config,
+					summary: {
+						...marker,
+						failures: [],
+						reviewRequired: ["cold-start review"],
+						memory: { coldStartDiagnostic: { status: "review-required" } },
+					},
+				}),
+			);
+			const child = runScript(
+				script,
+				[path, "--reviewer", "test", "--reason", "test"],
+				{},
+			);
+			return {
+				status: child.status,
+				stderr: child.stderr,
+				signed: existsSync(`${path}.disposition.json`),
+			};
+		};
+		expect(sign("gate", {}, {})).toMatchObject({ status: 0, signed: true });
+		for (const [name, config, marker] of [
+			["config", { datagramGroup: 12 }, {}],
+			["scenario", {}, { scenario: "grouped-datagrams" }],
+			["group", {}, { datagramGroup: 12 }],
+		] as const) {
+			const refused = sign(name, config, marker);
+			expect(refused, name).toMatchObject({ status: 1, signed: false });
+			expect(refused.stderr, name).toContain("diagnostic scenario");
+		}
+	}, 60000);
 });
 
 describe("workload drain barrier", () => {

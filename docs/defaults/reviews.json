@@ -76,8 +76,8 @@
   },
   "file/crates/reference/src/load_client/deadline_tests.rs": {
     "decision": "no-default",
-    "digest": "4c4da92ba1e9d8a7cf7b18421672ce9f963e7d3754cdf28e72f4ba67c02942cb",
-    "reason": "Deterministic readiness and expiry controls. Reference generator only. No shipped setting changes."
+    "digest": "7ff3459c4d115be4888b523da2b3e387280338405fb7bb362e194d34f0336419",
+    "reason": "Test grouped slots, the 250 datagram-period stale cutoff and that a cancelled lane counts no late send. Existing expectations are unchanged."
   },
   "file/crates/reference/src/load_client/join_tests.rs": {
     "decision": "no-default",
@@ -86,18 +86,18 @@
   },
   "file/crates/reference/src/load_client/pacing.rs": {
     "decision": "no-default",
-    "digest": "fb57608e4171e2431dd6bad85d568a02d03ab06999e3fd986627101802a1cc86",
-    "reason": "Keep the successful reader slot limit alongside timer eligibility logic without changing quota or deadlines.; phase 6 edition 2024 — 33de5328 Reformat reference and adversary under rustfmt style edition 2024. No shipped default is added or changed."
+    "digest": "002aac7db37ab1b8969427eec78c3326ac098048f382acb1a88a2f41d13a9e38",
+    "reason": "The arrival grid returns one slot per group above group 1 and the previous grid otherwise. Reference generator only. No shipped setting changes."
   },
   "file/crates/reference/src/load_client/run.rs": {
     "decision": "no-default",
-    "digest": "7c2dadbc877ed21e82745e01a563ca67c62c2fbf109c7aab40bfb0ed90674159",
-    "reason": "Write the opt-in close outcome file once all producers have joined. Reference generator only. No shipped setting changes."
+    "digest": "f7f73c8174d8c1c889401b515b62586444636feb31b7cc6b1c3f1fac6addca52",
+    "reason": "Start the load clock before the mode match and end a grouped run that has none; the opt-in close outcome file is still written once all producers have joined. Reference generator only. No shipped setting changes."
   },
   "file/crates/reference/src/load_client_tests.rs": {
     "decision": "no-default",
-    "digest": "3f68dc7fd4a616a52ff7678f36b8d4cf25d479be55ff9ade5859b627106f6e56",
-    "reason": "The idle and soak test sessions provide their own eight-second fixture deadline independently of campaign timing."
+    "digest": "8dacb8b99610459175fa17ab5444cbf80f55ec3bc697b4a809ad940a8a7fb6cf",
+    "reason": "Cover every datagram group refusal and a grouped run without a load clock; the values are test arguments. Reference generator only. No shipped setting changes."
   },
   "file/crates/reference/src/main.rs": {
     "decision": "no-default",
@@ -126,13 +126,13 @@
   },
   "file/tools/load/distributed-scale.test.ts": {
     "decision": "no-default",
-    "digest": "db1ed7346565aa20025044a1142d860b8a3def8b46e2a191588197f8363d1eaa",
-    "reason": "Exercise late errors, per-port additions, nested reader changes, unresolved producer counts and clean snapshots while preserving workload and timing defaults."
+    "digest": "d75456c9ca3325a534c80d2840682aa1054cf98d35209efe395089b35628759b",
+    "reason": "Cover the grouped-datagram scenario: strict parsing, captured client arguments, marker, exit code, refusals and signer. The values are fixtures; workload and timing defaults are preserved."
   },
   "file/tools/load/distributed-scale.ts": {
     "decision": "no-default",
-    "digest": "8988b2b40ca207f3618079a5124b70eed5f355327c3342fc9df4af713d3b550b",
-    "reason": "Grade and serialize the same workload evidence at the current drain deadline. Keep independently copied late totals as failure diagnostics so late delivery cannot inflate throughput."
+    "digest": "eddae057c5d15890bd2d350f8a5fb22d94023089b2f9e203e25d04fd510df700",
+    "reason": "Add the opt-in LOAD_SCALE_DATAGRAM_GROUP diagnostic scenario, which is never promotable. Unset or 1 leaves the configuration, client arguments, thresholds and artifact unchanged."
   },
   "file/tools/load/latency-instrumentation.test.ts": {
     "decision": "no-default",
@@ -181,13 +181,18 @@
   },
   "file/tools/load/scale-residency.test.ts": {
     "decision": "no-default",
-    "digest": "07ad95eef44c19c8ae09e7128258cf1fdeb7c5d5b6b9311b93171ace4f5ae743",
-    "reason": "tools/load/scale-residency.test.ts: Qualify only Bun 1.5 evidence with the same memory, traffic and recovery thresholds."
+    "digest": "3ceb2187cd29214c6ccb82e3d692ec4b38b9ddb8460ab879b82bf03942f9e0e4",
+    "reason": "Require the residency profile to reject a grouped configuration and a grouped summary marker. The configuration case is also covered by the exact fingerprint comparison. The memory, traffic and recovery thresholds are unchanged."
   },
   "file/tools/load/scale-residency.ts": {
     "decision": "no-default",
-    "digest": "2dd598bbb31edaac8e3e30617d24702eb2fbfdf2a99101c352d7281e8e462c50",
-    "reason": "tools/load/scale-residency.ts: Qualify only Bun 1.5 evidence with the same memory, traffic and recovery thresholds."
+    "digest": "f1da9cf7ee437d8fdd4e4963466f35839d98a7838e80ca7ea5dffcd705616f12",
+    "reason": "Reject grouped-datagram campaigns from the residency profile by configuration and by summary marker. The memory, traffic and recovery thresholds are unchanged."
+  },
+  "file/tools/load/sign-cold-disposition.ts": {
+    "decision": "no-default",
+    "digest": "a78a7b80c75feea5a6aab5b27dd294e2a7de49566efbabe1e3b77d5442ec9c79",
+    "reason": "Refuse to sign a cold-start disposition for a grouped-datagram artifact. The tool has no setting for it and other artifacts are signed as before."
   },
   "file/crates/reference/src/g6_protocol.rs": {
     "decision": "no-default",
@@ -271,8 +276,8 @@
   },
   "file/crates/reference/src/load_client/deadline.rs": {
     "decision": "no-default",
-    "digest": "1eaf12ad94a457166968e07b8dd0996b60a8eac0b531912e63eb30c59b05c344",
-    "reason": "Bounded low-rate dispatch skips stale periods. Reference generator only. No shipped setting changes."
+    "digest": "81b094ae8dd05ce20769c9dce0ea13ec7fb07ea30f0edc434fbeccdc89c1aed7",
+    "reason": "Send a whole group per slot and count skips in datagrams; the stale cutoff stays 250 datagram periods and group 1 keeps its arithmetic. Reference generator only. No shipped setting changes."
   },
   "file/crates/wasm/src/endpoint/classify.rs": {
     "decision": "no-default",
@@ -866,8 +871,8 @@
   },
   "file/crates/reference/src/load_client.rs": {
     "decision": "no-default",
-    "digest": "539fd449f9c70217710488af44fa4459e38f51ec7e684d51f7d9ef728ecccc70",
-    "reason": "Declare the module that ends load sessions and counts how each close was observed. Reference generator only. No shipped setting changes."
+    "digest": "8d2ba89815102f2eb412198e1929572d7fae62e6be8fbdb3aa615b8631c8237d",
+    "reason": "Parse --datagram-group, 1 to 64 and 1 unless given, which keeps the ungrouped send schedule. Reference generator only. No shipped setting changes."
   },
   "file/crates/reference/src/load_client/stream_timer.rs": {
     "decision": "no-default",
@@ -1021,8 +1026,8 @@
   },
   "file/crates/reference/src/load_client/schedule_diagnostics_tests.rs": {
     "decision": "no-default",
-    "digest": "9cd46d00a7d96e4adddbba8eb1a307956a17cb39235a1210af340c522db4a094",
-    "reason": "Require a finished session to record its close outcome. Reference generator only. No shipped setting changes."
+    "digest": "22166a5e5dd5c37ddf8087741ba5fd6ee3615579731bf083b02a9191aec6e8a0",
+    "reason": "Pass the run options, with group 1, to the driver start; a finished session must still record its close outcome. Reference generator only. No shipped setting changes."
   },
   "file/rust-toolchain.toml": {
     "decision": "no-default",
@@ -1081,8 +1086,8 @@
   },
   "file/crates/reference/src/load_client/session_load.rs": {
     "decision": "no-default",
-    "digest": "fc3ca07db4e1b95a5d4c8e4f4cc4015e943c6860faf5927724bbaa82d9c2ca8d",
-    "reason": "End sessions with a retransmitted session close under the existing close timeout. Reference generator only. No shipped setting changes."
+    "digest": "69d57ef02ddaa90769a5cadfa9f989bdacd3d6a132bb87e69d2b07a6c93dab09",
+    "reason": "Hold the unchanged clock session start beside its only caller and select the driver from the run options; sessions still end with a retransmitted close under the existing timeout. Reference generator only. No shipped setting changes."
   },
   "file/tools/load/host-counters.py": {
     "decision": "no-default",
@@ -2106,8 +2111,8 @@
   },
   "file/crates/reference/src/load_client/config.rs": {
     "decision": "no-default",
-    "digest": "84a6c94f98d2516e2371486ab38d08337a02fe7ce68108e0f28f9a5a0e7f63ae",
-    "reason": "crates/reference/src/load_client/config.rs: wave 2 — 73e964b1 Compute the load-client arrival offset with an exhaustive ArrivalProfile match. No shipped default is added or changed."
+    "digest": "fd53f05f9cd3eef02c1ec1d62c3ec90a6a757346f169dcbbe5bc559155c98ceb",
+    "reason": "Refuse a datagram group that the load clock cannot send in whole nanosecond slots or whole groups. Checks run only above group 1. Reference generator only. No shipped setting changes."
   },
   "file/crates/reference/src/mmo_client/endpoints.rs": {
     "decision": "no-default",
@@ -2421,8 +2426,8 @@
   },
   "file/crates/reference/tests/stdout_contract.rs": {
     "decision": "no-default",
-    "digest": "4737cd762700fde9788d79221b557252765d587b7a399f8df5a3ed5768e69a3f",
-    "reason": "crates/reference/tests/stdout_contract.rs: phase 6 P4 review — 9b10ce2c adds the reference binaries' stdout contract test (argument and option refusals on stderr with empty stdout; smoke-client and load-client records against a live reference-server). Test code; no shipped default is added or changed. Then phase 6 review fix — Server::start now creates a ready dir unique to the run (pid, clock and a counter) with create_dir, so a stale ports file from an earlier run with the same pid is never read as current, and a ReadyDir guard removes it on drop even when start-up panics. Test-only; no shipped default is added or changed; phase 7 — shared [workspace.lints] enforcement: reference opts in, and its remaining exceptions are narrow reasoned #[expect] attributes; no shipped default is added or changed"
+    "digest": "4d03d41eaf9ecd12d10109e0142e32a672e8673294e36d99d6ff28b7461046f1",
+    "reason": "Run the grouped load client against a live server and require the scheduled count and the unchanged transcript records. Test code; no shipped default is added or changed."
   },
   "file/crates/reference/src/lib.rs": {
     "decision": "no-default",

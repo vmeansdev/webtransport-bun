@@ -285,8 +285,11 @@ async fn idle_load_opens_no_stream_and_sends_no_datagram_even_at_the_first_tick(
 #[test]
 fn zero_datagram_rate_disables_both_arrival_profiles() {
     for profile in [ArrivalProfile::Uniform, ArrivalProfile::Tick] {
-        assert_eq!(super::arrival_grid(profile, 0, 64, false).1, 0);
-        assert_eq!(super::arrival_grid(profile, 64, 64, false), (15_625_000, 1));
+        assert_eq!(super::arrival_grid(profile, 0, 64, false, 1).1, 0);
+        assert_eq!(
+            super::arrival_grid(profile, 64, 64, false, 1),
+            (15_625_000, 1)
+        );
     }
 }
 
@@ -494,6 +497,30 @@ fn timer_reader_tokens_stop_at_quota_and_exclusive_cutoff() {
     assert_eq!(counters.datagrams_err.load(Ordering::Relaxed), 1);
 }
 
+pub(super) fn run_options() -> super::RunOptions<'static> {
+    super::RunOptions {
+        mode: ClientMode::Load,
+        url: "https://127.0.0.1:4433/",
+        num_sessions: 0,
+        ramp: Duration::ZERO,
+        duration: Duration::from_secs(60),
+        datagrams_per_sec: 200,
+        streams_per_sec: 2,
+        reconnect_hold: Duration::ZERO,
+        skip_probes: true,
+        payload_bytes: 0,
+        arrival: ArrivalProfile::Uniform,
+        tick_hz: 64,
+        latency_stamp: false,
+        datagram_group: 1,
+        budgets: super::ErrorBudgets {
+            max_session_errors: 0,
+            max_datagram_errors: 0,
+            max_stream_errors: 0,
+        },
+    }
+}
+
 fn cli(args: &[&str]) -> Result<super::Cli, Box<dyn std::error::Error>> {
     super::parse_args(args.iter().map(|arg| (*arg).to_string()))
 }
@@ -521,4 +548,121 @@ fn a_stream_rate_whose_period_rounds_to_zero_is_refused() {
     let err = cli(&["--streams-per-sec", "3000000000"])
         .expect_err("a zero stream period must be refused");
     assert_eq!(err.to_string(), "--streams-per-sec exceeds 1000000000");
+}
+
+#[test]
+fn a_group_stretches_the_uniform_period_and_keeps_the_rate() {
+    let grid = |rate, group| super::arrival_grid(ArrivalProfile::Uniform, rate, 64, false, group);
+    assert_eq!(grid(200, 1), (5_000_000, 1));
+    assert_eq!(grid(200, 12), (60_000_000, 12));
+    assert_eq!(grid(1000, 64), (64_000_000, 64));
+    assert_eq!(grid(0, 12).1, 0);
+    // Rates that do not divide a second keep their truncated period.
+    assert_eq!(grid(1001, 1), (999_000, 1));
+}
+
+const GROUPED: [&str; 8] = [
+    "--datagrams-per-sec",
+    "200",
+    "--streams-per-sec",
+    "2",
+    "--duration",
+    "60",
+    "--datagram-group",
+    "12",
+];
+
+fn grouped(extra: &[&str]) -> Result<super::Cli, String> {
+    cli(&[&GROUPED, extra].concat()).map_err(|e| e.to_string())
+}
+
+#[test]
+fn a_datagram_group_is_a_strict_integer_from_1_to_64() {
+    assert_eq!(cli(&[]).expect("defaults").datagram_group, 1);
+    assert_eq!(grouped(&[]).expect("the scenario").datagram_group, 12);
+    for value in ["0", "65", "-1", "", "12.0", "1e1", "twelve"] {
+        assert!(
+            grouped(&["--datagram-group", value]).is_err(),
+            "accepted {value:?}"
+        );
+    }
+    assert_eq!(
+        grouped(&["--datagram-group"]).expect_err("no value"),
+        "missing --datagram-group"
+    );
+    let widest = grouped(&["--datagram-group", "64", "--duration", "8"]);
+    assert_eq!(widest.expect("64 is allowed").datagram_group, 64);
+}
+
+#[test]
+fn a_datagram_group_is_refused_wherever_it_could_not_be_exact() {
+    let clocked = "needs uniform, unstamped, unpadded datagrams with streams or at 1000/s";
+    let whole = "needs a whole number of groups in --duration";
+    for (extra, reason) in [
+        (&["--mode", "reconnect"][..], "needs --mode load"),
+        (&["--arrival", "tick"], clocked),
+        (&["--latency-stamp", "--payload-bytes", "64"], clocked),
+        (&["--payload-bytes", "64"], clocked),
+        (&["--streams-per-sec", "0"], clocked),
+        (
+            &["--datagrams-per-sec", "199"],
+            "needs --datagrams-per-sec >= 200",
+        ),
+        (
+            &["--datagrams-per-sec", "0"],
+            "needs --datagrams-per-sec >= 200",
+        ),
+        (
+            &["--datagrams-per-sec", "700"],
+            "needs a whole number of nanoseconds per group",
+        ),
+        (&["--duration", "31"], whole),
+        (&["--duration", "18446744073709551612"], whole),
+    ] {
+        assert_eq!(
+            grouped(extra).expect_err("must be refused"),
+            format!("--datagram-group 12 {reason}"),
+            "{extra:?}"
+        );
+        // The same options without a group stay accepted.
+        let single = [extra, &["--datagram-group", "1"]].concat();
+        assert!(grouped(&single).is_ok(), "refused {single:?}");
+    }
+}
+
+#[test]
+fn a_datagram_group_is_refused_with_schedule_diagnostics() {
+    let mut parsed = grouped(&[]).expect("the scenario");
+    assert_eq!(super::check_datagram_group(&parsed, false), Ok(()));
+    assert_eq!(
+        super::check_datagram_group(&parsed, true),
+        Err("--datagram-group 12 cannot run with LOAD_SCHEDULE_DIAGNOSTICS".into())
+    );
+    parsed.datagram_group = 1;
+    assert_eq!(super::check_datagram_group(&parsed, true), Ok(()));
+}
+
+/// Without the clock the sessions would send on Tokio timers and the summary
+/// would still look like a grouped run.
+#[tokio::test]
+async fn a_grouped_run_without_a_load_clock_is_an_error() {
+    let tick = super::RunOptions {
+        arrival: ArrivalProfile::Tick,
+        datagram_group: 12,
+        ..run_options()
+    };
+    let reconnect = super::RunOptions {
+        mode: ClientMode::Reconnect,
+        datagram_group: 12,
+        ..run_options()
+    };
+    for options in [tick, reconnect] {
+        let outcome = tokio::time::timeout(Duration::from_secs(5), super::run(options))
+            .await
+            .expect("a grouped run started without its load clock");
+        assert_eq!(
+            outcome.expect_err("no clock").to_string(),
+            "--datagram-group: no load clock started"
+        );
+    }
 }

@@ -134,6 +134,44 @@ where
     }
 }
 
+/// Only the load clock sends groups, in whole nanosecond slots, and the window
+/// must hold whole groups so the scheduled count stays exact.
+pub(super) fn check_datagram_group(cli: &super::Cli, diagnostics: bool) -> Result<(), String> {
+    let (group, rate) = (cli.datagram_group, cli.datagrams_per_sec);
+    let clocked = super::deadline::eligible(
+        cli.arrival,
+        cli.latency_stamp,
+        cli.payload_bytes,
+        rate,
+        cli.streams_per_sec,
+    );
+    let reason = if group <= 1 {
+        return Ok(());
+    } else if cli.mode != ClientMode::Load {
+        "needs --mode load"
+    } else if diagnostics {
+        "cannot run with LOAD_SCHEDULE_DIAGNOSTICS"
+    } else if rate < 200 {
+        "needs --datagrams-per-sec >= 200"
+    } else if !clocked {
+        "needs uniform, unstamped, unpadded datagrams with streams or at 1000/s"
+    } else if !group
+        .checked_mul(1_000_000_000)
+        .is_some_and(|ns| ns.is_multiple_of(rate))
+    {
+        "needs a whole number of nanoseconds per group"
+    } else if !cli
+        .duration_secs
+        .checked_mul(rate)
+        .is_some_and(|total| total.is_multiple_of(group))
+    {
+        "needs a whole number of groups in --duration"
+    } else {
+        return Ok(());
+    };
+    Err(format!("--datagram-group {group} {reason}"))
+}
+
 #[derive(Clone, Copy)]
 pub(super) struct ErrorBudgets {
     pub(super) max_session_errors: u64,
@@ -155,5 +193,6 @@ pub(super) struct RunOptions<'a> {
     pub(super) arrival: ArrivalProfile,
     pub(super) tick_hz: u64,
     pub(super) latency_stamp: bool,
+    pub(super) datagram_group: u64,
     pub(super) budgets: ErrorBudgets,
 }

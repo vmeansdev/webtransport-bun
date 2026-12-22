@@ -3077,7 +3077,7 @@
     "sha256": "0c3da2f3f7959412ae36108feeb8acb30f498e5dca641cf102acff551a0308ee"
   },
   "crates/reference/src/load_client.rs": {
-    "sha256": "31afa31e900b3e80d1286c1fb03834c4e13ef4f1b4f4a8be457cdb43c592df38",
+    "sha256": "50e1f64c2a72185274b0254acdbf126f2771171d465917810f9e21e8bc7768b0",
     "candidates": [
       "const MAX_STREAMS_PER_SEC: u64 = 1_000_000_000;",
       "\"--url\" => url = args.next().unwrap_or_else(|| DEFAULT_URL.to_string()),"
@@ -3100,7 +3100,7 @@
     ]
   },
   "crates/reference/src/load_client/config.rs": {
-    "sha256": "0a9b9fa4aafd223978fed51822932486dbad1acef09b0e1392815056bf0f0832",
+    "sha256": "edcd1c977db552466ee29741276e56278fe25e2ffe2424855b2cc4f6e5627418",
     "candidates": [
       "pub(super) const DEFAULT_URL: &str = \"https://127.0.0.1:4433\";",
       "pub(super) const DEFAULT_SESSIONS: usize = 100;",
@@ -3131,14 +3131,14 @@
     ]
   },
   "crates/reference/src/load_client/deadline.rs": {
-    "sha256": "6ef2e188b56619e19b0d2f41aab22114108aef9d179c2c6816c23fa3d1272d3c",
+    "sha256": "1f00dc1d82f6d50805fc238b71aeff7a966c1e9bd9393fb6fef27ea6f04bd3e3",
     "candidates": [
       "state.lock().unwrap_or_else(PoisonError::into_inner)",
       "let reg = Registration(Default::default(), self.2.clone());"
     ]
   },
   "crates/reference/src/load_client/deadline_tests.rs": {
-    "sha256": "f43d3ad605a67fd99568ca822b7f03f407ea90ce45f9cb8f0afea1b1fd9b67f2",
+    "sha256": "37f820441eef21c12096270c9420e34ba218322895c046fe02d6f799da678567",
     "candidates": [
       "anchor_ns: 0,",
       "period_ns: 1_000_000,",
@@ -3169,6 +3169,14 @@
       "let counters = Arc::new(Counters::default());",
       "let reg = Registration(Default::default(), counters.clone());",
       "let reg = Clock(tx, 0, Arc::default())",
+      "let counters = Arc::new(Counters::default());",
+      "let counters = Arc::new(Counters::default());",
+      "let counters = Arc::new(Counters::default());",
+      "let counters = Arc::new(Counters::default());",
+      "let counters = Arc::new(Counters::default());",
+      "let (tx, sequences) = mpsc::channel();",
+      "let counters = Arc::new(Counters::default());",
+      "let counters = Arc::new(Counters::default());",
       "let counters = Arc::new(Counters::default());"
     ]
   },
@@ -3256,7 +3264,7 @@
     ]
   },
   "crates/reference/src/load_client/pacing.rs": {
-    "sha256": "97861016d5a327cf089e477ab8c278980586e9d7788dd46e475906cd03daa457"
+    "sha256": "ffd3a076ee0c7e1eb139d3a1cba8a268c60c7b53be141936435772cf199bdc39"
   },
   "crates/reference/src/load_client/probes.rs": {
     "sha256": "569bc85dd4e52b854adce85cee29c6fbcee1bc6fa9256995de50561e78136552",
@@ -3278,7 +3286,7 @@
     "sha256": "78c2513f50a2e538ec3d97deb1cc3bcc4b59c60bdecb7ed0d97a1dcd743cb02f"
   },
   "crates/reference/src/load_client/run.rs": {
-    "sha256": "fc401563f8dc6a0acd7dcc2d3c1157dac7fc6422f6f0600f4052b8cff8343447",
+    "sha256": "39affc7d3c91bbe2dab5e6b9a49375311b5da466ece7d9701043dcff3e48bbab",
     "candidates": [
       "let latency = latency_stamp.then(|| Arc::new(LatencyProbe::default()));",
       "let mut handles = Vec::with_capacity(num_sessions);",
@@ -3293,7 +3301,7 @@
     ]
   },
   "crates/reference/src/load_client/schedule_diagnostics_tests.rs": {
-    "sha256": "d6f403a80e4342316d28df83e98e1ba2b7806589e7722571e9dccdd56343bf90",
+    "sha256": "ca7685ebc5cd4db645dcccde250f400d3c16cf7d4b31539d60d17abd5702aba6",
     "candidates": [
       "anchor_ns: 0,",
       "period_ns: 10_000_000,",
@@ -3303,6 +3311,7 @@
       "skip_probes: true,",
       "payload_bytes: 0,",
       "tick_hz: 0,",
+      "datagram_group: 1,",
       "max_session_errors: 0,",
       "max_datagram_errors: 0,",
       "max_stream_errors: 0,",
@@ -3324,7 +3333,9 @@
       "..Default::default()",
       "..Default::default()",
       "..Default::default()",
-      "..Default::default()"
+      "..Default::default()",
+      "num_sessions: 1,",
+      "streams_per_sec: 2,"
     ]
   },
   "crates/reference/src/load_client/schedule_report.rs": {
@@ -3371,7 +3382,7 @@
     ]
   },
   "crates/reference/src/load_client/session_load.rs": {
-    "sha256": "693c9d029958f42e61977c39e217e578f625941b16f929037ffc6765903c9531"
+    "sha256": "6a07154089ae97dba495651e407ea77f704fb415809e88fff1e4fad45776412e"
   },
   "crates/reference/src/load_client/session_receive.rs": {
     "sha256": "531be811afc292717948afb050d9fd5a1297917293e05cfc2587c4d7adbb89cf"
@@ -3401,7 +3412,7 @@
     ]
   },
   "crates/reference/src/load_client_tests.rs": {
-    "sha256": "d38761d60010250be9fb19a491a27fc078e688ce42e24a90147d67a1d3906f59",
+    "sha256": "f26b28bd38b0329ec4bbb0385d99fa6f2eee83d638b29b1048fc3c7e1b6721a8",
     "candidates": [
       "anchor_ns: 1_000_000_000,",
       "burst: 1,",
@@ -3418,7 +3429,21 @@
       "payload_bytes: 0,",
       "let counters=Counters {soak:Some(super::SoakStats::default()), ..Default::default()};",
       "streams_per_sec:2, payload_bytes:0, latency:None, join:None,",
-      "let counters = Counters::default();"
+      "let counters = Counters::default();",
+      "num_sessions: 0,",
+      "datagrams_per_sec: 200,",
+      "streams_per_sec: 2,",
+      "skip_probes: true,",
+      "payload_bytes: 0,",
+      "tick_hz: 64,",
+      "latency_stamp: false,",
+      "datagram_group: 1,",
+      "max_session_errors: 0,",
+      "max_datagram_errors: 0,",
+      "max_stream_errors: 0,",
+      "const GROUPED: [&str; 8] = [",
+      "datagram_group: 12,",
+      "datagram_group: 12,"
     ]
   },
   "crates/reference/src/main.rs": {
@@ -3754,13 +3779,16 @@
     ]
   },
   "crates/reference/tests/stdout_contract.rs": {
-    "sha256": "adc02ab60f0ff7f9b54c932140ce554d661a67d3dc845627df67753a3d29fcc1",
+    "sha256": "b3536546f87e0505977de1705e9c71f4ed473e2031c94b1933eccbb9ed789270",
     "candidates": [
       "const RUN_LIMIT: Duration = Duration::from_secs(60);",
       "quic_port: 0,",
       "let quic = ports.split(' ').next().unwrap_or_default();",
       ".unwrap_or_else(|_| panic!(\"ports file {ports:?}\"))",
-      "const LOAD_RECORDS: &[&str] = &["
+      "const LOAD_RECORDS: &[&str] = &[",
+      "const GROUPED_ARGS: [&str; 13] = [",
+      "let (tx, arrivals) = mpsc::channel();",
+      ".unwrap_or_else(|| panic!(\"no {prefix:?} count in\\n{stdout}\"))"
     ]
   },
   "crates/wasm/.gitignore": {
@@ -7395,7 +7423,7 @@
     ]
   },
   "tools/load/distributed-scale.test.ts": {
-    "sha256": "d4be9b65243cede41940e8ab5134f9ea22b3ea66a4e5762e1c80f740d2973b42",
+    "sha256": "ee5f6603378e9b5cf33eaad9e42dd857144b4486e1248f258b7cbced81fcf2c6",
     "candidates": [
       "const TEMP_ROOTS: string[] = [];",
       "const ZERO_GAUGES: FinalGauges = {",
@@ -7788,6 +7816,13 @@
       "externalMb: 1,",
       "arrayBuffersMb: 0,",
       "aborted: true,",
+      "timeout: 20_000,",
+      "rssMb: 10,",
+      "heapUsedMb: 1,",
+      "externalMb: 1,",
+      "arrayBuffersMb: 0,",
+      "overloadSessionsPerServer: 3,",
+      "promotable: false,",
       "probeBatchTail: 99,",
       "serverDatagramSends: 1,",
       "serverDatagramsReceived: 99,",
@@ -7892,7 +7927,7 @@
     ]
   },
   "tools/load/distributed-scale.ts": {
-    "sha256": "7a8f03a61dbfe1439c36b620b342eeaecddf3cb8add16a97b6ba8b30cabb5bed",
+    "sha256": "ce94c5b2eded07b423fd026e9bf304c3ad4f97c4d1082a27d2a799a87e64107d",
     "candidates": [
       "const ROOT = process.cwd();",
       "const CLIENT_BIN_OVERRIDE = process.env.LOAD_SCALE_CLIENT_BIN?.trim() || null;",
@@ -8623,7 +8658,7 @@
     ]
   },
   "tools/load/scale-residency.test.ts": {
-    "sha256": "d4ce562ae3f0b49d802931b38bb4c18236579f3541ecbe7dad082951c969d3d9",
+    "sha256": "862a000b62980db45a8cc8272d8a7ccf4bd34fd3be9c1f2bdc7bd826995b72db",
     "candidates": [
       "lazyFree: 0,",
       "sharedClean: 0,",
@@ -8769,7 +8804,7 @@
     ]
   },
   "tools/load/scale-residency.ts": {
-    "sha256": "c2294001c333a02bfcb85fb20fe116b1401adc59dd91ca7684db9d5a0f473639",
+    "sha256": "3bef44796a97288c768cf870b9c5c5d25e3e79587bb31753d6004e5455ac8ac3",
     "candidates": [
       "sessions: 10000,",
       "durationSec: 60,",
@@ -8813,7 +8848,7 @@
     ]
   },
   "tools/load/sign-cold-disposition.ts": {
-    "sha256": "5c2442acb171201c462d53e90a93ef3fc784bb69a321bed1d405ddc5eec672ee",
+    "sha256": "16028b900ee292fd3fd49ee9152cd06c5a5fd8105887f8ab15a19b2b8ec1dbc5",
     "candidates": [
       "const otherFailures = artifact.summary?.failures ?? [];",
       "deltaMb: diagnostic.deltaMb ?? null,",

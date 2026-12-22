@@ -31,6 +31,7 @@ pub(super) async fn run(options: RunOptions<'_>) -> Result<(), Box<dyn std::erro
         arrival,
         tick_hz,
         latency_stamp,
+        datagram_group: group,
         budgets,
     } = options;
     let config = super::socket::client_config();
@@ -48,20 +49,17 @@ pub(super) async fn run(options: RunOptions<'_>) -> Result<(), Box<dyn std::erro
     let anchor_ns = monotonic_ns();
     // Join diagnostics use handle order so the reaper can align records.
     let join = join_diagnostics::JoinTasks::from_env(num_sessions);
-    let (period_ns, burst) = arrival_grid(arrival, datagrams_per_sec, tick_hz, latency_stamp);
+    let (period_ns, burst) =
+        arrival_grid(arrival, datagrams_per_sec, tick_hz, latency_stamp, group);
     let effective_rate = burst as f64 * (1e9 / period_ns.max(1) as f64);
+
+    let driver = super::session_load::start_driver(&counters, &options)?;
+    if group > 1 && driver.is_none() {
+        return Err("--datagram-group: no load clock started".into());
+    }
 
     match mode {
         ClientMode::Load => {
-            let driver = super::session_load::start_driver(
-                &counters,
-                num_sessions,
-                arrival,
-                latency_stamp,
-                payload_bytes,
-                datagrams_per_sec,
-                streams_per_sec,
-            )?;
             let mut handles = Vec::with_capacity(num_sessions);
             for i in 0..num_sessions {
                 let url = url.to_string();

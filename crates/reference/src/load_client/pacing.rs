@@ -163,9 +163,13 @@ pub(super) fn arrival_grid(
     datagrams_per_sec: u64,
     tick_hz: u64,
     latency_stamp: bool,
+    group: u64,
 ) -> (u64, u64) {
     if datagrams_per_sec == 0 {
         return (1_000_000_000, 0);
+    }
+    if group > 1 {
+        return (group * 1_000_000_000 / datagrams_per_sec, group);
     }
     match arrival {
         // A per-datagram timer cannot outrun the OS timer wheel: asking tokio
