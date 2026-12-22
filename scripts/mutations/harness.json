@@ -21001,39 +21001,39 @@
   ],
   "5958": [
     "crates/native/src/server/drain.rs",
-    "    metrics\n        .endpoint_cut\n        .arm(tokio::time::Instant::now() + timing.socket_release);\n    let limit",
+    "    metrics\n        .endpoint_cut\n        .arm(tokio::time::Instant::now() + ENDPOINT_LINGER);\n    let limit",
     "    let limit",
     "native",
-    "endpoint_cut::tests::a_clean_close_cuts_the_driver_at_the_limit_and_looks_once_more",
+    "endpoint_cut::tests::a_clean_close_returns_long_before_it_cuts_the_driver",
     "the driver was cut"
   ],
   "5959": [
     "crates/native/src/server/drain.rs",
-    "        .arm(tokio::time::Instant::now() + timing.socket_release);\n    let limit",
+    "        .arm(tokio::time::Instant::now() + ENDPOINT_LINGER);\n    let limit",
     "        .arm(tokio::time::Instant::now());\n    let limit",
     "native",
-    "endpoint_cut::tests::a_clean_close_cuts_the_driver_at_the_limit_and_looks_once_more",
+    "endpoint_cut::tests::a_clean_close_returns_long_before_it_cuts_the_driver",
     "the driver is cut at its limit"
   ],
   "5960": [
     "crates/native/src/server/drain.rs",
-    "        .arm(tokio::time::Instant::now() + timing.socket_release);\n    let limit",
-    "        .arm(phase_deadline.min(tokio::time::Instant::now() + timing.socket_release));\n    let limit",
+    "        .arm(tokio::time::Instant::now() + ENDPOINT_LINGER);\n    let limit",
+    "        .arm(phase_deadline.min(tokio::time::Instant::now() + ENDPOINT_LINGER));\n    let limit",
     "native",
     "endpoint_cut::tests::the_phase_deadline_caps_the_wait_but_never_the_cut",
     "the phase deadline leaves the cut alone"
   ],
   "5961": [
     "crates/native/src/server/drain.rs",
-    "        .arm(tokio::time::Instant::now() + timing.socket_release);\n    let limit",
-    "        .arm(tokio::time::Instant::now() + timing.socket_release * 2);\n    let limit",
+    "        .arm(tokio::time::Instant::now() + ENDPOINT_LINGER);\n    let limit",
+    "        .arm(tokio::time::Instant::now() + ENDPOINT_LINGER * 2);\n    let limit",
     "native",
-    "endpoint_cut::tests::a_clean_close_cuts_the_driver_at_the_limit_and_looks_once_more",
+    "endpoint_cut::tests::a_clean_close_returns_long_before_it_cuts_the_driver",
     "the driver is cut at its limit"
   ],
   "5962": [
     "crates/native/src/server/drain.rs",
-    "                    .arm(tokio::time::Instant::now() + timing.socket_release);\n                abort_attempted",
+    "                    .arm(tokio::time::Instant::now() + ENDPOINT_LINGER);\n                abort_attempted",
     "                    .arm(tokio::time::Instant::now());\n                abort_attempted",
     "native",
     "endpoint_cut::tests::an_aborting_close_cuts_the_driver_only_after_the_limit",
@@ -21046,5 +21046,77 @@
     "native",
     "endpoint_cut::tests::the_shared_runtime_cuts_only_the_endpoint_driver",
     "the endpoint driver is cut"
+  ],
+  "5964": [
+    "crates/native/src/client/connect.rs",
+    "    // Before the trust store: its first read can outlast a short handshake\n    // timeout, which would then hide an invalid URL or serverName.\n    let target =\n        connect_url_and_resolver(url, o.server_name.as_deref()).map_err(WtError::from_wire)?;\n    super::tls::preload_platform_roots(o.trust.insecure_skip_verify())\n        .await\n        .map_err(|e| WtError::foreign(e.to_string()))?;\n\n",
+    "    super::tls::preload_platform_roots(o.trust.insecure_skip_verify())\n        .await\n        .map_err(|e| WtError::foreign(e.to_string()))?;\n    // Before the trust store: its first read can outlast a short handshake\n    // timeout, which would then hide an invalid URL or serverName.\n    let target =\n        connect_url_and_resolver(url, o.server_name.as_deref()).map_err(WtError::from_wire)?;\n\n",
+    "native",
+    "client::connect_error_tests::an_invalid_server_name_is_refused_before_the_trust_store_is_read",
+    "the refusal waited for the trust store"
+  ],
+  "5965": [
+    "crates/native/src/client_stream/write_admit.rs",
+    "        let deadline = next_deadline.take().unwrap_or_else(|| piece_deadline(b));",
+    "        let deadline = *next_deadline.get_or_insert_with(|| piece_deadline(b));",
+    "native",
+    "client_stream::write_admit_tests::a_write_timing_out_at_the_gate_counts_a_wait_and_a_timeout_safety",
+    "the long write ended at step 3"
+  ],
+  "5966": [
+    "crates/native/src/client_stream/write_gate.rs",
+    "        b.session_metrics\n            .stream_write_timeout_count\n            .fetch_add(1",
+    "        b.session_metrics\n            .stream_write_timeout_count\n            .fetch_add(0",
+    "native",
+    "client_stream::write_admit_tests::a_write_timing_out_at_the_gate_counts_a_wait_and_a_timeout_safety",
+    "one timeout"
+  ],
+  "5967": [
+    "crates/native/src/client_stream/write_gate.rs",
+    "                note_write_wait(&target);\n                (wait_for(",
+    "                (wait_for(",
+    "native",
+    "client_stream::write_admit_tests::a_write_timing_out_at_the_gate_counts_a_wait_and_a_timeout_safety",
+    "the gate wait counts at once"
+  ],
+  "5968": [
+    "crates/native/src/session_registry/send_line.rs",
+    "        self.uncharge(u64::MAX);\n        let line",
+    "        let line",
+    "native",
+    "session_registry::tests::parked_datagram_sends_hold_at_most_the_session_budget_and_release_it_safety",
+    "a timed out send gives its bytes back"
+  ],
+  "5969": [
+    "crates/native/src/session_registry/send_line.rs",
+    "(next <= cap).then_some(next)",
+    "Some(next)",
+    "native",
+    "session_registry::tests::parked_datagram_sends_hold_at_most_the_session_budget_and_release_it_safety",
+    "41 more would pass the session budget"
+  ],
+  "5970": [
+    "crates/native/src/server/drain.rs",
+    "ENDPOINT_LINGER: Duration = Duration::from_secs(5);",
+    "ENDPOINT_LINGER: Duration = Duration::from_secs(1);",
+    "native",
+    "server::drain::socket_release_tests::a_slow_peer_neither_holds_the_socket_past_the_linger_nor_loses_its_close_code",
+    "the server still answers its slow peer"
+  ],
+  "5971": [
+    "crates/native/src/server/drain.rs",
+    "    let limit = phase_deadline.min(tokio::time::Instant::now() + timing.socket_release);",
+    "    let limit = phase_deadline.min(tokio::time::Instant::now() + ENDPOINT_LINGER);",
+    "native",
+    "endpoint_cut::tests::a_clean_close_returns_long_before_it_cuts_the_driver",
+    "close() waits for its own limit"
+  ],
+  "5972": [
+    "crates/native/src/endpoint_cut.rs",
+    "                () = due(armed) => {}",
+    "                () = async { due(armed).await; std::future::pending().await } => {}",
+    "native",
+    "server::drain::socket_release_tests::a_slow_peer_neither_holds_the_socket_past_the_linger_nor_loses_its_close_code",
+    "the socket is released"
   ]
 }
