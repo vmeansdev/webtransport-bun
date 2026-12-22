@@ -1310,6 +1310,12 @@ unstable `__TESTING__.serverInternals(server)` accessor (`docs/SPEC.md`,
   at most, so on a slow or lossy path the port can stay bound for a few seconds
   after it resolves. See `docs/OPERATIONS.md`.
 
+- Memory of closed sessions is freed sooner on slow or overloaded paths: once
+  the peer has closed as well, an established connection is dropped after at
+  most 1 s instead of three probe timeouts. A late packet from such a peer may
+  draw a QUIC stateless reset (`docs/SPEC.md`, "Session end at the
+  QUIC level").
+
 - A client whose very first packet already closes the connection no longer
   leaves that connection on the server until the idle timeout (60 s by
   default); it ends after QUIC's closing period like any other.

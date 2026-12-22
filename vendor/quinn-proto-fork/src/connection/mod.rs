@@ -2305,6 +2305,7 @@ impl Connection {
         }
 
         let was_closed = self.state.is_closed();
+        let was_draining = matches!(self.state, State::Draining);
         let was_drained = self.state.is_drained();
 
         let decrypted = match packet {
@@ -2418,6 +2419,17 @@ impl Connection {
             self.close_common();
             if !self.state.is_drained() {
                 self.set_close_timer(now);
+            }
+        }
+        // The peer closed too, so no packet needs an answer any more. Until it has left the Initial
+        // space, though, its late Initials would open a new connection if this one were forgotten.
+        if !was_draining
+            && matches!(self.state, State::Draining)
+            && self.spaces[SpaceId::Initial].crypto.is_none()
+        {
+            let limit = now + MAX_DRAINING;
+            if self.timers.get(Timer::Close).is_none_or(|at| at > limit) {
+                self.timers.set(Timer::Close, limit);
             }
         }
         if !was_drained && self.state.is_drained() {
@@ -4112,6 +4124,11 @@ const MAX_HANDSHAKE_OR_0RTT_HEADER_SIZE: usize =
 ///
 /// Chosen arbitrarily, intended to be large enough to prevent spurious connection loss.
 const KEY_UPDATE_MARGIN: u64 = 10_000;
+
+/// Longest stay in the draining state once the Initial keys are gone.
+///
+/// Shorter than the three PTOs RFC 9000 section 10.2 asks for on a slow path; see `VENDORED.md`.
+const MAX_DRAINING: Duration = Duration::from_secs(1);
 
 #[derive(Default)]
 struct SentFrames {

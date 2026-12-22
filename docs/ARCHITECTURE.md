@@ -328,7 +328,11 @@ Streams are exposed as Node streams implemented in JS:
      ends every connection driver. The linger is separate from the wait above
      and longer than the closing period of a connection with no measured round
      trip (about 3 s), so a client still in its handshake hears the close
-     again. A retained connection clone keeps the socket regardless.
+     again. A retained connection clone keeps the socket regardless. The
+     linger holds little memory for sessions that ended properly: once both
+     sides have closed, the vendored quinn-proto drops an established
+     connection after at most 1 s (`MAX_DRAINING`), on running servers too.
+     Peers that vanished without a close keep their state for up to the 5 s.
    - stream bridges (the tasks moving a server stream's bytes between QUIC
      and its handle) are not counted as work `close()` waits for; a close
      that reaches its abort phase aborts them after the session sweep, and

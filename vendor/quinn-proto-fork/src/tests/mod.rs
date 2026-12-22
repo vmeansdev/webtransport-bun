@@ -2,7 +2,10 @@ use std::{
     convert::TryInto,
     iter, mem,
     net::{Ipv4Addr, Ipv6Addr, SocketAddr},
-    sync::{Arc, Mutex},
+    sync::{
+        Arc, Mutex,
+        atomic::{AtomicUsize, Ordering},
+    },
 };
 
 use assert_matches::assert_matches;
@@ -6081,6 +6084,75 @@ fn preferred_address() {
     pair.connect();
 }
 
+/// Steps `pair` until `until`, returning when the server first held no connection.
+fn server_empty_at(pair: &mut Pair, until: Instant) -> Option<Instant> {
+    loop {
+        let now = pair.time;
+        let more = pair.step();
+        if pair.server.known_connections() == 0 {
+            return Some(now);
+        }
+        if !more || now > until {
+            return None;
+        }
+    }
+}
+
+fn closed_by_peer(latency: Duration) -> Duration {
+    let mut pair = Pair::default();
+    pair.latency = latency;
+    let (client_ch, _) = pair.connect();
+    let now = pair.time;
+    pair.client_conn_mut(client_ch)
+        .close(now, VarInt(42), Bytes::new());
+    pair.drive_client();
+    let arrives = pair.time + latency;
+    let limit = pair.time + Duration::from_secs(60);
+    let at = server_empty_at(&mut pair, limit).expect("server kept the connection");
+    at - arrives
+}
+
+#[test]
+fn draining_is_short_after_an_established_peer_closed() {
+    let _guard = subscribe();
+    let slow = closed_by_peer(Duration::from_millis(600));
+    assert!(
+        slow >= Duration::from_millis(900) && slow <= Duration::from_millis(1100),
+        "drained after {slow:?}"
+    );
+    let fast = closed_by_peer(Duration::from_millis(5));
+    assert!(
+        fast >= Duration::from_millis(20) && fast < Duration::from_millis(900),
+        "drained after {fast:?}"
+    );
+}
+
+#[test]
+fn abandoned_handshake_opens_no_second_connection() {
+    let _guard = subscribe();
+    for latency in [800, 1100, 1400, 2000] {
+        let mut pair = Pair::default();
+        pair.latency = Duration::from_millis(latency);
+        let attempts = Arc::new(AtomicUsize::new(0));
+        let counter = attempts.clone();
+        pair.server.handle_incoming = Box::new(move |_| {
+            counter.fetch_add(1, Ordering::Relaxed);
+            IncomingConnectionBehavior::Accept
+        });
+        let client_ch = pair.begin_connect(client_config());
+        pair.drive_client();
+        pair.time += Duration::from_millis(200);
+        let now = pair.time;
+        pair.client_conn_mut(client_ch)
+            .close(now, VarInt(0), Bytes::new());
+        pair.drive_client();
+        let limit = pair.time + Duration::from_secs(20);
+        while pair.step() && pair.time < limit {}
+        assert_eq!(attempts.load(Ordering::Relaxed), 1, "one way {latency} ms");
+        assert_eq!(pair.server.known_connections(), 0, "one way {latency} ms");
+    }
+}
+
 #[test]
 fn close_in_the_first_packet_ends_the_connection() {
     let _guard = subscribe();
@@ -6095,4 +6167,26 @@ fn close_in_the_first_packet_ends_the_connection() {
     pair.server.assert_accept();
     assert_eq!(pair.server.known_connections(), 0);
     assert_eq!(pair.server.open_connections(), 0);
+}
+
+#[test]
+fn closing_keeps_three_ptos_until_the_peer_confirms() {
+    let _guard = subscribe();
+    let mut pair = Pair::default();
+    pair.latency = Duration::from_millis(600);
+    let (client_ch, server_ch) = pair.connect();
+    // Arrives after the server has closed; the client then sees nothing more.
+    pair.client_conn_mut(client_ch).ping();
+    pair.drive_client();
+    let now = pair.time;
+    pair.server_conn_mut(server_ch)
+        .close(now, VarInt(42), Bytes::new());
+    for ms in [0, 1000, 2000, 3000] {
+        pair.time = now + Duration::from_millis(ms);
+        pair.drive_server();
+        assert_eq!(pair.server.known_connections(), 1, "after {ms} ms");
+    }
+    pair.time = now + Duration::from_secs(20);
+    pair.drive_server();
+    assert_eq!(pair.server.known_connections(), 0);
 }
