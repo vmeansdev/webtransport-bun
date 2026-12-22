@@ -870,8 +870,10 @@ A bare CONNECTION_CLOSE is sent once and can be lost when thousands of sessions
 end together, leaving their server sessions open past the reporting deadline.
 This corrects the generator only and does not change how the server's receive
 queue behaves. Set LOAD_CLOSE_OUTCOMES_DIR to an existing directory to
-write one `closes-<pid>.json` per process with `confirmed`, `alreadyClosed`,
-`otherPeerClose` and `unobserved` counts. `unobserved` does not mean a lost
+write one `closes-<pid>.json` per `--mode load` process with `confirmed`,
+`alreadyClosed`, `otherPeerClose` and `unobserved` counts. Reconnect cycles and
+sessions without an available clock keep the bare close and are not counted.
+`unobserved` does not mean a lost
 close: the client transport often ends before the answer is visible. Only the
 server's timely count proves delivery. A write failure leaves the transcript and exit
 status unchanged, so the reader must reject a missing or malformed file.
