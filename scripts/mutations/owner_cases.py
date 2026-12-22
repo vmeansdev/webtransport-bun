@@ -10,7 +10,7 @@ TARGETS = {
 }
 
 RUST = {
-    40: ("client::client_tests::environment_registration_installs_once_and_retries_failed_hooks",
+    40: ("env_teardown::tests::environment_registration_installs_once_and_retries_failed_hooks",
          ["install once per distinct environment"]),
     161: ("client_stream::client_stream_tests::sink_pin_release_requires_producer_exit_even_after_stop",
           ["pin must outlive the producer"]),
