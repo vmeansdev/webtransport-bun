@@ -1,58 +1,30 @@
 use super::*;
 
-fn parse(json: &str) -> Result<Option<ReusePortSteering>, String> {
-    parse_steering_options(&serde_json::from_str(json).expect("test json"))
-}
-
 #[test]
-fn absent_option_parses_to_none() {
-    assert_eq!(parse("{}"), Ok(None));
-}
-
-#[test]
-fn full_option_parses() {
-    let parsed = parse(
-        r#"{"reusePortSteering": {"sockArrayPinPath": "/sys/fs/bpf/g6/socks",
-            "key": 3, "attachProgPinPath": "/sys/fs/bpf/g6/steer"}}"#,
-    )
-    .expect("valid option")
-    .expect("present");
-    assert_eq!(parsed.key, 3);
-    assert_eq!(parsed.sock_array_pin_path, "/sys/fs/bpf/g6/socks");
-    assert_eq!(
-        parsed.attach_prog_pin_path.as_deref(),
-        Some("/sys/fs/bpf/g6/steer")
-    );
-}
-
-#[test]
-fn shape_errors_are_specific() {
-    assert!(
-        parse(r#"{"reusePortSteering": 7}"#)
-            .unwrap_err()
-            .contains("must be an object")
-    );
-    assert!(
-        parse(r#"{"reusePortSteering": {"key": 0}}"#)
-            .unwrap_err()
-            .contains("sockArrayPinPath"),
-        "missing map pin must be named"
-    );
-    assert!(
-        parse(r#"{"reusePortSteering": {"sockArrayPinPath": "rel/path", "key": 0}}"#)
-            .unwrap_err()
-            .contains("absolute")
-    );
-    assert!(
-        parse(r#"{"reusePortSteering": {"sockArrayPinPath": "/p", "key": -1}}"#)
-            .unwrap_err()
-            .contains("non-negative")
-    );
-    assert!(
-        parse(r#"{"reusePortSteering": {"sockArrayPinPath": "/p", "key": 0, "extra": 1}}"#)
-            .unwrap_err()
-            .contains("unknown field 'extra'")
-    );
+fn a_relative_pin_path_is_refused() {
+    let steering = |map: &str, prog: Option<&str>| ReusePortSteering {
+        sock_array_pin_path: map.to_string(),
+        key: 0,
+        attach_prog_pin_path: prog.map(String::from),
+    };
+    if !steering_supported() {
+        let refused = steering("/map", None).validate().unwrap_err();
+        assert_eq!(
+            refused.to_string(),
+            format!("E_UNSUPPORTED_ARGUMENT: {STEERING_UNSUPPORTED}")
+        );
+        return;
+    }
+    assert!(steering("/map", Some("/prog")).validate().is_ok());
+    for (wrong, name) in [
+        (steering("rel/map", None), "sockArrayPinPath"),
+        (steering("/map", Some("rel/prog")), "attachProgPinPath"),
+    ] {
+        assert_eq!(
+            wrong.validate().unwrap_err().to_string(),
+            format!("E_INVALID_ARGUMENT: reusePortSteering.{name} must be an absolute bpffs path")
+        );
+    }
 }
 
 #[cfg(not(target_os = "linux"))]

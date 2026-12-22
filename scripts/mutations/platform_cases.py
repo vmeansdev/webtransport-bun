@@ -1,16 +1,16 @@
 """Run each decision only on a host that exercises its platform branch."""
 
 NATIVE = "crates/native/src/"
-OPTIONS = NATIVE + "server_napi/init/opts.rs"
-STEERING = "server_napi::init::opts::steering_requires_both_reuse_port_and_quic_lb_during_native_parsing"
+OPTIONS = NATIVE + "options_json/server.rs"
+STEERING = "options_json::server::tests::steering_requires_both_reuse_port_and_quic_lb_during_native_parsing"
 
 LINUX = frozenset({389, 390, 535})
 WINDOWS = frozenset({252, 393})
 
 TARGETS = {
     252: (NATIVE + "native_memory.rs", None, 'std::env::var_os("WEBTRANSPORT_DISABLE_ALLOCATOR_RELIEF").is_some_and(|v| v == "1")'),
-    389: (OPTIONS, "if !reuse_port {", "!reuse_port"),
-    390: (OPTIONS, "if quic_lb.is_none() {", "quic_lb.is_none()"),
+    389: (OPTIONS, "if reuse_port {", "reuse_port"),
+    390: (NATIVE + "server_config.rs", "if self.quic_lb.is_none() {", "self.quic_lb.is_none()"),
     393: (NATIVE + "server_spawn.rs", "#[cfg(not(unix))]\n    if sharing == SocketSharing::ReusePort {",
           "sharing == SocketSharing::ReusePort"),
     535: (NATIVE + "udp_send_batch/linux.rs", None, "pfd.revents & libc::POLLOUT != 0"),

@@ -8,14 +8,14 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 
 use crate::error::{WtResult, from_reason as wt_from_reason};
+use crate::options_json::{sni_certs_from_json, tls_update_from_json, unknown_sni_policy};
 use crate::panic_guard;
 use crate::server::{
-    CloseDrainTiming, ServerRuntimeState, parse_tls_resolver_config, remove_sni_cert_state,
-    replace_sni_certs_state, rotate_default_cert, rotate_tls_config, set_unknown_sni_policy_state,
-    tls_snapshot_from_state, upsert_sni_cert_state, wait_for_server_drain,
+    CloseDrainTiming, ServerRuntimeState, remove_sni_cert_state, replace_sni_certs_state,
+    rotate_default_cert, rotate_tls_config, set_unknown_sni_policy_state, tls_snapshot_from_state,
+    upsert_sni_cert_state,
 };
 use crate::server_metrics::ServerMetrics;
-use crate::server_spawn::spawn_server_instance;
 use crate::{LogEvent, SessionEvent};
 
 static SERVER_ID_COUNTER: AtomicU64 = AtomicU64::new(1);
@@ -246,12 +246,19 @@ impl ServerHandle {
 
     #[napi(ts_return_type = "Promise<void>")]
     pub fn update_tls(&self, env: Env, tls_config_json: String) -> Result<JsObject> {
-        self.rotate(&env, move |s| rotate_tls_config(s, &tls_config_json))
+        self.rotate_parsed(
+            &env,
+            tls_config_json,
+            tls_update_from_json,
+            rotate_tls_config,
+        )
     }
 
     #[napi(ts_return_type = "Promise<void>")]
     pub fn replace_sni_certs(&self, env: Env, sni_json: String) -> Result<JsObject> {
-        self.rotate(&env, move |s| replace_sni_certs_state(s, &sni_json))
+        self.rotate_parsed(&env, sni_json, sni_certs_from_json, |s, certs| {
+            replace_sni_certs_state(s, &certs)
+        })
     }
 
     #[napi(ts_return_type = "Promise<void>")]
@@ -274,20 +281,17 @@ impl ServerHandle {
 
     #[napi(ts_return_type = "Promise<void>")]
     pub fn set_unknown_sni_policy(&self, env: Env, policy: String) -> Result<JsObject> {
-        self.rotate(&env, move |s| set_unknown_sni_policy_state(s, &policy))
+        self.rotate_parsed(&env, policy, unknown_sni_policy, |s, policy| {
+            set_unknown_sni_policy_state(s, policy)
+        })
     }
-}
-
-/// The control's errors are codeless text, so they take the code here, once.
-fn send_path_diagnostics_control(phase: Option<&str>) -> WtResult<String> {
-    crate::send_path_diagnostics::control(phase)
-        .map_err(|message| crate::error::from_code(crate::error::WtCode::EInternal, message))
 }
 
 mod init;
 mod ops;
 mod teardown;
 
+use ops::send_path_diagnostics_control;
 use teardown::ServerCore;
 pub(crate) use teardown::unclosed_servers;
 

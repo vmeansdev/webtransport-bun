@@ -20,6 +20,8 @@
 //! - attach/insert ordering is therefore free: a lookup miss in the program
 //!   falls back to `SK_PASS` (kernel hash) until the slot is populated.
 
+use crate::error::{WtCode, WtError, WtResult};
+
 /// One instance's steering wiring, resolved at bind time.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct ReusePortSteering {
@@ -42,6 +44,29 @@ pub(crate) const fn steering_supported() -> bool {
     cfg!(target_os = "linux")
 }
 
+impl ReusePortSteering {
+    pub(crate) fn validate(&self) -> WtResult<()> {
+        if !steering_supported() {
+            return Err(WtError::new(
+                WtCode::EUnsupportedArgument,
+                STEERING_UNSUPPORTED.to_string(),
+            ));
+        }
+        for (name, path) in [
+            ("sockArrayPinPath", Some(&self.sock_array_pin_path)),
+            ("attachProgPinPath", self.attach_prog_pin_path.as_ref()),
+        ] {
+            if path.is_some_and(|path| !path.starts_with('/')) {
+                return Err(WtError::new(
+                    WtCode::EInvalidArgument,
+                    format!("reusePortSteering.{name} must be an absolute bpffs path"),
+                ));
+            }
+        }
+        Ok(())
+    }
+}
+
 #[cfg(target_os = "linux")]
 mod imp;
 
@@ -62,64 +87,6 @@ pub(crate) fn install(
     _steering: &ReusePortSteering,
 ) -> Result<(), String> {
     Err(STEERING_UNSUPPORTED.to_string())
-}
-
-/// Parses the `reusePortSteering` option object. `Ok(None)` when absent.
-/// Shape errors here; the platform/reusePort/quicLb cross-checks live at the
-/// napi layer beside the other bind-option refusals.
-pub(crate) fn parse_steering_options(
-    opts: &serde_json::Value,
-) -> Result<Option<ReusePortSteering>, String> {
-    let Some(value) = opts.get("reusePortSteering") else {
-        return Ok(None);
-    };
-    let Some(obj) = value.as_object() else {
-        return Err("reusePortSteering must be an object".to_string());
-    };
-    for key in obj.keys() {
-        if !matches!(
-            key.as_str(),
-            "sockArrayPinPath" | "key" | "attachProgPinPath"
-        ) {
-            return Err(format!("reusePortSteering has unknown field '{key}'"));
-        }
-    }
-    let sock_array_pin_path = obj
-        .get("sockArrayPinPath")
-        .and_then(|v| v.as_str())
-        .ok_or("reusePortSteering.sockArrayPinPath must be a string")?;
-    if !sock_array_pin_path.starts_with('/') {
-        return Err(
-            "reusePortSteering.sockArrayPinPath must be an absolute bpffs path".to_string(),
-        );
-    }
-    let key = obj
-        .get("key")
-        .and_then(|v| v.as_u64())
-        .ok_or("reusePortSteering.key must be a non-negative integer")?;
-    if key > u32::MAX as u64 {
-        return Err("reusePortSteering.key must fit in 32 bits".to_string());
-    }
-    let attach_prog_pin_path = match obj.get("attachProgPinPath") {
-        None => None,
-        Some(v) => {
-            let path = v
-                .as_str()
-                .ok_or("reusePortSteering.attachProgPinPath must be a string")?;
-            if !path.starts_with('/') {
-                return Err(
-                    "reusePortSteering.attachProgPinPath must be an absolute bpffs path"
-                        .to_string(),
-                );
-            }
-            Some(path.to_string())
-        }
-    };
-    Ok(Some(ReusePortSteering {
-        sock_array_pin_path: sock_array_pin_path.to_string(),
-        key: key as u32,
-        attach_prog_pin_path,
-    }))
 }
 
 #[cfg(test)]

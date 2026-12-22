@@ -5,7 +5,7 @@ use crate::server::{
     rotate_tls_config, set_unknown_sni_policy_state, upsert_sni_cert_state,
 };
 use crate::server_metrics::ServerMetrics;
-use crate::server_tls::build_default_dev_resolver;
+use crate::server_tls::{SniCertConfig, TlsUpdate, UnknownSniPolicy, build_default_dev_resolver};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use tokio::sync::watch;
@@ -54,22 +54,25 @@ async fn server_handle_for_test_covers_tls_close_and_snapshots() {
         })
         .await
         .expect("update_cert");
-    let tls_json = format!(
-        r#"{{"certPem":{},"keyPem":{},"sni":[],"unknownSniPolicy":"reject"}}"#,
-        serde_json::to_string(&cert_pem).unwrap(),
-        serde_json::to_string(&key_pem).unwrap()
-    );
+    let entry = |name: &str| SniCertConfig {
+        server_name: name.to_string(),
+        cert_pem: cert_pem.clone(),
+        key_pem: key_pem.clone(),
+    };
+    let update = TlsUpdate {
+        cert_pem: Some(cert_pem.clone()),
+        key_pem: Some(key_pem.clone()),
+        sni: Some(vec![]),
+        unknown_sni_policy: Some(UnknownSniPolicy::Reject),
+        ..Default::default()
+    };
     handle
-        .rotation(move |s| rotate_tls_config(s, &tls_json))
+        .rotation(move |s| rotate_tls_config(s, update))
         .await
         .expect("update_tls");
-    let sni_json = format!(
-        r#"[{{"serverName":"x.example","certPem":{},"keyPem":{}}}]"#,
-        serde_json::to_string(&cert_pem).unwrap(),
-        serde_json::to_string(&key_pem).unwrap()
-    );
+    let certs = [entry("x.example")];
     handle
-        .rotation(move |s| replace_sni_certs_state(s, &sni_json))
+        .rotation(move |s| replace_sni_certs_state(s, &certs))
         .await
         .expect("replace_sni");
     handle
@@ -80,7 +83,7 @@ async fn server_handle_for_test_covers_tls_close_and_snapshots() {
         .await
         .expect("upsert");
     handle
-        .rotation(|s| set_unknown_sni_policy_state(s, "default"))
+        .rotation(|s| set_unknown_sni_policy_state(s, UnknownSniPolicy::Default))
         .await
         .expect("policy");
     let snap = handle.tls_snapshot().expect("tls snap");

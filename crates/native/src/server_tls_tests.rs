@@ -130,7 +130,8 @@ fn parse_resolver_config_rejects_duplicate_server_name() {
                 key_pem,
             },
         ],
-        unknown_sni_policy: UnknownSniPolicy::Reject,
+        unknown_sni_policy: Some(UnknownSniPolicy::Reject),
+        ..Default::default()
     })
     .expect_err("expected duplicate serverName error");
     assert_eq!(err.code, "E_INVALID_ARGUMENT");
@@ -264,7 +265,8 @@ fn config_for(names: &[String], policy: UnknownSniPolicy) -> (ResolverConfig, Ve
             default_cert_pem: default_cert.clone(),
             default_key_pem: default_key,
             sni_certs,
-            unknown_sni_policy: policy,
+            unknown_sni_policy: Some(policy),
+            ..Default::default()
         },
         leaf_pems,
         default_cert,

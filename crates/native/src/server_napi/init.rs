@@ -2,8 +2,9 @@
 
 use super::*;
 
-mod opts;
-use opts::{ServerOpts, parse_server_opts};
+use crate::options_json::{ServerArgs, invalid_argument, server_config};
+use crate::server_config::ServerConfig;
+use crate::server_spawn::spawn_server_instance;
 
 impl ServerHandle {
     /// Test-only constructor that skips NAPI Env / JS callbacks.
@@ -39,8 +40,8 @@ impl ServerHandle {
         host: String,
         debug: bool,
         tls_config_json: String,
-        _limits_json: String,
-        _rate_limits_json: String,
+        limits_json: String,
+        rate_limits_json: String,
         server_opts_json: String,
         on_session: JsFunction,
         log_fn: JsFunction,
@@ -68,38 +69,43 @@ impl ServerHandle {
             ));
 
             let metrics = Arc::new(ServerMetrics::default());
-            let ServerOpts {
+            let config = server_config(ServerArgs {
+                host: &host,
+                port,
+                debug,
+                options: &server_opts_json,
+                limits: &limits_json,
+                rate_limits: &rate_limits_json,
+                tls: &tls_config_json,
+            })
+            .into_napi()?;
+            // Committed only once the server exists, so a create that fails
+            // cannot consume the one process-wide configuration.
+            if let Some(pacer) = &config.egress_pacer {
+                crate::egress_pacer::check_config(pacer)
+                    .map_err(invalid_argument)
+                    .into_napi()?;
+            }
+            crate::panic_guard::set_panic_log_verbose(config.debug);
+            let tls_resolver = crate::server_tls::build_server_resolver(&config.tls)
+                .map_err(crate::error::WtError::from)
+                .into_napi()?;
+            let ServerConfig {
+                host,
+                port,
+                tls,
+                limits,
+                rate_limits,
                 congestion_control,
                 early_data,
                 qpack_max_table_capacity,
                 sharing,
                 quic_lb,
-                pacer_config,
-                limits,
-                rate_limits,
-                port_u16,
-                udp_send_buffer_bytes,
-            } = parse_server_opts(
-                &server_opts_json,
-                &_limits_json,
-                &_rate_limits_json,
+                egress_pacer,
                 debug,
-                port,
-            )
-            .into_napi()?;
+            } = config;
 
             let server_id = SERVER_ID_COUNTER.fetch_add(1, Ordering::Relaxed);
-            let tls_config = parse_tls_resolver_config(&tls_config_json)
-                .map_err(|refusal| napi::Error::from_reason(refusal.to_string()))?;
-            let tls_resolver = if !tls_config.default_cert_pem.trim().is_empty()
-                && !tls_config.default_key_pem.trim().is_empty()
-            {
-                crate::server_tls::build_live_resolver_from_config(&tls_config)
-            } else {
-                crate::server_tls::build_default_dev_resolver()
-                    .map_err(crate::server_tls::TlsRefusal::material)
-            }
-            .map_err(|refusal| napi::Error::from_reason(refusal.to_string()))?;
             let (shutdown_tx, bound_port) =
                 spawn_server_instance(crate::server_spawn::ServerSpawn {
                     server_id,
@@ -107,7 +113,7 @@ impl ServerHandle {
                     limits,
                     rate_limits,
                     host,
-                    port: port_u16,
+                    port,
                     session_tx: session_tx.clone(),
                     log_tx: log_tx.clone(),
                     tls_resolver: Arc::clone(&tls_resolver),
@@ -118,23 +124,20 @@ impl ServerHandle {
                     bind: crate::server_spawn::BindOptions {
                         sharing,
                         quic_lb,
-                        udp_send_buffer_bytes,
+                        udp_send_buffer_bytes: crate::server_udp_send_buffer_bytes(),
                     },
                 })
                 .map_err(|msg| {
                     napi::Error::from_reason(format!("E_INTERNAL: server startup failed: {}", msg))
                 })?;
-            if let Some(cfg) = pacer_config {
+            if let Some(cfg) = egress_pacer {
                 // The server is up; now the configuration is the process's.
                 // Only a concurrent create from another JS thread can make this
                 // fail after the pre-flight, and then this server is torn down
                 // rather than left running without the pacer it asked for.
                 if let Err(msg) = crate::egress_pacer::install_config(cfg) {
                     let _ = shutdown_tx.send(());
-                    return Err(napi::Error::from_reason(format!(
-                        "E_INVALID_ARGUMENT: {}",
-                        msg
-                    )));
+                    return Err(invalid_argument(msg).into_napi());
                 }
             }
 
@@ -146,8 +149,7 @@ impl ServerHandle {
                 state: Mutex::new(ServerRuntimeState {
                     shutdown_tx: Some(shutdown_tx),
                     tls_resolver,
-                    explicit_default_cert: !tls_config.default_cert_pem.trim().is_empty()
-                        && !tls_config.default_key_pem.trim().is_empty(),
+                    explicit_default_cert: !tls.self_signed,
                 }),
                 runtime: crate::RUNTIME.handle().clone(),
                 callbacks,

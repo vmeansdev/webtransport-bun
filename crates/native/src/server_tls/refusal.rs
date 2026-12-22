@@ -50,3 +50,9 @@ impl std::fmt::Display for TlsRefusal {
         write!(f, "{}: {}", self.code, self.detail)
     }
 }
+
+impl From<TlsRefusal> for crate::error::WtError {
+    fn from(refusal: TlsRefusal) -> Self {
+        Self::exact(refusal.to_string())
+    }
+}

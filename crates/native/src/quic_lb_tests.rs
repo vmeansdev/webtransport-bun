@@ -168,19 +168,3 @@ fn factory_builds_generators_that_agree_on_the_server_id() {
 fn cid_lifetime_is_none_so_quinn_does_not_time_out_cids() {
     assert_eq!(QuicLbCidGenerator::new(config()).cid_lifetime(), None);
 }
-
-#[test]
-fn raw_quic_lb_parser_distinguishes_null_from_invalid_or_configured_options() {
-    let omitted = parse_quic_lb_options(&serde_json::json!({})).expect("omitted option");
-    assert!(omitted.is_none());
-    let null = parse_quic_lb_options(&serde_json::json!({"quicLb":null})).expect("null option");
-    assert!(null.is_none());
-    assert!(
-        matches!(parse_quic_lb_options(&serde_json::json!({"quicLb":false})),Err(message) if message.contains("quicLb"))
-    );
-    assert!(
-        parse_quic_lb_options(&serde_json::json!({"quicLb":{"serverId":[1],"nonceLen":8}}))
-            .expect("configured")
-            .is_some()
-    );
-}

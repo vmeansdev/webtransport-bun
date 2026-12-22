@@ -1092,7 +1092,7 @@
     "cfg!(target_os = \"linux\")",
     "!cfg!(target_os = \"linux\")",
     "native",
-    "server_napi::init::opts::steering_requires_both_reuse_port_and_quic_lb_during_native_parsing",
+    "options_json::server::tests::steering_requires_both_reuse_port_and_quic_lb_during_native_parsing",
     "steering capability must match the target OS"
   ],
   "1950": [
@@ -19700,8 +19700,8 @@
     "            (false, true) => Err(EARLY_SESSION_WITHOUT_0RTT),",
     "            (false, true) => Ok(Self::Off),",
     "native",
-    "server_napi::init::opts::the_addon_refuses_an_early_session_without_0rtt_as_the_facade_does",
-    "was accepted"
+    "options_json::server::tests::the_addon_refuses_an_early_session_without_0rtt_as_the_facade_does",
+    "accepted {\"allowEarlySession\":true}"
   ],
   "5771": [
     "crates/native/src/client_stream/discard.rs",
@@ -19936,7 +19936,7 @@
     "an abort before the handle was stored was lost"
   ],
   "5802": [
-    "crates/native/src/server_napi.rs",
+    "crates/native/src/server_napi/ops.rs",
     "        .map_err(|message| crate::error::from_code(crate::error::WtCode::EInternal, message))",
     "        .map_err(|message| crate::error::from_reason(format!(\"E_INTERNAL: {message}\")))",
     "native",

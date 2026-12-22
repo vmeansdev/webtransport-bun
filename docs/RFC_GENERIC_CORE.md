@@ -251,7 +251,7 @@ behaviour stays the same.
 | Today, for a direct caller | After |
 |---|---|
 | Empty certificate and key: serves a self-signed certificate (`server_napi/init.rs`) | Refused unless explicitly requested. The TS adapter requests it where it allows it now. |
-| Malformed server options JSON becomes defaults (`server_napi/init/opts.rs`) | `E_INVALID_ARGUMENT` |
+| Malformed server options JSON becomes defaults (`options_json/server.rs`) | `E_INVALID_ARGUMENT` |
 | Port above 65535 is clamped | `E_INVALID_ARGUMENT` |
 | Non-array `serverCertificateHashes` falls back to platform trust (`client/tls_pinning.rs`) | `E_INVALID_ARGUMENT` |
 | Wrong-typed booleans read as absent | `E_INVALID_ARGUMENT` |

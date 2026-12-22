@@ -9,8 +9,9 @@ use rustls::pki_types::{CertificateDer, PrivateKeyDer};
 use rustls::server::{ClientHello, ResolvesServerCert};
 use rustls::sign::CertifiedKey;
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(crate) enum UnknownSniPolicy {
+    #[default]
     Reject,
     Default,
 }
@@ -22,12 +23,38 @@ pub(crate) struct SniCertConfig {
     pub(crate) key_pem: String,
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Default)]
 pub(crate) struct ResolverConfig {
     pub(crate) default_cert_pem: String,
     pub(crate) default_key_pem: String,
+    /// Serve a generated certificate (development only), in place of the pair.
+    pub(crate) self_signed: bool,
     pub(crate) sni_certs: Vec<SniCertConfig>,
-    pub(crate) unknown_sni_policy: UnknownSniPolicy,
+    /// `None` is [`UnknownSniPolicy::Reject`].
+    pub(crate) unknown_sni_policy: Option<UnknownSniPolicy>,
+}
+
+impl std::fmt::Debug for ResolverConfig {
+    /// Leaves the key material out.
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("ResolverConfig")
+            .field("self_signed", &self.self_signed)
+            .field("sni_certs", &self.sni_certs.len())
+            .field("unknown_sni_policy", &self.unknown_sni_policy)
+            .finish_non_exhaustive()
+    }
+}
+
+/// A partial TLS update as the caller gives it. An omitted field keeps its
+/// current value, and `sni` replaces the whole map.
+#[derive(Default)]
+pub(crate) struct TlsUpdate {
+    pub(crate) cert_pem: Option<String>,
+    pub(crate) key_pem: Option<String>,
+    pub(crate) sni: Option<Vec<SniCertConfig>>,
+    pub(crate) sni_upsert: Option<Vec<SniCertConfig>>,
+    pub(crate) sni_remove: Option<Vec<String>>,
+    pub(crate) unknown_sni_policy: Option<UnknownSniPolicy>,
 }
 
 /// A validated partial TLS update. `None` / empty fields leave that part of
@@ -214,11 +241,13 @@ impl LiveServerCertResolver {
 
 mod parse_config;
 mod refusal;
-#[cfg(test)]
-pub(crate) use parse_config::build_live_resolver_from_pem;
 pub(crate) use parse_config::{
-    SniName, build_default_dev_resolver, build_live_resolver_from_config, build_server_tls_config,
-    normalize_server_name, parse_certified_key, sni_cap_refusal,
+    SniName, build_server_resolver, build_server_tls_config, normalize_server_name,
+    parse_certified_key, sni_cap_refusal,
+};
+#[cfg(test)]
+pub(crate) use parse_config::{
+    build_default_dev_resolver, build_live_resolver_from_config, build_live_resolver_from_pem,
 };
 #[cfg(test)]
 use parse_config::{parse_private_key, parse_resolver_config, wildcard_lookup_key};

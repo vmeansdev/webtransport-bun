@@ -3,6 +3,8 @@
 use super::*;
 use crate::error::WtError;
 use crate::promise_napi::SpawnSettled;
+use crate::server::{ensure_server_open, map_tls_rotation_error};
+use crate::server_tls::TlsRefusal;
 
 /// What a TLS rotation's promise rejects with when its task ends without
 /// settling it.
@@ -42,6 +44,21 @@ impl ServerHandle {
         + 'static,
     ) -> Result<JsObject> {
         env.spawn_settled(ROTATION_UNSETTLED, self.rotation(f))
+    }
+
+    /// A rotation whose argument is read once the server is known to be open,
+    /// so a closed server is reported before a malformed request.
+    pub(super) fn rotate_parsed<T: 'static>(
+        &self,
+        env: &Env,
+        given: String,
+        parse: fn(&str) -> std::result::Result<T, TlsRefusal>,
+        apply: fn(&mut ServerRuntimeState, T) -> WtResult<()>,
+    ) -> Result<JsObject> {
+        self.rotate(env, move |state| {
+            ensure_server_open(state)?;
+            apply(state, parse(&given).map_err(map_tls_rotation_error)?)
+        })
     }
 
     /// The rotation's task: owns the core, so it can outlive the handle.
@@ -169,4 +186,10 @@ pub(super) fn finish_close<P>(
         Err(err) => settle(Err(err)),
     }
     Ok(promise)
+}
+
+/// The control's errors are codeless text, so they take the code here, once.
+pub(super) fn send_path_diagnostics_control(phase: Option<&str>) -> WtResult<String> {
+    crate::send_path_diagnostics::control(phase)
+        .map_err(|message| crate::error::from_code(crate::error::WtCode::EInternal, message))
 }

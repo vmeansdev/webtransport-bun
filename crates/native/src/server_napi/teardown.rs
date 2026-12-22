@@ -12,6 +12,7 @@
 use super::*;
 use crate::env_teardown::EnvTeardown;
 use crate::runtime_events::report_stderr;
+use crate::server::wait_for_server_drain;
 use crate::tsfn_slot::Abandon;
 use once_cell::sync::Lazy;
 use std::sync::Weak;

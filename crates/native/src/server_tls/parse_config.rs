@@ -226,7 +226,51 @@ pub(crate) fn parse_resolver_config(
         original_names_by_normalized.insert(server_name.clone(), sni_cert.server_name.clone());
         certs_by_name.insert(server_name, certified_key);
     }
-    Ok((default_cert, certs_by_name, config.unknown_sni_policy))
+    Ok((
+        default_cert,
+        certs_by_name,
+        config.unknown_sni_policy.unwrap_or_default(),
+    ))
+}
+
+impl ResolverConfig {
+    pub(crate) fn validate(&self) -> std::result::Result<(), TlsRefusal> {
+        let (no_cert, no_key) = (
+            self.default_cert_pem.trim().is_empty(),
+            self.default_key_pem.trim().is_empty(),
+        );
+        if (no_cert || no_key) && (!self.sni_certs.is_empty() || self.unknown_sni_policy.is_some())
+        {
+            return Err(TlsRefusal::invalid_argument(
+                "server tls.sni and unknownSniPolicy require non-empty default certPem/keyPem",
+            ));
+        }
+        if no_cert != no_key {
+            return Err(TlsRefusal::invalid_argument(
+                "tls.certPem and tls.keyPem must both be set or both omitted",
+            ));
+        }
+        match (no_cert, self.self_signed) {
+            (true, false) => Err(TlsRefusal::material(
+                "empty tls.certPem and tls.keyPem need tls.selfSigned: true",
+            )),
+            (false, true) => Err(TlsRefusal::invalid_argument(
+                "tls.selfSigned cannot be combined with tls.certPem and tls.keyPem",
+            )),
+            _ => Ok(()),
+        }
+    }
+}
+
+/// The resolver a server starts with.
+pub(crate) fn build_server_resolver(
+    config: &ResolverConfig,
+) -> std::result::Result<Arc<LiveServerCertResolver>, TlsRefusal> {
+    if config.self_signed {
+        build_default_dev_resolver().map_err(TlsRefusal::material)
+    } else {
+        build_live_resolver_from_config(config)
+    }
 }
 
 pub(crate) fn build_live_resolver_from_config(

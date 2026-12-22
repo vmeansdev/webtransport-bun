@@ -1,61 +1,6 @@
-//! QUIC-LB option parsing and Quinn ConnectionIdGenerator implementation.
+//! The Quinn ConnectionIdGenerator implementation.
 
 use super::*;
-
-/// Reads the `quicLb` server option out of the JSON options blob.
-///
-/// Absent (or `null`) means quinn's default CIDs. Present means every field is
-/// checked here: nothing is defaulted except `configRotation`, because a
-/// balancer that guesses a length decodes a different layout than the server
-/// writes. Errors are returned without the `E_INVALID_ARGUMENT:` prefix; the
-/// N-API boundary adds it.
-pub fn parse_quic_lb_options(opts: &serde_json::Value) -> Result<Option<QuicLbConfig>, String> {
-    let Some(raw) = opts.get("quicLb") else {
-        return Ok(None);
-    };
-    if raw.is_null() {
-        return Ok(None);
-    }
-    let table = raw
-        .as_object()
-        .ok_or_else(|| "quicLb must be an object".to_string())?;
-
-    let server_id_raw = table
-        .get("serverId")
-        .and_then(|v| v.as_array())
-        .ok_or_else(|| "quicLb.serverId must be an array of octets".to_string())?;
-    let mut server_id = Vec::with_capacity(server_id_raw.len());
-    for (i, octet) in server_id_raw.iter().enumerate() {
-        let value = octet
-            .as_u64()
-            .filter(|v| *v <= u64::from(u8::MAX))
-            .ok_or_else(|| format!("quicLb.serverId[{i}] must be an integer in 0-255"))?;
-        server_id.push(value as u8);
-    }
-
-    let nonce_len = table
-        .get("nonceLen")
-        .and_then(|v| v.as_u64())
-        .ok_or_else(|| {
-            "quicLb.nonceLen is required: a balancer decodes the nonce by \
-             configured length, never from the wire"
-                .to_string()
-        })?;
-    let nonce_len = usize::try_from(nonce_len)
-        .map_err(|_| format!("quicLb.nonceLen is out of range: {nonce_len}"))?;
-
-    let config_rotation = match table.get("configRotation") {
-        None | Some(serde_json::Value::Null) => 0u8,
-        Some(value) => value
-            .as_u64()
-            .and_then(|v| u8::try_from(v).ok())
-            .ok_or_else(|| "quicLb.configRotation must be an integer in 0-6".to_string())?,
-    };
-
-    QuicLbConfig::new(server_id, nonce_len, config_rotation)
-        .map(Some)
-        .map_err(|e| e.to_string())
-}
 
 /// Issues QUIC-LB connection IDs for one endpoint.
 ///
