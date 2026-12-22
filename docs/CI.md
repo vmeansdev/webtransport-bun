@@ -323,10 +323,11 @@ call sites and count. The shipping addon must use settled promises throughout.
 Manual qualification runs the 21 entries in `scripts/miri-deadlines.txt` under
 stable Rust with the original workloads, deadlines and performance assertions.
 Each also has an exact-name Miri check: the interpreter runs the sibling test
-ending in `_safety`, never the original. Miri's virtual clock and fixed seed
-make a real-time test's outcome depend on the build, not on the code under
-test. The siblings also run in the native workspace suite. Schedules that need
-several worker threads and real deadlines are therefore exercised natively only.
+ending in `_safety`, never the original. Under Miri's virtual clock and fixed
+seed, the schedule of one build alone can pass or fail a real-time test, so its
+result says little about the code under test. The siblings also run in the
+native workspace suite. Schedules that need several worker threads and real
+deadlines are therefore exercised natively only.
 
 | Native scenario | Interpreter check |
 | --- | --- |

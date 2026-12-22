@@ -37,20 +37,23 @@ async function lossyPath(serverPort: number) {
 	const serverSpoke = Promise.withResolvers<void>();
 	let clientPort = 0;
 	let healed = false;
+	const forward = (data: Uint8Array, port: number) => {
+		try {
+			socket.send(data, port, "127.0.0.1");
+		} catch {
+			// The port is gone; a real path loses the packet too.
+		}
+	};
 	const socket = await Bun.udpSocket({
 		hostname: "127.0.0.1",
 		port: 0,
 		socket: {
-			data(socket, data, sourcePort) {
+			data(_, data, sourcePort) {
 				if (sourcePort !== serverPort) {
 					clientPort = sourcePort;
-					try {
-						socket.send(data, serverPort, "127.0.0.1");
-					} catch {
-						// The server's port is gone; a real path loses this too.
-					}
+					forward(data, serverPort);
 				} else if (healed) {
-					socket.send(data, clientPort, "127.0.0.1");
+					forward(data, clientPort);
 				} else {
 					serverSpoke.resolve();
 				}

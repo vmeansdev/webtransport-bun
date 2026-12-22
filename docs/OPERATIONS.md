@@ -423,9 +423,10 @@ therefore be ready to retry for that long. Two limits remain:
 - A connection still referenced inside the server keeps the socket bound past
   those 5 s.
 - A peer that misses the server's close is told again only while the endpoint
-  runs. A peer cut off for longer, or whose close never left a server with
-  saturated worker threads, sees no `3993`; its session ends at its own idle
-  timeout.
+  runs. The 5 s cut a closing period short on a path whose probe timeout is
+  above about 1.7 s. A peer that is cut off for longer, or whose close never
+  left a server with saturated worker threads, sees no `3993`; its session ends
+  at its own idle timeout.
 
 A native client
 that dials the port while the endpoint is still draining is refused at the
