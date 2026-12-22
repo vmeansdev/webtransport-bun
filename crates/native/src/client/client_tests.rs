@@ -6,12 +6,11 @@ use super::{
     build_client_tls_config, build_quic_transport_config, build_root_cert_store,
     build_wtransport_client_config, clamp_client_batch_max, client_bind_config,
     config::ClientTransportOptions, congestion_controller_label, handle_connect_callback_status,
-    insert_registry_entry, mark_client_closed_and_notify, parse_client_limits,
-    parse_client_options, parse_congestion_control, parse_qpack_max_table_capacity,
-    platform_root_certs, remove_registry_entry, run_client_datagram_forwarder,
+    insert_registry_entry, mark_client_closed_and_notify, platform_root_certs,
+    remove_registry_entry, run_client_datagram_forwarder,
     settle_client_receive_accounting_after_close, try_reserve_client_queued_bytes,
 };
-use serde_json::json;
+use super::{ClientConfig, ClientTrust};
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, Ordering};
 
@@ -728,93 +727,23 @@ fn build_root_cert_store_rejects_malformed_cert_pem() {
     assert!(err.contains("E_TLS: invalid CA PEM"));
 }
 
-#[test]
-fn parse_client_options_rejects_invalid_json() {
-    let err = parse_client_options("{").expect_err("expected invalid JSON");
-    assert!(err.starts_with("E_INTERNAL:"), "{err}");
-    assert!(err.contains("client options JSON"), "{err}");
-}
-
-#[test]
-fn client_limits_come_from_the_parsed_options_with_the_limits_errors() {
-    let limits = parse_client_limits(&json!({ "limits": { "maxDatagramSize": 900 } }))
-        .expect("valid limits")
-        .limits;
-    assert_eq!(limits.max_datagram_size, 900);
-    assert_eq!(
-        parse_client_limits(&json!({}))
-            .expect("defaults")
-            .limits
-            .max_datagram_size,
-        crate::limits::Limits::default().max_datagram_size
-    );
-    assert_eq!(
-        parse_client_limits(&json!({ "limits": 5 }))
-            .expect_err("not an object")
-            .to_string(),
-        "E_INVALID_ARGUMENT: limits must be an object"
-    );
-    let err = parse_client_limits(&json!({ "limits": { "maxDatagramSize": -1 } }))
-        .expect_err("below the floor")
-        .to_string();
-    assert!(err.starts_with("E_INVALID_ARGUMENT:"), "{err}");
-}
-
-/// The connect timeouts keep today's client defaults: handshake 10 s, idle
-/// 30 s, keep-alive idle/3 when absent, and an explicit 0 keep-alive is 0.
-#[test]
-fn client_timeouts_keep_their_defaults_and_an_explicit_zero_keep_alive() {
-    for (handshake, handshake_ms) in [(None, 10_000), (Some(2_500), 2_500)] {
-        for (idle, idle_ms) in [(None, 30_000), (Some(9_000), 9_000)] {
-            for (keep_alive, keep_alive_ms) in [(None, idle_ms / 3), (Some(0), 0), (Some(700), 700)]
-            {
-                let mut limits = serde_json::Map::new();
-                for (key, value) in [
-                    ("handshakeTimeoutMs", handshake),
-                    ("idleTimeoutMs", idle),
-                    ("keepAliveIntervalMs", keep_alive),
-                ] {
-                    if let Some(value) = value {
-                        limits.insert(key.to_string(), json!(value));
-                    }
-                }
-                let case = format!("{handshake:?}/{idle:?}/{keep_alive:?}");
-                let opts = if limits.is_empty() {
-                    json!({})
-                } else {
-                    json!({ "limits": limits })
-                };
-                let t = parse_client_limits(&opts).expect("valid limits").timeouts;
-                assert_eq!(
-                    (t.handshake_ms, t.idle_ms, t.keep_alive_ms),
-                    (handshake_ms, idle_ms, keep_alive_ms),
-                    "{case}"
-                );
-            }
-        }
-    }
-}
-
-/// The pool key holds the parsed congestion controller: an omitted field and
-/// "default" share an entry, a different controller does not.
+/// The pool key holds the congestion controller.
 #[test]
 fn pooled_connects_share_an_entry_only_with_the_same_congestion_controller() {
-    let url = "https://example.test/";
-    let key = |congestion: Option<&str>| {
-        let mut opts = json!({"allowPooling": true});
-        if let Some(mode) = congestion {
-            opts["congestionControl"] = json!(mode);
-        }
-        super::connect::pool_key_for(url, opts)
+    use CongestionControlMode::{Default, LowLatency, Throughput};
+    let url = url::Url::parse("https://example.test/").expect("valid URL");
+    let key = |congestion_control| {
+        let config = ClientConfig {
+            allow_pooling: true,
+            congestion_control,
+            ..ClientConfig::default()
+        };
+        super::connect::pool_key(&url, &config)
     };
-    assert_eq!(key(None), key(Some("default")));
-    assert_ne!(
-        key(Some("throughput")),
-        key(Some("default")),
-        "throughput shared"
-    );
-    assert_ne!(key(Some("low-latency")), key(None), "low-latency shared");
-    assert_ne!(key(Some("throughput")), key(Some("low-latency")));
+    assert_eq!(key(Default), key(Default));
+    assert_ne!(key(Throughput), key(Default), "throughput shared");
+    assert_ne!(key(LowLatency), key(Default), "low-latency shared");
+    assert_ne!(key(Throughput), key(LowLatency));
 }
 
 /// The retain knob is process-wide, so this runs alone in a child process:
@@ -844,80 +773,14 @@ fn connect_resolves_the_retain_knob_before_the_session_moves_off_the_js_thread()
 }
 
 #[test]
-fn parse_congestion_control_maps_supported_values() {
-    let throughput = parse_congestion_control(&json!({ "congestionControl": "throughput" }))
-        .expect("throughput should parse");
-    assert_eq!(throughput, CongestionControlMode::Throughput);
-    assert_eq!(congestion_controller_label(throughput), "bbr");
-
-    let low_latency = parse_congestion_control(&json!({ "congestionControl": "low-latency" }))
-        .expect("low-latency should parse");
-    assert_eq!(low_latency, CongestionControlMode::LowLatency);
-    assert_eq!(congestion_controller_label(low_latency), "new_reno");
-
-    let default_mode = parse_congestion_control(&json!({})).expect("default should parse");
-    assert_eq!(default_mode, CongestionControlMode::Default);
-    assert_eq!(congestion_controller_label(default_mode), "cubic");
-}
-
-fn qpack_capacity(opts: serde_json::Value) -> u64 {
-    parse_qpack_max_table_capacity(&opts).expect("options should be accepted")
-}
-
-#[test]
-fn parse_qpack_capacity_defaults_to_static_only() {
-    assert_eq!(qpack_capacity(json!({})), 0);
-    assert_eq!(qpack_capacity(json!({ "enableDynamicQpack": false })), 0);
-}
-
-#[test]
-fn parse_qpack_capacity_preset_expands_to_4096() {
-    assert_eq!(qpack_capacity(json!({ "enableDynamicQpack": true })), 4096);
-}
-
-#[test]
-fn parse_qpack_capacity_explicit_wins_over_preset() {
-    // Explicit capacity beats the boolean preset in both directions.
-    assert_eq!(
-        qpack_capacity(json!({ "qpackMaxTableCapacity": 1024, "enableDynamicQpack": true })),
-        1024
-    );
-    assert_eq!(
-        qpack_capacity(json!({ "qpackMaxTableCapacity": 0, "enableDynamicQpack": true })),
-        0
-    );
-}
-
-#[test]
-fn parse_qpack_capacity_clamps_to_max() {
-    assert_eq!(
-        qpack_capacity(json!({ "qpackMaxTableCapacity": 1_000_000 })),
-        65536
-    );
-}
-
-/// A capacity that is present but unusable is rejected, rather than falling
-/// through to a preset the caller never asked for.
-#[test]
-fn parse_qpack_capacity_rejects_a_value_that_is_not_a_count() {
-    for value in [json!(-1), json!(1.5), json!("4096"), json!(true), json!([])] {
-        let error = parse_qpack_max_table_capacity(
-            &json!({ "qpackMaxTableCapacity": value, "enableDynamicQpack": true }),
-        )
-        .expect_err("a non-integer capacity should be rejected")
-        .to_string();
-
-        assert!(
-            error.starts_with("E_INVALID_ARGUMENT: qpackMaxTableCapacity"),
-            "unexpected error: {error}"
-        );
+fn each_congestion_mode_selects_its_controller() {
+    for (mode, controller) in [
+        (CongestionControlMode::Default, "cubic"),
+        (CongestionControlMode::Throughput, "bbr"),
+        (CongestionControlMode::LowLatency, "new_reno"),
+    ] {
+        assert_eq!(congestion_controller_label(mode), controller);
     }
-
-    // An explicit null is absence, not a malformed value.
-    assert_eq!(
-        qpack_capacity(json!({ "qpackMaxTableCapacity": null, "enableDynamicQpack": true })),
-        4096
-    );
 }
 
 async fn failed_callback_close(status: napi::Status) -> (u32, String) {
@@ -2595,11 +2458,14 @@ async fn connect_dispatch_retains_only_the_requested_endpoint_owner() {
         .unwrap();
         let addr = server.local_addr().unwrap();
         let accept = async { server.accept().await.await.unwrap().accept().await.unwrap() };
-        let opts =
-            json!({"allowPooling":pooled,"enable0Rtt":early,"tls":{"insecureSkipVerify":true}});
+        let config = ClientConfig {
+            trust: ClientTrust::Insecure,
+            allow_pooling: pooled,
+            enable_0rtt: early,
+            ..ClientConfig::default()
+        };
         let url = format!("https://{addr}/");
-        let client = parse_client_limits(&opts).expect("valid limits");
-        let dial = super::run_connect(&url, opts, client);
+        let dial = super::run_connect(&url, &config);
         let (_peer, result) =
             tokio::time::timeout(Duration::from_secs(4), async { tokio::join!(accept, dial) })
                 .await

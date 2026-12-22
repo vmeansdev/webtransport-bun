@@ -3,7 +3,8 @@
 use super::*;
 use crate::error::WtError;
 use crate::options_json::{
-    bool_field, invalid_argument, limits_from_json, object_field, rate_limits_from_json,
+    bool_field, congestion_control, invalid_argument, limits_from_json, object_field,
+    qpack_max_table_capacity, rate_limits_from_json,
 };
 
 pub(super) struct ServerOpts {
@@ -35,7 +36,7 @@ pub(super) fn parse_server_opts(
             "port must be an integer from 0 to 65535, got {port}"
         ))
     })?;
-    let congestion_control = crate::client::parse_congestion_control(&server_opts)?;
+    let congestion_control = congestion_control(&server_opts)?;
     let enable_0rtt = bool_field(&server_opts, "enable0Rtt")?;
     // Replay-safety opt-out: surface 0-RTT sessions before the
     // handshake is confirmed. Off by default (session establishment
@@ -44,7 +45,7 @@ pub(super) fn parse_server_opts(
     let early_data = crate::server_spawn::EarlyData::from_options(enable_0rtt, allow_early_session)
         .map_err(|msg| WtError::exact(format!("E_INVALID_ARGUMENT: {msg}")))?;
     // QPACK dynamic-table capacity to advertise (0 = static-only default).
-    let qpack_max_table_capacity = crate::client::parse_qpack_max_table_capacity(&server_opts)?;
+    let qpack_max_table_capacity = qpack_max_table_capacity(&server_opts)?;
     let (sharing, quic_lb) = parse_bind_topology(&server_opts)?;
     let pacer_config = parse_pacer_config(&server_opts)?;
     let limits = limits_from_json(limits_json)?;

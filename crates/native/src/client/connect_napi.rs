@@ -1,32 +1,43 @@
 //! N-API connect and take_client_session entrypoints.
 
 use super::{
-    CLIENT_HANDLE_REGISTRY, ClientLimits, ClientSessionClosed, ClientSessionHandle, ConnectResult,
+    CLIENT_HANDLE_REGISTRY, ClientConfig, ClientSessionClosed, ClientSessionHandle, ConnectResult,
     connect_outcome, deliver_session_closed, handle_connect_callback_status, insert_registry_entry,
-    parse_client_limits, parse_client_options, remove_client_registry_entry,
-    report_client_registry_recovery, run_connect,
+    remove_client_registry_entry, report_client_registry_recovery, run_connect,
 };
 use crate::CLIENT_RUNTIME;
-use crate::error::{WtError, WtResult};
+use crate::error::WtResult;
+use crate::limits::Limits;
 use crate::napi_error::IntoNapi;
+use crate::options_json;
 use crate::tsfn_slot::{Abandon, TsfnSlot};
 use napi::threadsafe_function::{ErrorStrategy, ThreadsafeFunction, ThreadsafeFunctionCallMode};
 use napi::{Env, JsFunction, Result};
 use napi_derive::napi;
 use std::sync::Arc;
 
+pub(super) struct ConnectRequest {
+    limits: Limits,
+    debug: bool,
+    /// Malformed `limits` or `debug` throw from `connect`. Any other refusal
+    /// reaches its callback.
+    config: WtResult<ClientConfig>,
+}
+
 /// The part of `connect` that runs on the JavaScript thread before the
 /// connect moves to the client runtime: it parses the options and resolves
 /// the process-wide knobs the session workers read. JavaScript's
 /// `process.env` writes call `setenv` without Rust's environment lock, so a
 /// knob first read on a worker could race one; read here, it cannot.
-pub(super) fn parse_connect_request(
-    opts_json: &str,
-) -> WtResult<(serde_json::Value, ClientLimits)> {
+pub(super) fn parse_connect_request(opts_json: &str) -> WtResult<ConnectRequest> {
     super::datagrams::client_datagram_retain_enabled();
-    let opts = parse_client_options(opts_json).map_err(WtError::exact)?;
-    let client_limits = parse_client_limits(&opts)?;
-    Ok((opts, client_limits))
+    let opts = options_json::client_options_from_json(opts_json)?;
+    let (limits, _) = options_json::client_limits(&opts)?;
+    Ok(ConnectRequest {
+        limits,
+        debug: options_json::bool_field(&opts, "debug")?,
+        config: options_json::client_config(&opts),
+    })
 }
 
 /// Connect to a WebTransport server. Calls callback(err, handleId) when done.
@@ -102,9 +113,12 @@ fn connect_inner(
             },
         )?;
 
-    let (opts, client_limits) = parse_connect_request(&opts_json).into_napi()?;
-    let debug = crate::options_json::bool_field(&opts, "debug").into_napi()?;
-    let bp_timeout_ms = client_limits.limits.backpressure_timeout_ms;
+    let ConnectRequest {
+        limits,
+        debug,
+        config,
+    } = parse_connect_request(&opts_json).into_napi()?;
+    let bp_timeout_ms = limits.backpressure_timeout_ms;
     let on_closed = Arc::new(TsfnSlot::new(on_closed_tsfn));
     let mut callbacks: Vec<Arc<dyn Abandon>> = vec![Arc::clone(&on_closed) as Arc<dyn Abandon>];
     let log_channel = match log {
@@ -119,8 +133,11 @@ fn connect_inner(
     CLIENT_RUNTIME.spawn(async move {
         let registered = std::sync::OnceLock::new();
         let connect = async {
-            match run_connect(&url, opts, client_limits.clone())
-                .await
+            let connected = match &config {
+                Ok(config) => run_connect(&url, config).await,
+                Err(refusal) => Err(refusal.clone()),
+            };
+            match connected
                 .map_err(|error| {
                     let error = error.to_string();
                     if let Some(chan) = &log_channel {
@@ -137,7 +154,7 @@ fn connect_inner(
                         connected,
                         move |closed| deliver_session_closed(&on_closed, closed),
                         bp_timeout_ms,
-                        client_limits.limits,
+                        limits,
                         log_channel,
                     );
                     let teardown = super::env_teardown::SessionTeardown {

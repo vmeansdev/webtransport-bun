@@ -1,7 +1,5 @@
-//! W3C serverCertificateHashes pinned certificate verifier and hash parsing.
+//! W3C serverCertificateHashes pinned certificate verifier and the client trust model.
 
-use crate::error::{WtCode, WtError};
-use crate::options_json::{array_field, bool_field, object_field, string_field};
 use sha2::{Digest, Sha256};
 use std::sync::Arc;
 
@@ -102,12 +100,10 @@ impl rustls::client::danger::ServerCertVerifier for PinnedCertVerifier {
     }
 }
 
-/// The one trust model a client options object selects from
-/// `tls.insecureSkipVerify`, a non-empty `tls.caPem` and
-/// `serverCertificateHashes`. Connect and the 0-RTT vault both read it here,
-/// so the identity a connect stores tickets under is the one export and
-/// import look up.
-#[derive(Debug, PartialEq, Eq)]
+/// How a client decides to trust a server. Connect and the 0-RTT vault use the
+/// same value, so the identity a connect stores tickets under is the one export
+/// and import look up.
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum ClientTrust {
     /// The platform roots.
     Platform,
@@ -137,84 +133,4 @@ impl ClientTrust {
             _ => &[],
         }
     }
-}
-
-/// Two trust inputs together are a malformed request, refused in the
-/// facade's order and words: honouring one would silently drop the other
-/// (skipping verification drops a CA or a pin, a CA chain drops a pin).
-pub(crate) fn parse_client_trust(opts: &serde_json::Value) -> Result<ClientTrust, WtError> {
-    let exclusive = |pair: &str| {
-        WtError::new(
-            WtCode::EInvalidArgument,
-            format!("{pair} are mutually exclusive"),
-        )
-    };
-    let (insecure_skip_verify, ca_pem) = match object_field(opts, "tls")? {
-        Some(tls) => (
-            bool_field(tls, "tls.insecureSkipVerify")?,
-            string_field(tls, "tls.caPem")?
-                .filter(|s| !s.is_empty())
-                .map(String::from),
-        ),
-        None => (false, None),
-    };
-    if insecure_skip_verify && ca_pem.is_some() {
-        return Err(exclusive("tls.caPem and tls.insecureSkipVerify"));
-    }
-    let pinned_hashes = parse_server_certificate_hashes(opts)?;
-    match (insecure_skip_verify, ca_pem, pinned_hashes.is_empty()) {
-        (_, Some(_), false) => Err(exclusive("serverCertificateHashes and tls.caPem")),
-        (true, _, false) => Err(exclusive(
-            "serverCertificateHashes and tls.insecureSkipVerify",
-        )),
-        (false, None, false) => Ok(ClientTrust::Pinned(pinned_hashes)),
-        (true, _, true) => Ok(ClientTrust::Insecure),
-        (false, Some(pem), true) => Ok(ClientTrust::CaRoots(pem)),
-        (false, None, true) => Ok(ClientTrust::Platform),
-    }
-}
-
-/// An algorithm other than SHA-256 is one the client cannot pin with
-/// (`E_UNSUPPORTED_ARGUMENT`); an entry of the wrong shape or length is
-/// malformed (`E_INVALID_ARGUMENT`). The codes and the order of the checks
-/// match the facade's validator; the messages name the JSON byte array the
-/// addon receives instead of the facade's BufferSource.
-fn parse_server_certificate_hashes(opts: &serde_json::Value) -> Result<Vec<[u8; 32]>, WtError> {
-    let malformed = |detail: &str| {
-        WtError::new(
-            WtCode::EInvalidArgument,
-            format!("serverCertificateHashes {detail}"),
-        )
-    };
-    let mut out = Vec::new();
-    for entry in array_field(opts, "serverCertificateHashes")? {
-        let algorithm = entry
-            .get("algorithm")
-            .and_then(|v| v.as_str())
-            .unwrap_or_default();
-        if algorithm != "sha-256" {
-            return Err(WtError::new(
-                WtCode::EUnsupportedArgument,
-                format!(
-                    "serverCertificateHashes only supports algorithm \"sha-256\", got \"{algorithm}\""
-                ),
-            ));
-        }
-        let value = entry
-            .get("value")
-            .and_then(|v| v.as_array())
-            .ok_or_else(|| malformed("entry value must be a byte-array"))?;
-        if value.len() != 32 {
-            return Err(malformed("value must be 32-byte SHA-256"));
-        }
-        let mut pin = [0u8; 32];
-        for (i, entry) in value.iter().enumerate() {
-            pin[i] = entry
-                .as_u64()
-                .and_then(|v| u8::try_from(v).ok())
-                .ok_or_else(|| malformed("entry value must be a byte-array"))?;
-        }
-        out.push(pin);
-    }
-    Ok(out)
 }

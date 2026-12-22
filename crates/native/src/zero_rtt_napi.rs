@@ -1,0 +1,39 @@
+//! N-API exports of the 0-RTT ticket vault.
+
+use crate::client::ClientTrust;
+use crate::napi_error::IntoNapi;
+use crate::options_json::{client_options_from_json, client_trust};
+use crate::zero_rtt::{export_vault, import_vault};
+use napi_derive::napi;
+
+fn trust_from_json(opts_json: &str) -> napi::Result<ClientTrust> {
+    client_options_from_json(opts_json)
+        .and_then(|opts| client_trust(&opts))
+        .into_napi()
+}
+
+/// Drain in-memory 0-RTT tickets for a client identity (optionally one
+/// server) into an opaque process-local vault. Returns the vault token, or
+/// null when there is nothing to export. Tokens are NOT durable: they refer
+/// to live ticket values inside this process and mean nothing after restart.
+#[napi]
+pub fn export_zero_rtt_vault(
+    opts_json: String,
+    server_name: Option<String>,
+) -> napi::Result<Option<String>> {
+    crate::napi_error::catch_panic(|| {
+        let trust = trust_from_json(&opts_json)?;
+        export_vault(&trust, server_name).map_err(napi::Error::from_reason)
+    })
+}
+
+/// Import a previously exported vault into a client identity's ticket store.
+/// Consumes the token; returns false when the token is unknown or already
+/// used.
+#[napi]
+pub fn import_zero_rtt_vault(opts_json: String, token: String) -> napi::Result<bool> {
+    crate::napi_error::catch_panic(|| {
+        let trust = trust_from_json(&opts_json)?;
+        import_vault(&trust, &token).map_err(napi::Error::from_reason)
+    })
+}

@@ -1,5 +1,6 @@
 use super::vault::VAULTS;
 use super::*;
+use crate::client::ClientTrust;
 
 fn name(host: &str) -> ServerName<'static> {
     ServerName::try_from(host.to_string()).expect("valid server name")
@@ -81,22 +82,21 @@ fn identity_key_hashes_ca_pem() {
 #[test]
 fn export_returns_none_for_unknown_identity_or_empty_store() {
     // Unknown identity: never built.
-    let opts = r#"{"tls":{"caPem":"unknown-identity-marker"}}"#;
+    let unknown = ClientTrust::CaRoots("unknown-identity-marker".to_string());
     // caPem must parse as a cert to build a config, but export must not
     // build anything for a cache miss — it returns None first.
-    assert_eq!(export_vault_inner(opts, None).expect("export"), None);
+    assert_eq!(export_vault(&unknown, None).expect("export"), None);
 
     // Do not drain a parallel test's shared insecure TLS identity.
-    let opts = serde_json::json!({"serverCertificateHashes":[{"algorithm":"sha-256","value":vec![91u8;32]}]}).to_string();
-    let (key, trust) = identity_from_opts_json(&opts).expect("unique pin");
+    let trust = ClientTrust::Pinned(vec![[91u8; 32]]);
+    let key = TlsIdentityKey::new(false, None, trust.pinned_hashes());
     let _ = shared_tls_for_identity(&key, None, trust.pinned_hashes()).expect("build");
-    assert_eq!(export_vault_inner(&opts, None).expect("export"), None);
+    assert_eq!(export_vault(&trust, None).expect("export"), None);
 }
 
 #[test]
 fn import_unknown_token_returns_false() {
-    let opts = r#"{"tls":{"insecureSkipVerify":true}}"#;
-    assert!(!import_vault_inner(opts, "wt0rtt-vault-doesnotexist").expect("import"));
+    assert!(!import_vault(&ClientTrust::Insecure, "wt0rtt-vault-doesnotexist").expect("import"));
 }
 
 #[test]
@@ -116,17 +116,6 @@ fn vault_server_name_validation() {
             .expect("empty treated as absent")
             .is_none()
     );
-}
-
-#[test]
-fn identity_from_opts_json_rejects_bad_json_and_bad_pins() {
-    assert!(identity_from_opts_json("{").is_err());
-    let bad_pin = r#"{"serverCertificateHashes":[{"algorithm":"sha-1","value":[]}]}"#;
-    assert!(identity_from_opts_json(bad_pin).is_err());
-    let ok = r#"{"tls":{"insecureSkipVerify":true}}"#;
-    let (key, trust) = identity_from_opts_json(ok).expect("parse");
-    assert!(key.insecure_skip_verify);
-    assert_eq!(trust, crate::client::ClientTrust::Insecure);
 }
 
 #[test]
@@ -295,13 +284,13 @@ fn vault_cache_stays_at_cap_and_evicts_oldest_token() {
 #[test]
 fn a_failed_import_keeps_the_vault() {
     let token = stash_vault(&VAULTS, vec![(name("kept.example"), TicketQueue::new())]);
-    let bad_ca = r#"{"tls":{"caPem":"not a certificate"}}"#;
-    assert!(import_vault_inner(bad_ca, &token).is_err());
-    let good = r#"{"tls":{"insecureSkipVerify":true}}"#;
-    assert_eq!(import_vault_inner(good, &token), Ok(true));
-    assert_eq!(import_vault_inner(good, &token), Ok(false));
+    let bad_ca = &ClientTrust::CaRoots("not a certificate".to_string());
+    assert!(import_vault(bad_ca, &token).is_err());
+    let good = &ClientTrust::Insecure;
+    assert_eq!(import_vault(good, &token), Ok(true));
+    assert_eq!(import_vault(good, &token), Ok(false));
     // An unknown token never gets as far as building anything.
-    assert_eq!(import_vault_inner(bad_ca, &token), Ok(false));
+    assert_eq!(import_vault(bad_ca, &token), Ok(false));
 }
 
 #[test]

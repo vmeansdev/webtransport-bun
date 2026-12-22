@@ -188,52 +188,6 @@ async fn close_still_stops_a_server_whose_locks_are_poisoned() {
 }
 
 #[test]
-fn server_opts_congestion_control_maps_to_expected_controllers() {
-    use crate::client::{
-        CongestionControlMode, congestion_controller_label, parse_congestion_control,
-    };
-    use serde_json::json;
-
-    let cases = [
-        (json!({}), CongestionControlMode::Default, "cubic"),
-        (
-            json!({ "congestionControl": "default" }),
-            CongestionControlMode::Default,
-            "cubic",
-        ),
-        (
-            json!({ "congestionControl": "throughput" }),
-            CongestionControlMode::Throughput,
-            "bbr",
-        ),
-        (
-            json!({ "congestionControl": "low-latency" }),
-            CongestionControlMode::LowLatency,
-            "new_reno",
-        ),
-    ];
-    for (opts, expected_mode, expected_label) in cases {
-        let mode = parse_congestion_control(&opts).expect("server opts should parse");
-        assert_eq!(mode, expected_mode);
-        assert_eq!(congestion_controller_label(mode), expected_label);
-    }
-}
-
-#[test]
-fn server_opts_congestion_control_rejects_unknown_value() {
-    use crate::client::parse_congestion_control;
-    use serde_json::json;
-
-    let err = parse_congestion_control(&json!({ "congestionControl": "warp-speed" }))
-        .expect_err("unknown mode must be rejected");
-    assert_eq!(
-        err.to_string(),
-        "E_INVALID_ARGUMENT: congestionControl must be \"default\", \"throughput\", or \"low-latency\", got \"warp-speed\"",
-        "an unknown congestionControl is a malformed argument"
-    );
-}
-
-#[test]
 fn a_diagnostics_control_refusal_carries_one_internal_code() {
     let err = super::send_path_diagnostics_control(Some("no such phase"))
         .expect_err("an unknown phase is refused");

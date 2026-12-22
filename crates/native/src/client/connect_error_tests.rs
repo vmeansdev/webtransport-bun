@@ -1,9 +1,8 @@
 //! The final wire message of every connect failure branch, recorded before the
 //! connect chain carried `WtError` and pinned since (proposal P4 4.1).
 
-use super::{map_connecting_error, run_connect};
+use super::{ClientConfig, ClientTimeouts, ClientTrust, map_connecting_error, run_connect};
 use crate::error::WtError;
-use serde_json::json;
 use wtransport::error::ConnectingError;
 
 /// What `connect` hands JavaScript for a failed connect.
@@ -33,9 +32,8 @@ fn transport_failure(code: quinn_proto::TransportErrorCode, reason: &str) -> Con
     )
 }
 
-async fn connect_failure(url: &str, opts: serde_json::Value) -> String {
-    let client = super::parse_client_limits(&opts).expect("valid limits");
-    match run_connect(url, opts, client).await {
+async fn connect_failure(url: &str, config: &ClientConfig) -> String {
+    match run_connect(url, config).await {
         Ok(_) => panic!("connect to {url} must fail"),
         Err(error) => wire(error),
     }
@@ -46,74 +44,66 @@ async fn every_connect_failure_keeps_its_wire_message() {
     // Bound and silent: a handshake against it can only time out.
     let silent = std::net::UdpSocket::bind("127.0.0.1:0").unwrap();
     let silent_url = format!("https://{}/", silent.local_addr().unwrap());
-    let quick = |extra: serde_json::Value| {
-        let mut opts =
-            json!({"tls": {"insecureSkipVerify": true}, "limits": {"handshakeTimeoutMs": 100}});
-        for (k, v) in extra.as_object().unwrap() {
-            opts[k] = v.clone();
-        }
-        opts
+    let quick = || ClientConfig {
+        trust: ClientTrust::Insecure,
+        timeouts: ClientTimeouts::new(Some(100), None, None),
+        ..ClientConfig::default()
     };
-    let options: [(&str, &str, serde_json::Value, &str); 9] = [
+    let options: [(&str, &str, ClientConfig, &str); 6] = [
         (
             "URL parse",
             "not a url",
-            json!({}),
+            ClientConfig::default(),
             "E_INVALID_ARGUMENT: invalid URL: relative URL without a base",
         ),
         (
             "pooling conflict",
             "https://127.0.0.1:1/",
-            json!({"allowPooling": true, "enable0Rtt": true}),
+            ClientConfig {
+                allow_pooling: true,
+                enable_0rtt: true,
+                ..ClientConfig::default()
+            },
             "E_UNSUPPORTED_ARGUMENT: enable0Rtt cannot be used with allowPooling=true",
-        ),
-        (
-            "qpack",
-            "https://127.0.0.1:1/",
-            json!({"qpackMaxTableCapacity": "x"}),
-            "E_INVALID_ARGUMENT: qpackMaxTableCapacity must be a non-negative integer",
-        ),
-        (
-            "congestion",
-            "https://127.0.0.1:1/",
-            json!({"congestionControl": "bogus"}),
-            "E_INVALID_ARGUMENT: congestionControl must be \"default\", \"throughput\", or \"low-latency\", got \"bogus\"",
-        ),
-        (
-            "certificate hashes",
-            "https://127.0.0.1:1/",
-            json!({"serverCertificateHashes": [{"algorithm": "md5", "value": "AA=="}]}),
-            "E_UNSUPPORTED_ARGUMENT: serverCertificateHashes only supports algorithm \"sha-256\", got \"md5\"",
         ),
         (
             "SNI",
             "https://127.0.0.1:1/",
-            json!({"tls": {"serverName": "bad name"}}),
+            ClientConfig {
+                server_name: Some("bad name".to_string()),
+                ..ClientConfig::default()
+            },
             "E_INVALID_ARGUMENT: invalid serverName for SNI: bad name",
         ),
         (
             "handshake timeout",
             &silent_url,
-            quick(json!({})),
+            quick(),
             "E_HANDSHAKE_TIMEOUT",
         ),
         (
             "pooled handshake timeout",
             &silent_url,
-            quick(json!({"allowPooling": true})),
+            ClientConfig {
+                allow_pooling: true,
+                ..quick()
+            },
             "E_HANDSHAKE_TIMEOUT",
         ),
         (
             "0-RTT handshake timeout",
             &silent_url,
-            quick(json!({"enable0Rtt": true})),
+            ClientConfig {
+                enable_0rtt: true,
+                ..quick()
+            },
             "E_HANDSHAKE_TIMEOUT",
         ),
     ];
-    for (branch, url, opts, expected) in options {
+    for (branch, url, config, expected) in options {
         let got = tokio::time::timeout(
             std::time::Duration::from_secs(5),
-            connect_failure(url, opts),
+            connect_failure(url, &config),
         )
         .await
         .unwrap_or_else(|_| panic!("{branch}: connect did not settle"));
@@ -145,10 +135,12 @@ fn an_invalid_server_name_is_refused_before_the_trust_store_is_read() {
         .enable_all()
         .build()
         .expect("runtime");
-    let opts = json!({"tls": {"serverName": "127.0.0.1"}});
-    let client = super::parse_client_limits(&opts).expect("valid limits");
+    let config = ClientConfig {
+        server_name: Some("127.0.0.1".to_string()),
+        ..ClientConfig::default()
+    };
     let first_poll = runtime.block_on(async {
-        let mut connect = std::pin::pin!(run_connect("https://localhost:1/", opts, client));
+        let mut connect = std::pin::pin!(run_connect("https://localhost:1/", &config));
         std::future::poll_fn(|cx| std::task::Poll::Ready(connect.as_mut().poll(cx))).await
     });
     let std::task::Poll::Ready(Err(error)) = first_poll else {

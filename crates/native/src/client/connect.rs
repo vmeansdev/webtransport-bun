@@ -1,14 +1,12 @@
 //! Client connect orchestration, pooling compatibility, and 1-RTT connection driver.
 
 use super::{
-    CLIENT_POOL, CLIENT_SESSION_ID_COUNTER, CLIENT_SESSION_ID_SEED, ClientLimits,
-    build_wtransport_client_config, check_pooling_compatibility, connect_url_and_resolver,
-    map_connecting_error, parse_congestion_control, parse_qpack_max_table_capacity,
+    CLIENT_POOL, CLIENT_SESSION_ID_COUNTER, CLIENT_SESSION_ID_SEED, ClientConfig,
+    build_wtransport_client_config, connect_url_and_resolver, map_connecting_error,
     run_connect_0rtt,
 };
 use crate::client_pool::{self, PoolKey, PoolReleaseGuard};
 use crate::error::{WtCode, WtError};
-use crate::options_json::{bool_field, object_field, string_field};
 use std::sync::atomic::Ordering;
 
 /// An established client connection, ready for its session task.
@@ -27,83 +25,9 @@ pub type RunConnectResult = ConnectedSession;
 
 type ConnectResult<T> = std::result::Result<T, WtError>;
 
-struct ConnectOptions {
-    client_limits: crate::limits::Limits,
-    trust: super::ClientTrust,
-    server_name: Option<String>,
-    allow_pooling: bool,
-    require_unreliable: bool,
-    enable_0rtt: bool,
-    qpack_max_table_capacity: u64,
-    handshake_timeout_ms: u64,
-    idle_timeout_ms: u64,
-    keep_alive_interval_ms: u64,
-    congestion_control: super::CongestionControlMode,
-}
-
-impl ConnectOptions {
-    fn transport(&self) -> super::config::ClientTransportOptions<'_> {
-        super::config::ClientTransportOptions {
-            insecure_skip_verify: self.trust.insecure_skip_verify(),
-            ca_pem: self.trust.ca_pem(),
-            pinned_hashes: self.trust.pinned_hashes(),
-            congestion_control: self.congestion_control,
-            idle_timeout_ms: self.idle_timeout_ms,
-            keep_alive_interval_ms: self.keep_alive_interval_ms,
-            qpack_max_table_capacity: self.qpack_max_table_capacity,
-            limits: &self.client_limits,
-        }
-    }
-}
-
-fn parse_connect_options(
-    opts: serde_json::Value,
-    client: ClientLimits,
-) -> ConnectResult<ConnectOptions> {
-    let trust = super::parse_client_trust(&opts)?;
-    let server_name = match object_field(&opts, "tls")? {
-        Some(tls) => string_field(tls, "tls.serverName")?.filter(|s| !s.is_empty()),
-        None => None,
-    };
-
-    let allow_pooling = bool_field(&opts, "allowPooling")?;
-    let require_unreliable = bool_field(&opts, "requireUnreliable")?;
-
-    let enable_0rtt = bool_field(&opts, "enable0Rtt")?;
-    check_pooling_compatibility(
-        allow_pooling,
-        !trust.pinned_hashes().is_empty(),
-        enable_0rtt,
-    )
-    .map_err(|text| WtError::from_wire(text.to_string()))?;
-
-    // QPACK dynamic-table capacity to advertise (0 = static-only, the default).
-    let qpack_max_table_capacity = parse_qpack_max_table_capacity(&opts)?;
-
-    let ClientLimits {
-        limits: client_limits,
-        timeouts,
-    } = client;
-    let congestion_control = parse_congestion_control(&opts)?;
-    let server_name = server_name.map(String::from);
-    Ok(ConnectOptions {
-        client_limits,
-        trust,
-        server_name,
-        allow_pooling,
-        require_unreliable,
-        enable_0rtt,
-        qpack_max_table_capacity,
-        handshake_timeout_ms: timeouts.handshake_ms,
-        idle_timeout_ms: timeouts.idle_ms,
-        keep_alive_interval_ms: timeouts.keep_alive_ms,
-        congestion_control,
-    })
-}
-
 /// The pool entry a connect may share: every option applied at endpoint
 /// creation, with the congestion controller as parsed.
-fn pool_key(parsed: &url::Url, o: &ConnectOptions) -> PoolKey {
+pub(super) fn pool_key(parsed: &url::Url, o: &ClientConfig) -> PoolKey {
     PoolKey {
         scheme: parsed.scheme().to_string(),
         host: parsed.host_str().unwrap_or("").to_string(),
@@ -115,25 +39,17 @@ fn pool_key(parsed: &url::Url, o: &ConnectOptions) -> PoolKey {
         require_unreliable: o.require_unreliable,
         congestion: o.congestion_control,
         shape: client_pool::EndpointShape::new(
-            o.idle_timeout_ms,
-            o.keep_alive_interval_ms,
+            o.timeouts.idle_ms,
+            o.timeouts.keep_alive_ms,
             o.qpack_max_table_capacity,
-            &o.client_limits,
+            &o.limits,
         ),
     }
 }
 
-/// [`pool_key`] for a connect's options JSON, for tests.
-#[cfg(test)]
-pub(super) fn pool_key_for(url: &str, opts: serde_json::Value) -> PoolKey {
-    let client = super::parse_client_limits(&opts).expect("valid limits");
-    let o = parse_connect_options(opts, client).expect("valid options");
-    pool_key(&url::Url::parse(url).expect("valid URL"), &o)
-}
-
 async fn connect_pooled(
     id: String,
-    o: &ConnectOptions,
+    o: &ClientConfig,
     target: super::resolver::ConnectTarget,
 ) -> ConnectResult<RunConnectResult> {
     let pool_key = pool_key(&target.url, o);
@@ -158,7 +74,7 @@ async fn connect_pooled(
         .acquire_connect(
             pool_key,
             &connect_url,
-            o.handshake_timeout_ms,
+            o.timeouts.handshake_ms,
             create_endpoint,
         )
         .await?;
@@ -177,14 +93,8 @@ async fn connect_pooled(
     })
 }
 
-/// `opts` and `client` were parsed and validated by the caller, which
-/// throws on those synchronously; every other option error comes back here.
-pub(super) async fn run_connect(
-    url: &str,
-    opts: serde_json::Value,
-    client: ClientLimits,
-) -> ConnectResult<RunConnectResult> {
-    let o = parse_connect_options(opts, client)?;
+pub(super) async fn run_connect(url: &str, o: &ClientConfig) -> ConnectResult<RunConnectResult> {
+    o.validate()?;
     // Before the trust store: its first read can outlast a short handshake
     // timeout, which would then hide an invalid URL or serverName.
     let target =
@@ -199,7 +109,7 @@ pub(super) async fn run_connect(
     );
 
     if o.allow_pooling {
-        return connect_pooled(id, &o, target).await;
+        return connect_pooled(id, o, target).await;
     }
     let super::resolver::ConnectTarget {
         connect_url,
@@ -215,7 +125,7 @@ pub(super) async fn run_connect(
             custom_resolver,
             destination_ip,
             &o.transport(),
-            o.handshake_timeout_ms,
+            o.timeouts.handshake_ms,
         )
         .await;
     }
@@ -229,7 +139,7 @@ pub(super) async fn run_connect(
     let endpoint =
         wtransport::Endpoint::client(config).map_err(|e| WtError::foreign(e.to_string()))?;
     let conn = tokio::time::timeout(
-        tokio::time::Duration::from_millis(o.handshake_timeout_ms),
+        tokio::time::Duration::from_millis(o.timeouts.handshake_ms),
         endpoint.connect(&connect_url),
     )
     .await

@@ -156,6 +156,7 @@ pub mod transport_memory;
 mod tsfn_slot;
 pub mod udp_send_batch;
 pub mod zero_rtt;
+pub mod zero_rtt_napi;
 
 #[cfg(test)]
 mod lib_tests;

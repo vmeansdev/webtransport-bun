@@ -40,6 +40,5 @@
 	"crates/native/src/stream_sink.rs",
 	"crates/native/src/stream_sink/options.rs",
 	"crates/native/src/tsfn_slot.rs",
-	"crates/native/src/zero_rtt.rs",
-	"crates/native/src/zero_rtt/vault.rs"
+	"crates/native/src/zero_rtt_napi.rs"
 ]

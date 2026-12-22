@@ -36,26 +36,24 @@ mod connect_error_tests;
 mod open_reply_tests;
 #[cfg(test)]
 mod terminal_tests;
-#[cfg(test)]
-#[path = "client/trust_tests.rs"]
-mod trust_tests;
 
 pub(crate) use close_flush::ClientEndpoint;
 pub use close_flush::flush_client_closes;
 pub use config::DEFAULT_CLIENT_IDLE_TIMEOUT_MS;
 pub(crate) use config::{
     CongestionControlMode, apply_congestion_controller, build_client_tls_parts,
-    effective_keep_alive_ms, parse_congestion_control,
+    effective_keep_alive_ms,
 };
 pub use connect::{ConnectedSession, RunConnectResult};
 pub use connect_napi::{connect, take_client_session};
 pub(crate) use datagram_read::ClientDatagramReadState;
 pub(crate) use datagrams::CLIENT_DATAGRAM_RECV_CAPACITY;
 pub use metrics::{ClientMetrics, ClientSessionClosed};
-pub(crate) use qpack::parse_qpack_max_table_capacity;
+pub(crate) use options::{ClientConfig, ClientTimeouts};
+pub(crate) use qpack::{MAX_QPACK_TABLE_CAPACITY, QPACK_DYNAMIC_PRESET_CAPACITY};
 pub(crate) use registry::map_connecting_error;
 pub use session_handle::ClientSessionHandle;
-pub(crate) use tls_pinning::{ClientTrust, parse_client_trust};
+pub(crate) use tls_pinning::ClientTrust;
 
 #[cfg(test)]
 pub(crate) use config::{congestion_controller_label, insecure_loopback_client_config};
@@ -77,7 +75,6 @@ use datagrams::{
     run_client_datagram_sender, try_reserve_client_queued_bytes,
 };
 use metrics::{AcceptBiReq, AcceptUniReq, ConnectResult, OpenBiReq, OpenUniReq};
-use options::{ClientLimits, parse_client_limits, parse_client_options};
 use registry::{
     CLIENT_HANDLE_REGISTRY, CLIENT_POOL, CLIENT_SESSION_ID_COUNTER, CLIENT_SESSION_ID_SEED,
     connect_outcome, deliver_session_closed, handle_connect_callback_status, insert_registry_entry,

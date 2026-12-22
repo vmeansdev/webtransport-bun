@@ -2,7 +2,6 @@
 
 use super::client_bind_config;
 use super::tls::{build_client_tls_config, build_root_cert_store};
-use crate::error::{WtCode, WtError};
 use std::sync::Arc;
 
 #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
@@ -10,27 +9,6 @@ pub(crate) enum CongestionControlMode {
     Default,
     Throughput,
     LowLatency,
-}
-
-/// An unknown name is a malformed argument, worded as the facade words it.
-pub(crate) fn parse_congestion_control(
-    opts: &serde_json::Value,
-) -> std::result::Result<CongestionControlMode, WtError> {
-    match opts
-        .get("congestionControl")
-        .and_then(|v| v.as_str())
-        .unwrap_or("default")
-    {
-        "default" => Ok(CongestionControlMode::Default),
-        "throughput" => Ok(CongestionControlMode::Throughput),
-        "low-latency" => Ok(CongestionControlMode::LowLatency),
-        other => Err(WtError::new(
-            WtCode::EInvalidArgument,
-            format!(
-                "congestionControl must be \"default\", \"throughput\", or \"low-latency\", got \"{other}\""
-            ),
-        )),
-    }
 }
 
 /// Default client idle timeout. quinn's default is `None` (never), which leaves

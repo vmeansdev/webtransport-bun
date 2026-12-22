@@ -4,8 +4,13 @@
 //! another type is refused: read as omitted, it would silently drop what the
 //! caller asked for.
 
+mod client;
 mod limits;
 
+pub(crate) use client::{
+    client_config, client_limits, client_options_from_json, client_trust, congestion_control,
+    qpack_max_table_capacity,
+};
 pub(crate) use limits::{limits_from_json, limits_from_value, rate_limits_from_json};
 
 use crate::error::{WtCode, WtError, WtResult};
