@@ -21065,8 +21065,8 @@
   ],
   "5966": [
     "crates/native/src/client_stream/write_gate.rs",
-    "        b.session_metrics\n            .stream_write_timeout_count\n            .fetch_add(1",
-    "        b.session_metrics\n            .stream_write_timeout_count\n            .fetch_add(0",
+    "                (true, _) => note_write_timeout(&target),",
+    "                (true, _) => {}",
     "native",
     "client_stream::write_admit_tests::a_write_timing_out_at_the_gate_counts_a_wait_and_a_timeout_safety",
     "one timeout"
