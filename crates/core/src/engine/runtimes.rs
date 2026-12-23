@@ -4,12 +4,13 @@ use crate::error::{WtCode, WtError, WtResult};
 use std::sync::{Mutex, OnceLock};
 use tokio::runtime::{Handle, Runtime};
 
-/// Default server worker count. Every measured alternative was worse (macOS:
-/// 89k/s at two, 82k/s at four, 48k/s at ten), so two remains the default and
-/// nothing derives it from `available_parallelism()`.
+/// Default server worker count. More was slower on macOS (89k/s at two, 82k/s
+/// at four, 48k/s at ten) and on Linux paid off only once sixteen busy
+/// JavaScript threads saturated two, so nothing derives it from
+/// `available_parallelism()`.
 pub(crate) const DEFAULT_SERVER_WORKER_THREADS: usize = 2;
 
-/// Parse `WEBTRANSPORT_NATIVE_SERVER_WORKERS`. Unset is the measured default;
+/// Parse `WEBTRANSPORT_NATIVE_SERVER_WORKERS`, a supported setting. Unset is the measured default;
 /// a plain decimal integer in 1..=8 is honoured; everything else is an error
 /// the caller reports once and replaces with the default.
 pub(crate) fn parse_server_worker_threads(raw: Option<&str>) -> Result<usize, ()> {

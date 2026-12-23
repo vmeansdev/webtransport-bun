@@ -69,10 +69,8 @@ mark without waiting for capacity.
     count is resolved by `server_worker_threads()` rather than written as a
     literal: it is 2 unless `WEBTRANSPORT_NATIVE_SERVER_WORKERS` names another
     integer in 1..=8; any other value logs one warning and falls back to 2.
-    That override is an unsupported internal knob for measurement-campaign A/B
-    runs only — 2 stays the shipped default, because every alternative
-    measured worse (macOS: 89k/s at two, 82k/s at four, 48k/s at ten). The
-    effective value is readable through the internal
+    The override is supported (`docs/OPERATIONS.md`, "Native server threads").
+    The effective value is readable through the internal
     `__TESTING__.serverInternals(server).serverWorkerThreads()`.
   - **Client runtime** (`wt-client`), `Builder::new_multi_thread().worker_threads(1)`:
     drives client connections and client-side stream bridges.
@@ -85,12 +83,11 @@ mark without waiting for capacity.
   independent headroom on top of the delivery-path fix described below. Two is
   not proven optimal, and higher is not better: on macOS, two workers delivered
   89,002/s, four delivered 81,682/s, and ten delivered 48,042/s. Nothing here
-  justifies `available_parallelism()`. The only Linux host available has 4 vCPU
-  and only the one- and two-worker arms were testable on it, so the count is not
-  calibrated to production hardware. The default is a constant, and the only
-  override is the unsupported `WEBTRANSPORT_NATIVE_SERVER_WORKERS` campaign
-  knob described above: every measured alternative was worse, so there is no
-  supported way to change it.
+  justifies `available_parallelism()`, so the default is a constant. On a
+  48-vCPU Linux host two workers were the cheapest per datagram and enough for
+  eight busy JavaScript Workers. Sixteen saturated them, and four workers
+  removed that queue. That case is why `WEBTRANSPORT_NATIVE_SERVER_WORKERS` is
+  a supported override.
 - The client runtime stays at one worker. Every delivery measurement covers the
   server receive path only; raising the client for symmetry would be an
   unmeasured change.

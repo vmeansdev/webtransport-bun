@@ -1082,6 +1082,40 @@ read group").
   group when the stream is released (dispose, reset, session close), whether
   or not it was ever read.
 
+## Native server threads
+
+All servers of a process, those created in Workers included, share one native
+runtime (`wt-server`) with two threads. `WEBTRANSPORT_NATIVE_SERVER_WORKERS`
+changes that count. It is supported and keeps its meaning across 1.x: an
+integer from `1` to `8`, default `2`. The library reads it once, when the first
+server starts, so set it in the environment that starts the process. An invalid
+value logs one warning on stderr and the default is used. The C library reads
+no environment: there the count can only be set with the experimental
+`wt_experimental_set_knob`.
+
+**Leave it at 2 unless those two threads are saturated.** More threads cost CPU
+and are not faster by themselves. Raise it when both `wt-server` threads sit
+near 100% of a core (`top -H -p <pid>` on Linux) while the process has idle
+cores and its JavaScript threads have time left. That takes several busy
+Workers, each with its own server: one JavaScript thread usually saturates
+first. Then try `4` and measure.
+
+Measured with a 256-byte datagram echo over loopback on a 48-vCPU Linux host,
+16 Workers with one server each, 20 sessions per server:
+
+| Threads | Median RTT at 320,000/s | Median RTT at 480,000/s | CPU per echo at 480,000/s |
+|---|---|---|---|
+| 2 (default) | 7.1 ms | 15.3 ms | 21 µs |
+| 3 | 0.6 ms | 3.0 ms | 23 µs |
+| 4 | 0.4 ms | 0.6 ms | 24 µs |
+| 8 | 0.4 ms | 0.7 ms | 33 µs |
+
+With 8 Workers at 160,000/s the two default threads were 84% busy and had the
+lowest median. When JavaScript was the bottleneck, more threads lowered
+throughput (59,200/s at 2, 54,700/s at 4, 49,500/s at 8). The count does not
+help p99: with 16 Workers it stayed at 31 ms or more at every setting, against
+4 to 7 ms for 16 separate processes. Streams were not measured.
+
 ## Escape hatches
 
 Three supported variables change how datagrams reach JavaScript or leave it.
@@ -1185,7 +1219,6 @@ names, before the first engine is created, and `wt_experimental_read_reports` gi
 
 | Variable | Default | Accepted values |
 |---|---|---|
-| `WEBTRANSPORT_NATIVE_SERVER_WORKERS` | `2` | integer `1..=8` (server Tokio workers) |
 | `WEBTRANSPORT_NATIVE_SERVER_RECV_RUNTIME` | `shared` | `shared` \| `dedicated` (endpoint driver on its own thread) |
 | `WEBTRANSPORT_NATIVE_ACK_CADENCE` | `default` | `default` \| `relaxed` (requests ACK_FREQUENCY from the client with an ack-eliciting threshold of 10 and a maximum ACK delay of 100 ms) |
 | `WEBTRANSPORT_NATIVE_UDP_SEND_BATCH` | `0` (off) | `0` or `2..=1024` (cross-connection `sendmmsg` batch) |

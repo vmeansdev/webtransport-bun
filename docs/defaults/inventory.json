@@ -1084,7 +1084,7 @@
     ]
   },
   "crates/core/src/engine/runtimes.rs": {
-    "sha256": "93ab487b23c9f03e55090690743da450fbf3d8dea3e0f2493ba5bb54ec7ef40c",
+    "sha256": "6482782a60d46896d279f49e862eb7e2ebbc4931a6903c3fd377812f9cf1b73f",
     "candidates": [
       "pub(crate) const DEFAULT_SERVER_WORKER_THREADS: usize = 2;",
       "raw.unwrap_or_default()",
@@ -1275,7 +1275,7 @@
     ]
   },
   "crates/core/src/process.rs": {
-    "sha256": "51ce376eab276f94437bbae129fec8fbf001739ae944b34f96f3507ec2f9f3a6",
+    "sha256": "053e2ad7e738cf4a66882cc9171ad716d331508af806f8dcf372d06b13708a9c",
     "candidates": [
       "pub const KNOBS: &[&str] = &[",
       "\"webtransport-native: warning: {message}; ignoring it and using the default ({default})\""
@@ -1351,7 +1351,7 @@
     "sha256": "c7d5eeb03551a771d9bc95f4e4fab0d7f7753b50e3954a79676f62da37a8301b"
   },
   "crates/core/src/quic_runtime.rs": {
-    "sha256": "ff69bdc33754942ab2d78217a9d85435f8342a3fa6a7f45a79e3bf73ec472ed1",
+    "sha256": "1326fa3d7f3cd166defa02c1f774414e805a1eb8850a9a6462808885b6a846a4",
     "candidates": [
       "raw.unwrap_or_default()",
       "})??;"

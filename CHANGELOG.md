@@ -1123,6 +1123,11 @@ branch, relative to `v1.0.0-rc.5`.
 - The wasm backend rejects streams that never associate with a session using
   `WT_BUFFERED_STREAM_REJECTED`.
 
+- **The number of native server threads is a supported setting.**
+  `WEBTRANSPORT_NATIVE_SERVER_WORKERS` (1 to 8, default 2) keeps its meaning across
+  1.x. Raise it when many busy Workers saturate the two threads all servers of
+  a process share. See `docs/OPERATIONS.md`, "Native server threads".
+
 ### Experimental
 
 - **Wasm engine internals on `/wasm`.** `/wasm` is under semver for its
@@ -1308,7 +1313,8 @@ unstable `__TESTING__.serverInternals(server)` accessor (`docs/SPEC.md`,
 - **Campaign metrics:** `udpSendBatch*` (8), `datagramPumpsSpawned`,
   `datagramPumpsLive`, `quicSessions` and the six `quic*` loss-attribution
   sums. The public `metricsSnapshot()` strips them at runtime.
-- **Unsupported tuning knobs** (`WEBTRANSPORT_NATIVE_*`, `WTRANSPORT_DATAGRAM_PUMP`,
+- **Unsupported tuning knobs** (`WEBTRANSPORT_NATIVE_*` except the supported
+  `WEBTRANSPORT_NATIVE_SERVER_WORKERS`, `WTRANSPORT_DATAGRAM_PUMP`,
   `WEBTRANSPORT_DATAGRAM_BATCH_DIAGNOSTICS`, `WEBTRANSPORT_PACER_NICE` /
   `_SCHED`, `WEBTRANSPORT_PACER_PPS` / `_CLUMP` / `_QUEUE_MS`) are listed
   in `docs/OPERATIONS.md` as unsupported or fallback-only. A malformed or

@@ -13,8 +13,8 @@ import { readText, report } from "./report.ts";
 // top of the delivery-path fix; the client is unmeasured and stays at one. See
 // the threading-model section of docs/ARCHITECTURE.md.
 //
-// The server count is no longer a literal in the constructor: a measurement
-// campaign needs to A/B another value, so it resolves through
+// The server count is no longer a literal in the constructor: operators may
+// set another value, so it resolves through
 // `server_worker_threads()`. Nothing is loosened by that — the pin moved to
 // the resolver, which must still name 2 as the default, must still refuse to
 // derive the count from the host, and must still bound the override. The
@@ -174,7 +174,7 @@ export function checkRuntimeContract(): void {
 	if (/with no environment override/i.test(architecture)) {
 		report(
 			relative(ROOT, ARCHITECTURE_PATH),
-			`contradicts ${SERVER_WORKERS_ENV} by claiming "with no environment override". Describe the default (2) and the unsupported internal ${SERVER_WORKERS_ENV} knob consistently.`,
+			`contradicts ${SERVER_WORKERS_ENV} by claiming "with no environment override". Describe the default (2) and the supported ${SERVER_WORKERS_ENV} override consistently.`,
 		);
 	}
 }

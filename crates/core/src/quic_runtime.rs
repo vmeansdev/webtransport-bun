@@ -12,7 +12,7 @@
 //! the server runtime, so the reader never waits behind connection work. The
 //! `shared` mode is byte-for-byte today's behaviour (`TokioRuntime` on the
 //! shared runtime) and stays the default; the knob exists for campaign A/B
-//! measurement, exactly like `WEBTRANSPORT_NATIVE_SERVER_WORKERS`.
+//! measurement.
 
 use std::future::Future;
 use std::io;

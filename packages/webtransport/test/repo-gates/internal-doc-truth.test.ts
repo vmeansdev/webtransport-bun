@@ -229,6 +229,27 @@ describe("documentation truth policy", () => {
 		);
 	});
 
+	for (const [name, text, complaint] of [
+		[
+			"drops the supported worker setting",
+			"## Native server threads\n",
+			"must document the supported WEBTRANSPORT_NATIVE_SERVER_WORKERS",
+		],
+		[
+			"calls the supported worker setting unsupported",
+			"## Native server threads\n\nWEBTRANSPORT_NATIVE_SERVER_WORKERS\n\n## Unsupported tuning knobs\n\nWEBTRANSPORT_NATIVE_SERVER_WORKERS\n",
+			"lists the supported WEBTRANSPORT_NATIVE_SERVER_WORKERS",
+		],
+	] as const) {
+		it(`rejects an operations guide that ${name}`, () => {
+			const result = runPolicy((_fixture, root) => {
+				writeFileSync(join(root, "docs", "OPERATIONS.md"), text);
+			});
+			expect(result.status).toBe(1);
+			expect(result.stderr).toContain(complaint);
+		});
+	}
+
 	it("rejects architecture text that documents a single server worker", () => {
 		const result = runPolicy((_fixture, root) => {
 			const path = join(root, "docs", "ARCHITECTURE.md");

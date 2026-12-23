@@ -228,11 +228,15 @@ export function createDocTruthRunner() {
 			join(root, "docs", "ARCHITECTURE.md"),
 			[
 				"The server runtime uses `Builder::new_multi_thread().worker_threads(2)`.",
-				"WEBTRANSPORT_NATIVE_SERVER_WORKERS overrides the server count with 1..=8 for campaign A/B only.",
+				"WEBTRANSPORT_NATIVE_SERVER_WORKERS overrides the server count with 1..=8.",
 				"The client runtime uses `Builder::new_multi_thread().worker_threads(1)`.",
 				"readDatagram, readDatagramBatch, sendDatagram, and discardDatagram run on the N-API runtime and must not be wrapped in `server_runtime().spawn`.",
 				"Client single and batch reads stay on the N-API executor without `client_runtime().spawn`.",
 			].join("\n"),
+		);
+		writeFileSync(
+			join(root, "docs", "OPERATIONS.md"),
+			"## Native server threads\n\n`WEBTRANSPORT_NATIVE_SERVER_WORKERS`: 1 to 8.\n\n## Unsupported tuning knobs\n",
 		);
 		writeFileSync(
 			join(root, "crates", "native", "src", "session_napi.rs"),

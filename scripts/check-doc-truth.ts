@@ -18,6 +18,7 @@ import {
 	checkDatagramDeliveryPath,
 	checkRuntimeContract,
 } from "./checks/doc-truth/runtime-contract.ts";
+import { checkServerWorkersDocs } from "./checks/doc-truth/server-workers-docs.ts";
 import { STATUS_SCHEMA_VERSION } from "./release-evidence-lib.ts";
 
 if (process.env.CHECK_DOC_TRUTH_ROOT && rootOverride === undefined) {
@@ -100,6 +101,7 @@ if (status) {
 	}
 }
 checkRuntimeContract();
+checkServerWorkersDocs();
 checkDatagramDeliveryPath();
 checkNarrativeStatusTruth();
 checkHostedH7Contract();

@@ -88,9 +88,11 @@ sessions: at 100,000 players it lost 23 sessions and did not crash.
   hotspot and storm arms used one closed campaign profile, built from a
   diagnostic branch (`e43c667f` on `probe/g6-sharded-diagnostic-01`) and
   recorded as a diagnostic result, not a release. Each of the 24 processes
-  ran two pieces outside the supported library:
-  - **3 server worker threads.** The shipped addon fixes 2; 3 is reachable
-    only through the unsupported `WEBTRANSPORT_NATIVE_SERVER_WORKERS` knob.
+  differed from a default install in two pieces, the second outside the
+  supported library:
+  - **3 server worker threads.** The default is 2; the supported
+    `WEBTRANSPORT_NATIVE_SERVER_WORKERS` changes it
+    ([Native server threads](../OPERATIONS.md#native-server-threads)).
   - **An internal native datagram reflector answering the acks.** It is not
     public API. With acks answered in each shard's JavaScript loop, that loop
     set the tail: at 30,000 players on a 48-vCPU pair the ack p99 was 83 ms.
@@ -261,7 +263,7 @@ characterization, not graded), with a better tail when the same load was
 split over 4 processes. To go further, shard players across processes as
 described in [deployment.md](deployment.md). The sketch below is the sharded G6 layout
 expressed in public options only. It approximates the campaign's per-process
-setup; the campaign's processes also ran the unsupported pieces listed under
+setup; the campaign's processes also ran the non-default pieces listed under
 Not proven, so this configuration is not the one that held 40,000 players:
 
 ```ts

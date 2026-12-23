@@ -1361,8 +1361,8 @@
   },
   "file/crates/core/src/quic_runtime.rs": {
     "decision": "no-default",
-    "digest": "9be034f28a83243862162da78bc01c1f521087258671979146ab0d58c5c94fca",
-    "reason": "crates/core/src/quic_runtime.rs: names, visibility, errors or structure changed for the core that other languages share; its fallbacks keep the values they had — Move the core out of the N-API adapter into its own crate"
+    "digest": "8bbbfed8601113f6ba8b8ea79b6fc55587d5d55677ef1e7be4d34c5b8dad4ef6",
+    "reason": "crates/core/src/quic_runtime.rs: names, visibility, errors or structure changed for the core that other languages share; its fallbacks keep the values they had — Move the core out of the N-API adapter into its own crate; a comment no longer compares this knob with the supported worker count; no value changes"
   },
   "file/crates/core/src/read_group.rs": {
     "decision": "no-default",
@@ -2861,8 +2861,8 @@
   },
   "file/crates/core/src/engine/runtimes.rs": {
     "decision": "registered",
-    "digest": "e7bc43a4080203dbc3dc8a549126a21b68fcb60152d1dfa538c72373d219de60",
-    "reason": "crates/core/src/engine/runtimes.rs: the settings it declares are in the register — Move the core out of the N-API adapter into its own crate"
+    "digest": "58c3f491c3c461a6ac418dbc945490c1f3764cf7ec7b66cca3a08581afda04a6",
+    "reason": "crates/core/src/engine/runtimes.rs: the settings it declares are in the register — Move the core out of the N-API adapter into its own crate; documents WEBTRANSPORT_NATIVE_SERVER_WORKERS as a supported setting; the default stays 2 and the range 1 to 8"
   },
   "file/crates/core/src/engine/shards.rs": {
     "decision": "no-default",
@@ -2906,8 +2906,8 @@
   },
   "file/crates/core/src/process.rs": {
     "decision": "no-default",
-    "digest": "f41fefd39cfd795700a50e71e74d73ed61ccd060ba26cb6a4cbd926219d605bf",
-    "reason": "crates/core/src/process.rs: names, visibility, errors or structure changed for the core that other languages share; its fallbacks keep the values they had — Add webtransport_experimental.h with the sink; Move the core out of the N-API adapter into its own crate"
+    "digest": "00159bfb05c481eacf988ceead8ca89bf10c843c9233e48048406cdef3aa415c",
+    "reason": "crates/core/src/process.rs: names, visibility, errors or structure changed for the core that other languages share; its fallbacks keep the values they had — Add webtransport_experimental.h with the sink; Move the core out of the N-API adapter into its own crate; a comment no longer calls every knob unsupported; no value changes"
   },
   "file/crates/core/src/prometheus.rs": {
     "decision": "no-default",
