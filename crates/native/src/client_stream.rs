@@ -1,127 +1,15 @@
-//! Stream handles: bridge wtransport QUIC streams to napi async read/write.
+//! N-API stream handles over the core's.
 
-mod bidi_handle;
-mod bidi_init;
-mod bidi_lifecycle;
-mod bidi_read;
-mod bidi_write;
-mod bridges_read;
-mod bridges_write;
-mod budget;
-mod chunk;
-mod discard;
-mod guard;
-mod idle_send;
-mod read_batch;
-mod read_direct;
-mod read_single;
-mod send_admission;
-mod send_admission_server;
-mod send_budget;
-mod sink_bridge;
-mod sink_ref;
-mod state;
-mod uni_recv_handle;
-mod uni_recv_init;
-mod uni_recv_ops;
-mod uni_recv_read;
-mod uni_send_handle;
-mod write_admit;
-mod write_gate;
+mod bidi_napi;
+mod sink_napi;
+mod uni_recv_napi;
+mod uni_send_napi;
+mod write_chunk;
 
-#[cfg(test)]
-mod bridge_release_tests;
-#[cfg(test)]
-mod client_stream_tests;
-#[cfg(test)]
-mod send_admission_server_tests;
-#[cfg(test)]
-mod send_admission_tests;
-#[cfg(test)]
-mod send_budget_tests;
-#[cfg(test)]
-mod write_admit_tests;
+pub use bidi_napi::ClientBidiStreamHandle;
+pub use sink_napi::sink_buffer_refs_live_for_tests;
+pub use uni_recv_napi::ClientUniRecvHandle;
+pub use uni_send_napi::ClientUniSendHandle;
+pub use write_chunk::WriteChunk;
 
-use crate::RUNTIME;
-use std::sync::atomic::{AtomicUsize, Ordering};
-
-pub use bidi_handle::ClientBidiStreamHandle;
-pub(crate) use bridges_write::{spawn_uni_send_bridge, spawn_uni_send_bridge_on};
-pub use budget::{BudgetDirection, DeferredStreamBudgetConfig, StreamBudget};
-#[cfg(test)]
-pub(crate) use chunk::STREAM_BATCH_MAX_BYTES;
-pub use chunk::{CoalescedChunks, StreamChunk};
-pub(crate) use discard::{
-    await_probe, discard_recv_stream, discard_recv_stream_zero_copy, STREAM_READ_BUFFER_BYTES,
-};
-pub use guard::StreamGuard;
-pub(crate) use guard::{open_with_credit, refuse_peer_bidi};
-pub(crate) use send_admission::StreamSendLine;
-pub(crate) use send_admission_server::ServerSendLine;
-pub use sink_ref::sink_buffer_refs_live_for_tests;
-pub(crate) use sink_ref::ActiveSink;
-pub(crate) use state::StreamCmd;
-pub use state::WriteState;
-pub use uni_recv_handle::ClientUniRecvHandle;
-pub use uni_send_handle::ClientUniSendHandle;
-
-use bridges_read::spawn_recv_bridge_on_with_permit;
-use bridges_write::spawn_bidi_write_bridge_on;
-use budget::{reserve_for_recv, RecvReserveOutcome};
-use chunk::{poll_once, resolve_batch_budget, ReadHold};
-use discard::{
-    acquire_deferred_read_bridge_permit, end_unfinished_lazy_send, installed_budget,
-    mark_abandoned_receive, should_reset_on_oversized_chunk, stop_bridge_started_after_abort,
-    stop_undelivered_receive, BUDGET_POLL_INTERVAL, STREAM_CHANNEL_CAPACITY,
-};
-use idle_send::read_ended_receive_half;
-use read_batch::{
-    classify_batch_poll, read_bridge_batch, BatchStep, BridgeReadCtx, DirectReadCtx, TerminalLatch,
-};
-use read_direct::read_deferred_direct_batch;
-use sink_bridge::{
-    open_read_sink_common, sink_release_buffer_common, sink_stats_common, wait_sink_exit,
-};
-use sink_ref::{
-    fire_sink_stop, release_sink_buffer_ref, sink_of, CountedRef, SinkBufferRef, SinkOpenCtx,
-};
-use state::{
-    abortable, admission_deadline, ended_half_error, enqueue_before, release_send_slot, LazySend,
-    ReadBridgeParts, ReadErrorSlot, SendSlot, WriteErrorSlot,
-};
-use write_admit::{admit_write, WriteTarget};
-
-#[cfg(test)]
-use bridges_write::run_write_bridge;
-#[cfg(test)]
-use idle_send::watch_lazy_send_stop;
-#[cfg(test)]
-use state::SendAbort;
-
-/// Which tokio runtime a handle's lazily-created bridges spawn on.
-#[derive(Clone, Copy)]
-pub enum BridgeRuntime {
-    Server,
-    Client,
-}
-
-impl BridgeRuntime {
-    pub(super) fn get(self) -> &'static tokio::runtime::Runtime {
-        match self {
-            Self::Server => &RUNTIME,
-            Self::Client => &crate::CLIENT_RUNTIME,
-        }
-    }
-}
-
-pub(super) static LIVE_BIDI_HANDLES: AtomicUsize = AtomicUsize::new(0);
-pub(super) static LIVE_UNI_SEND_HANDLES: AtomicUsize = AtomicUsize::new(0);
-pub(super) static LIVE_UNI_RECV_HANDLES: AtomicUsize = AtomicUsize::new(0);
-
-pub(crate) fn live_native_stream_handles() -> (usize, usize, usize) {
-    (
-        LIVE_BIDI_HANDLES.load(Ordering::Relaxed),
-        LIVE_UNI_SEND_HANDLES.load(Ordering::Relaxed),
-        LIVE_UNI_RECV_HANDLES.load(Ordering::Relaxed),
-    )
-}
+pub(crate) use webtransport_core::client_stream::*;

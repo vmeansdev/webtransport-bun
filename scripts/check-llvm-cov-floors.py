@@ -28,27 +28,28 @@ import sys
 from pathlib import Path
 
 native_floors = {
-    "crates/native/src/limits.rs": (90.0, 90.0, 80.0),
+    "crates/core/src/limits.rs": (90.0, 90.0, 80.0),
     # Logic modules only — TLS rotation + close-drain in server.rs;
     # session capacity/datagram/stream helpers in session.rs.
     # Bind/retry spawn lives in server_spawn.rs (unit-tested, not floored).
     # NAPI/bindings live in *_napi.rs (not floored).
-    "crates/native/src/server.rs": (90.0, 90.0, 80.0),
-    "crates/native/src/server/drain.rs": (90.0, 90.0, 80.0),
-    "crates/native/src/server/tls_rotation.rs": (90.0, 90.0, 80.0),
-    "crates/native/src/session.rs": (90.0, 90.0, 80.0),
-    "crates/native/src/session/datagrams_park.rs": (90.0, 90.0, 80.0),
-    "crates/native/src/session/datagrams_recv.rs": (90.0, 90.0, 80.0),
-    "crates/native/src/session/datagrams_send.rs": (90.0, 90.0, 80.0),
-    "crates/native/src/session/stream_discard.rs": (90.0, 90.0, 80.0),
-    "crates/native/src/session/streams.rs": (90.0, 90.0, 80.0),
-    "crates/native/src/spawn_tracked.rs": (90.0, 90.0, 80.0),
+    "crates/core/src/server.rs": (90.0, 90.0, 80.0),
+    "crates/core/src/server/drain.rs": (90.0, 90.0, 80.0),
+    "crates/core/src/server/tls_rotation.rs": (90.0, 90.0, 80.0),
+    "crates/core/src/session.rs": (90.0, 90.0, 80.0),
+    "crates/core/src/session/datagrams_park.rs": (90.0, 90.0, 80.0),
+    "crates/core/src/session/datagrams_recv.rs": (90.0, 90.0, 80.0),
+    "crates/core/src/session/datagrams_send.rs": (90.0, 90.0, 80.0),
+    "crates/core/src/session/stream_discard.rs": (90.0, 90.0, 80.0),
+    "crates/core/src/session/streams.rs": (90.0, 90.0, 80.0),
+    "crates/core/src/spawn_tracked.rs": (90.0, 90.0, 80.0),
 }
 wasm_floors = {
     "crates/wasm/src/governor.rs": (90.0, 90.0, 80.0),
     "crates/wasm/src/governor/budget.rs": (90.0, 90.0, 80.0),
     "crates/wasm/src/governor/budget_streams.rs": (90.0, 90.0, 80.0),
     "crates/wasm/src/governor/budget_tokens.rs": (90.0, 90.0, 80.0),
+    "crates/wasm/src/governor/limits.rs": (90.0, 90.0, 80.0),
     "crates/wasm/src/governor/rate_bucket.rs": (90.0, 90.0, 80.0),
     "crates/wasm/src/governor/rate_limiter.rs": (90.0, 90.0, 80.0),
     "crates/wasm/src/governor/rate_limiter_ops.rs": (90.0, 90.0, 80.0),
@@ -73,9 +74,11 @@ wasm_floors = {
     "crates/wasm/src/endpoint/datagrams.rs": (90.0, 90.0, 80.0),
     "crates/wasm/src/endpoint/drive.rs": (90.0, 90.0, 80.0),
     "crates/wasm/src/endpoint/events.rs": (90.0, 90.0, 80.0),
+    "crates/wasm/src/endpoint/in_stream.rs": (90.0, 90.0, 80.0),
     "crates/wasm/src/endpoint/ingress.rs": (90.0, 90.0, 80.0),
     "crates/wasm/src/endpoint/inspection.rs": (90.0, 90.0, 80.0),
     "crates/wasm/src/endpoint/predicates.rs": (90.0, 90.0, 80.0),
+    "crates/wasm/src/endpoint/primary.rs": (90.0, 90.0, 80.0),
     "crates/wasm/src/endpoint/protocol_io.rs": (90.0, 90.0, 80.0),
     "crates/wasm/src/endpoint/qpack.rs": (90.0, 90.0, 80.0),
     "crates/wasm/src/endpoint/session_capsules.rs": (90.0, 90.0, 80.0),

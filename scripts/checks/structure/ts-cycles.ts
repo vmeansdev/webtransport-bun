@@ -1,23 +1,8 @@
-import { dirname, relative, resolve } from "node:path";
+import { relative, resolve } from "node:path";
 import { isTestOnlySource, toPosix } from "./files.ts";
 import { report } from "./report.ts";
 import { ROOT } from "./root.ts";
 import type { TsImports } from "./ts-imports.ts";
-
-function resolveToKnownFile(
-	known: Set<string>,
-	fromFile: string,
-	specifier: string,
-): string | null {
-	if (!specifier.startsWith(".")) return null;
-	const base = resolve(dirname(fromFile), specifier);
-	const candidates = [
-		base.replace(/\.js$/, ".ts"),
-		`${base}.ts`,
-		resolve(base, "index.ts"),
-	];
-	return candidates.find((candidate) => known.has(candidate)) ?? null;
-}
 
 function stronglyConnectedComponents(
 	graph: Map<string, Set<string>>,
@@ -63,13 +48,14 @@ export function checkTsRuntimeCycles(imports: TsImports): void {
 		(f) => !isTestOnlySource(toPosix(relative(ROOT, f))),
 	);
 	const known = new Set(files);
+	const srcRoot = resolve(ROOT, "packages/webtransport/src");
 	const graph = new Map<string, Set<string>>();
 	for (const file of files) {
 		const targets = new Set<string>();
-		for (const edge of imports.get(file)!) {
+		for (const edge of imports.get(file) ?? []) {
 			if (edge.isTypeOnly) continue;
-			const target = resolveToKnownFile(known, file, edge.specifier);
-			if (target) targets.add(target);
+			const target = resolve(srcRoot, edge.targetRelFromSrc);
+			if (known.has(target)) targets.add(target);
 		}
 		graph.set(file, targets);
 	}

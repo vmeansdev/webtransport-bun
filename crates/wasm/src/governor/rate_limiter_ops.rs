@@ -8,7 +8,7 @@ impl PeerRateLimiter {
         now: Instant,
         peer: PeerKey,
         dimension: RateLimitDimension,
-    ) -> Result<&mut PeerBucket, String> {
+    ) -> Result<&mut PeerBucket, RateLimitError> {
         if !self.buckets.contains_key(&peer)
             && !Self::make_room(
                 &mut self.buckets,
@@ -20,7 +20,7 @@ impl PeerRateLimiter {
             )
         {
             self.bump_counter(dimension);
-            return Err("E_RATE_LIMITED: peer rate limit bucket capacity reached".to_string());
+            return Err(RateLimitError::BucketCapacity);
         }
         Ok(self
             .buckets
@@ -36,7 +36,7 @@ impl PeerRateLimiter {
         now: Instant,
         prefix: PrefixKey,
         dimension: RateLimitDimension,
-    ) -> Result<(), String> {
+    ) -> Result<(), RateLimitError> {
         if !self.prefix_buckets.contains_key(&prefix)
             && !Self::make_room(
                 &mut self.prefix_buckets,
@@ -49,9 +49,7 @@ impl PeerRateLimiter {
         {
             self.bump_counter(dimension);
             self.rate_limited_by_prefix_count = self.rate_limited_by_prefix_count.saturating_add(1);
-            return Err(
-                "E_RATE_LIMITED: peer prefix rate limit bucket capacity reached".to_string(),
-            );
+            return Err(RateLimitError::PrefixBucketCapacity);
         }
         self.prefix_buckets
             .entry(prefix)

@@ -20,12 +20,26 @@ pub async fn echo_in_order(count: u32) -> Result<()> {
         client.send_datagram(i.to_be_bytes())?;
         let got = tokio::time::timeout(Duration::from_secs(5), session.receive_datagram())
             .await
-            .expect("server receives within 5s")?;
+            .map_err(|_| {
+                anyhow::anyhow!(
+                    "server receive timeout at echo {i} after 5s: server={:?}, client={:?}, driver={:?}",
+                    session.quic_connection().stats(),
+                    client.quic_connection().stats(),
+                    wtransport::datagram_driver_stats(),
+                )
+            })??;
         assert_eq!(&got.payload()[..], &i.to_be_bytes(), "server order at {i}");
         session.send_datagram(got.payload())?;
         let back = tokio::time::timeout(Duration::from_secs(5), client.receive_datagram())
             .await
-            .expect("client receives within 5s")?;
+            .map_err(|_| {
+                anyhow::anyhow!(
+                    "client receive timeout at echo {i} after 5s: server={:?}, client={:?}, driver={:?}",
+                    session.quic_connection().stats(),
+                    client.quic_connection().stats(),
+                    wtransport::datagram_driver_stats(),
+                )
+            })??;
         assert_eq!(&back.payload()[..], &i.to_be_bytes(), "client order at {i}");
     }
     // End the connection explicitly so both drivers (and their pumps) finish.

@@ -1,6 +1,6 @@
 use super::*;
 use std::sync::Arc;
-use tokio::sync::{watch, Semaphore};
+use tokio::sync::{Semaphore, watch};
 
 pub(super) enum Step {
     Next,
@@ -29,6 +29,11 @@ pub(super) struct Session<'a> {
     pub(super) phase_offset: f64,
     pub(super) shared: &'a Shared,
     pub(super) slot: Option<u32>,
+    // Exception (T1, proposal-p4 4.56): `severed` is static cohort membership
+    // and `reconnect_pending`/`severed_yet` a three-step progression, kept as
+    // bools because this is load-generator schedule state frozen by spec 3.17.
+    // Expires with the next instrument revision (`enum Storm { Survivor,
+    // Severed(SeverStep) }`).
     pub(super) reconnect_pending: bool,
     pub(super) track_schedule: bool,
     pub(super) severed: bool,
@@ -39,7 +44,10 @@ pub(super) struct Session<'a> {
     pub(super) spent_window: Option<SendWindowKind>,
 }
 
-#[allow(clippy::too_many_arguments)]
+#[expect(
+    clippy::too_many_arguments,
+    reason = "the session task owns its connection, endpoint and permits and borrows the run state; grouping them would only rename the spawn site"
+)]
 pub(super) async fn hold_session(
     index: usize,
     conn: wtransport::Connection,
@@ -51,7 +59,7 @@ pub(super) async fn hold_session(
     shared: &Shared,
     opening_slot: Option<u32>,
 ) {
-    let active_workload_sessions = options.active_workload_sessions.unwrap_or(options.sessions);
+    let active_workload_sessions = options.driving_sessions;
     let passive_realm =
         options.role == Role::Realm && !session_drives_workload(index, active_workload_sessions);
     let receive_only = options.role == Role::RaidSubscriber || passive_realm;
@@ -121,9 +129,13 @@ pub(super) async fn hold_session(
         }
         flow!(st.storm_step(current).await);
 
-        if receive_only || st.active_send_window.is_none() {
-            flow!(st.quiet_step(phase).await);
-        }
+        let ticker = match st.active_send_window.as_mut() {
+            Some(window) if !receive_only => &mut window.ticker,
+            _ => {
+                flow!(st.quiet_step(phase).await);
+                continue;
+            }
+        };
 
         let step = tokio::select! {
             changed = phase.changed() => {
@@ -134,7 +146,7 @@ pub(super) async fn hold_session(
                     Step::Next
                 }
             }
-            scheduled = st.active_send_window.as_mut().expect("send window active").ticker.tick() => {
+            scheduled = ticker.tick() => {
                 st.on_tick(scheduled, phase)
             }
             received = st.conn.receive_datagram() => {

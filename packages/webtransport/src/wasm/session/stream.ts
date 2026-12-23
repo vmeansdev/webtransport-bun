@@ -1,36 +1,25 @@
 import { toUint8Array } from "../../shared/buffer-source.js";
 import { checkStreamErrorCode } from "../../shared/errors.js";
+import { endSessionWriters } from "../../shared/session-writable.js";
 import { StreamActivity } from "../../shared/stream-idle.js";
 import type { WasmTransportManager } from "../manager/manager.js";
-import {
-	accountedReservationBytes,
-	deliverQueued,
-	type ReservationDeliveryOptions,
-	type RetainedStreamPayload,
-	type WasmPayloadReservation,
+import type {
+	ReservationDeliveryOptions,
+	WasmPayloadReservation,
 } from "../manager/reservations.js";
 import type { WasmSession } from "./session.js";
+import { StreamRecvQueue } from "./stream-recv-queue.js";
 import { SendHalf } from "./stream-send-half.js";
 import { StreamSignals } from "./stream-signals.js";
 import { writeAllToWasmStream } from "./stream-write.js";
 
 export class WasmStream {
-	private dataCb:
-		| ((
-				data: Uint8Array,
-				fin: boolean,
-				reservation?: WasmPayloadReservation,
-		  ) => void)
-		| null = null;
-	private dataCbRetainsReservation = false;
-	private dataCbWrapped = false;
 	/** @internal When the application last used this stream (`streamsIdle`). */
 	readonly _activity = new StreamActivity();
 	private readonly signals = new StreamSignals();
 	/** Set once the session ended: reads and writes fail with E_SESSION_CLOSED. */
 	private sessionEnded = false;
-	private buffered: RetainedStreamPayload[] = [];
-	private bufferedBytes = 0;
+	private readonly recv = new StreamRecvQueue(this._activity);
 	// Per-half completion, mirroring the Rust core. The manager releases this
 	// handle only when BOTH halves are done, so a bidi stream that FINs its
 	// recv half can still deliver a later STOP_SENDING on its live send half.
@@ -118,7 +107,7 @@ export class WasmStream {
 		this._activity.touch();
 		this.mgr.endpoint.streamStop(this.handle, checkStreamErrorCode(code));
 		this.recvDone = true;
-		this._dropRetained();
+		this.recv.stop();
 		this._maybeRelease();
 	}
 
@@ -130,14 +119,7 @@ export class WasmStream {
 		) => void,
 		options: ReservationDeliveryOptions = {},
 	): void {
-		this.dataCb = cb;
-		this.dataCbRetainsReservation = options.retainReservation === true;
-		this.dataCbWrapped = options.wrapped === true;
-		if (!this.dataCbWrapped) this._activity.touch();
-		const buffered = this.buffered;
-		this.buffered = [];
-		this.bufferedBytes = 0;
-		deliverQueued(buffered, (item) => this._deliverData(item));
+		this.recv.subscribe(cb, options);
 	}
 	/** Peer RESET_STREAM; replayed for a consumer that subscribes late. */
 	onReset(cb: (code: number) => void): void {
@@ -161,13 +143,19 @@ export class WasmStream {
 		fin: boolean,
 		reservation?: WasmPayloadReservation,
 	): void {
+		// The engine can have queued this event before stop() or a budget
+		// failure ended the half.
+		if (this.recvDone) {
+			reservation?.release();
+			return;
+		}
 		const retained = { data, fin, reservation };
-		if (this.dataCb) {
+		if (this.recv.subscribed) {
 			// A throwing consumer must not skip the fin bookkeeping: without it
 			// the handle stays in mgr.streams until connection teardown.
-			// (_deliverData already releases the reservation on the throw path.)
+			// (recv.deliver already releases the reservation on the throw path.)
 			try {
-				this._deliverData(retained);
+				this.recv.deliver(retained);
 			} finally {
 				if (fin) {
 					this.recvDone = true;
@@ -176,18 +164,18 @@ export class WasmStream {
 			}
 			return;
 		}
-		const nextBytes =
-			this.bufferedBytes + accountedReservationBytes(data, reservation, fin);
-		if (nextBytes > this.mgr.options.limits.maxQueuedBytesPerStream) {
-			reservation?.release();
+		if (
+			!this.recv.buffer(
+				retained,
+				this.mgr.options.limits.maxQueuedBytesPerStream,
+			)
+		) {
 			this.mgr._reportResourceError(
 				new Error("E_QUEUE_FULL: maxQueuedBytesPerStream reached"),
 			);
 			this._failInboundPressure();
 			return;
 		}
-		this.buffered.push(retained);
-		this.bufferedBytes = nextBytes;
 		if (fin) {
 			this.recvDone = true;
 			this._maybeRelease();
@@ -231,17 +219,17 @@ export class WasmStream {
 		this._maybeRelease();
 	}
 	/**
-	 * @internal Called when the stream's session (or its connection) ends.
-	 * Ends a still-live recv half with E_SESSION_CLOSED, as native does (a
-	 * cleanly-FINed stream is already settled), makes later writes fail the
-	 * same way, then releases.
+	 * @internal Error live writers and unfinished receive halves when the
+	 * session ends. A FIN the consumer received remains settled; one still
+	 * buffered is dropped with its bytes, so the consumer learns of the end.
 	 */
 	_closeFromConnection(): void {
 		this.sessionEnded = true;
+		endSessionWriters(this);
 		this.send.sessionEnded();
 		this.mgr._releaseStream(this.handle);
-		this._dropRetained();
-		if (!this.recvDone) {
+		const undeliveredFin = this.recv.drop();
+		if (!this.recvDone || undeliveredFin) {
 			this.recvDone = true;
 			// Same parking rule as _pushReset: a consumer subscribing after the
 			// session ended must still observe the failure.
@@ -266,35 +254,6 @@ export class WasmStream {
 
 	/** @internal Release every payload still retained before a consumer. */
 	_dropRetained(): void {
-		for (const item of this.buffered) item.reservation?.release();
-		this.buffered = [];
-		this.bufferedBytes = 0;
-	}
-
-	// INVARIANT (double-release safety): when a callback throws, the release
-	// here runs first and the rethrow then reaches dispatchDecodedWasmEvent's
-	// catch, which releases the same RAW token id again. That second release is
-	// a safe no-op ONLY because both happen synchronously in the same dispatch
-	// — no wt_poll_event (and thus no Rust-side token allocation) can interleave,
-	// so the id cannot yet have been reused for a different live reservation.
-	// (Rust reuses freed token ids; see wasm/endpoint/endpoint.ts dispatchDecodedWasmEvent.)
-	private _deliverData(item: RetainedStreamPayload): void {
-		const callback = this.dataCb;
-		if (!callback) return;
-		if (!this.dataCbWrapped) this._activity.touch();
-		if (this.dataCbRetainsReservation) {
-			try {
-				callback(item.data, item.fin, item.reservation);
-			} catch (error) {
-				item.reservation?.release();
-				throw error;
-			}
-			return;
-		}
-		try {
-			callback(item.data, item.fin);
-		} finally {
-			item.reservation?.release();
-		}
+		this.recv.drop();
 	}
 }

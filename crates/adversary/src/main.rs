@@ -8,7 +8,15 @@
 //! serving legitimate clients.
 //!
 //! Usage: `adversary <ip:port> [server_name]`. Exits 0 once all attacks are
-//! sent (the server, not this process, is the system under test).
+//! sent (the server, not this process, is the system under test), 2 on
+//! invalid arguments, and 3 if any of its own flood tasks panicked.
+
+#![forbid(unsafe_code)]
+#![expect(
+    clippy::print_stdout,
+    clippy::print_stderr,
+    reason = "CLI output is the tool's interface; adversarial-protocol.test.ts matches its lines exactly"
+)]
 
 mod scenarios;
 
@@ -16,7 +24,7 @@ use std::net::{Ipv4Addr, SocketAddr};
 use std::sync::Arc;
 use std::time::Duration;
 
-use quinn::crypto::rustls::QuicClientConfig;
+use quinn::crypto::rustls::{NoInitialCipherSuite, QuicClientConfig};
 use quinn::{ClientConfig, Endpoint};
 use rustls::client::danger::{HandshakeSignatureValid, ServerCertVerified, ServerCertVerifier};
 use rustls::pki_types::{CertificateDer, ServerName, UnixTime};
@@ -35,11 +43,13 @@ const ALPN_H3: &[u8] = b"h3";
 #[tokio::main(flavor = "multi_thread", worker_threads = 2)]
 async fn main() {
     let mut args = std::env::args().skip(1);
-    let addr: SocketAddr = args
-        .next()
-        .unwrap_or_else(|| "127.0.0.1:4433".to_string())
-        .parse()
-        .expect("adversary: first arg must be <ip:port>");
+    let addr = match parse_target(args.next()) {
+        Ok(addr) => addr,
+        Err(message) => {
+            eprintln!("{message}");
+            std::process::exit(2);
+        }
+    };
     let server_name = args.next().unwrap_or_else(|| "localhost".to_string());
 
     if rustls::crypto::ring::default_provider()
@@ -59,18 +69,28 @@ async fn main() {
 
     // Attack 1: connection flood — many concurrent handshakes to trip the
     // handshake rate limiter without any well-formed H3 traffic.
-    connection_flood(&endpoint, addr, &server_name, 40).await;
+    let panicked = connection_flood(&endpoint, addr, &server_name, 40).await;
+    if panicked > 0 {
+        eprintln!("adversary: {panicked} flood tasks panicked");
+    }
 
     // Attacks 2-6 run over a single "victim" connection that completes the
     // QUIC/TLS handshake but then sends only hostile H3.
-    match timeout(
-        Duration::from_secs(6),
-        endpoint
-            .connect_with(client_config(), addr, &server_name)
-            .expect("adversary: invalid connect params"),
-    )
-    .await
-    {
+    let connecting = client_config()
+        .map_err(|e| e.to_string())
+        .and_then(|config| {
+            endpoint
+                .connect_with(config, addr, &server_name)
+                .map_err(|e| e.to_string())
+        });
+    let connecting = match connecting {
+        Ok(connecting) => connecting,
+        Err(e) => {
+            eprintln!("adversary: invalid connect params: {e}");
+            std::process::exit(2);
+        }
+    };
+    match timeout(Duration::from_secs(6), connecting).await {
         Ok(Ok(conn)) => {
             malformed_h3_uni_streams(&conn).await;
             malformed_h3_request_streams(&conn).await;
@@ -91,24 +111,33 @@ async fn main() {
 
     endpoint.wait_idle().await;
     println!("adversary: all attacks sent");
-    std::process::exit(0);
+    std::process::exit(if panicked > 0 { 3 } else { 0 });
+}
+
+/// The `<ip:port>` argument, defaulting to the local test server.
+fn parse_target(arg: Option<String>) -> Result<SocketAddr, String> {
+    let arg = arg.unwrap_or_else(|| "127.0.0.1:4433".to_string());
+    arg.parse()
+        .map_err(|e| format!("adversary: first arg must be <ip:port>, got {arg:?}: {e}"))
 }
 
 fn build_endpoint() -> Result<Endpoint, Box<dyn std::error::Error>> {
     let bind: SocketAddr = (Ipv4Addr::UNSPECIFIED, 0).into();
     let mut endpoint = Endpoint::client(bind)?;
-    endpoint.set_default_client_config(client_config());
+    endpoint.set_default_client_config(client_config()?);
     Ok(endpoint)
 }
 
-fn client_config() -> ClientConfig {
+/// A fresh config per connection, as before: sharing one would share its TLS
+/// resumption store, and the flood must not resume earlier sessions.
+fn client_config() -> Result<ClientConfig, NoInitialCipherSuite> {
     let mut crypto = rustls::ClientConfig::builder()
         .dangerous()
         .with_custom_certificate_verifier(Arc::new(SkipServerVerification))
         .with_no_client_auth();
     crypto.alpn_protocols = vec![ALPN_H3.to_vec()];
-    let quic = QuicClientConfig::try_from(crypto).expect("adversary: quic client config");
-    ClientConfig::new(Arc::new(quic))
+    let quic = QuicClientConfig::try_from(crypto)?;
+    Ok(ClientConfig::new(Arc::new(quic)))
 }
 
 /// Accepts any server certificate. This client is only ever pointed at a
@@ -153,5 +182,28 @@ impl ServerCertVerifier for SkipServerVerification {
             SignatureScheme::ECDSA_NISTP256_SHA256,
             SignatureScheme::ED25519,
         ]
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::parse_target;
+
+    #[test]
+    fn the_target_is_an_ip_and_port_or_a_message() {
+        assert_eq!(
+            parse_target(None),
+            Ok(([127, 0, 0, 1], 4433).into()),
+            "the default target"
+        );
+        assert_eq!(
+            parse_target(Some("10.0.0.2:9".into())),
+            Ok(([10, 0, 0, 2], 9).into())
+        );
+        let message = parse_target(Some("not-an-addr".into())).expect_err("refused");
+        assert!(
+            message.starts_with("adversary: first arg must be <ip:port>, got \"not-an-addr\""),
+            "{message}"
+        );
     }
 }

@@ -1,4 +1,4 @@
-import { describe, expect, test } from "bun:test";
+import { describe, expect, jest, test } from "bun:test";
 import {
 	createPrivateKey,
 	createPublicKey,
@@ -8,6 +8,7 @@ import {
 	generateCert,
 	serverCertificateHashes,
 	type WasmCertModule,
+	WasmCertRotator,
 } from "../../../src/wasm/server/wasm-cert.js";
 import {
 	loadWasmModule,
@@ -260,3 +261,57 @@ describe("wasm cert generation (P4)", () => {
 		},
 	);
 });
+
+test.skipIf(!wasmAvailable)(
+	"rotator matches real X509 expiration on consecutive generations",
+	() => {
+		jest.useFakeTimers();
+		let rotator: WasmCertRotator | undefined;
+		const originalNow = Date.now;
+		try {
+			const now = Date.UTC(2026, 2, 1, 0, 0, 0, 321);
+			// Bun 1.3.14 loses the fake epoch inside timer callbacks. Advance
+			// wall time explicitly at each deadline edge, before firing the timer.
+			let wall = now;
+			Date.now = () => wall;
+			const advance = (ms: number) => {
+				wall += ms;
+				jest.advanceTimersByTime(ms);
+			};
+			const delivered: string[] = [];
+			rotator = new WasmCertRotator(wasm, "localhost", 14, (cert) =>
+				delivered.push(cert.hashBase64),
+			);
+			const initial = rotator.currentCert;
+			const leaf = new X509Certificate(initial.certPem);
+			expect(
+				Date.parse(leaf.validFrom),
+				"preserve the one-hour certificate backdate",
+			).toBe(now - 3600321);
+			const margin = 48 * 3600000;
+			const first = Date.parse(leaf.validTo) - margin;
+			advance(first - Date.now() - 1);
+			expect(delivered).toHaveLength(0);
+			advance(1);
+			expect(delivered, "real first expiry deadline").toHaveLength(1);
+			expect(delivered[0]).not.toBe(initial.hashBase64);
+			expect(delivered[0]).toBe(rotator.currentCert.hashBase64);
+			const replacement = new X509Certificate(rotator.currentCert.certPem);
+			expect(
+				Date.parse(replacement.validFrom),
+				"new certificate start follows the firing instant",
+			).toBe(first - 3600000);
+			const second = Date.parse(replacement.validTo) - margin;
+			advance(second - Date.now() - 1);
+			expect(delivered).toHaveLength(1);
+			advance(1);
+			expect(delivered, "real replacement expiry deadline").toHaveLength(2);
+			expect(delivered[1]).not.toBe(delivered[0]);
+			expect(delivered[1]).toBe(rotator.currentCert.hashBase64);
+		} finally {
+			rotator?.stop();
+			Date.now = originalNow;
+			jest.useRealTimers();
+		}
+	},
+);

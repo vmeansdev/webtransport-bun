@@ -22,12 +22,13 @@ test("concurrent connects against maxSessions 1 admit exactly one", async () => 
 	const outcomes = new Map<string, number>();
 	let mostSessions = 0;
 	for (let round = 0; round < ROUNDS; round++) {
+		const admitted = Promise.withResolvers<void>();
 		const server = createServer({
 			host: "127.0.0.1",
 			port: 0,
 			tls: { certPem: cert.certPem, keyPem: cert.keyPem },
 			limits: { maxSessions: 1 },
-			onSession: () => {},
+			onSession: () => admitted.resolve(),
 		});
 		const clients = Array.from(
 			{ length: CLIENTS },
@@ -37,18 +38,36 @@ test("concurrent connects against maxSessions 1 admit exactly one", async () => 
 				}),
 		);
 		try {
-			const results = await Promise.all(
+			// The CONNECT response can reach the client before the server
+			// finishes registration and records the successful handshake.
+			const outcomesReady = Promise.all(
 				clients.map((client) =>
-					withTimeout(
-						client.ready.then(
-							() => "ready",
-							(error: { code?: string }) => error.code ?? "error",
-						),
-						5000,
-						"ready",
+					client.ready.then(
+						() => "ready",
+						(error: { code?: string }) => error.code ?? "error",
 					),
 				),
 			);
+			const [results] = await withTimeout(
+				Promise.all([outcomesReady, admitted.promise]),
+				5000,
+				"client outcomes and server admission",
+			);
+			// A second early ready in one round cannot be offset by zero in another.
+			const wave = server.metricsSnapshot();
+			expect(
+				wave.handshakeLatency?.count,
+				"successful CONNECTs in this round",
+			).toBe(1);
+			expect(wave.sessionsActive, "held sessions in this round").toBe(1);
+			expect(
+				results.filter((result) => result === "ready"),
+				"ready clients in this round",
+			).toHaveLength(1);
+			expect(
+				results.filter((result) => result === "E_LIMIT_EXCEEDED"),
+				"capacity refusals in this round",
+			).toHaveLength(CLIENTS - 1);
 			for (const result of results) {
 				outcomes.set(result, (outcomes.get(result) ?? 0) + 1);
 			}

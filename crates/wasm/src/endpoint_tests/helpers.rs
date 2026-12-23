@@ -25,8 +25,8 @@ pub(super) fn relay_step_addr(
 pub(super) fn endpoints() -> (WtEndpoint, WtEndpoint, u32) {
     let caddr: SocketAddr = CADDR.parse().unwrap();
     let saddr: SocketAddr = SADDR.parse().unwrap();
-    let server = WtEndpoint::new(true, saddr, caddr).unwrap();
-    let mut client = WtEndpoint::new(false, caddr, saddr).unwrap();
+    let server = WtEndpoint::new(Side::Server, saddr, caddr).unwrap();
+    let mut client = WtEndpoint::new(Side::Client, caddr, saddr).unwrap();
     let cid = client.connect("localhost") as u32;
     (server, client, cid)
 }
@@ -64,7 +64,7 @@ pub(super) fn server_with_request(frame: Vec<u8>) -> (WtEndpoint, ConnectionHand
     use quinn_proto::{Dir, Side};
     let caddr: SocketAddr = CADDR.parse().unwrap();
     let saddr: SocketAddr = SADDR.parse().unwrap();
-    let mut server = WtEndpoint::new(true, saddr, caddr).unwrap();
+    let mut server = WtEndpoint::new(Side::Server, saddr, caddr).unwrap();
     let h = ConnectionHandle(0);
     server.handle_to_id.insert(h, 1);
     server.id_to_handle.insert(1, h);
@@ -79,11 +79,8 @@ pub(super) fn server_with_request(frame: Vec<u8>) -> (WtEndpoint, ConnectionHand
         InStream {
             kind: Some(h3::frame::HEADERS),
             is_bidi: true,
-            sid_read: false,
-            wt_session_id: None,
-            handle: None,
-            connect_admitted: false,
-            buf: frame,
+            role: InRole::Unrouted,
+            buf: frame.into(),
         },
     );
     server.sessions.insert(h, sess);
@@ -103,17 +100,15 @@ pub(super) fn client_with_established_peer(
     use quinn_proto::{Dir, Side};
     let caddr: SocketAddr = CADDR.parse().unwrap();
     let saddr: SocketAddr = SADDR.parse().unwrap();
-    let mut client = WtEndpoint::new(false, caddr, saddr).unwrap();
+    let mut client = WtEndpoint::new(Side::Client, caddr, saddr).unwrap();
     let h = ConnectionHandle(0);
     let conn_id = 7u32;
     client.handle_to_id.insert(h, conn_id);
     client.id_to_handle.insert(conn_id, h);
     let primary = StreamId::new(Side::Client, Dir::Bi, 0);
     let sess = Session {
-        established: true,
-        connect_stream: Some(primary),
+        primary: Primary::live_accepted(primary),
         authority: "localhost".into(),
-        settings_received: true,
         peer_settings: Some(h3::PeerSettings {
             max_sessions,
             ..h3::PeerSettings::default()
@@ -134,8 +129,8 @@ pub(super) fn establish_pair_with(
 ) -> (WtEndpoint, WtEndpoint, u32) {
     let caddr: SocketAddr = CADDR.parse().unwrap();
     let saddr: SocketAddr = SADDR.parse().unwrap();
-    let mut server = WtEndpoint::new(true, saddr, caddr).unwrap();
-    let mut client = WtEndpoint::new(false, caddr, saddr).unwrap();
+    let mut server = WtEndpoint::new(Side::Server, saddr, caddr).unwrap();
+    let mut client = WtEndpoint::new(Side::Client, caddr, saddr).unwrap();
     server.set_wt_max_sessions(max_sessions);
     client.set_wt_max_sessions(max_sessions);
     configure(&mut server, &mut client);
@@ -178,7 +173,7 @@ pub(super) fn establish_client_at(
     addr: SocketAddr,
     saddr: SocketAddr,
 ) -> (WtEndpoint, u32, u64) {
-    let mut c = WtEndpoint::new(false, addr, saddr).unwrap();
+    let mut c = WtEndpoint::new(Side::Client, addr, saddr).unwrap();
     c.set_wt_max_sessions(2);
     let cid = c.connect("localhost") as u32;
     let mut ok = None;
@@ -209,20 +204,38 @@ pub(super) fn establish_client_at(
 pub(super) fn exhaust_send_window(server: &mut WtEndpoint, sconn: u32) -> Vec<u32> {
     let chunk = vec![0xabu8; 64 * 1024];
     let mut bulk = Vec::new();
+    // Bound all attempts, including partial writes. A peer that receives
+    // no packets cannot replenish the connection's send window.
+    let mut attempts = 0;
+    let mut total = 0u64;
+    let window = server
+        .transport_settings
+        .session_window
+        .saturating_mul(server.wt_max_sessions());
     for _ in 0..64 {
-        let s = server.open_stream(sconn, server_primary_session(server), false);
+        let s = server.open_stream(sconn, server_primary_session(server), StreamKind::Uni);
         assert!(s > 0);
-        let mut wrote = 0;
+        let before = total;
         loop {
+            attempts += 1;
+            assert!(attempts <= 1024, "unrelayed writes never blocked");
             let n = server.stream_write(s as u32, &chunk);
-            assert!(n >= 0);
+            assert!((0..=chunk.len() as i64).contains(&n));
             if n == 0 {
                 break;
             }
-            wrote += n;
+            total += n as u64;
+            assert!(
+                total <= window,
+                "unacknowledged writes exceeded send window"
+            );
         }
         bulk.push(s as u32);
-        if wrote == 0 {
+        if total == before {
+            assert!(
+                total > 0,
+                "send window blocked before any payload was queued"
+            );
             return bulk;
         }
     }
@@ -231,7 +244,7 @@ pub(super) fn exhaust_send_window(server: &mut WtEndpoint, sconn: u32) -> Vec<u3
 
 pub(super) fn server_primary_session(server: &WtEndpoint) -> u64 {
     let sess = server.sessions.values().next().unwrap();
-    u64::from(sess.connect_stream.unwrap())
+    u64::from(sess.primary.stream().unwrap())
 }
 
 pub(super) fn has_pending_out(ep: &WtEndpoint) -> bool {
@@ -279,8 +292,10 @@ pub(super) fn establish_pair_with_limits(
 ) -> (WtEndpoint, WtEndpoint, u32) {
     let caddr: SocketAddr = CADDR.parse().unwrap();
     let saddr: SocketAddr = SADDR.parse().unwrap();
-    let mut server = WtEndpoint::new_with_limits(true, saddr, caddr, server_limits).unwrap();
-    let mut client = WtEndpoint::new_with_limits(false, caddr, saddr, client_limits).unwrap();
+    let mut server =
+        WtEndpoint::new_with_limits(Side::Server, saddr, caddr, server_limits).unwrap();
+    let mut client =
+        WtEndpoint::new_with_limits(Side::Client, caddr, saddr, client_limits).unwrap();
     server.set_wt_max_sessions(max_sessions);
     client.set_wt_max_sessions(max_sessions);
     let cid = client.connect("localhost") as u32;
@@ -312,4 +327,31 @@ pub(super) fn accept_peer_streams(ep: &mut WtEndpoint) {
     for handle in paused {
         ep.stream_resume(handle);
     }
+}
+
+/// The primary with its CONNECT stream, established fact and closed fact as
+/// given; a test that walks those facts one at a time sets them through here.
+pub(super) fn primary_state(
+    connect: Option<PrimaryConnect>,
+    established: bool,
+    closed: bool,
+) -> Primary {
+    match (connect, established, closed) {
+        (connect, established, true) => Primary::Closed {
+            connect,
+            established,
+        },
+        (Some(connect), true, false) => Primary::Live(connect),
+        (Some(connect), false, false) => Primary::Pending(connect),
+        (None, false, false) => Primary::Unopened,
+        (None, true, false) => panic!("an established primary always has its CONNECT stream"),
+    }
+}
+
+pub(super) fn set_established(primary: &mut Primary, established: bool) {
+    *primary = primary_state(primary.connect(), established, primary.is_closed());
+}
+
+pub(super) fn set_closed(primary: &mut Primary, closed: bool) {
+    *primary = primary_state(primary.connect(), primary.established(), closed);
 }

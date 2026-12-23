@@ -10,6 +10,7 @@ import { discardUnread } from "./discard-unread.js";
 import { SessionEndDrain } from "./session-end-drain.js";
 import {
 	DEFAULT_STRICT_STREAM_ERRORS,
+	disposeHandle,
 	type DirectReadMapping,
 	endsWithSession,
 	type SessionEndable,
@@ -149,28 +150,21 @@ export class RecvStream
 		if (!this.#destroyed) {
 			this.#destroyed = true;
 			const nativeHandle = this.#nativeHandle;
-			// Ended with its session: the session disposes the handle once the
-			// connection has closed. Disposing it now would stop the unread
-			// half with code 0 on the still-open connection. An E_SESSION_CLOSED
-			// passed in from elsewhere (pipeline() relaying another session's
-			// end) is not this session's end and aborts like any other error.
-			if (!this.#sessionEnded) {
-				if (error) {
-					try {
-						nativeHandle?.stopSending?.(0);
-					} catch (err) {
-						const msg = err instanceof Error ? err.message : String(err);
-						console.warn(
-							`[webtransport] unidirectional recv stream stopSending on destroy failed: ${msg}`,
-						);
-					}
-				}
+			// Ended with its session, it asks nothing more of the peer. An
+			// E_SESSION_CLOSED passed in from elsewhere (pipeline() relaying
+			// another session's end) is not this session's end and aborts like
+			// any other error.
+			if (error && !this.#sessionEnded) {
 				try {
-					nativeHandle?.dispose?.();
-				} catch {
-					// Resource disposal is best-effort during stream teardown.
+					nativeHandle?.stopSending?.(0);
+				} catch (err) {
+					const msg = err instanceof Error ? err.message : String(err);
+					console.warn(
+						`[webtransport] unidirectional recv stream stopSending on destroy failed: ${msg}`,
+					);
 				}
 			}
+			disposeHandle(nativeHandle);
 			this.#nativeHandle = null;
 		}
 		callback(error);

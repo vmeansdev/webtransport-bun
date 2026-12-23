@@ -44,12 +44,13 @@ fn pair_with_open_stream() -> (WtEndpoint, WtEndpoint, u32, u64) {
             .values()
             .next()
             .unwrap()
-            .connect_stream
+            .primary
+            .stream()
             .unwrap(),
     );
     drain(&mut client);
     drain(&mut server);
-    let s = client.open_stream(cid, sid, true);
+    let s = client.open_stream(cid, sid, StreamKind::Bidi);
     assert!(s > 0);
     assert_eq!(client.stream_write(s as u32, b"ping"), 4);
     pump(&mut client, &mut server);
@@ -72,19 +73,21 @@ fn assert_quiet_session_end(server: &mut WtEndpoint, client: &mut WtEndpoint) {
     let cev = drain(client);
     assert!(stream_faults(&sev).is_empty(), "server: {sev:?}");
     assert!(stream_faults(&cev).is_empty(), "client: {cev:?}");
-    assert!(sev
-        .iter()
-        .any(|ev| matches!(ev, WtEvent::SessionClosed { .. })));
-    assert!(cev
-        .iter()
-        .any(|ev| matches!(ev, WtEvent::SessionClosed { .. })));
+    assert!(
+        sev.iter()
+            .any(|ev| matches!(ev, WtEvent::SessionClosed { .. }))
+    );
+    assert!(
+        cev.iter()
+            .any(|ev| matches!(ev, WtEvent::SessionClosed { .. }))
+    );
     assert!(server.stream_index.is_empty(), "server kept the stream");
     assert!(client.stream_index.is_empty(), "client kept the stream");
 }
 
 #[test]
 fn peer_stream_codes_are_classified() {
-    use crate::wt_error::{remap_application_error, WT_BUFFERED_STREAM_REJECTED, WT_SESSION_GONE};
+    use crate::wt_error::{WT_BUFFERED_STREAM_REJECTED, WT_SESSION_GONE, remap_application_error};
     assert_eq!(
         classify_peer_stream_code(remap_application_error(5)),
         Some(5)
@@ -137,12 +140,13 @@ fn an_over_cap_peer_stream_is_refused_with_application_code_0() {
             .values()
             .next()
             .unwrap()
-            .connect_stream
+            .primary
+            .stream()
             .unwrap(),
     );
     drain(&mut client);
     drain(&mut server);
-    let s = client.open_stream(cid, sid, true);
+    let s = client.open_stream(cid, sid, StreamKind::Bidi);
     assert!(s > 0);
     assert_eq!(client.stream_write(s as u32, b"x"), 1);
     pump(&mut client, &mut server);
@@ -179,7 +183,7 @@ fn a_session_gone_stop_fails_writes_with_session_closed_until_the_session_ends()
     drain(&mut client);
     drain(&mut server);
     for bidi in [false, true] {
-        let s = client.open_stream(cid, sid, bidi) as u32;
+        let s = client.open_stream(cid, sid, StreamKind::from_bidi(bidi)) as u32;
         assert_eq!(client.stream_write(s, b"hi"), 2);
         pump(&mut client, &mut server);
         let h = opened_handle(&drain(&mut server));
@@ -208,9 +212,11 @@ fn a_session_gone_stop_fails_writes_with_session_closed_until_the_session_ends()
     }
     assert!(server.close_wt_session(sconn, sid, 7, b"bye"));
     pump(&mut client, &mut server);
-    assert!(drain(&mut client)
-        .iter()
-        .any(|ev| matches!(ev, WtEvent::SessionClosed { .. })));
+    assert!(
+        drain(&mut client)
+            .iter()
+            .any(|ev| matches!(ev, WtEvent::SessionClosed { .. }))
+    );
     assert!(client.stream_index.is_empty(), "{:?}", client.stream_index);
     assert!(client.half_done.is_empty(), "{:?}", client.half_done);
 }

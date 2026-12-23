@@ -4,7 +4,7 @@
 [package]
 name = "fanout-bench"
 version = "0.0.0"
-edition = "2021"
+edition = "2024"
 publish = false
 
 [lib]
@@ -17,6 +17,41 @@ napi-derive = "2"
 bytes = "1"
 dashmap = "6"
 once_cell = "1"
+
+# The root [workspace.lints] table, copied because this crate is its own
+# workspace. Difference: unsafe_code is forbid (no unsafe here, and the
+# napi-derive expansion compiles under it).
+[lints.rust]
+unsafe_code = "forbid"
+unsafe_op_in_unsafe_fn = "deny"
+unused_must_use = "deny"
+unreachable_pub = "deny"
+unexpected_cfgs = "deny"
+
+[lints.clippy]
+all = { level = "deny", priority = -1 }
+allow_attributes = "deny"
+allow_attributes_without_reason = "deny"
+undocumented_unsafe_blocks = "deny"
+multiple_unsafe_ops_per_block = "deny"
+unwrap_used = "deny"
+expect_used = "deny"
+panic = "deny"
+todo = "deny"
+unimplemented = "deny"
+dbg_macro = "deny"
+print_stdout = "deny"
+print_stderr = "deny"
+await_holding_lock = "deny"
+await_holding_refcell_ref = "deny"
+let_underscore_future = "deny"
+unused_async = "deny"
+or_fun_call = "deny"
+large_futures = "deny"
+large_enum_variant = "deny"
+large_stack_frames = "deny"
+mem_forget = "deny"
+exit = "deny"
 
 [build-dependencies]
 napi-build = "2"

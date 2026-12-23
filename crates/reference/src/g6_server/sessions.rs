@@ -1,10 +1,32 @@
+// Frozen instrument (exception, proposal-p4 4.53): the raid payload copy, the
+// connection-list clone and the per-target payload clone on every raid
+// datagram are part of the measured relay. Spec 3.17 keeps measurement cadence
+// and load generation as they are, and changing them would move server CPU and
+// phase-boundary timing in sealed comparisons; the WebSocket comparator
+// carries its own costs. Expires with the next g6 instrument revision (a new
+// campaign baseline), which should forward one shared `Bytes` payload.
 use super::*;
 use crate::g6_protocol::{
-    encode_reflected_ack, read_stamp, CLASS_ACTION, CLASS_RAID, CLASS_RAID_JOIN,
+    CLASS_ACTION, CLASS_RAID, CLASS_RAID_JOIN, encode_reflected_ack, read_stamp,
 };
-use std::sync::atomic::Ordering;
 use std::sync::Arc;
+use std::sync::atomic::Ordering;
 use wtransport::Connection;
+
+pub(super) fn action_ack(
+    stamp: &latency_probe::Stamp,
+    received_ns: u64,
+    send_ns: u64,
+) -> [u8; latency_probe::STAMP_BYTES_V3] {
+    // The client timestamp is opaque here. Only the two server samples
+    // share a monotonic clock, even when both machines report nanoseconds.
+    encode_reflected_ack(
+        stamp.actual_ns,
+        send_ns,
+        send_ns.saturating_sub(received_ns),
+        stamp.sequence,
+    )
+}
 
 pub(super) async fn receive_loop(handle: SessionHandle, shared: Arc<SharedState>) {
     loop {
@@ -45,12 +67,7 @@ pub(super) async fn receive_loop(handle: SessionHandle, shared: Arc<SharedState>
                 maybe_forward = Some(datagram.as_ref().to_vec());
             }
             if stamp.class == CLASS_ACTION {
-                ack = Some(encode_reflected_ack(
-                    stamp.actual_ns,
-                    now_ns,
-                    now_ns.saturating_sub(stamp.actual_ns),
-                    stamp.sequence,
-                ));
+                ack = Some(stamp);
             }
         }
         if let Some(payload) = maybe_forward {
@@ -87,7 +104,8 @@ pub(super) async fn receive_loop(handle: SessionHandle, shared: Arc<SharedState>
             }
             continue;
         }
-        if let Some(ack) = ack {
+        if let Some(stamp) = ack {
+            let ack = action_ack(&stamp, now_ns, latency_probe::monotonic_ns());
             let sent_ok = handle.connection.send_datagram(ack).is_ok();
             let mut counters = shared
                 .counters

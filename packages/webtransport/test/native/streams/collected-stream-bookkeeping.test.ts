@@ -74,12 +74,8 @@ testFinalizers(
 		expect(records.length).toBeGreaterThan(0);
 		for (const r of records) if (r.target === stream) r.notify();
 		expect(streams.trackedHandleCount).toBe(1);
-		const wire = Promise.withResolvers<void>();
-		streams.end(wire.promise);
+		streams.end();
 		expect(stream[WT_ENDED_WITH_SESSION]()).toBe(false);
-		expect(handle.disposed).toBe(0);
-		wire.resolve();
-		await wire.promise;
 		expect(handle.disposed).toBe(1);
 		const handles = records.filter((r) => r.target === handle);
 		expect(handles).toHaveLength(1);
@@ -112,7 +108,6 @@ testFinalizers(
 			2000,
 			() => false,
 			new SessionIdleStreams(handle as never),
-			Promise.resolve(),
 		);
 		const facade = {};
 		streams.registerWebOpens(facade);

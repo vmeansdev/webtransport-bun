@@ -11,7 +11,8 @@ import sys
 import tarfile
 
 import source_cases
-from targets import CONTAINED, RUST, TARGETS, ring_cases, ts_cases
+import pool_cases
+from targets import ALTERNATE, CONTAINED, RUST, TARGETS, ring_cases, ts_cases
 
 ROOT = Path(__file__).resolve().parents[2]
 
@@ -41,6 +42,33 @@ fn mutation_probe(id: u32, value: bool) -> bool {
 """
 
 
+def stop_and_reap(process):
+    """Report unconfirmed tree shutdown even when the direct child is reaped."""
+    tree_error = None
+    try:
+        if sys.platform == "win32":
+            subprocess.run(["taskkill", "/F", "/T", "/PID", str(process.pid)],
+                           timeout=15, check=True)
+        else:
+            os.killpg(process.pid, signal.SIGKILL)
+    except ProcessLookupError:
+        pass  # The group may already have exited between timeout and kill.
+    except (OSError, subprocess.SubprocessError) as exc:
+        tree_error = exc
+    try:
+        process.kill()
+    except ProcessLookupError:
+        pass
+    except OSError as exc:
+        tree_error = tree_error or exc
+    try:
+        process.wait(timeout=5)
+    except subprocess.TimeoutExpired as exc:
+        raise RuntimeError(f"could not reap mutation process {process.pid} after kill") from exc
+    if tree_error is not None:
+        raise RuntimeError(f"mutation process {process.pid}: tree cleanup unconfirmed") from tree_error
+
+
 def run(command, cwd, env, log, timeout, *, diagnostics=None):
     errors = diagnostics.open("wb") if diagnostics else nullcontext(subprocess.STDOUT)
     with errors as stderr, log.open("wb") as stream:
@@ -49,16 +77,7 @@ def run(command, cwd, env, log, timeout, *, diagnostics=None):
         try:
             return process.wait(timeout)
         except (subprocess.TimeoutExpired, KeyboardInterrupt) as exc:
-            try:
-                if sys.platform == "win32":
-                    subprocess.run(["taskkill", "/F", "/T", "/PID", str(process.pid)],
-                                   timeout=15, check=False)
-                    process.kill()
-                else:
-                    os.killpg(process.pid, signal.SIGKILL)
-            except ProcessLookupError:
-                pass
-            process.wait()
+            stop_and_reap(process)
             if isinstance(exc, KeyboardInterrupt):
                 raise
             return None
@@ -80,6 +99,7 @@ def instrument(work, ids):
         ts_cases.instrument(work, [n for n in ids if n in ts_cases.TARGETS])
     ids = [n for n in ids if n not in ts_cases.TARGETS]
     source_cases.prepare(work, ids)
+    pool_cases.prepare(work, ids)
     if set(ids) & ring_cases.TARGETS.keys():
         ring_cases.prepare(work, ids)
     guards = "\n".join(
@@ -92,7 +112,7 @@ def instrument(work, ids):
         path, context, expression = TARGETS[number]
         file = work / path
         crates.add(work.joinpath(*Path(path).parts[:2]))
-        if number in source_cases.TARGETS:
+        if number in source_cases.TARGETS or number in pool_cases.TARGETS:
             continue
         text = file.read_text()
         if number in (1702, 1703):
@@ -112,27 +132,47 @@ def instrument(work, ids):
             continue
         # A change in surrounding control flow invalidates the 678 proof.
         if number == 678 and hashlib.sha256(text.encode()).hexdigest() != (
-            "f14bef5c7d00bfb3deeeb116f211ebe590b079490ada568819cfa0a98f51d07d"
+            "d9820a0863fc7c0cde0324b0e1ccccba94604d723b77c962e7f6a0df5396f005"
         ):
             raise ValueError("review the incomplete session ID equivalence proof")
         anchor = context or expression
         if text.count(anchor) != 1 or anchor.count(expression) != 1:
             raise ValueError(f"{number}: ambiguous or missing target in {path}")
-        replacement = anchor.replace(expression, f"crate::mutation_probe({number}, {expression})")
+        if number in ALTERNATE:
+            probe = (f"(if crate::mutation_probe({number}, false) {{ {ALTERNATE[number]} }} "
+                     f"else {{ {expression} }})")
+        else:
+            probe = f"crate::mutation_probe({number}, {expression})"
+        replacement = anchor.replace(expression, probe)
         file.write_text(text.replace(anchor, replacement))
     for crate in crates:
         with (crate / "src/lib.rs").open("a") as out:
             out.write(HELPER.replace("// CONTAINED_CASES", guards))
 
 
-def compile_target(work, kind, output, env):
-    wasm = kind == "wasm"
-    crate = "wasm" if wasm else "native"
-    cmd = ["cargo", "build" if kind == "addon" else "test", "--lib",
+def crate_of(kind):
+    return "native" if kind == "addon" else kind
+
+
+def compile_command(kind, platform):
+    crate = crate_of(kind)
+    # Rust 1.95's automatic debuginfo stripping can misalign Mach-O LINKEDIT
+    # on macOS 27. Keep the final disposable addon unstripped. Dependencies,
+    # release builds, signing, and loader validation retain their normal policy.
+    darwin_addon = kind == "addon" and platform == "darwin"
+    cmd = ["cargo", "rustc" if darwin_addon else "build" if kind == "addon" else "test", "--lib",
            "--locked", "--manifest-path", f"crates/{crate}/Cargo.toml",
            "--message-format=json"]
     if kind != "addon":
         cmd.append("--no-run")
+    if darwin_addon:
+        cmd.extend(["--", "-C", "strip=none"])
+    return cmd
+
+
+def compile_target(work, kind, output, env):
+    crate = crate_of(kind)
+    cmd = compile_command(kind, sys.platform)
     log = output / f"{kind}-build.log"
     if run(cmd, work, env, log, 1200) != 0:
         raise RuntimeError(f"build failed or timed out, see {log}")

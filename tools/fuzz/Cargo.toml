@@ -2,13 +2,16 @@
 name = "webtransport-release-fuzz"
 version = "0.0.0"
 publish = false
-edition = "2021"
+edition = "2024"
 
 [package.metadata]
 cargo-fuzz = true
 
 [dependencies]
 libfuzzer-sys = "0.4"
+# WtEndpoint constructors take quinn_proto::Side. No features of its own: it
+# resolves to the [patch] below with the ones crates/wasm enables.
+quinn-proto = { version = "0.11", default-features = false }
 webtransport-wasm = { path = "../../crates/wasm" }
 web-time = "1.1.0"
 x509-parser = "0.18.1"
@@ -68,6 +71,40 @@ path = "fuzz_targets/limit_arithmetic.rs"
 test = false
 doc = false
 bench = false
+
+# The root [workspace.lints] table, copied because this crate is its own
+# workspace. Difference: unsafe_code is forbid (no target uses unsafe).
+[lints.rust]
+unsafe_code = "forbid"
+unsafe_op_in_unsafe_fn = "deny"
+unused_must_use = "deny"
+unreachable_pub = "deny"
+unexpected_cfgs = "deny"
+
+[lints.clippy]
+all = { level = "deny", priority = -1 }
+allow_attributes = "deny"
+allow_attributes_without_reason = "deny"
+undocumented_unsafe_blocks = "deny"
+multiple_unsafe_ops_per_block = "deny"
+unwrap_used = "deny"
+expect_used = "deny"
+panic = "deny"
+todo = "deny"
+unimplemented = "deny"
+dbg_macro = "deny"
+print_stdout = "deny"
+print_stderr = "deny"
+await_holding_lock = "deny"
+await_holding_refcell_ref = "deny"
+let_underscore_future = "deny"
+unused_async = "deny"
+or_fun_call = "deny"
+large_futures = "deny"
+large_enum_variant = "deny"
+large_stack_frames = "deny"
+mem_forget = "deny"
+exit = "deny"
 
 [workspace]
 members = ["."]

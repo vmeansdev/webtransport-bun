@@ -3,8 +3,14 @@
  */
 
 import { describe, expect, it } from "bun:test";
-import { connect, createServer, WebTransport } from "../../../src/index.js";
-import { forEachWithTimeout, readWithTimeout } from "../../helpers/harness.js";
+import {
+	connect,
+	createServer,
+	E_LIMIT_EXCEEDED,
+	WebTransport,
+	WebTransportError,
+} from "../../../src/index.js";
+import { readWithTimeout, withTimeout } from "../../helpers/harness.js";
 
 async function connectWithRetry(
 	url: string,
@@ -17,6 +23,8 @@ async function connectWithRetry(
 		try {
 			return await connect(url, opts);
 		} catch (err) {
+			if (!(err instanceof WebTransportError) || err.code !== E_LIMIT_EXCEEDED)
+				throw err;
 			lastErr = err;
 			await Bun.sleep(100);
 		}
@@ -50,8 +58,10 @@ async function openWTWithRetry(
 			await wt.ready;
 			return wt;
 		} catch (err) {
-			lastErr = err;
 			wt.close();
+			if (!(err instanceof WebTransportError) || err.code !== E_LIMIT_EXCEEDED)
+				throw err;
+			lastErr = err;
 			await Bun.sleep(100);
 		}
 	}
@@ -68,20 +78,22 @@ describe("session accept (P0-A)", () => {
 				sessions.push(s);
 			},
 		});
-		const client = await connectWithRetry(
-			`https://127.0.0.1:${server.address.port}`,
-			{
-				tls: { insecureSkipVerify: true },
-			},
-		);
+		let client: Awaited<ReturnType<typeof connect>> | undefined;
 		try {
+			client = await connectWithRetry(
+				`https://127.0.0.1:${server.address.port}`,
+				{
+					tls: { insecureSkipVerify: true },
+				},
+			);
 			const seen = await waitUntil(() => sessions.length >= 1, 8000);
 			expect(seen).toBe(true);
+			expect(sessions).toHaveLength(1);
 			expect(sessions[0]).toBeDefined();
 			expect(sessions[0].id).toBeDefined();
 			expect(typeof sessions[0].id).toBe("string");
 		} finally {
-			client.close();
+			client?.close();
 			await server.close();
 		}
 	}, 30000);
@@ -95,29 +107,33 @@ describe("session accept (P0-A)", () => {
 				sessions.push(s);
 			},
 		});
-		const client = await connectWithRetry(
-			`https://127.0.0.1:${server.address.port}`,
-			{
-				tls: { insecureSkipVerify: true },
-			},
-		);
+		let client: Awaited<ReturnType<typeof connect>> | undefined;
 		try {
+			client = await connectWithRetry(
+				`https://127.0.0.1:${server.address.port}`,
+				{
+					tls: { insecureSkipVerify: true },
+				},
+			);
 			const accepted = await waitUntil(() => sessions.length >= 1, 8000);
 			expect(accepted).toBe(true);
+			expect(sessions).toHaveLength(1);
 
-			const closedPromise = sessions[0].closed.then((info: any) => ({
-				ok: true,
-				info,
-			}));
+			const closedPromise = sessions[0].closed;
+			expect(
+				await Promise.race([
+					closedPromise.then(() => "early"),
+					Bun.sleep(0).then(() => "pending"),
+				]),
+			).toBe("pending");
 			client.close();
-			const closedResult = await Promise.race([
-				closedPromise,
-				Bun.sleep(5000).then(() => ({ ok: false })),
-			]);
-			expect(closedResult.ok).toBe(true);
-			expect((closedResult as any).info).toBeDefined();
+			const info = await withTimeout(closedPromise, 5000, "default peer close");
+			expect(info, "omitted close info uses the default pair").toMatchObject({
+				code: 0,
+				reason: "",
+			});
 		} finally {
-			client.close();
+			client?.close();
 			await server.close();
 		}
 	}, 20000);
@@ -131,15 +147,17 @@ describe("session accept (P0-A)", () => {
 				sessions.push(s);
 			},
 		});
-		const client = await connectWithRetry(
-			`https://127.0.0.1:${server.address.port}`,
-			{
-				tls: { insecureSkipVerify: true },
-			},
-		);
+		let client: Awaited<ReturnType<typeof connect>> | undefined;
 		try {
+			client = await connectWithRetry(
+				`https://127.0.0.1:${server.address.port}`,
+				{
+					tls: { insecureSkipVerify: true },
+				},
+			);
 			const accepted = await waitUntil(() => sessions.length >= 1, 8000);
 			expect(accepted).toBe(true);
+			expect(sessions).toHaveLength(1);
 			const closedInfoPromise = sessions[0].closed;
 			client.close({ code: 4999, reason: "Done streaming." });
 			const closeInfo = await Promise.race([
@@ -149,7 +167,7 @@ describe("session accept (P0-A)", () => {
 			expect((closeInfo as any).code).toBe(4999);
 			expect((closeInfo as any).reason).toBe("Done streaming.");
 		} finally {
-			client.close();
+			client?.close();
 			await server.close();
 		}
 	}, 20000);
@@ -174,6 +192,7 @@ describe("session accept (P0-A)", () => {
 				);
 				const accepted = await waitUntil(() => sessions.length > i, 8000);
 				expect(accepted).toBe(true);
+				expect(sessions).toHaveLength(i + 1);
 				const session = sessions[i];
 				const closedInfoPromise = session.closed;
 				const code = 4999 + i;
@@ -185,6 +204,7 @@ describe("session accept (P0-A)", () => {
 				]);
 				expect((closeInfo as any).code).toBe(code);
 				expect((closeInfo as any).reason).toBe(reason);
+				expect(sessions).toHaveLength(i + 1);
 			}
 		} finally {
 			await server.close();
@@ -192,78 +212,100 @@ describe("session accept (P0-A)", () => {
 	}, 120000);
 
 	it("writer.close before read still preserves session close code/reason", async () => {
-		const sessions: any[] = [];
+		const sessions: import("../../../src/index.js").ServerSession[] = [];
+		let echo: Promise<void> | undefined;
 		const server = createServer({
 			port: 0,
 			tls: { certPem: "", keyPem: "" },
 			onSession: (s) => {
 				sessions.push(s);
-				void (async () => {
-					await forEachWithTimeout(
-						s.incomingBidirectionalStreams,
+				echo = (async () => {
+					const incoming = s.incomingBidirectionalStreams.getReader();
+					const first = await readWithTimeout(
+						incoming,
 						5000,
 						"session accept incoming bidi",
-						async (duplex) => {
-							void (async () => {
-								const reader = duplex.readable.getReader();
-								const chunks: Uint8Array[] = [];
-								while (true) {
-									const { done, value } = await readWithTimeout(
-										reader,
-										4000,
-										"session accept server bidi read",
-									);
-									if (done) break;
-									if (!value) break;
-									chunks.push(value);
-								}
-								const writer = duplex.writable.getWriter();
-								if (chunks.length > 0) {
-									await writer.write(
-										Buffer.concat(chunks.map((c) => Buffer.from(c))),
-									);
-								}
-								await writer.close();
-							})().catch(() => {});
-						},
 					);
-				})().catch(() => {});
+					incoming.releaseLock();
+					if (first.done) throw new Error("session ended without echo stream");
+					const reader = first.value.readable.getReader();
+					const chunks: number[] = [];
+					try {
+						while (true) {
+							const { done, value } = await readWithTimeout(
+								reader,
+								4000,
+								"session accept server bidi read",
+							);
+							if (done) break;
+							if (!value.byteLength || chunks.length + value.byteLength > 4)
+								throw new Error("unexpected echo request length");
+							chunks.push(...value);
+						}
+					} finally {
+						reader.releaseLock();
+					}
+					const writer = first.value.writable.getWriter();
+					try {
+						await withTimeout(
+							writer.write(new Uint8Array(chunks)),
+							5000,
+							"server echo send",
+						);
+						await withTimeout(writer.close(), 5000, "server echo FIN");
+					} finally {
+						writer.releaseLock();
+					}
+				})();
+				return echo;
 			},
 		});
 
-		const wt = await openWTWithRetry(
-			`https://127.0.0.1:${server.address.port}`,
-			{
-				tls: { insecureSkipVerify: true },
-			},
-		);
+		let wt: WebTransport | undefined;
 		try {
+			wt = await openWTWithRetry(`https://127.0.0.1:${server.address.port}`, {
+				tls: { insecureSkipVerify: true },
+			});
 			const accepted = await waitUntil(() => sessions.length >= 1, 8000);
 			expect(accepted).toBe(true);
-			const serverClosedPromise = sessions[0].closed;
+			expect(sessions).toHaveLength(1);
+			const session = sessions[0];
+			if (!session || !echo) throw new Error("missing echo handler");
+			const serverClosedPromise = session.closed;
 
 			const { readable, writable } = await wt.createBidirectionalStream();
 			const writer = writable.getWriter();
-			await writer.write(new Uint8Array([1, 2, 3, 4]));
-			await writer.ready;
-			await writer.close();
+			await withTimeout(
+				writer.write(new Uint8Array([1, 2, 3, 4])),
+				5000,
+				"send echo request",
+			);
+			await withTimeout(writer.ready, 5000, "echo request ready");
+			await withTimeout(writer.close(), 5000, "echo request FIN");
 
 			const reader = readable.getReader();
-			const readResult = await readWithTimeout(
-				reader,
-				5000,
-				"session accept client bidi echo read",
-			);
-			expect(readResult.done).toBe(false);
-			expect(
-				new Uint8Array(
-					readResult.value!.buffer,
-					readResult.value!.byteOffset,
-					readResult.value!.byteLength,
-				),
-			).toEqual(new Uint8Array([1, 2, 3, 4]));
-			reader.releaseLock();
+			const echoed: number[] = [];
+			try {
+				while (true) {
+					const result = await readWithTimeout(
+						reader,
+						5000,
+						"session accept client bidi echo read",
+					);
+					if (result.done) break;
+					expect(result.value.byteLength).toBeGreaterThan(0);
+					expect(
+						echoed.length + result.value.byteLength,
+						"echo must not contain trailing bytes",
+					).toBeLessThanOrEqual(4);
+					echoed.push(...result.value);
+				}
+				expect(echoed).toEqual([1, 2, 3, 4]);
+			} finally {
+				reader.releaseLock();
+			}
 
+			await echo;
 			wt.close({ closeCode: 4999, reason: "Done streaming." });
 			const clientCloseInfo = await Promise.race([
 				wt.closed,
@@ -279,7 +321,7 @@ describe("session accept (P0-A)", () => {
 			expect((serverCloseInfo as any).code).toBe(4999);
 			expect((serverCloseInfo as any).reason).toBe("Done streaming.");
 		} finally {
-			wt.close();
+			wt?.close();
 			await server.close();
 		}
 	}, 30000);

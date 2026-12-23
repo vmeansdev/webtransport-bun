@@ -21,7 +21,7 @@ import type { ReceiveProgress } from "../../shared/receive-progress.js";
  * readable's queue and stays charged to the stream's receive budgets: the
  * addon keeps the reservation of a handle's last read until the handle's
  * next read begins, a STOP_SENDING, or its release (`ReadHold`,
- * crates/native/src/client_stream/chunk.rs). Everything after that chunk
+ * crates/core/src/client_stream/chunk.rs). Everything after that chunk
  * stays in the transport, where QUIC flow control pushes back on the peer.
  */
 
@@ -34,6 +34,7 @@ import {
 	type BatchableRecvHandle,
 	readStreamChunk,
 } from "./stream-chunk-batch.js";
+import { isNativeFailure } from "../native-failure.js";
 
 export type NativeReadableOwner = {
 	/** The live handle, or null once the owner released it. A read that
@@ -153,11 +154,9 @@ function readOnce(
 				if (live === null) settleReleased(owner, controller);
 				return undefined;
 			}
-			// Never-reject sentinel: a string result IS an error code (see
-			// unwrapNativeValue) and is never deliverable as payload.
-			if (typeof value === "string") {
+			if (isNativeFailure(value)) {
 				state.ended = true;
-				controller.error(owner.onError(new Error(value)));
+				controller.error(owner.onError(value));
 				return undefined;
 			}
 			if (value === null) {

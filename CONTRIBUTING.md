@@ -1,10 +1,10 @@
 # CONTRIBUTING.md
 
 ## Development setup
-1) Install Bun >= 1.3.14
-2) Install Rust 1.95.0 with rustup: `rustup toolchain install 1.95.0 --component rustfmt,clippy`
+1) Install Bun 1.5.x and jq for the executable release identity checks.
+2) Install Rust 1.100.1 with rustup: `rustup toolchain install 1.100.1 --component rustfmt,clippy`
   - `rust-toolchain.toml` selects it inside the repository; it follows `rust` in `.github/release-toolchain.json`, the toolchain CI and releases build with. Newer stable releases fail `clippy -D warnings` on deprecations.
-  - An exported `RUSTUP_TOOLCHAIN` (some version managers, such as mise, set it) overrides the file; use `cargo +1.95.0 ...` there.
+  - An exported `RUSTUP_TOOLCHAIN` (some version managers, such as mise, set it) overrides the file; use `cargo +1.100.1 ...` there.
 3) Install dependencies:
 - `bun install`
 - `cargo fetch`

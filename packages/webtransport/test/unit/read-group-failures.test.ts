@@ -7,6 +7,7 @@ import {
 	launchFeeder,
 	runReadGroupPump,
 } from "../../src/native/recv/read-group-run.js";
+import { nativeFailure } from "../helpers/native-failure.js";
 
 function fixture(): NativeReadGroup {
 	return {
@@ -25,6 +26,7 @@ function fixture(): NativeReadGroup {
 test("failed feeder startup cancels only prepared unclaimed keys and retires the feeder", async () => {
 	for (const stage of ["prepare", "feed", "reject", "code", "end"]) {
 		const error = new Error(stage);
+		const refused = nativeFailure("E_STREAM_RESET");
 		const events: unknown[] = [];
 		const feeding = new Set([9]);
 		const group = fixture();
@@ -43,7 +45,7 @@ test("failed feeder startup cancels only prepared unclaimed keys and retires the
 				events.push(["feed", id, key, this === handle, feeding.has(key)]);
 				if (stage === "feed") throw error;
 				if (stage === "reject") return Promise.reject(error);
-				return Promise.resolve(stage === "code" ? "E_STREAM_RESET" : null);
+				return Promise.resolve(stage === "code" ? refused : null);
 			},
 			fail(err) {
 				events.push(["fail", err, feeding.has(7)]);
@@ -54,11 +56,7 @@ test("failed feeder startup cancels only prepared unclaimed keys and retires the
 		if (stage !== "prepare") expected.push(["feed", 42, 7, true, true]);
 		if (stage === "feed") expected.push(["cancel", 7]);
 		if (stage !== "end")
-			expected.push([
-				"fail",
-				stage === "code" ? new Error("E_STREAM_RESET") : error,
-				false,
-			]);
+			expected.push(["fail", stage === "code" ? refused : error, false]);
 		expect(events).toEqual(expected);
 		expect([...feeding]).toEqual([9]);
 	}

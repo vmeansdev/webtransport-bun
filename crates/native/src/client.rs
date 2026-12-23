@@ -1,82 +1,17 @@
-//! WebTransport client. Connects to a server and exposes session API.
+//! N-API client sessions over the core's.
 
-mod close_flush;
-mod config;
-mod connect;
-mod connect_0rtt;
 mod connect_napi;
-mod datagram_line;
-mod datagram_read;
-mod datagrams;
 mod env_teardown;
-mod metrics;
 mod registry;
-mod resolver;
 mod session_handle;
 mod session_ops;
-mod session_streams;
-mod session_task;
-mod session_transport;
-mod tls;
-mod tls_pinning;
 
-#[cfg(test)]
-mod client_tests;
-
-pub use close_flush::flush_client_closes;
-pub(crate) use close_flush::ClientEndpoint;
-pub use config::DEFAULT_CLIENT_IDLE_TIMEOUT_MS;
-pub(crate) use config::{
-    apply_congestion_controller, build_client_tls_parts, effective_keep_alive_ms,
-    parse_congestion_control, parse_qpack_max_table_capacity, CongestionControlMode,
-};
-pub use connect::RunConnectResult;
-pub use connect_napi::{connect, take_client_session};
-pub(crate) use datagram_read::ClientDatagramReadState;
-pub(crate) use datagrams::CLIENT_DATAGRAM_RECV_CAPACITY;
-pub use metrics::{ClientMetrics, ClientSessionClosed};
-pub(crate) use registry::map_connecting_error;
+pub use connect_napi::{connect, flush_client_closes, take_client_session};
 pub use session_handle::ClientSessionHandle;
-pub(crate) use tls_pinning::parse_server_certificate_hashes;
 
-#[cfg(test)]
-pub(crate) use config::{congestion_controller_label, insecure_loopback_client_config};
-
-use close_flush::note_closing_connection;
-use config::{
-    build_quic_transport_config, build_wtransport_client_config, check_pooling_compatibility,
-    effective_max_datagram_size, parse_client_limits,
-};
-use connect::run_connect;
-use connect_0rtt::run_connect_0rtt;
-use datagram_line::{ClientLinePlace, ClientSendLine};
-use datagram_read::{
-    run_client_datagram_forwarder, settle_client_receive_accounting_after_close, ForwarderDoneGuard,
-};
-use datagrams::{
-    clamp_client_batch_max, client_recv_payload, drain_and_refund_queued_datagrams,
-    lock_drain_and_refund, mark_client_closed_and_notify, try_reserve_client_queued_bytes,
-    ClientDatagramSendState, FORWARDER_EXIT_WAIT,
-};
-use metrics::{AcceptBiReq, AcceptUniReq, ConnectResult, OpenBiReq, OpenUniReq};
 use registry::{
-    finalize_client_terminal_state, handle_connect_callback_status, insert_registry_entry,
-    report_client_registry_recovery, CLIENT_HANDLE_REGISTRY, CLIENT_POOL,
-    CLIENT_SESSION_ID_COUNTER, CLIENT_SESSION_ID_SEED,
+    CLIENT_HANDLE_REGISTRY, ConnectResult, connect_outcome, deliver_session_closed,
+    handle_connect_callback_status, insert_registry_entry, remove_client_registry_entry,
+    report_client_registry_recovery,
 };
-use resolver::{
-    accept_admitted, client_bind_config, connect_destination_ip, connect_url_and_resolver,
-    DEFAULT_HANDSHAKE_TIMEOUT_MS,
-};
-use session_transport::{until_ended, SessionTransport};
-
-#[cfg(test)]
-use crate::datagram_batch::DATAGRAM_BATCH_MAX;
-#[cfg(test)]
-use close_flush::{prune_closing_connections, wait_until_drained, CLOSE_IN_FLIGHT_LIMIT};
-#[cfg(test)]
-use registry::remove_registry_entry;
-#[cfg(test)]
-use resolver::StaticSocketResolver;
-#[cfg(test)]
-use tls::{build_client_tls_config, build_root_cert_store, platform_root_certs};
+pub(crate) use webtransport_core::client::*;

@@ -25,7 +25,7 @@ import { mock } from "bun:test";
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 const read = readFileSync;
-const cert = read("crates/native/tests/fixtures/tls/ec-cert.pem", "utf8");
+const cert = read("crates/core/tests/fixtures/tls/ec-cert.pem", "utf8");
 mock.module("node:fs", () => ({
  readFileSync(path, ...args) {
   if (String(path).endsWith("cert.pem")) return cert;

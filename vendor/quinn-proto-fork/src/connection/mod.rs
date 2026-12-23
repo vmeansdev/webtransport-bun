@@ -428,6 +428,7 @@ impl Connection {
     #[must_use]
     pub fn recv_stream(&mut self, id: StreamId) -> RecvStream<'_> {
         assert!(id.dir() == Dir::Bi || id.initiator() != self.side.side());
+        self.streams.materialize_remote(id);
         RecvStream {
             id,
             state: &mut self.streams,
@@ -439,6 +440,7 @@ impl Connection {
     #[must_use]
     pub fn send_stream(&mut self, id: StreamId) -> SendStream<'_> {
         assert!(id.dir() == Dir::Bi || id.initiator() == self.side.side());
+        self.streams.materialize_remote(id);
         SendStream {
             id,
             state: &mut self.streams,
@@ -2044,6 +2046,10 @@ impl Connection {
         );
 
         self.process_decrypted_packet(now, remote, Some(packet_number), packet.into())?;
+        if self.state.is_closed() {
+            self.close_common();
+            self.set_close_timer(now);
+        }
         if let Some(data) = remaining {
             self.handle_coalesced(now, remote, ecn, data);
         }
@@ -2299,6 +2305,7 @@ impl Connection {
         }
 
         let was_closed = self.state.is_closed();
+        let was_draining = matches!(self.state, State::Draining);
         let was_drained = self.state.is_drained();
 
         let decrypted = match packet {
@@ -2412,6 +2419,17 @@ impl Connection {
             self.close_common();
             if !self.state.is_drained() {
                 self.set_close_timer(now);
+            }
+        }
+        // The peer closed too, so no packet needs an answer any more. Until it has left the Initial
+        // space, though, its late Initials would open a new connection if this one were forgotten.
+        if !was_draining
+            && matches!(self.state, State::Draining)
+            && self.spaces[SpaceId::Initial].crypto.is_none()
+        {
+            let limit = now + MAX_DRAINING;
+            if self.timers.get(Timer::Close).is_none_or(|at| at > limit) {
+                self.timers.set(Timer::Close, limit);
             }
         }
         if !was_drained && self.state.is_drained() {
@@ -3677,6 +3695,36 @@ impl Connection {
             .is_none_or(|(timer, _)| timer == Timer::Idle)
     }
 
+    #[cfg(test)]
+    pub(crate) fn test_pto_count(&self) -> u32 {
+        self.pto_count
+    }
+
+    #[cfg(test)]
+    pub(crate) fn test_ack_request(&self) -> (Option<u64>, Duration) {
+        (self.ack_frequency.last_sequence(), self.ack_frequency.max_ack_delay)
+    }
+
+    #[cfg(test)]
+    pub(crate) fn test_write_limit(&self) -> u64 {
+        self.streams.write_limit()
+    }
+
+    #[cfg(test)]
+    pub(crate) fn test_last_ack_eliciting(&self) -> u64 {
+        self.spaces[SpaceId::Data].largest_ack_eliciting_sent
+    }
+
+    #[cfg(test)]
+    pub(crate) fn test_liveness_deadlines(&self) -> (Option<Instant>, Option<Instant>) {
+        (self.timers.get(Timer::Idle), self.timers.get(Timer::KeepAlive))
+    }
+
+    #[cfg(test)]
+    pub(crate) fn test_key_phase(&self) -> bool {
+        self.key_phase
+    }
+
     /// Whether explicit congestion notification is in use on outgoing packets.
     #[cfg(test)]
     pub(crate) fn using_ecn(&self) -> bool {
@@ -3690,7 +3738,7 @@ impl Connection {
     }
 
     #[cfg(test)]
-    pub(crate) fn active_local_cid_seq(&self) -> (u64, u64) {
+    pub(crate) fn active_local_cid_seq(&self) -> Vec<u64> {
         self.local_cid_state.active_seq()
     }
 
@@ -4077,6 +4125,11 @@ const MAX_HANDSHAKE_OR_0RTT_HEADER_SIZE: usize =
 /// Chosen arbitrarily, intended to be large enough to prevent spurious connection loss.
 const KEY_UPDATE_MARGIN: u64 = 10_000;
 
+/// Longest stay in the draining state once the Initial keys are gone.
+///
+/// Shorter than the three PTOs RFC 9000 section 10.2 asks for on a slow path; see `VENDORED.md`.
+const MAX_DRAINING: Duration = Duration::from_secs(1);
+
 #[derive(Default)]
 struct SentFrames {
     retransmits: ThinRetransmits,
@@ -4134,9 +4187,11 @@ mod tests {
             // Exactly enough frame space for CONNECTION_CLOSE alone.
             (1119, false),
         ] {
-            config
-                .token_store
-                .insert("localhost", vec![0; token_len].into());
+            let token: Bytes = (0..token_len)
+                .map(|i| (i % 251) as u8)
+                .collect::<Vec<_>>()
+                .into();
+            config.token_store.insert("localhost", token.clone());
             let mut endpoint =
                 crate::Endpoint::new(Arc::new(EndpointConfig::default()), None, true, None);
             let now = Instant::now();
@@ -4159,10 +4214,17 @@ mod tests {
                     .pending_acks
                     .packet_received(now, pn, true, &space.dedup);
             }
-            conn.close(now, 0u32.into(), Bytes::new());
+            conn.close(
+                now,
+                42u32.into(),
+                Bytes::from_static(b"private application reason"),
+            );
             let mut buf = Vec::new();
-            assert!(conn.poll_transmit(now, 1, &mut buf).is_some());
-            assert!(buf.len() <= 1200);
+            let tx = conn
+                .poll_transmit(now, 1, &mut buf)
+                .expect("Initial close must be sent");
+            assert_eq!(tx.size, buf.len());
+            assert_eq!(buf.len(), 1200, "client Initial must fill 1200 bytes");
             assert!(!conn.close);
 
             let (packet, rest) = PartialDecode::new(
@@ -4175,6 +4237,10 @@ mod tests {
             assert!(rest.is_none());
             let mut packet = packet.finish(Some(&*keys.header.remote)).unwrap();
             assert_eq!(packet.header_data.len(), 40 + token_len);
+            let Header::Initial(initial) = &packet.header else {
+                panic!("expected Initial header")
+            };
+            assert_eq!(initial.token, token, "Initial must carry the stored token");
             keys.packet
                 .remote
                 .decrypt(0, &packet.header_data, &mut packet.payload)
@@ -4184,21 +4250,27 @@ mod tests {
                 .map(Result::unwrap)
                 .filter(|frame| !matches!(frame, Frame::Padding));
             if ack_fits {
-                assert!(
-                    matches!(frames.next(), Some(Frame::Ack(_))),
-                    "token {token_len}"
+                let Some(Frame::Ack(ack)) = frames.next() else {
+                    panic!("missing ACK for token {token_len}")
+                };
+                let expected = (0u64..16).rev().map(|n| 2 * n..=2 * n).collect::<Vec<_>>();
+                assert_eq!(
+                    ack.iter().collect::<Vec<_>>(),
+                    expected,
+                    "ACK must preserve sparse received ranges"
                 );
+                assert_eq!(ack.delay, 0);
+                assert!(ack.ecn.is_none());
             }
+            let Some(Frame::Close(Close::Connection(close))) = frames.next() else {
+                panic!("missing transport close for token {token_len}")
+            };
+            assert_eq!(close.error_code, TransportErrorCode::APPLICATION_ERROR);
             assert!(
-                matches!(
-                    frames.next(),
-                    Some(Frame::Close(Close::Connection(frame::ConnectionClose {
-                        error_code: TransportErrorCode::APPLICATION_ERROR,
-                        ..
-                    })))
-                ),
-                "token {token_len}"
+                close.reason.is_empty(),
+                "Initial close cannot reveal application reason"
             );
+            assert!(close.frame_type.is_none());
             assert!(frames.next().is_none());
         }
     }
@@ -4210,6 +4282,16 @@ mod tests {
             (None, Some(VarInt(0)), None),
             (None, Some(VarInt(2)), Some(Duration::from_millis(2))),
             (Some(VarInt(0)), Some(VarInt(0)), None),
+            (
+                Some(VarInt(2)),
+                Some(VarInt(2)),
+                Some(Duration::from_millis(2)),
+            ),
+            (
+                Some(VarInt::MAX),
+                None,
+                Some(Duration::from_millis((1_u64 << 62) - 1)),
+            ),
             (
                 Some(VarInt(2)),
                 Some(VarInt(0)),

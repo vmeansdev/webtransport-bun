@@ -1,7 +1,20 @@
 # ARCHITECTURE.md
 
 ## Overview
-The addon is implemented in Rust using napi-rs. QUIC/HTTP3/WebTransport is implemented by wtransport. JS/TS code provides:
+The native engine is a Rust library without a host language, and thin adapters put it into one:
+
+| Crate | What it is |
+|---|---|
+| `crates/core` (`webtransport-core`) | Servers, clients, sessions, streams, budgets, limits and shutdown. It reads no environment variable, writes to no stream, never aborts and knows neither JavaScript nor C |
+| `crates/native` | The Node-API addon of the npm package. It parses options, settles Promises and hands events to JavaScript |
+| `crates/ffi` (`webtransport-ffi`) | The C library, `libwebtransport`. See [C_API.md](C_API.md) |
+| `crates/uniffi` (`webtransport-uniffi`) | The core for languages that UniFFI generates code for. `bindings/swift` and `bindings/python` are packages over it |
+
+An `Engine` owns the runtimes, sessions, pools and tables of one library user. The addon has one per
+process. A C program makes its own, and two do not see each other. `scripts/check-structure.ts` keeps
+Node-API out of the core. [RFC_GENERIC_CORE.md](RFC_GENERIC_CORE.md) has the reasons.
+
+QUIC/HTTP3/WebTransport is implemented by wtransport. JS/TS code provides:
 - ergonomic API
 - Node stream wrappers
 - error normalization
@@ -13,15 +26,18 @@ Each client TLS identity remembers key exchange hints for up to 256 server
 names. At capacity, existing hints can change and new names are ignored.
 The ticket map separately retains up to 256 server names with at most eight
 tickets each. Importing a vault skips new names when the map is full.
-A newly issued ticket for a new name can evict an existing server and its
-early-take counter. Both paths discard the oldest ticket on overflow.
-Taking a ticket removes the newest one. Exporting a server queue clears its
-early-take counter, and exporting all queues clears all counters.
+A newly issued ticket for a new name can evict an existing server. Both
+paths discard the oldest ticket on overflow. Taking a ticket removes the
+newest one. Each connect reads the shared store through its own view, which
+records whether that connect took a ticket allowing early data.
 
 The WASM client also retains at most eight TLS 1.3 tickets per server name
 and takes the newest first. The WASM store has its own server-name capacity.
 With 0-RTT disabled the endpoint allocates no resumption store. Enabled
 endpoints own separate stores unless process sharing is explicitly enabled.
+A pinned WASM client reuses one TLS config per pin set, so a ticket hydrated
+into a fresh endpoint still matches it. That cache keeps the 64 most recently
+used pin sets; a ticket for an evicted set resumes with a full handshake.
 On connection, an enabled endpoint schedules 64 extra drive opportunities
 during transmit polls to flush session tickets and retires the entry on the
 last poll or when the connection disappears.
@@ -46,18 +62,19 @@ A disconnected flusher reports a broken pipe and clears a restored priority
 mark without waiting for capacity.
 
 ## Threading model
-- Two dedicated Tokio runtimes, each with an exact constructor contract:
-  - **RUNTIME** (`wt-server`), `Builder::new_multi_thread().worker_threads(2)`:
+- An `Engine` owns two dedicated Tokio runtimes, each started on first use
+  with an exact constructor contract. The addon keeps one engine per process:
+  - **Server runtime** (`wt-server`), `Builder::new_multi_thread().worker_threads(2)`:
     drives server accept loop, server-side sessions, and stream bridges. The
     count is resolved by `server_worker_threads()` rather than written as a
     literal: it is 2 unless `WEBTRANSPORT_NATIVE_SERVER_WORKERS` names another
-    integer in 1..=8; any other value logs one warning and falls back to 2.
-    That override is an unsupported internal knob for measurement-campaign A/B
-    runs only — 2 stays the shipped default, because every alternative
-    measured worse (macOS: 89k/s at two, 82k/s at four, 48k/s at ten). The
-    effective value is readable through the internal
+    integer in 1..=1024; any other value logs one warning and falls back to 2.
+    The override is supported (`docs/OPERATIONS.md`, "Native server threads").
+    A host that makes its own engines names the count per engine instead
+    (`EngineConfig`, for C, Python and Swift alike).
+    The effective value is readable through the internal
     `__TESTING__.serverInternals(server).serverWorkerThreads()`.
-  - **CLIENT_RUNTIME** (`wt-client`), `Builder::new_multi_thread().worker_threads(1)`:
+  - **Client runtime** (`wt-client`), `Builder::new_multi_thread().worker_threads(1)`:
     drives client connections and client-side stream bridges.
 - `new_multi_thread` is required for both. Synchronous N-API entry points call
   `Runtime::spawn` without a permanently driven `block_on`; replacing these
@@ -68,12 +85,11 @@ mark without waiting for capacity.
   independent headroom on top of the delivery-path fix described below. Two is
   not proven optimal, and higher is not better: on macOS, two workers delivered
   89,002/s, four delivered 81,682/s, and ten delivered 48,042/s. Nothing here
-  justifies `available_parallelism()`. The only Linux host available has 4 vCPU
-  and only the one- and two-worker arms were testable on it, so the count is not
-  calibrated to production hardware. The default is a constant, and the only
-  override is the unsupported `WEBTRANSPORT_NATIVE_SERVER_WORKERS` campaign
-  knob described above: every measured alternative was worse, so there is no
-  supported way to change it.
+  justifies `available_parallelism()`, so the default is a constant. On a
+  48-vCPU Linux host two workers were the cheapest per datagram and enough for
+  eight busy JavaScript Workers. Sixteen saturated them, and four workers
+  removed that queue. That case is why `WEBTRANSPORT_NATIVE_SERVER_WORKERS` is
+  a supported override.
 - The client runtime stays at one worker. Every delivery measurement covers the
   server receive path only; raising the client for symmetry would be an
   unmeasured change.
@@ -83,12 +99,18 @@ mark without waiting for capacity.
 Besides the two runtimes, the addon can run these threads. Only the first is
 always present; the others exist only when their feature is in use:
 
-- **napi-rs's async runtime**, which drives every `Env::spawn_future` call:
+- **napi-rs's async runtime**, which drives every `Env::spawn_future` and
+  `SpawnSettled::spawn_settled` call:
   the per-datagram read, batch read, send and discard paths below, and the
-  stream read group's `next()`.
+  stream read group's `next()`. Server TLS rotation (`updateCert`,
+  `updateTls`, `replaceSniCerts`, `upsertSniCert`) also parses its PEM here,
+  under the server state lock, bounded by `MAX_SNI_ENTRIES` entries per call.
 - **`wt-egress-pacer`**: one OS thread per process, started on first use of
   the experimental egress pacer (`ServerOptions.egressPacer` or
   `WEBTRANSPORT_PACER_PPS`). It owns the paced-mirror schedule.
+  The worker retires after five seconds of continuous idle time measured
+  with a monotonic clock. Notifications preserve that deadline. Queued work
+  takes priority at expiry and starts a fresh idle period after processing.
 - **`wt-quic-recv-<serverId>`**: one current-thread runtime on its own OS
   thread per server, only with the unsupported
   `WEBTRANSPORT_NATIVE_SERVER_RECV_RUNTIME=dedicated` knob. It runs quinn's
@@ -113,10 +135,10 @@ always present; the others exist only when their feature is in use:
 ### Datagram delivery must not hop between runtimes
 - `readDatagram`, `readDatagramBatch`, `sendDatagram`, and per-datagram
   `discardDatagram` run **directly on the N-API runtime** that
-  `Env::spawn_future` provides. They must not be wrapped in `RUNTIME.spawn`,
-  and `scripts/check-doc-truth.ts` pins that. Client single and batch reads and sends stay on the N-API executor without `CLIENT_RUNTIME.spawn`. Reads await shared receive state directly. Sends reserve their place synchronously before awaiting backpressure. Waiting for connection drain remains a separate lifecycle operation.
-- Dispatching it as `env.spawn_future(async { RUNTIME.spawn(...).await })` was a
-  **root-cause availability defect**, not a performance nicety. `RUNTIME.spawn`
+  `Env::spawn_future` provides (`spawn_settled` spawns there). They must not be wrapped in `server_runtime().spawn`,
+  and `scripts/check-doc-truth.ts` pins that. Client single and batch reads and sends stay on the N-API executor without `client_runtime().spawn`. Reads await shared receive state directly. Sends reserve their place synchronously before awaiting backpressure. Waiting for connection drain remains a separate lifecycle operation.
+- Dispatching it as `env.spawn_future(async { server_runtime().spawn(...).await })` was a
+  **root-cause availability defect**, not a performance nicety. `server_runtime().spawn`
   called from the N-API runtime is a spawn from *outside* the server runtime, so
   every delivery landed in that runtime's **injection queue**. A worker reaches
   the injection queue either by running dry — which drains it in bulk — or on a
@@ -154,7 +176,7 @@ always present; the others exist only when their feature is in use:
 - `scripts/check-doc-truth.ts` source-policies both runtime declarations, their
   individual worker counts, and their dedicated thread names. It rejects a
   worker count derived from `available_parallelism()`, and pins the server
-  resolver's default of 2, its `1..=8` bound on the environment override and
+  resolver's default of 2, its `1..=1024` bound on the environment override and
   its warn-and-fall-back handling of a bad value, so the documented
   constructors and the implementation cannot drift silently.
 - Isolation prevents same-process deadlock when client and server share a process (e.g. tests).
@@ -196,15 +218,17 @@ Release reservation as bytes are handed off to wtransport (outgoing: the write b
 
 ### Native stream send admission
 Stream writes reserve send bytes stream first, then session, then global
-(`crates/native/src/client_stream/send_budget.rs`), so a narrower refusal
+(`crates/core/src/client_stream/send_budget.rs`), so a narrower refusal
 never touches the global counter. While nobody in the session waits and
 nobody waits in its server's line (below), a write reserves its piece
 directly. A write that cannot joins the session's
 admission line (`client_stream/send_admission.rs`, held in the session's
 metrics on both client and server): places in join order, at most one per
 stream, because each stream's write gate lets one write at a time through.
-Only the first place whose own stream has room for one step (16 KiB or the
-rest of the write) may reserve; it asks for one step while another ready
+A step is the minimum of 16 KiB, the remaining bytes and the largest
+reservation allowed by the stream cap and the session and global send
+halves. Only the first place whose own stream has room for one step may
+reserve. It asks for one step while another ready
 place exists, else for all the room there is. Every join, every leave (for
 any reason: admitted, timed out, dropped, stream or session ended) and
 every send release wakes that first ready place, and a woken place that is
@@ -240,8 +264,9 @@ Memory: one entry per session with a waiting write.
 The write gate (`client_stream/write_gate.rs`, in the half's shared
 `WriteState`) is a fair async mutex held from a write's first piece to its
 last; writers waiting for it hold only their own source buffer. The FIN is
-decided under a small mutex over `{ writer_active, fin_wanted, fin_queued }`:
-a FIN is queued only while no write is active, and a write that leaves a
+decided under a small mutex over one `FinState` (`Idle`, `Writing`,
+`WritingFinWanted`, `FinWanted`, `FinQueued`): a FIN is queued only while no
+write is active, no write starts once it is wanted, and a write that leaves a
 prefix resets the half before it gives the gate up. Lock order: the write
 gate (async, may be held across awaits) before the line's mutex or the FIN
 mutex; the line's mutex and the FIN mutex are each held for a few stores
@@ -262,6 +287,19 @@ driver for a blocked write, so a stream queued with nothing in flight would
 otherwise sleep with the peer's window open. Without it the first woken
 stream took every increase, and admitted bytes of 64 streams waited up to
 10.7 s.
+
+## Delivery to C
+
+The C library calls nothing back. A caller submits an operation to a completion queue and takes its
+result from there:
+
+- Submitting reserves the operation's slot, or fails with `WT_E_QUEUE_FULL`. So the queue's capacity
+  bounds what is pending, and an accepted operation always has room to complete.
+- Each accepted operation completes exactly once. Cancelling, closing the queue and shutting the engine
+  down race with the result for that one completion. A `shuttle` model checks the races.
+- A received buffer is lent without a copy and keeps its receive-budget reservation until released.
+- Handles are numbers with a generation. A stale one is refused.
+- Every exported function catches panics, so none crosses into C.
 
 ## Event delivery batching (mandatory)
 Do not call into JS per packet/frame. The native side never calls into JS to
@@ -300,8 +338,80 @@ Streams are exposed as Node streams implemented in JS:
 ## Shutdown ordering (must be deterministic)
 1. Server close:
    - stop accept loop
-   - close UDP socket
    - close all sessions
+   - close UDP socket: once the server is idle, `close()` waits for every
+     holder of the socket (the endpoint driver and, with send batching, the
+     flusher thread) to let go, for at most 1 s and never past the current
+     drain phase, so on most paths the port can be bound again as soon as
+     `close()` resolves. A wait that runs out is logged at debug level; it
+     is not an error. After the abort phase `close()` does not wait for the
+     socket.
+   - end the endpoint driver: quinn keeps it, and the socket, until every
+     connection's closing period (three probe timeouts) is over, because only
+     a live driver can repeat the close to a peer that missed it. `EndpointCut`
+     bounds that: it drops the driver 5 s (`ENDPOINT_LINGER`) after the server
+     went idle, or after the abort phase aborted what was left, and quinn then
+     ends every connection driver. The linger is separate from the wait above
+     and longer than the closing period of a connection with no measured round
+     trip (about 3 s), so a client still in its handshake hears the close
+     again. A retained connection clone keeps the socket regardless. The
+     linger holds little memory for sessions that ended properly: once both
+     sides have closed, the vendored quinn-proto drops an established
+     connection after at most 1 s (`MAX_DRAINING`), on running servers too.
+     Peers that vanished without a close keep their state for up to the 5 s.
+   - stream bridges (the tasks moving a server stream's bytes between QUIC
+     and its handle) are not counted as work `close()` waits for; a close
+     that reaches its abort phase aborts them after the session sweep, and
+     each aborted bridge resets or stops its stream
+   - a server whose JavaScript environment (a worker, say) is torn down
+     without `close()` is closed by that environment's cleanup hook through
+     the same steps, because a runtime need not finalize the server's handle
+     at teardown (Deno 2.9.3 does not, and the server kept accepting). Each
+     server is noted under its environment at create and forgotten once its
+     `close()` has drained or its handle is finalized; `close()` marks it
+     closing on the JS thread before it returns, so the hook never closes a
+     server twice, and one hook per environment serves all its servers. The
+     hook runs on the environment's JS thread, so it only starts the close:
+     it takes the event callbacks of every server still noted back and
+     aborts them there, a closing server's included, so no runtime thread
+     releases them while the host tears them down, and stopping the accept
+     loop, closing every session and ending session events never wait. The drain
+     runs on the server runtime's handle taken at create, within `close()`'s
+     own grace, abort and socket bounds; a drain that times out is reported
+     on stderr. `close()` takes the same first step on the JS thread before
+     it returns, and its drain owns the server, so a handle finalized while
+     a close is in flight (Bun finalizes it at a worker's teardown) leaves
+     the drain intact. Its promise settles through a callback the host
+     finalizes at teardown, so a close still draining when its worker is
+     terminated settles nothing: napi-rs's own `async fn` promises settle
+     through a callback with no finalizer, and Node aborted the process when
+     one settled after the worker was gone. It rejects with an `Error` whose
+     `code` is its `E_*` code (`napi_error::Failure`), and rejects rather
+     than throws when its first step fails. The server session methods and
+     the client session's datagram and drain methods settle the same way
+     (`promise_napi::SpawnSettled`, run on the N-API runtime where
+     `Env::spawn_future` ran them): their futures own what they read, never
+     the handle, a value is made into JS on the JS thread, and a task that
+     ends unsettled rejects with `E_INTERNAL`. The client session's stream
+     opens and accepts and its connection-closed wait, the TLS rotations and
+     the read group's `next()` settle the same way, with futures that own the
+     queue, the server core or the group rather than the handle (they were
+     `async fn(&self)`, which read a handle finalized at the worker's
+     teardown). The stream handles' reads, writes, read-group feeds, finish
+     and sink waits settle the same way: each handle keeps its state in an
+     `Arc` core, and every call's future owns a clone of it, so a handle
+     finalized with a call in flight (the finalizer still marks the stream
+     abandoned) leaves the call's state intact. No `#[napi] async fn`,
+     `Env::spawn_future`, `execute_tokio_future`, `Env::create_deferred`
+     (`JsDeferred`) or `AsyncTask` remains in the addon, and
+     `scripts/check-rust-lints.ts` refuses one, `#[napi]` applied through
+     `cfg_attr` included. A stream write copies its chunk on the JS thread as the
+     arguments are read: a napi-rs `Buffer` argument dropped by the write's
+     future on a runtime thread is released through the environment that
+     loaded the addon first, which crashed a worker that wrote. The client's environment
+     hook (`client/env_teardown.rs`) shares the bookkeeping in
+     `env_teardown.rs`, and closes every session the environment still
+     holds, taken or not, with code 0, after taking back its callbacks.
 2. Session close:
    - stop read/write tasks
    - resolve/reject pending datagram send Promises

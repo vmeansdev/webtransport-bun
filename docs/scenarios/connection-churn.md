@@ -240,7 +240,7 @@ the package). What they mean for churn:
   is a wave deeper than 200 arriving at once.
 - **`handshakesBurst` is two limits.** It is the size of the per-IP handshake
   token bucket, and the same number caps how many sessions one IP may hold
-  open at once (`crates/native/src/rate_limit.rs`,
+  open at once (`crates/core/src/rate_limit.rs`,
   `try_acquire_per_ip_session_with_prefix`; the slot is released when the
   session closes). With the defaults, one address gets at most 40 concurrent
   sessions, and one /24 at most 100. Checked on this version: dialling 60

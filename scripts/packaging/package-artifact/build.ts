@@ -13,12 +13,11 @@ import {
 	type Fingerprint,
 	packageDir,
 	prebuildDir,
-	type Runtime,
 	root,
 	wasmDistDir,
 } from "./config.ts";
 import { assertPackageManifest, packResult } from "./manifest.ts";
-import { smokeTarball } from "./smoke.ts";
+import { smokeRuntime, smokeTarball } from "./smoke.ts";
 import { assertProductionWasm, finalizeProductionWasm } from "./wasm.ts";
 
 export async function buildOutputs(): Promise<void> {
@@ -92,12 +91,7 @@ export async function buildArtifact(): Promise<void> {
 		throw new Error("npm pack did not report the tarball filename");
 	const tarball = path.join(packageDir, filename);
 	const requested = optionValues("--runtime");
-	const runtimes = requested.map((runtime) => {
-		if (runtime !== "bun" && runtime !== "node" && runtime !== "deno") {
-			throw new Error(`unsupported smoke runtime: ${runtime}`);
-		}
-		return runtime;
-	}) as Runtime[];
+	const runtimes = requested.map(smokeRuntime);
 	if (process.argv.includes("--smoke") && runtimes.length === 0) {
 		runtimes.push("bun", "node", "deno");
 	}

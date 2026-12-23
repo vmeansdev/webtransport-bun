@@ -16,6 +16,7 @@ import {
 	sessionClosedError,
 	streamError,
 } from "./stream-common.js";
+import { isNativeFailure, type NativeFailure } from "../native-failure.js";
 
 type Callback = (error?: Error | null) => void;
 
@@ -86,15 +87,13 @@ export function readNativeIntoNode(
 	// single push into a loop, so `push() === false` still stops the reader
 	// exactly where it did before.
 	return readStreamChunk(h as Parameters<typeof readStreamChunk>[0])
-		.then((buf: Uint8Array | string | null): NodeReadStatus => {
+		.then((buf: Uint8Array | NativeFailure | null): NodeReadStatus => {
 			answered();
 			if (state.sessionEnded()) {
 				stream.destroy(sessionClosedError());
 				return "done";
 			}
-			// Never-reject sentinel: a string result IS an error code
-			// (see unwrapNativeValue) — never deliverable as payload.
-			if (typeof buf === "string") return fail(buf);
+			if (isNativeFailure(buf)) return fail(buf);
 			if (buf && !state.destroyed()) {
 				stream.push(buf);
 				return "data";
@@ -186,7 +185,7 @@ export function writeNativeChunk(
 		callback(err);
 	};
 	h.write(chunk)
-		.then((code) => (typeof code === "string" ? fail(code) : callback()))
+		.then((failure) => (failure ? fail(failure) : callback()))
 		.catch(fail);
 }
 

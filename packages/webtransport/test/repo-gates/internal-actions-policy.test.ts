@@ -160,7 +160,7 @@ jobs:
       - uses: actions/checkout@${PIN}
       - uses: oven-sh/setup-bun@${PIN}
         with:
-          bun-version: 1.3.9
+          bun-version: 1.5.0
       - uses: actions/setup-node@${PIN}
         with:
           node-version: 22.23.1

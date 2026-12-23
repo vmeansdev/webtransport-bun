@@ -1,4 +1,3 @@
-import { runChild, childResult } from "../../helpers/child.js";
 import { describe, expect, it } from "bun:test";
 import { Duplex } from "node:stream";
 import {
@@ -19,15 +18,17 @@ import {
 	WebTransportError,
 } from "../../../src/index.js";
 import { __TESTING__ } from "../../../src/internal.js";
+import { childResult, runChild } from "../../helpers/child.js";
 import {
 	nextWithTimeout,
 	readWithTimeout,
 	waitFor,
 } from "../../helpers/harness.js";
+import { nativeFailure } from "../../helpers/native-failure.js";
 
 describe("internal TS error propagation", () => {
-	it("async datagram sends decode native error strings and null success", async () => {
-		let result: string | null = "E_BACKPRESSURE_TIMEOUT: queue stalled";
+	it("async datagram sends map native error codes and null success", async () => {
+		let result: string | null = E_BACKPRESSURE_TIMEOUT;
 		const session = __TESTING__.createNativeClientSessionForTests({
 			sendDatagram: async () => result,
 			close: () => {},
@@ -46,7 +47,7 @@ describe("internal TS error propagation", () => {
 			session.close();
 		}
 	});
-	it("native error parser only recognizes enumerated stable codes", async () => {
+	it("error mapping only recognizes enumerated stable codes", async () => {
 		expect(__TESTING__.nativeErrorCodes).toEqual([
 			E_TLS,
 			E_HANDSHAKE_TIMEOUT,
@@ -65,7 +66,7 @@ describe("internal TS error propagation", () => {
 
 		const session = __TESTING__.createNativeClientSessionForTests({
 			sendDatagram: async () => {
-				throw new Error("E_HANDSHAKE_TIMEOUTX: not a real code");
+				throw nativeFailure("E_HANDSHAKE_TIMEOUTX: not a real code");
 			},
 			close: () => {},
 		});
@@ -76,7 +77,7 @@ describe("internal TS error propagation", () => {
 		});
 	});
 
-	it("native error parser prefers explicit err.code when present", async () => {
+	it("error mapping goes by err.code, not the message", async () => {
 		const wrapped = new Error("not a real code message") as Error & {
 			code: string;
 		};
@@ -95,34 +96,16 @@ describe("internal TS error propagation", () => {
 		});
 	});
 
-	it("native error parser strips Bun GenericFailure prefix and prefers causal codes", () => {
-		expect(
-			__TESTING__.extractMessageErrorCodeForTests(
-				"GenericFailure, E_RATE_LIMITED: E_RATE_LIMITED: server rejected",
-			),
-		).toBe(E_RATE_LIMITED);
-		expect(
-			__TESTING__.extractMessageErrorCodeForTests(
-				"GenericFailure, E_SESSION_CLOSED: connection closed by peer: E_LIMIT_EXCEEDED (code 3992)",
-			),
-		).toBe(E_LIMIT_EXCEEDED);
-		expect(
-			__TESTING__.extractMessageErrorCodeForTests(
-				"E_BACKPRESSURE_TIMEOUT: waitUntilAvailable timed out",
-			),
-		).toBe(E_BACKPRESSURE_TIMEOUT);
-	});
-
 	// Under the default knob these drive readDatagramBatch; the legacy
 	// readDatagram equivalents run in the bounded child at the bottom of this
 	// describe, where WEBTRANSPORT_DATAGRAM_BATCH=0 is set before module load.
 	it("NativeClientSession.incomingDatagrams propagates non-close batch-read errors", async () => {
 		const session = __TESTING__.createNativeClientSessionForTests({
 			readDatagram: async () => {
-				throw new Error("E_INTERNAL: synthetic datagram failure");
+				throw nativeFailure("E_INTERNAL: synthetic datagram failure");
 			},
 			readDatagramBatch: async () => {
-				throw new Error("E_INTERNAL: synthetic datagram failure");
+				throw nativeFailure("E_INTERNAL: synthetic datagram failure");
 			},
 			close: () => {},
 		});
@@ -140,10 +123,10 @@ describe("internal TS error propagation", () => {
 	it("NativeClientSession.incomingDatagrams treats session-close batch-read errors as EOF", async () => {
 		const session = __TESTING__.createNativeClientSessionForTests({
 			readDatagram: async () => {
-				throw new Error(`${E_SESSION_CLOSED}: closed`);
+				throw nativeFailure(`${E_SESSION_CLOSED}: closed`);
 			},
 			readDatagramBatch: async () => {
-				throw new Error(`${E_SESSION_CLOSED}: closed`);
+				throw nativeFailure(`${E_SESSION_CLOSED}: closed`);
 			},
 			close: () => {},
 		});
@@ -244,7 +227,7 @@ const childWait = await import(${JSON.stringify(new URL("../../helpers/harness.t
 			}
 
 			const closing = __TESTING__.createNativeClientSessionForTests({
-				readDatagram: async () => { throw new Error("E_SESSION_CLOSED: closed"); },
+				readDatagram: async () => { throw Object.assign(new Error("E_SESSION_CLOSED: closed"), { code: "E_SESSION_CLOSED" }); },
 				readDatagramBatch: async () => { batchCalls++; return null; },
 				close: () => {},
 			});
@@ -265,7 +248,7 @@ const childWait = await import(${JSON.stringify(new URL("../../helpers/harness.t
 	it("NativeClientSession.incomingBidirectionalStreams propagates non-close errors", async () => {
 		const session = __TESTING__.createNativeClientSessionForTests({
 			acceptBidiStream: async () => {
-				throw new Error("E_INTERNAL: synthetic bidi accept failure");
+				throw nativeFailure("E_INTERNAL: synthetic bidi accept failure");
 			},
 			close: () => {},
 		});
@@ -283,7 +266,7 @@ const childWait = await import(${JSON.stringify(new URL("../../helpers/harness.t
 	it("NativeClientSession.incomingUnidirectionalStreams treats idle-timeout close as EOF", async () => {
 		const session = __TESTING__.createNativeClientSessionForTests({
 			acceptUniStream: async () => {
-				throw new Error(`${E_SESSION_IDLE_TIMEOUT}: idle timeout`);
+				throw nativeFailure(`${E_SESSION_IDLE_TIMEOUT}: idle timeout`);
 			},
 			close: () => {},
 		});
@@ -302,7 +285,9 @@ const childWait = await import(${JSON.stringify(new URL("../../helpers/harness.t
 		const readable = __TESTING__.createServerIncomingBidiStreamsForTests(
 			{
 				acceptBidiStream: async () => {
-					throw new Error("E_INTERNAL: synthetic server bidi accept failure");
+					throw nativeFailure(
+						"E_INTERNAL: synthetic server bidi accept failure",
+					);
 				},
 			},
 			() => false,
@@ -321,7 +306,7 @@ const childWait = await import(${JSON.stringify(new URL("../../helpers/harness.t
 		const readable = __TESTING__.createServerIncomingUniStreamsForTests(
 			{
 				acceptUniStream: async () => {
-					throw new Error(`${E_SESSION_CLOSED}: closed`);
+					throw nativeFailure(`${E_SESSION_CLOSED}: closed`);
 				},
 			},
 			() => false,
@@ -572,7 +557,7 @@ const childWait = await import(${JSON.stringify(new URL("../../helpers/harness.t
 		const duplex = new Duplex({
 			read() {},
 			write(_chunk, _encoding, callback) {
-				callback(new Error(`${E_STOP_SENDING}: peer stopped`));
+				callback(nativeFailure(`${E_STOP_SENDING}: peer stopped`));
 			},
 		});
 		const closed = new Promise<{ code?: number; reason?: string }>(() => {});

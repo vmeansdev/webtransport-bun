@@ -15,16 +15,18 @@ fn operations_on_a_closed_session_fail_and_a_second_close_is_a_noop() {
 
     for (ep, conn) in [(&mut client, cid), (&mut server, sconn)] {
         assert!(!ep.send_datagram(conn, sid, b"zombie"));
-        assert!(ep
-            .take_last_error()
-            .is_some_and(|e| e.starts_with("E_SESSION_CLOSED")),);
-        assert_eq!(ep.open_stream(conn, sid, true), -1);
-        assert_eq!(ep.open_stream(conn, sid, false), -1);
+        assert!(
+            ep.take_last_error()
+                .is_some_and(|e| e.starts_with("E_SESSION_CLOSED")),
+        );
+        assert_eq!(ep.open_stream(conn, sid, StreamKind::Bidi), -1);
+        assert_eq!(ep.open_stream(conn, sid, StreamKind::Uni), -1);
         assert!(!ep.drain_wt_session(conn, sid));
         assert!(!ep.close_wt_session(conn, sid, 1, b"again"));
-        assert!(ep
-            .take_last_error()
-            .is_some_and(|e| e.starts_with("E_SESSION_CLOSED")));
+        assert!(
+            ep.take_last_error()
+                .is_some_and(|e| e.starts_with("E_SESSION_CLOSED"))
+        );
         assert_eq!(ep.max_datagram_size(conn, sid), None);
     }
     pump(&mut client, &mut server, 30);
@@ -75,7 +77,7 @@ fn a_connect_awaiting_its_answer_is_not_a_usable_session() {
     // Not relayed yet: the 200 has not arrived.
     let sid = sid as u64;
     assert!(!client.send_datagram(cid, sid, b"early"));
-    assert_eq!(client.open_stream(cid, sid, true), -1);
+    assert_eq!(client.open_stream(cid, sid, StreamKind::Bidi), -1);
     assert!(!client.drain_wt_session(cid, sid));
     assert_eq!(client.max_datagram_size(cid, sid), None);
     // Aborting it is still allowed.
@@ -287,15 +289,12 @@ fn close_capsule_arriving_with_the_200_keeps_its_code_and_reason() {
         })
         .collect();
     assert_eq!(closed, vec![(77, "go away".to_string())], "{events:?}");
-    let established = events
-        .iter()
-        .position(|ev| matches!(ev, WtEvent::SessionEstablished { session_id, .. } if *session_id == sid as u64));
-    let closed_at = events
-        .iter()
-        .position(|ev| matches!(ev, WtEvent::SessionClosed { .. }));
     assert!(
-        established < closed_at,
-        "established before closed: {events:?}"
+        matches!(events.as_slice(), [
+            WtEvent::SessionEstablished { conn, session_id },
+            WtEvent::SessionClosed {conn: closed_conn, session_id: closed_sid, ..}
+        ] if *conn == cid && *closed_conn == cid && *session_id == sid as u64 && *closed_sid == *session_id),
+        "secondary must establish exactly once before closing: {events:?}"
     );
 }
 
@@ -430,9 +429,10 @@ fn a_session_opened_before_the_deadline_keeps_the_connection_alive() {
         &mut cev,
         &mut sev,
     );
-    assert!(cev
-        .iter()
-        .any(|ev| matches!(ev, WtEvent::SessionEstablished { .. })));
+    assert!(
+        cev.iter()
+            .any(|ev| matches!(ev, WtEvent::SessionEstablished { .. }))
+    );
 
     // Well past the original deadline the connection is still up, and the
     // session still works.

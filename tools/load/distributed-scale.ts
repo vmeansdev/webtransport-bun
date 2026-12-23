@@ -2,6 +2,8 @@
 
 import { spawn, spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { createHash } from "node:crypto";
+import { hostname, release } from "node:os";
 import { isIP } from "node:net";
 import { dirname, resolve } from "node:path";
 import { isDeepStrictEqual } from "node:util";
@@ -16,6 +18,11 @@ import {
 	WT_STOP_SENDING,
 } from "../../packages/webtransport/src/index.ts";
 import { generateLocalhostCert } from "../../packages/webtransport/test/helpers/certs.ts";
+
+import { checkPrimary, overloadClientFailures } from "./client-transcript.ts";
+import { type LinuxRollup, parseRollup } from "./linux-residency.ts";
+
+import { portLatency } from "./scale-latency.ts";
 
 const ROOT = process.cwd();
 // Override for containerized lanes where the repo mount carries a foreign
@@ -47,7 +54,82 @@ const WARMUP_WORKLOAD_PER_SERVER = {
 	datagramsPerSec: 1,
 } as const;
 
-export type ScaleWorkloadMode = "probe" | "drain-all" | "single-reader";
+export class ReaderSequence {
+	id = "";
+	max = -1;
+	// One bit per scheduled datagram keeps duplicate tracking bounded during RSS measurements.
+	private seen: Uint8Array;
+	constructor(private readonly scheduled: number) {
+		this.seen = new Uint8Array(Math.ceil(scheduled / 8));
+	}
+	private decoder = new TextDecoder();
+	accept(payload: Uint8Array, run: string) {
+		const text = this.decoder.decode(payload);
+		const match = /^([a-z0-9-]+):(0|[1-9]\d*):(0|[1-9]\d*):(0|[1-9]\d*)$/.exec(
+			text,
+		);
+		const seq = Number(match?.[4]);
+		const id = text.slice(0, text.lastIndexOf(":"));
+		if (
+			!match ||
+			match[1] !== run ||
+			!Number.isSafeInteger(seq) ||
+			seq >= this.scheduled ||
+			((this.seen[Math.floor(seq / 8)] ?? 0) & (1 << (seq % 8))) !== 0 ||
+			(this.id && this.id !== id)
+		)
+			throw new Error("invalid or duplicate reader token");
+		this.id = id;
+		const byte = Math.floor(seq / 8);
+		this.seen[byte] = (this.seen[byte] ?? 0) | (1 << (seq % 8));
+		this.max = Math.max(this.max, seq);
+	}
+}
+type ReaderCounts = Record<
+	string,
+	{
+		expected: number;
+		delivered: number;
+		discarded: number;
+		id?: string;
+		max?: number;
+	}
+>;
+// Workload evidence frozen at the drain seal. Producers may keep mutating the
+// live counters after the seal; credit is evaluated only from this frozen
+// copy, and the report adds an independent final copy plus deltas over the
+// union of keys. Late activity must fail and never improves credit.
+export type WorkloadEvidenceSnapshot = {
+	probeBatchTail: number;
+	serverDatagramSends: number;
+	serverDatagramsReceived: number;
+	readerCounts: ReaderCounts;
+	serverDatagramsReceivedByPort: Record<string, number>;
+	serverBidiStreamsOpened: number;
+	serverUniStreamsOpened: number;
+	serverStreamsAccepted: number;
+	serverStreamsAcceptedByPort: Record<string, number>;
+	serverDatagramErrors: number;
+	serverStreamErrors: number;
+};
+export type WorkloadEvidenceDelta = {
+	scalars: Record<string, number>;
+	receivedByPort: Record<string, number>;
+	acceptedByPort: Record<string, number>;
+	readerRecords: Record<string, Record<string, number | string>>;
+};
+export type LateWorkloadReport = {
+	final: WorkloadEvidenceSnapshot;
+	delta: WorkloadEvidenceDelta;
+	outstandingProducers: number;
+	producerStatus: "settled" | "unknown";
+	lateActivity: boolean;
+};
+export type ScaleWorkloadMode =
+	| "probe"
+	| "drain-all"
+	| "single-reader"
+	| "unread-pressure";
 
 export type ClientLaunchConfig = {
 	label: string;
@@ -64,6 +146,8 @@ export type ScaleCampaignConfig = {
 	basePort: number;
 	datagramsPerSec: number;
 	streamsPerSec: number;
+	// Present only above 1, so an ungrouped run keeps its config and argv.
+	datagramGroup?: number;
 	workloadMode: ScaleWorkloadMode;
 	minDeliveryRatio: number;
 	minSuccessRate: number;
@@ -91,12 +175,20 @@ export type ScaleCampaignConfig = {
 };
 
 export type ClientSummary = {
+	stdout?: string;
+	evidenceError?: string;
 	clientIndex: number;
 	serverPort: number;
 	requestedSessions: number;
 	okSessions: number;
 	sessionErrors: number;
 	datagramsSent: number;
+	skippedTicks?: number;
+	expiredTicks?: number;
+	lateSends?: number;
+	maxScheduleLagNs?: number;
+	maxSubmissionNs?: number;
+	readerFinal?: string[];
 	datagramErrors: number;
 	streamsOpened: number;
 	loadStreamsOpened?: number;
@@ -153,6 +245,7 @@ export type FinalGauges = {
 };
 
 export type MemorySample = {
+	linuxRollup?: LinuxRollup;
 	rssMb: number;
 	heapUsedMb: number;
 	externalMb: number;
@@ -205,11 +298,17 @@ export function toAllocatorReliefTelemetry(
 	};
 }
 
-/** Relief counts as applied only when every observed close reported it. */
+/** Require one successful warmup close report per warmed server. */
 export function allocatorReliefApplied(
 	entries: AllocatorReliefTelemetry[],
+	serversWarmed: number,
 ): boolean {
-	return entries.length > 0 && entries.every((entry) => entry.applied);
+	const reports = entries.filter((entry) => entry.scope === "warmup");
+	return (
+		serversWarmed > 0 &&
+		reports.length === serversWarmed &&
+		reports.every((entry) => entry.applied)
+	);
 }
 
 export function warmupSessionsPerServer(): number {
@@ -240,9 +339,12 @@ export function coldStartDiagnosticThreshold(
 function medianOf(values: number[]): number {
 	const sorted = [...values].sort((a, b) => a - b);
 	const middle = Math.floor(sorted.length / 2);
-	return sorted.length % 2 === 1
-		? (sorted[middle] as number)
-		: ((sorted[middle - 1] as number) + (sorted[middle] as number)) / 2;
+	const upper = sorted[middle] as number;
+	if (sorted.length % 2 === 1) return upper;
+	const lower = sorted[middle - 1] as number;
+	// Finite values can overflow when added before division.
+	const sum = lower + upper;
+	return Number.isFinite(sum) ? sum / 2 : lower / 2 + upper / 2;
 }
 
 /**
@@ -253,8 +355,14 @@ export function assertWarmupNotLoaded(
 	deltas: { sessions: number; coldToServiceReadyDeltaMb: number }[],
 	toleranceMb = 1.0,
 ): string[] {
+	if (!Number.isFinite(toleranceMb) || toleranceMb < 0 || toleranceMb > 1)
+		return ["warmup baseline tolerance must be between 0 and 1 MiB"];
 	const bySessions = new Map<number, number[]>();
 	for (const delta of deltas) {
+		if (!Number.isSafeInteger(delta?.sessions) || delta.sessions < 1)
+			return ["warmup sessions must be a positive safe integer"];
+		if (!Number.isFinite(delta.coldToServiceReadyDeltaMb))
+			return ["warmup coldToServiceReadyDeltaMb must be finite"];
 		const bucket = bySessions.get(delta.sessions) ?? [];
 		bucket.push(delta.coldToServiceReadyDeltaMb);
 		bySessions.set(delta.sessions, bucket);
@@ -264,6 +372,8 @@ export function assertWarmupNotLoaded(
 			"warmup baseline scaling guard needs coldToServiceReadyDeltaMb samples from at least two session counts",
 		];
 	}
+	if (!bySessions.has(4) || !bySessions.has(200))
+		return ["warmup baseline requires both 4-session and 200-session samples"];
 	const medians = [...bySessions.entries()]
 		.map(([sessions, values]) => ({ sessions, median: medianOf(values) }))
 		.sort((a, b) => a.sessions - b.sessions);
@@ -486,6 +596,33 @@ export function buildNativeOwnerTelemetry(
 	};
 }
 
+function validateMemoryReading(sample: MemorySample): void {
+	for (const key of [
+		"rssMb",
+		"heapUsedMb",
+		"externalMb",
+		"arrayBuffersMb",
+		"physFootprintMb",
+	] as const) {
+		const value = sample[key];
+		if (key === "physFootprintMb" && value == null) continue;
+		if (
+			typeof value !== "number" ||
+			!Number.isFinite(value) ||
+			value < 0 ||
+			value * 1024 * 1024 > Number.MAX_SAFE_INTEGER
+		)
+			throw new Error("invalid memory reading: " + key);
+	}
+}
+
+function requireConsistentCharge(samples: MemorySample[]): void {
+	for (const sample of samples) validateMemoryReading(sample);
+	const available = samples.filter((s) => s.physFootprintMb != null).length;
+	if (available > 0 && available < samples.length)
+		throw new Error("mixed charged-memory sources in comparator readings");
+}
+
 export function buildMemoryTelemetry(input: {
 	coldStart: MemorySample;
 	serviceReady: MemorySample;
@@ -497,6 +634,14 @@ export function buildMemoryTelemetry(input: {
 	coldStartDiagnosticThreshold?: number;
 	aborted?: boolean;
 }): MemoryTelemetry {
+	const comparatorSamples = [
+		input.coldStart,
+		input.serviceReady,
+		input.preClose,
+		input.postClose,
+	];
+	requireConsistentCharge(comparatorSamples);
+	validateMemoryReading(input.peak);
 	const chargedRatio = (baseline: MemorySample): number | null =>
 		!input.aborted && chargedMb(baseline) > 0
 			? Number((chargedMb(input.postClose) / chargedMb(baseline)).toFixed(4))
@@ -509,12 +654,6 @@ export function buildMemoryTelemetry(input: {
 	const serviceReadyRecoveryRatio = chargedRatio(input.serviceReady);
 	const coldStartRecoveryRatioRss = rssRatio(input.coldStart);
 	const serviceReadyRecoveryRatioRss = rssRatio(input.serviceReady);
-	const comparatorSamples = [
-		input.coldStart,
-		input.serviceReady,
-		input.preClose,
-		input.postClose,
-	];
 	const chargedMetric: MemoryTelemetry["chargedMetric"] =
 		comparatorSamples.every((s) => s.physFootprintMb != null)
 			? process.platform === "linux"
@@ -576,7 +715,7 @@ export function buildMemoryTelemetry(input: {
 			...warmup,
 			allocatorReliefApplied:
 				input.allocatorRelief !== undefined
-					? allocatorReliefApplied(allocatorRelief)
+					? allocatorReliefApplied(allocatorRelief, warmup.serversWarmed)
 					: warmup.allocatorReliefApplied,
 		},
 		coldStartDiagnostic: {
@@ -605,6 +744,7 @@ export type SourceIdentityProof = {
 };
 
 export type OverloadEvidence = {
+	recoverySamples?: { elapsedMs: number; gauges: FinalGauges }[];
 	attemptedSessions: number;
 	acceptedSessions: number;
 	rejectedSessions: number;
@@ -620,6 +760,27 @@ export type OverloadEvidence = {
 };
 
 export type RunSummary = {
+	scenario?: "grouped-datagrams";
+	datagramGroup?: number;
+	serverEndpoints?: { host: string; port: number }[];
+	/** Raw pre-close snapshots used to independently replay per-port latency. */
+	latencySnapshotsByPort?: {
+		port: number;
+		handshake: MetricsSnapshot["handshakeLatency"];
+		datagramEnqueue: MetricsSnapshot["datagramEnqueueLatency"];
+		streamOpen: MetricsSnapshot["streamOpenLatency"];
+	}[];
+	/** Server latency histograms include setup probes. They cannot establish
+	 * sustained inbound latency or delivery to an application. */
+	trafficAttribution?: {
+		serverLatencyScope: "campaign-including-setup";
+		clientWorkload: ReturnType<typeof measuredClientTraffic>[];
+	};
+	latencyByPort?: Record<
+		"handshake" | "datagramEnqueue" | "streamOpen",
+		ReturnType<typeof portLatency>["evidence"]
+	>;
+	rampMs?: number;
 	label: string;
 	sessions: number;
 	durationSec: number;
@@ -635,7 +796,9 @@ export type RunSummary = {
 	peakRssMb: number;
 	finalRssMb: number;
 	serverDatagramSends: number;
+	probeBatchTail?: number;
 	serverDatagramsReceived: number;
+	readerCounts?: ReaderCounts;
 	serverDatagramsReceivedByPort: Record<string, number>;
 	serverBidiStreamsOpened: number;
 	serverUniStreamsOpened: number;
@@ -643,6 +806,7 @@ export type RunSummary = {
 	serverStreamsAcceptedByPort: Record<string, number>;
 	serverDatagramErrors: number;
 	serverStreamErrors: number;
+	lateWorkload?: LateWorkloadReport;
 	sourceIdentityCount: number;
 	sourcePrefixCount: number;
 	sourceIdentityProof: SourceIdentityProof;
@@ -899,7 +1063,7 @@ async function handleProbeUniStream(
 	}
 }
 
-async function runProbeStreamHandlers(
+export async function runProbeStreamHandlers(
 	session: ServerSession,
 	deadlineMs: number,
 	onStream: () => void,
@@ -993,7 +1157,7 @@ async function runProbeStreamHandlers(
 	if (taskErrors.length > 0) throw taskErrors[0];
 }
 
-async function exerciseServerStreamProbe(
+export async function exerciseServerStreamProbe(
 	session: ServerSession,
 	payload: Uint8Array,
 	onBidiOpened: () => void,
@@ -1123,14 +1287,30 @@ export function evaluateSourceIdentityProof(
 	return failures;
 }
 
-function recoveredToSteadyBaseline(
+export function recoveredToSteadyBaseline(
 	baseline: FinalGauges,
 	current: FinalGauges,
 ): boolean {
+	// session_driver.rs starts two accept loops, two create loops and one
+	// datagram loop. stream_accept.rs also charges each short-lived discard
+	// to streamTasksActive. Only credit a decrease when the corresponding
+	// streams have finished AND every persistent owner remains accounted for.
+	const persistent = 5 * baseline.sessionsActive;
+	const finished = baseline.streamTasksActive - current.streamTasksActive;
+	const discarded =
+		baseline.sessionsActive > 0 &&
+		current.streamTasksActive === persistent &&
+		finished > 0 &&
+		finished <= baseline.streamsActive - current.streamsActive;
 	return (
+		Number.isSafeInteger(baseline.sessionsActive) &&
+		baseline.sessionsActive >= 0 &&
+		Number.isSafeInteger(baseline.streamTasksActive) &&
+		Number.isSafeInteger(current.streamTasksActive) &&
+		current.streamTasksActive >= persistent &&
 		current.sessionsActive === baseline.sessionsActive &&
 		current.sessionTasksActive === baseline.sessionTasksActive &&
-		current.streamTasksActive === baseline.streamTasksActive &&
+		(current.streamTasksActive === baseline.streamTasksActive || discarded) &&
 		current.handshakesInFlight === baseline.handshakesInFlight &&
 		// Streams are transient work and may finish naturally while the rejected
 		// admission attempts are being measured. A lower count is recovered; any
@@ -1138,6 +1318,53 @@ function recoveredToSteadyBaseline(
 		current.streamsActive <= baseline.streamsActive &&
 		current.queuedBytesGlobal <= baseline.queuedBytesGlobal
 	);
+}
+
+// Register each drain at submission. Attaching reactions to 20,000 already
+// settled promises at the evidence boundary expands JSC's microtask queue
+// long after the tasks have released their session resources.
+export class WorkloadDrains {
+	#pending = 0;
+	#sealed = false;
+	#complete?: (result: true | null) => void;
+
+	get sealed() {
+		return this.#sealed;
+	}
+
+	// Producers still running when the final copy is taken may move their
+	// counters again afterwards, so their late totals are labeled unknown.
+	get pending(): number {
+		return this.#pending;
+	}
+
+	readonly #finish = () => {
+		this.#pending--;
+		if (this.#pending === 0) this.#complete?.(true);
+	};
+
+	track(task: Promise<void>) {
+		if (this.#sealed) throw new Error("workload drain registered after seal");
+		this.#pending++;
+		// Each caller records the actual error separately, including late failures.
+		void task.then(this.#finish, this.#finish);
+	}
+
+	async sealAndWait(timeoutMs: number): Promise<true | null> {
+		if (this.#sealed) throw new Error("workload drains already sealed");
+		this.#sealed = true;
+		if (this.#pending === 0) return true;
+		let timer: ReturnType<typeof setTimeout> | undefined;
+		try {
+			return await new Promise<true | null>((resolve) => {
+				this.#complete = resolve;
+				timer = setTimeout(() => resolve(null), timeoutMs);
+			});
+		} finally {
+			this.#complete = undefined;
+			if (timer !== undefined) clearTimeout(timer);
+		}
+	}
 }
 
 export async function awaitWithTimeout<T>(
@@ -1203,10 +1430,109 @@ async function drainReadableBeforeDeadline(
 	}
 }
 
+// The load client can exit before the native batch discard reports its count.
+// Tie the observation to one server, and never infer receipt from a client send.
+export function warmupReceipt(timeoutMs = 5000) {
+	const received = Promise.withResolvers<void>();
+	return {
+		record: () => received.resolve(),
+		wait: () =>
+			awaitWithTimeout(
+				"RSS warmup server datagram receipt",
+				received.promise,
+				timeoutMs,
+			),
+	};
+}
+
+// Closing a batched iterator after one yield abandons the other items
+// already removed from the native queue. Consume the entire probe batch.
+export async function echoProbeAndDrain(
+	session: ServerSession,
+	deadlineMs: number,
+	count: (n: number) => void,
+	echoed: (prefetched: number) => void,
+) {
+	const probe = session as ServerSession & {
+		__readDatagramProbeBatch(): Promise<Uint8Array[] | null>;
+	};
+	const batch = await nextBeforeDeadline(
+		probe.__readDatagramProbeBatch(),
+		deadlineMs,
+	);
+	if (!batch?.length) return;
+	for (const [index, datagram] of batch.entries()) {
+		count(1);
+		if (index === 0)
+			await awaitWithTimeout(
+				"probe echo",
+				session.sendDatagram(datagram),
+				Math.max(1, deadlineMs - Date.now()),
+			);
+	}
+	echoed(batch.length - 1);
+	await drainSessionDatagramsBeforeDeadline(session, deadlineMs, count);
+}
+
+// EOF comes from native code. A watchdog firing is missing evidence, not EOF.
+// The native timeout starts inside the operation and the count has no sampling
+// timestamp, so an untimely reply cannot establish which side of the cutoff
+// received the data. Keep its value diagnostic and never extend the window.
+export async function bulkDiscardCount(
+	kind: "datagram" | "bidi" | "uni",
+	deadlineMs: number,
+	discard: (timeoutMs: number) => Promise<number | null | undefined>,
+) {
+	const remainingMs = deadlineMs - Date.now();
+	if (remainingMs <= 0)
+		throw new Error(`${kind} discard deadline expired before start`);
+	const pending = discard(remainingMs);
+	const count = await awaitWithTimeout(
+		`${kind} discard report`,
+		pending,
+		Math.max(0, deadlineMs - Date.now()),
+	);
+	if (Date.now() >= deadlineMs)
+		throw new Error(
+			`${kind} discard report reached deadline (uncredited=${count})`,
+		);
+	if (count === null) return 0;
+	if (count === undefined || !Number.isSafeInteger(count) || count < 0)
+		throw new Error(`invalid ${kind} discard count`);
+	return count;
+}
+
+function warmupIdle(gauges: FinalGauges) {
+	return (
+		gauges.sessionsActive === 0 &&
+		gauges.sessionTasksActive === 0 &&
+		gauges.streamTasksActive === 0 &&
+		gauges.handshakesInFlight === 0 &&
+		gauges.streamsActive === 0 &&
+		gauges.queuedBytesGlobal === 0
+	);
+}
+
+export async function verifyWarmupDrains(
+	gauges: FinalGauges,
+	tasks: readonly Promise<void>[],
+	deadlineMs: number,
+) {
+	const results = await awaitWithTimeout(
+		"RSS warmup discard reports",
+		Promise.allSettled(tasks),
+		Math.max(0, deadlineMs - Date.now()),
+	);
+	for (const result of results)
+		if (result.status === "rejected") throw result.reason;
+	if (!warmupIdle(gauges)) throw Error("RSS warmup did not reach zero gauges");
+}
+
 async function drainSessionDatagramsBeforeDeadline(
 	session: ServerSession,
 	deadlineMs: number,
-	onDatagram: () => void,
+	onDatagram: (count: number) => void,
+	requireNative = false,
 ): Promise<void> {
 	const discardDatagrams = (
 		session as ServerSession & {
@@ -1216,10 +1542,10 @@ async function drainSessionDatagramsBeforeDeadline(
 		}
 	).discardIncomingDatagrams;
 	if (discardDatagrams) {
-		const remainingMs = Math.max(1, deadlineMs - Date.now());
-		const result = await discardDatagrams.call(session, remainingMs);
-		if (result === null || result === undefined) return;
-		for (let i = 0; i < result; i += 1) onDatagram();
+		const result = await bulkDiscardCount("datagram", deadlineMs, (ms) =>
+			discardDatagrams.call(session, ms),
+		);
+		if (result > 0) onDatagram(result);
 		return;
 	}
 
@@ -1235,38 +1561,33 @@ async function drainSessionDatagramsBeforeDeadline(
 		while (Date.now() < deadlineMs) {
 			const remainingMs = Math.max(1, deadlineMs - Date.now());
 			const next = discardDatagram.call(session, remainingMs);
-			const result =
-				session.metricsSnapshot().queuedBytes > 0
-					? await next
-					: await nextBeforeDeadline(next, deadlineMs);
+			const result = await nextBeforeDeadline(next, deadlineMs);
 			if (result === undefined) {
 				fallbackToPayloadReader = true;
 				break;
 			}
 			if (result === null || result === undefined) return;
 			if (result === false) continue;
-			onDatagram();
+			onDatagram(1);
 		}
 		if (!fallbackToPayloadReader) return;
 	}
 
+	if (requireNative) throw new Error("native discard unavailable");
 	const iterator = session.incomingDatagrams()[Symbol.asyncIterator]();
 	try {
 		while (Date.now() < deadlineMs) {
 			const next = iterator.next();
-			const result =
-				session.metricsSnapshot().queuedBytes > 0
-					? await next
-					: await nextBeforeDeadline(next, deadlineMs);
+			const result = await nextBeforeDeadline(next, deadlineMs);
 			if (!result || result.done) break;
-			onDatagram();
+			onDatagram(1);
 		}
 	} finally {
 		await iterator.return?.();
 	}
 }
 
-async function drainSessionStreamsBeforeDeadline(
+export async function drainSessionStreamsBeforeDeadline(
 	session: ServerSession,
 	deadlineMs: number,
 	onStream: () => void,
@@ -1286,20 +1607,20 @@ async function drainSessionStreamsBeforeDeadline(
 		}
 	).discardIncomingUniStreams;
 	if (discardBidiStreams && discardUniStreams) {
-		const drainNativeDirection = async (
-			discard: (timeoutMs?: number) => Promise<number | null | undefined>,
-		): Promise<number | null | undefined> => {
-			const remainingMs = Math.max(1, deadlineMs - Date.now());
-			return discard.call(session, remainingMs);
-		};
-		const [bidiCount, uniCount] = await Promise.all([
-			drainNativeDirection(discardBidiStreams),
-			drainNativeDirection(discardUniStreams),
+		const results = await Promise.allSettled([
+			bulkDiscardCount("bidi", deadlineMs, (ms) =>
+				discardBidiStreams.call(session, ms),
+			),
+			bulkDiscardCount("uni", deadlineMs, (ms) =>
+				discardUniStreams.call(session, ms),
+			),
 		]);
-		for (const count of [bidiCount, uniCount]) {
-			if (count == null) continue;
-			for (let i = 0; i < count; i += 1) onStream();
+		const errors: string[] = [];
+		for (const result of results) {
+			if (result.status === "rejected") errors.push(String(result.reason));
+			else for (let i = 0; i < result.value; i += 1) onStream();
 		}
+		if (errors.length) throw Error(errors.join(", "));
 		return;
 	}
 
@@ -1351,7 +1672,7 @@ async function drainSessionStreamsBeforeDeadline(
 	]);
 }
 
-function captureReadable(
+export function captureReadable(
 	stream: NodeJS.ReadableStream & {
 		on(event: "data", listener: (chunk: string | Buffer) => void): unknown;
 		on(event: "end", listener: () => void): unknown;
@@ -1381,7 +1702,7 @@ function captureReadable(
 		text += typeof chunk === "string" ? chunk : chunk.toString("utf8");
 	};
 	const onEnd = () => settle(true);
-	const onError = () => settle(true);
+	const onError = () => settle(false);
 	stream.on("data", onData);
 	stream.on("end", onEnd);
 	stream.on("error", onError);
@@ -1396,16 +1717,20 @@ function captureReadable(
 	};
 }
 
+export function windowsTreeSignal(pid: number, signal: "SIGTERM" | "SIGKILL") {
+	const args = ["/pid", String(pid), "/t"];
+	if (signal === "SIGKILL") args.push("/f");
+	return { args, timeout: CHILD_TERMINATE_GRACE_MS };
+}
+
 function signalProcessGroup(
 	pid: number,
 	signal: "SIGTERM" | "SIGKILL",
 ): boolean {
 	if (process.platform === "win32") {
-		const args =
-			signal === "SIGTERM"
-				? ["/pid", String(pid), "/t"]
-				: ["/pid", String(pid), "/t", "/f"];
+		const { args, timeout } = windowsTreeSignal(pid, signal);
 		const result = spawnSync("taskkill", args, {
+			timeout,
 			cwd: ROOT,
 			stdio: "ignore",
 		});
@@ -1425,6 +1750,8 @@ async function terminateProcessTree(
 	terminateGraceMs: number,
 ): Promise<boolean> {
 	if (pid <= 0) return false;
+	// forceKilled records escalation, not OS confirmation. Only an observed
+	// exit event supplies a termination signal.
 	let forceKilled = false;
 	signalProcessGroup(pid, "SIGTERM");
 	const exitedAfterTerm =
@@ -1450,24 +1777,47 @@ async function reapPipeHolders(
 	return true;
 }
 
-async function awaitCaptureWithinTimeout(
+export async function awaitCaptureWithinTimeout(
 	controller: StreamCaptureController,
 	drainTimeoutMs: number,
 ): Promise<{ text: string; ended: boolean; timedOut: boolean }> {
+	// A losing sleep retains the controller and both the stream and its
+	// unread buffer through the timer's Promise reaction until the deadline.
+	let drainTimer: ReturnType<typeof setTimeout> | undefined;
 	const outcome = await Promise.race([
 		controller.promise.then((result) => ({
 			...result,
 			timedOut: false,
 		})),
-		Bun.sleep(drainTimeoutMs).then(() => null),
-	]);
-	if (outcome) return outcome;
+		new Promise<null>((resolve) => {
+			drainTimer = setTimeout(() => resolve(null), drainTimeoutMs);
+		}),
+	]).finally(() => clearTimeout(drainTimer));
+	if (outcome) {
+		if (!outcome.ended) throw new Error("client output pipe failed before EOF");
+		return outcome;
+	}
 	controller.abort();
 	const aborted = await controller.promise;
 	return {
 		...aborted,
 		timedOut: true,
 	};
+}
+
+// Keep the last reap bounded even if the OS never delivers an exit event.
+export function awaitTerminatedChild(
+	exit: Promise<{ code: number | null; signal: string | null }>,
+	graceMs: number,
+) {
+	return awaitWithTimeout("child.exited", exit, Math.max(graceMs, 1));
+}
+
+export function closeCampaignServer<T>(
+	server: { close(): Promise<T> },
+	timeoutMs = SERVER_CLOSE_TIMEOUT_MS,
+) {
+	return awaitWithTimeout("server.close", server.close(), timeoutMs);
 }
 
 export async function runCommandWithBoundedOutput(
@@ -1498,10 +1848,13 @@ export async function runCommandWithBoundedOutput(
 	const drainTimeoutMs = options.drainTimeoutMs ?? CHILD_DRAIN_TIMEOUT_MS;
 	let timedOut = false;
 	let forceKilled = false;
+	let timer: ReturnType<typeof setTimeout> | undefined;
 	let exit = await Promise.race([
 		exitPromise.then((value) => ({ kind: "exit" as const, value })),
-		Bun.sleep(outerTimeoutMs).then(() => ({ kind: "timeout" as const })),
-	]);
+		new Promise<{ kind: "timeout" }>((resolve) => {
+			timer = setTimeout(() => resolve({ kind: "timeout" }), outerTimeoutMs);
+		}),
+	]).finally(() => clearTimeout(timer));
 	if (exit.kind === "timeout") {
 		timedOut = true;
 		forceKilled = await terminateProcessTree(
@@ -1509,45 +1862,33 @@ export async function runCommandWithBoundedOutput(
 			exitPromise,
 			terminateGraceMs,
 		);
-		// Bounded exit contract: awaitWithTimeout("child.exited", ...) — a child
-		// that survives SIGKILL must not hang the campaign; report it as killed.
 		exit = {
 			kind: "exit",
-			value: await awaitWithTimeout(
-				"child.exited",
-				exitPromise,
-				Math.max(terminateGraceMs, 1),
-			).catch(() => ({ code: -1, signal: "SIGKILL" })),
+			value: await awaitTerminatedChild(exitPromise, terminateGraceMs).catch(
+				() => ({ code: -1, signal: null }),
+			),
 		};
 	}
 
-	let stdoutResult = await awaitCaptureWithinTimeout(
-		stdoutCapture,
-		drainTimeoutMs,
-	);
-	let stderrResult = await awaitCaptureWithinTimeout(
-		stderrCapture,
-		drainTimeoutMs,
-	);
+	// Both readers are already consuming bytes. Settle both even when one
+	// fails, then reap any surviving pipe holders before reporting the error.
+	const [stdoutDrain, stderrDrain] = await Promise.allSettled([
+		awaitCaptureWithinTimeout(stdoutCapture, drainTimeoutMs),
+		awaitCaptureWithinTimeout(stderrCapture, drainTimeoutMs),
+	]);
+	if (stdoutDrain.status === "rejected" || stderrDrain.status === "rejected") {
+		await reapPipeHolders(child.pid ?? 0, terminateGraceMs);
+		if (stdoutDrain.status === "rejected") throw stdoutDrain.reason;
+		if (stderrDrain.status === "rejected") throw stderrDrain.reason;
+	}
+	const stdoutResult = stdoutDrain.value;
+	const stderrResult = stderrDrain.value;
 	if (stdoutResult.timedOut || stderrResult.timedOut) {
 		timedOut = true;
 		forceKilled =
 			(await reapPipeHolders(child.pid ?? 0, terminateGraceMs)) || forceKilled;
-		// Re-drain whatever the reaped holders released, but PRESERVE the
-		// drain-timeout flag — the settled controller resolves instantly with
-		// timedOut:false on the second await, which must not mask the first.
-		stdoutResult = stdoutResult.timedOut
-			? {
-					...(await awaitCaptureWithinTimeout(stdoutCapture, 0)),
-					timedOut: true,
-				}
-			: stdoutResult;
-		stderrResult = stderrResult.timedOut
-			? {
-					...(await awaitCaptureWithinTimeout(stderrCapture, 0)),
-					timedOut: true,
-				}
-			: stderrResult;
+		// Abort already detached the readers. Preserve their original timeout
+		// flags and partial diagnostics instead of treating abort as EOF.
 	}
 
 	return {
@@ -1607,10 +1948,13 @@ export function validateScaleCampaignConfig(
 		!(
 			"probe" === config.workloadMode ||
 			"drain-all" === config.workloadMode ||
-			"single-reader" === config.workloadMode
+			"single-reader" === config.workloadMode ||
+			"unread-pressure" === config.workloadMode
 		)
 	) {
-		failures.push("workloadMode must be probe, drain-all, or single-reader");
+		failures.push(
+			"workloadMode must be probe, drain-all, single-reader, or unread-pressure",
+		);
 	}
 	const numberFields = [
 		["minSuccessRate", config.minSuccessRate],
@@ -1657,6 +2001,80 @@ export function validateScaleCampaignConfig(
 	return failures;
 }
 
+export function readerMetrics(
+	port: string,
+	c: ReaderCounts[string],
+	clients: ClientSummary[],
+	seconds: number,
+) {
+	const summaries = clients.filter((s) => String(s.serverPort) === port);
+	const records = summaries.flatMap((s) =>
+		(s.readerFinal ?? []).map((line) => ({ s, line })),
+	);
+	const record = records[0];
+	const parts = record?.line.split(" ");
+	const sent = Number(parts?.[2]);
+	const [, client, session] = c.id?.split(":") ?? [];
+	const total = summaries.reduce((n, s) => n + s.datagramsSent, 0);
+	const planned = summaries.reduce(
+		(n, s) => n + s.requestedSessions * c.expected,
+		0,
+	);
+	const valid =
+		records.length === 1 &&
+		record &&
+		parts?.length === 3 &&
+		parts[0] === "reader-final" &&
+		parts[1] === c.id &&
+		parts[2] === String(sent) &&
+		client === String(record.s.clientIndex) &&
+		Number.isSafeInteger(Number(session)) &&
+		Number(session) >= 0 &&
+		Number(session) < record.s.requestedSessions &&
+		Number.isSafeInteger(sent) &&
+		sent > 0 &&
+		sent <= c.expected &&
+		sent <= record.s.datagramsSent &&
+		Number.isSafeInteger(c.max) &&
+		Number(c.max) >= 0 &&
+		Number(c.max) < sent &&
+		c.delivered <= sent &&
+		c.discarded <= total - sent;
+	return {
+		valid: Boolean(valid),
+		scheduled: planned,
+		sent: total,
+		offeredFraction: total / planned,
+		achievedPerSec: total / seconds,
+		readerScheduled: c.expected,
+		readerSent: sent,
+		readerOfferedFraction: sent / c.expected,
+		readerPerSec: sent / seconds,
+		readerDelivery: c.delivered / sent,
+		discardDelivery: total === sent ? 1 : c.discarded / (total - sent),
+	};
+}
+
+function measuredClientTraffic(
+	summary: ClientSummary,
+	workloadMode: ScaleWorkloadMode,
+) {
+	// The probe suite contributes one setup echo and four client streams per
+	// successful session. Neither the echo nor stream setup establishes load.
+	// Drain-only generators skip the suite and use the whole traffic count.
+	return {
+		clientIndex: summary.clientIndex,
+		port: summary.serverPort,
+		datagrams:
+			workloadMode === "probe"
+				? summary.datagramsSent - summary.okSessions
+				: summary.datagramsSent,
+		streams:
+			summary.loadStreamsOpened ??
+			(workloadMode === "probe" ? 0 : summary.streamsOpened),
+	};
+}
+
 export function evaluateWorkloadEvidence(input: {
 	datagramsPerSec: number;
 	streamsPerSec: number;
@@ -1665,6 +2083,7 @@ export function evaluateWorkloadEvidence(input: {
 	clientSummaries: ClientSummary[];
 	serverDatagramSends: number;
 	serverDatagramsReceived?: number;
+	readerCounts?: ReaderCounts;
 	serverDatagramsReceivedByPort?: Record<string, number>;
 	serverBidiStreamsOpened: number;
 	serverUniStreamsOpened: number;
@@ -1678,16 +2097,66 @@ export function evaluateWorkloadEvidence(input: {
 }): string[] {
 	const failures: string[] = [];
 	const workloadMode = input.workloadMode ?? "probe";
+	if (workloadMode === "unread-pressure")
+		failures.push("unread-pressure is diagnostic only");
+	const draining =
+		workloadMode === "single-reader" || workloadMode === "drain-all";
+	function reconcile(
+		label: string,
+		expected: Record<string, number>,
+		actual: Record<string, number> = {},
+		total: number,
+	) {
+		if (
+			Object.keys(actual).some((port) => !Object.hasOwn(expected, port)) ||
+			Object.entries(expected).some(
+				([port, n]) =>
+					!Number.isSafeInteger(n) ||
+					n <= 0 ||
+					!Number.isSafeInteger(actual[port]) ||
+					(actual[port] ?? -1) < 0 ||
+					(actual[port] ?? -1) > n,
+			) ||
+			!Number.isSafeInteger(total) ||
+			Object.values(actual).reduce((a, b) => a + b, 0) !== total
+		)
+			failures.push(`invalid ${label} accounting`);
+	}
+
 	const minDeliveryRatio = input.minDeliveryRatio ?? 0.95;
-	const totalDatagrams = input.clientSummaries.reduce(
-		(sum, summary) => sum + summary.datagramsSent,
+	const incomplete = input.clientSummaries.some(
+		(client) => client.evidenceError,
+	);
+	if (incomplete)
+		failures.push("client traffic unknown: incomplete primary evidence");
+	const measured = input.clientSummaries.map((summary) =>
+		measuredClientTraffic(summary, workloadMode),
+	);
+	const totalDatagrams = measured.reduce(
+		(sum, item) => sum + item.datagrams,
 		0,
 	);
-	const totalStreams = input.clientSummaries.reduce(
-		(sum, summary) =>
-			sum + (summary.loadStreamsOpened ?? summary.streamsOpened),
-		0,
-	);
+	const totalStreams = measured.reduce((sum, item) => sum + item.streams, 0);
+	if (!incomplete && workloadMode === "probe") {
+		for (const { port, datagrams, streams } of measured) {
+			if (
+				input.datagramsPerSec > 0 &&
+				totalDatagrams > 0 &&
+				(!Number.isSafeInteger(datagrams) || datagrams <= 0)
+			)
+				failures.push(
+					`load-client on port ${port} has no measured datagrams after setup`,
+				);
+			if (
+				input.streamsPerSec > 0 &&
+				totalStreams > 0 &&
+				(!Number.isSafeInteger(streams) || streams <= 0)
+			)
+				failures.push(
+					`load-client on port ${port} has no measured streams after setup`,
+				);
+		}
+	}
 	for (const [name, value, required] of [
 		["handshake", input.p99HandshakeMs, true],
 		["datagram enqueue", input.p99DatagramEnqueueMs, input.datagramsPerSec > 0],
@@ -1699,7 +2168,11 @@ export function evaluateWorkloadEvidence(input: {
 			failures.push(`invalid ${name} p99 evidence`);
 		}
 	}
-	if (input.datagramsPerSec > 0 && totalDatagrams <= 0) {
+	if (
+		input.datagramsPerSec > 0 &&
+		!incomplete &&
+		(!Number.isSafeInteger(totalDatagrams) || totalDatagrams <= 0)
+	) {
 		failures.push(
 			"workload did not send any datagrams despite a positive datagram rate target",
 		);
@@ -1709,26 +2182,84 @@ export function evaluateWorkloadEvidence(input: {
 			"server workload did not send any datagrams despite a positive datagram rate target",
 		);
 	}
-	if (workloadMode === "drain-all" && input.datagramsPerSec > 0) {
+	// Probe mode also drains incoming traffic. One setup echo per session
+	// appears on both sides and cannot contribute to measured delivery.
+	const probeDelivery =
+		workloadMode === "probe" && !incomplete && totalDatagrams > 0;
+	if ((draining || probeDelivery) && input.datagramsPerSec > 0) {
+		const expectedByPort: Record<string, number> = {};
+		const setupByPort: Record<string, number> = {};
+		let setupCount = 0;
+		for (const client of input.clientSummaries) {
+			const port = String(client.serverPort);
+			const setup = probeDelivery ? client.okSessions : 0;
+			setupCount += setup;
+			setupByPort[port] = (setupByPort[port] ?? 0) + setup;
+			expectedByPort[port] = (expectedByPort[port] ?? 0) + client.datagramsSent;
+		}
 		const received = input.serverDatagramsReceived ?? 0;
-		const ratio = received / Math.max(totalDatagrams, 1);
+		reconcile(
+			"datagram",
+			expectedByPort,
+			input.serverDatagramsReceivedByPort,
+			received,
+		);
+		if (probeDelivery && input.serverDatagramSends !== setupCount)
+			failures.push("probe echo count disagrees with accepted sessions");
+		const ratio = (received - setupCount) / Math.max(totalDatagrams, 1);
 		if (ratio < minDeliveryRatio) {
 			failures.push(
 				`server datagram delivery ratio ${ratio.toFixed(4)} fell below ${minDeliveryRatio.toFixed(4)}`,
 			);
 		}
-		const expectedByPort = input.clientSummaries.reduce<Record<string, number>>(
-			(counts, summary) => {
-				const port = String(summary.serverPort);
-				counts[port] = (counts[port] ?? 0) + summary.datagramsSent;
-				return counts;
-			},
-			{},
-		);
+		if (workloadMode === "single-reader") {
+			const counts = input.readerCounts ?? {};
+			if (Object.keys(counts).some((p) => !Object.hasOwn(expectedByPort, p)))
+				failures.push("unexpected reader port");
+			for (const port of Object.keys(expectedByPort)) {
+				const c = counts[port];
+				if (c) {
+					const m = readerMetrics(
+						port,
+						c,
+						input.clientSummaries,
+						c.expected / input.datagramsPerSec,
+					);
+					if (
+						!m.valid ||
+						m.readerDelivery < minDeliveryRatio ||
+						m.discardDelivery < minDeliveryRatio
+					)
+						failures.push(
+							`invalid reader send evidence or loss on port ${port}`,
+						);
+					if (
+						m.offeredFraction < minDeliveryRatio ||
+						m.readerOfferedFraction < minDeliveryRatio
+					)
+						failures.push(`scheduled workload shortfall on port ${port}`);
+				}
+				if (
+					!c ||
+					![c.expected, c.delivered, c.discarded].every(
+						(n) => Number.isSafeInteger(n) && n >= 0,
+					) ||
+					c.expected <= 0 ||
+					c.delivered / c.expected < minDeliveryRatio ||
+					c.delivered + c.discarded !==
+						input.serverDatagramsReceivedByPort?.[port]
+				)
+					failures.push(`invalid single-reader delivery on port ${port}`);
+			}
+		}
 		for (const [port, expected] of Object.entries(expectedByPort)) {
 			if (expected <= 0) continue;
 			const actual = input.serverDatagramsReceivedByPort?.[port] ?? 0;
-			const perServerRatio = actual / expected;
+			const setup = setupByPort[port] ?? 0;
+			if (actual < setup)
+				failures.push(`missing setup receipts on port ${port}`);
+			if (expected <= setup) continue;
+			const perServerRatio = (actual - setup) / (expected - setup);
 			if (perServerRatio < minDeliveryRatio) {
 				failures.push(
 					`server datagram delivery ratio for port ${port} ${perServerRatio.toFixed(4)} fell below ${minDeliveryRatio.toFixed(4)}`,
@@ -1736,7 +2267,11 @@ export function evaluateWorkloadEvidence(input: {
 			}
 		}
 	}
-	if (input.streamsPerSec > 0 && totalStreams <= 0) {
+	if (
+		input.streamsPerSec > 0 &&
+		!incomplete &&
+		(!Number.isSafeInteger(totalStreams) || totalStreams <= 0)
+	) {
 		failures.push(
 			"workload did not open any streams despite a positive stream rate target",
 		);
@@ -1751,7 +2286,7 @@ export function evaluateWorkloadEvidence(input: {
 			"server workload did not open any unidirectional streams despite a positive stream rate target",
 		);
 	}
-	if (workloadMode === "drain-all" && input.streamsPerSec > 0) {
+	if (draining && input.streamsPerSec > 0) {
 		const accepted = input.serverStreamsAccepted ?? 0;
 		const ratio = accepted / Math.max(totalStreams, 1);
 		if (ratio < minDeliveryRatio) {
@@ -1768,6 +2303,12 @@ export function evaluateWorkloadEvidence(input: {
 				return counts;
 			},
 			{},
+		);
+		reconcile(
+			"stream",
+			expectedByPort,
+			input.serverStreamsAcceptedByPort,
+			accepted,
 		);
 		for (const [port, expected] of Object.entries(expectedByPort)) {
 			if (expected <= 0) continue;
@@ -1793,6 +2334,166 @@ export function evaluateWorkloadEvidence(input: {
 	return failures;
 }
 
+// Synchronous deep copy taken immediately after the drain seal. Every
+// counter container holds only primitives, so copying each nested reader
+// record and per-port map fully isolates the frozen totals from late
+// producers without introducing any wait.
+export function snapshotWorkloadEvidence(
+	live: WorkloadEvidenceSnapshot,
+): WorkloadEvidenceSnapshot {
+	const readerCounts: ReaderCounts = {};
+	for (const [port, counts] of Object.entries(live.readerCounts)) {
+		readerCounts[port] = { ...counts };
+	}
+	return {
+		probeBatchTail: live.probeBatchTail,
+		serverDatagramSends: live.serverDatagramSends,
+		serverDatagramsReceived: live.serverDatagramsReceived,
+		readerCounts,
+		serverDatagramsReceivedByPort: { ...live.serverDatagramsReceivedByPort },
+		serverBidiStreamsOpened: live.serverBidiStreamsOpened,
+		serverUniStreamsOpened: live.serverUniStreamsOpened,
+		serverStreamsAccepted: live.serverStreamsAccepted,
+		serverStreamsAcceptedByPort: { ...live.serverStreamsAcceptedByPort },
+		serverDatagramErrors: live.serverDatagramErrors,
+		serverStreamErrors: live.serverStreamErrors,
+	};
+}
+
+// Deltas over the union of keys so ports or reader records that first appear
+// after the freeze are still visible at report time.
+export function diffWorkloadEvidence(
+	frozen: WorkloadEvidenceSnapshot,
+	final: WorkloadEvidenceSnapshot,
+): WorkloadEvidenceDelta {
+	const scalars: Record<string, number> = {};
+	for (const key of [
+		"probeBatchTail",
+		"serverDatagramSends",
+		"serverDatagramsReceived",
+		"serverBidiStreamsOpened",
+		"serverUniStreamsOpened",
+		"serverStreamsAccepted",
+		"serverDatagramErrors",
+		"serverStreamErrors",
+	] as const) {
+		const delta = final[key] - frozen[key];
+		if (delta !== 0) scalars[key] = delta;
+	}
+	const mapDelta = (
+		frozenMap: Record<string, number>,
+		finalMap: Record<string, number>,
+	) => {
+		const out: Record<string, number> = {};
+		for (const port of new Set([
+			...Object.keys(frozenMap),
+			...Object.keys(finalMap),
+		])) {
+			const delta = (finalMap[port] ?? 0) - (frozenMap[port] ?? 0);
+			if (delta !== 0) out[port] = delta;
+		}
+		return out;
+	};
+	const readerRecords: Record<string, Record<string, number | string>> = {};
+	for (const port of new Set([
+		...Object.keys(frozen.readerCounts),
+		...Object.keys(final.readerCounts),
+	])) {
+		const before = frozen.readerCounts[port];
+		const after = final.readerCounts[port];
+		if (!before || !after) {
+			readerRecords[port] = { record: before ? "removed" : "late" };
+			continue;
+		}
+		const fields: Record<string, number | string> = {};
+		for (const field of ["expected", "delivered", "discarded"] as const) {
+			const delta = after[field] - before[field];
+			if (delta !== 0) fields[field] = delta;
+		}
+		if ((after.max ?? null) !== (before.max ?? null)) {
+			fields.max = `${before.max ?? "unset"}->${after.max ?? "unset"}`;
+		}
+		if ((before.id ?? null) !== (after.id ?? null)) {
+			fields.id =
+				before.id === undefined
+					? "late"
+					: after.id === undefined
+						? "removed"
+						: "changed";
+		}
+		if (Object.keys(fields).length > 0) readerRecords[port] = fields;
+	}
+	return {
+		scalars,
+		receivedByPort: mapDelta(
+			frozen.serverDatagramsReceivedByPort,
+			final.serverDatagramsReceivedByPort,
+		),
+		acceptedByPort: mapDelta(
+			frozen.serverStreamsAcceptedByPort,
+			final.serverStreamsAcceptedByPort,
+		),
+		readerRecords,
+	};
+}
+
+// Report-time assessment: the final copy is independent of the frozen one and
+// any movement is a failure only — credit was already graded from the frozen
+// totals, so late activity can never improve it. Producers still outstanding
+// when the final copy is taken are labeled unknown.
+export function lateWorkloadAssessment(
+	frozen: WorkloadEvidenceSnapshot,
+	final: WorkloadEvidenceSnapshot,
+	outstandingProducers: number,
+): { report: LateWorkloadReport; failures: string[] } {
+	const delta = diffWorkloadEvidence(frozen, final);
+	const lateActivity =
+		Object.keys(delta.scalars).length > 0 ||
+		Object.keys(delta.receivedByPort).length > 0 ||
+		Object.keys(delta.acceptedByPort).length > 0 ||
+		Object.keys(delta.readerRecords).length > 0;
+	const failures: string[] = [];
+	if (lateActivity) {
+		failures.push(
+			`workload producers emitted late activity after the evidence freeze: ${JSON.stringify(delta)}; late activity never improves credit (credit totals stay frozen)`,
+		);
+	}
+	return {
+		report: {
+			final,
+			delta,
+			outstandingProducers,
+			producerStatus: outstandingProducers > 0 ? "unknown" : "settled",
+			lateActivity,
+		},
+		failures,
+	};
+}
+
+// The artifact publishes exactly the frozen workload totals (same object the
+// evaluator graded), so failure messages and the serialized summary can never
+// cite different counts for the same quantity.
+export function workloadArtifactFields(
+	frozen: WorkloadEvidenceSnapshot,
+	workloadMode: ScaleWorkloadMode,
+) {
+	return {
+		probeBatchTail: frozen.probeBatchTail,
+		serverDatagramSends: frozen.serverDatagramSends,
+		serverDatagramsReceived: frozen.serverDatagramsReceived,
+		serverDatagramsReceivedByPort: frozen.serverDatagramsReceivedByPort,
+		...(workloadMode === "single-reader"
+			? { readerCounts: frozen.readerCounts }
+			: {}),
+		serverBidiStreamsOpened: frozen.serverBidiStreamsOpened,
+		serverUniStreamsOpened: frozen.serverUniStreamsOpened,
+		serverStreamsAccepted: frozen.serverStreamsAccepted,
+		serverStreamsAcceptedByPort: frozen.serverStreamsAcceptedByPort,
+		serverDatagramErrors: frozen.serverDatagramErrors,
+		serverStreamErrors: frozen.serverStreamErrors,
+	};
+}
+
 export function evaluateOverloadEvidence(evidence: OverloadEvidence): string[] {
 	const failures: string[] = [];
 	if (evidence.rejectedSessions <= 0) {
@@ -1813,6 +2514,15 @@ export function evaluateOverloadEvidence(evidence: OverloadEvidence): string[] {
 		failures.push(
 			`overload phase attempted ${evidence.attemptedSessions} sessions but shed none; quiescence alone is not shed-and-recover evidence`,
 		);
+	}
+	if (
+		evidence.recoveredGauges !== null &&
+		!recoveredToSteadyBaseline(
+			evidence.steadyStateBeforeOverload,
+			evidence.recoveredGauges,
+		)
+	) {
+		failures.push("overload phase reported an inconsistent recovered sample");
 	}
 	if (evidence.recoveredGauges === null) {
 		failures.push(
@@ -1869,6 +2579,9 @@ function sourceMetadata() {
 	};
 	return {
 		sha: gitValue(["rev-parse", "HEAD"]),
+		...(process.env.LOAD_SCALE_H7_EVIDENCE === "1" || residencyAudit()
+			? { dirty: gitValue(["status", "--porcelain"]) !== "" }
+			: {}),
 		branch: gitValue(["branch", "--show-current"]),
 		commandLine: process.argv.join(" "),
 	};
@@ -1885,13 +2598,19 @@ function getRssMb() {
  * moment, so it overstates process cost after page-in-heavy load. Returns
  * null off-macOS or if the syscall is unavailable.
  */
-export const readPhysFootprintMb: () => number | null = (() => {
+export const readPhysFootprintMb: (
+	capture?: (raw: LinuxRollup) => void,
+) => number | null = (() => {
 	if (process.platform === "linux") {
 		// Linux charged analog: Rss minus LazyFree (MADV_FREE'd pages stay in
 		// Rss until reclaim but are not charged; smaps_rollup reports them).
-		return () => {
+		return (capture?: (raw: LinuxRollup) => void) => {
 			try {
 				const rollup = readFileSync("/proc/self/smaps_rollup", "utf8");
+				if (capture) {
+					const raw = parseRollup(rollup, Date.now());
+					if (raw) capture(raw);
+				}
 				const field = (name: string): number | null => {
 					const match = rollup.match(new RegExp(`^${name}:\\s+(\\d+) kB`, "m"));
 					return match?.[1] != null ? Number(match[1]) : null;
@@ -1934,16 +2653,27 @@ export const readPhysFootprintMb: () => number | null = (() => {
 	}
 })();
 
-function getMemorySample(): MemorySample {
+function residencyAudit() {
+	return process.env.LOAD_SCALE_RESIDENCY_AUDIT === "1";
+}
+
+function getMemorySample(comparator = false): MemorySample {
 	const memory = process.memoryUsage();
 	const toMb = (bytes: number) => Number((bytes / (1024 * 1024)).toFixed(3));
-	return {
+	const sample: MemorySample = {
 		rssMb: toMb(memory.rss),
 		heapUsedMb: toMb(memory.heapUsed),
 		externalMb: toMb(memory.external),
 		arrayBuffersMb: toMb(memory.arrayBuffers),
-		physFootprintMb: readPhysFootprintMb(),
 	};
+	sample.physFootprintMb = readPhysFootprintMb(
+		comparator && residencyAudit()
+			? (raw) => {
+					sample.linuxRollup = raw;
+				}
+			: undefined,
+	);
+	return sample;
 }
 
 /**
@@ -1960,8 +2690,9 @@ async function sampleComparatorMemory(): Promise<MemorySample> {
 	const samples: MemorySample[] = [];
 	for (let i = 0; i < 3; i++) {
 		if (i > 0) await Bun.sleep(100);
-		samples.push(getMemorySample());
+		samples.push(getMemorySample(true));
 	}
+	requireConsistentCharge(samples);
 	samples.sort((a, b) => chargedMb(a) - chargedMb(b));
 	return samples[1] as MemorySample;
 }
@@ -1992,28 +2723,6 @@ function processIsolatedRssTelemetry(): unknown {
 	}
 }
 
-function percentileFromHistogram(
-	snapshot: MetricsSnapshot[keyof Pick<
-		MetricsSnapshot,
-		"handshakeLatency" | "datagramEnqueueLatency" | "streamOpenLatency"
-	>],
-	percentile: number,
-) {
-	if (!snapshot || snapshot.count <= 0) return null;
-	const target = snapshot.count * percentile;
-	for (let i = 0; i < snapshot.cumulativeCount.length; i++) {
-		const cumulative = snapshot.cumulativeCount[i];
-		const upperSecs = snapshot.le[i];
-		if (cumulative == null || upperSecs == null) {
-			continue;
-		}
-		if (cumulative >= target) {
-			return Number((upperSecs * 1000).toFixed(3));
-		}
-	}
-	return null;
-}
-
 function aggregateGauges(snapshots: MetricsSnapshot[]): FinalGauges {
 	return snapshots.reduce<FinalGauges>(
 		(sum, snapshot) => ({
@@ -2039,19 +2748,27 @@ function aggregateGauges(snapshots: MetricsSnapshot[]): FinalGauges {
 	);
 }
 
-function parseLoadClientOutput(
+export function parseLoadClientOutput(
 	result: BoundedCommandResult,
 	clientIndex: number,
 	serverPort: number,
 	requestedSessions: number,
 ): ClientSummary {
 	const stdout = result.stdout;
+	const readerFinal = stdout
+		.split(/\r?\n/)
+		.filter((line) => line.startsWith("reader-final"));
 	const stderr = result.stderr;
 	const sessions = stdout.match(/sessions ok=(\d+) err=(\d+)/);
+	const clock = stdout.match(
+		/clock expired=(\d+) late=(\d+) maxLagNs=(\d+)(?: maxSubmitNs=(\d+))?/,
+	);
+	const skipped = stdout.match(/skipped ticks=(\d+)/);
 	const datagrams = stdout.match(/datagrams sent=(\d+) err=(\d+)/);
 	const streams = stdout.match(/streams opened=(\d+) err=(\d+)/);
 	const okSessions = sessions ? Number(sessions[1]) : 0;
-	const sessionErrors = sessions ? Number(sessions[2]) : requestedSessions;
+	// Absent output is incomplete evidence, never a successful refusal.
+	const sessionErrors = sessions ? Number(sessions[2]) : 0;
 	const datagramsSent = datagrams ? Number(datagrams[1]) : 0;
 	const datagramErrors = datagrams ? Number(datagrams[2]) : 0;
 	const streamsOpened = streams ? Number(streams[1]) : 0;
@@ -2059,11 +2776,22 @@ function parseLoadClientOutput(
 	const streamErrors = streams ? Number(streams[2]) : 0;
 	return {
 		clientIndex,
+		stdout,
+		...(readerFinal.length ? { readerFinal } : {}),
 		serverPort,
 		requestedSessions,
 		okSessions,
 		sessionErrors,
 		datagramsSent,
+		...(clock
+			? {
+					expiredTicks: Number(clock[1]),
+					lateSends: Number(clock[2]),
+					maxScheduleLagNs: Number(clock[3]),
+					maxSubmissionNs: clock[4] ? Number(clock[4]) : undefined,
+				}
+			: {}),
+		skippedTicks: skipped ? Number(skipped[1]) : undefined,
 		datagramErrors,
 		streamsOpened,
 		loadStreamsOpened: loadStreams ? Number(loadStreams[1]) : undefined,
@@ -2080,23 +2808,23 @@ function parseLoadClientOutput(
 	};
 }
 
-async function ensureClientBinary() {
+async function ensureClientBinary(release: boolean) {
 	let clientBin = CLIENT_BIN_RELEASE;
-	if (!existsSync(clientBin) && existsSync(CLIENT_BIN_DEBUG)) {
+	if (!release && !existsSync(clientBin) && existsSync(CLIENT_BIN_DEBUG)) {
 		clientBin = CLIENT_BIN_DEBUG;
 	}
-	if (existsSync(clientBin)) {
+	if (existsSync(clientBin) && (!release || CLIENT_BIN_OVERRIDE)) {
 		return clientBin;
 	}
-	const proc = Bun.spawn(
-		["cargo", "build", "-p", "reference", "--bin", "load-client"],
-		{
-			cwd: ROOT,
-			stdout: "pipe",
-			stderr: "pipe",
-			env: { ...process.env, CARGO_TARGET_DIR: `${ROOT}/target` },
-		},
-	);
+	// Rebuild the scale generator incrementally so an old binary cannot silently ignore --ramp-ms.
+	const command = ["cargo", "build", "-p", "reference", "--bin", "load-client"];
+	if (release) command.push("--release", "--locked");
+	const proc = Bun.spawn(command, {
+		cwd: ROOT,
+		stdout: "pipe",
+		stderr: "pipe",
+		env: { ...process.env, CARGO_TARGET_DIR: `${ROOT}/target` },
+	});
 	const [stdout, stderr, exitCode] = await Promise.all([
 		new Response(proc.stdout).text(),
 		new Response(proc.stderr).text(),
@@ -2104,15 +2832,15 @@ async function ensureClientBinary() {
 	]);
 	if (exitCode !== 0) {
 		throw new Error(
-			`cargo build -p reference --bin load-client exited ${exitCode}\n${stdout}\n${stderr}`,
+			`${command.join(" ")} exited ${exitCode}\n${stdout}\n${stderr}`,
 		);
 	}
-	if (!existsSync(CLIENT_BIN_DEBUG)) {
+	const built = release ? CLIENT_BIN_RELEASE : CLIENT_BIN_DEBUG;
+	if (!existsSync(built))
 		throw new Error(
-			"load-client build reported success but target/debug/load-client is missing",
+			`load-client build reported success but ${built} is missing`,
 		);
-	}
-	return CLIENT_BIN_DEBUG;
+	return built;
 }
 
 type ClientPlan = {
@@ -2123,7 +2851,51 @@ type ClientPlan = {
 	launch: ClientLaunchConfig;
 };
 
-function buildMainClientPlans(
+// A connected generator can still miss most of its schedule. Keep the
+// admission result independent from the traffic produced after the ramp.
+export function rampWorkloadFailures(
+	config: ScaleCampaignConfig,
+	client: ClientSummary,
+): string[] {
+	const failures: string[] = [];
+	if (client.evidenceError)
+		return [
+			`load-client ${client.clientIndex} offered traffic unknown after ramp: incomplete evidence`,
+		];
+	const seconds = client.requestedSessions * config.durationSec;
+	// Exactly one datagram echo probe per accepted session precedes the load.
+	const loadDatagrams = client.datagramsSent - client.okSessions;
+	for (const [label, actual, rate] of [
+		["datagrams", loadDatagrams, config.datagramsPerSec],
+		["streams", client.loadStreamsOpened, config.streamsPerSec],
+	] as const) {
+		const expected = seconds * rate;
+		if (
+			expected > 0 &&
+			(actual === undefined ||
+				!Number.isSafeInteger(actual) ||
+				actual < Math.ceil(expected * config.minDeliveryRatio))
+		) {
+			failures.push(
+				`load-client ${client.clientIndex} offered ${actual ?? "unknown"} of ${expected} scheduled ${label} after ramp`,
+			);
+		}
+	}
+	return failures;
+}
+
+export function scaleGeneratorCount(
+	sessions: number,
+	launches: number,
+	explicit?: string,
+): number {
+	// A single generator serially spaces connection attempts by 10 ms.
+	return explicit === undefined
+		? Math.max(launches, sessions >= 10000 ? 10 : 1)
+		: Number(explicit);
+}
+
+export function buildMainClientPlans(
 	config: ScaleCampaignConfig,
 ): Omit<ClientPlan, "serverPort">[] {
 	const launches = normalizedClientLaunches(config);
@@ -2144,12 +2916,15 @@ async function runLoadClient(
 	clientBin: string,
 	plan: ClientPlan,
 	options: {
+		rampMs?: number;
 		durationSec: number;
 		datagramsPerSec: number;
+		datagramGroup?: number;
 		streamsPerSec: number;
 		maxSessionErrors: number;
 		maxStreamErrors?: number;
 		skipProbes?: boolean;
+		readerRun?: string;
 	},
 ): Promise<ClientSummary> {
 	const targetHost = plan.launch.urlHost?.trim() || DEFAULT_CLIENT_TARGET_HOST;
@@ -2162,8 +2937,12 @@ async function runLoadClient(
 		String(plan.requestedSessions),
 		"--duration",
 		String(options.durationSec),
+		...(options.rampMs ? ["--ramp-ms", String(options.rampMs)] : []),
 		"--datagrams-per-sec",
 		String(options.datagramsPerSec),
+		...(options.datagramGroup
+			? ["--datagram-group", String(options.datagramGroup)]
+			: []),
 		"--streams-per-sec",
 		String(options.streamsPerSec),
 		"--max-session-errors",
@@ -2176,7 +2955,12 @@ async function runLoadClient(
 	];
 	const result = await runCommandWithBoundedOutput(command, {
 		cwd: ROOT,
-		env: { RUST_BACKTRACE: "1" },
+		env: {
+			RUST_BACKTRACE: "1",
+			LOAD_READER_TOKEN: options.readerRun
+				? `${options.readerRun}:${plan.clientIndex}`
+				: "",
+		},
 		outerTimeoutMs: Math.max(
 			CHILD_EXIT_TIMEOUT_MS,
 			(options.durationSec + 1) * 1_000 + CHILD_EXIT_TIMEOUT_MS,
@@ -2184,12 +2968,33 @@ async function runLoadClient(
 		terminateGraceMs: CHILD_TERMINATE_GRACE_MS,
 		drainTimeoutMs: CHILD_DRAIN_TIMEOUT_MS,
 	});
-	return parseLoadClientOutput(
+	const summary = parseLoadClientOutput(
 		result,
 		plan.clientIndex,
 		plan.serverPort,
 		plan.requestedSessions,
 	);
+	// Excess clients are graded against their exact denial transcript and
+	// server deltas in runOverloadPhase. Retain all other failed transcripts
+	// in the artifact instead of discarding evidence on the first failure.
+	if (options.maxSessionErrors === 0) {
+		try {
+			checkPrimary(summary, {
+				url: `https://${targetHost}:${plan.serverPort}`,
+				sessions: plan.requestedSessions,
+				duration: options.durationSec,
+				dg: options.datagramsPerSec,
+				st: options.streamsPerSec,
+				maxErr: 0,
+				maxStreamErrors: options.maxStreamErrors ?? 0,
+				skipProbes: !!options.skipProbes,
+				reader: !!options.readerRun,
+			});
+		} catch (error) {
+			summary.evidenceError = String(error);
+		}
+	}
+	return summary;
 }
 
 function currentGauges(
@@ -2297,10 +3102,18 @@ async function runOverloadPhase(
 	// meaningless: every session gauge would already be zero before recovery is
 	// measured.
 	const recoveryStartedAt = performance.now();
+	const recoverySamples: NonNullable<OverloadEvidence["recoverySamples"]> = [];
 	const postOverloadGauges = await waitForGauges(
 		servers,
 		config.overloadRecoveryTimeoutMs,
-		(gauges) => recoveredToSteadyBaseline(steadyState, gauges),
+		(gauges) => {
+			if (recoverySamples.length === 256) recoverySamples.shift();
+			recoverySamples.push({
+				elapsedMs: performance.now() - recoveryStartedAt,
+				gauges,
+			});
+			return recoveredToSteadyBaseline(steadyState, gauges);
+		},
 	);
 	const acceptedSessions = clientSummaries.reduce(
 		(sum, summary) => sum + summary.okSessions,
@@ -2314,28 +3127,37 @@ async function runOverloadPhase(
 		(sum, plan) => sum + plan.requestedSessions,
 		0,
 	);
+	const evidence: OverloadEvidence = {
+		attemptedSessions,
+		acceptedSessions,
+		rejectedSessions,
+		limitExceededDelta,
+		rateLimitedDelta,
+		admissionShedCount: limitExceededDelta + rateLimitedDelta,
+		steadyStateBeforeOverload: steadyState,
+		recoverySamples,
+		postOverloadGauges,
+		recoveredGauges: recoveredToSteadyBaseline(steadyState, postOverloadGauges)
+			? postOverloadGauges
+			: null,
+		recoveryDurationMs: Number(
+			(performance.now() - recoveryStartedAt).toFixed(3),
+		),
+	};
 	return {
-		evidence: {
-			attemptedSessions,
-			acceptedSessions,
-			rejectedSessions,
-			limitExceededDelta,
-			rateLimitedDelta,
-			admissionShedCount: limitExceededDelta + rateLimitedDelta,
-			steadyStateBeforeOverload: steadyState,
-			postOverloadGauges,
-			recoveredGauges: recoveredToSteadyBaseline(
-				steadyState,
-				postOverloadGauges,
-			)
-				? postOverloadGauges
-				: null,
-			recoveryDurationMs: Number(
-				(performance.now() - recoveryStartedAt).toFixed(3),
-			),
-		},
+		evidence,
 		clientSummaries,
-		failures: [],
+		failures: overloadClientFailures(
+			clientSummaries,
+			plans.map((plan) => ({
+				clientIndex: plan.clientIndex,
+				serverPort: plan.serverPort,
+				requestedSessions: plan.requestedSessions,
+				duration: overloadDurationSec,
+				url: `https://${plan.launch.urlHost?.trim() || DEFAULT_CLIENT_TARGET_HOST}:${plan.serverPort}`,
+			})),
+			evidence,
+		),
 	};
 }
 
@@ -2404,6 +3226,7 @@ async function warmNativeServerForRssBaseline(
 	let warmupClosed = false;
 	try {
 		for (let i = 0; i < config.serverCount; i++) {
+			const receipt = warmupReceipt();
 			warmupServers.push(
 				createServer(
 					campaignServerOptions(
@@ -2417,8 +3240,9 @@ async function warmNativeServerForRssBaseline(
 								const task = drainSessionDatagramsBeforeDeadline(
 									session,
 									deadline,
-									() => {
-										datagramWarmupDatagramsReceived += 1;
+									(count) => {
+										datagramWarmupDatagramsReceived += count;
+										receipt.record();
 									},
 								);
 								warmupStreamTasks.push(task);
@@ -2470,7 +3294,10 @@ async function warmNativeServerForRssBaseline(
 						skipProbes: true,
 					},
 				);
+				if (config.datagramsPerSec > 0 && warmupSummary.datagramsSent > 0)
+					await receipt.wait();
 				if (
+					warmupSummary.evidenceError ||
 					warmupSummary.okSessions !== warmupSessions ||
 					(warmupSummary.loadStreamsOpened ?? warmupSummary.streamsOpened) <=
 						0 ||
@@ -2510,7 +3337,10 @@ async function warmNativeServerForRssBaseline(
 						skipProbes: true,
 					},
 				);
+				if (config.datagramsPerSec > 0 && warmupSummary.datagramsSent > 0)
+					await receipt.wait();
 				if (
+					warmupSummary.evidenceError ||
 					warmupSummary.okSessions !== warmupSessions ||
 					warmupSummary.datagramsSent <= 0 ||
 					warmupSummary.datagramErrors > 0 ||
@@ -2522,18 +3352,13 @@ async function warmNativeServerForRssBaseline(
 				}
 			}
 		}
-		await waitForGauges(
+		const warmupDeadline = Date.now() + SERVER_CLOSE_TIMEOUT_MS;
+		const warmupGauges = await waitForGauges(
 			warmupServers,
 			SERVER_CLOSE_TIMEOUT_MS,
-			(gauges) =>
-				gauges.sessionsActive === 0 &&
-				gauges.sessionTasksActive === 0 &&
-				gauges.streamTasksActive === 0 &&
-				gauges.handshakesInFlight === 0 &&
-				gauges.streamsActive === 0 &&
-				gauges.queuedBytesGlobal === 0,
+			warmupIdle,
 		);
-		await Promise.allSettled(warmupStreamTasks);
+		await verifyWarmupDrains(warmupGauges, warmupStreamTasks, warmupDeadline);
 		const warmupCloseResults = await Promise.all(
 			warmupServers.map((server) =>
 				awaitWithTimeout(
@@ -2575,7 +3400,10 @@ async function warmNativeServerForRssBaseline(
 			datagramWarmupSessions,
 			datagramWarmupDatagramsReceived,
 			nativeClientPrewarmed: false,
-			allocatorReliefApplied: allocatorReliefApplied(allocatorRelief),
+			allocatorReliefApplied: allocatorReliefApplied(
+				allocatorRelief,
+				config.serverCount,
+			),
 			processRestarted: false,
 		},
 		allocatorRelief,
@@ -2585,73 +3413,78 @@ async function warmNativeServerForRssBaseline(
 async function runOneCampaign(
 	config: ScaleCampaignConfig,
 ): Promise<RunSummary> {
-	const clientBin = await ensureClientBinary();
 	const cert = generateLocalhostCert();
 	if (!cert) {
 		throw new Error("distributed-scale: failed to generate localhost TLS cert");
 	}
-	const configFailures = validateScaleCampaignConfig(config);
-	if (configFailures.length > 0) {
-		throw new Error(configFailures.join("\n"));
-	}
-
-	const failures: string[] = [];
-	const mainClientPlans = buildMainClientPlans(config);
-	const serverSessionCaps = Array.from(
-		{ length: config.serverCount },
-		(_, serverIndex) =>
-			mainClientPlans
-				.filter((plan) => plan.serverIndex === serverIndex)
-				.reduce((sum, plan) => sum + plan.requestedSessions, 0),
-	);
 	const servers: ReturnType<typeof createServer>[] = [];
-	const metricsSnapshotters: Array<
-		() => ReturnType<ReturnType<typeof createServer>["metricsSnapshot"]>
-	> = [];
-	const serverObservedPeerIps = new Set<string>();
-	const coldStartMemory = await sampleComparatorMemory();
-	let serviceReadyMemory = coldStartMemory;
-	let peakMemory = coldStartMemory;
-	let preCloseMemory = coldStartMemory;
-	let postCloseMemory = coldStartMemory;
-	let peakRssMb = coldStartMemory.rssMb;
-	let peakLiveSessions = 0;
-	let peakStreams = 0;
-	let peakQueuedBytesGlobal = 0;
-	let serverDatagramSends = 0;
-	let serverDatagramsReceived = 0;
-	const serverDatagramsReceivedByPort: Record<string, number> = {};
-	let serverBidiStreamsOpened = 0;
-	let serverUniStreamsOpened = 0;
-	let serverStreamsAccepted = 0;
-	const serverStreamsAcceptedByPort: Record<string, number> = {};
-	let serverDatagramErrors = 0;
-	let serverStreamErrors = 0;
-	let liveSetHeldMs = 0;
-	let liveSetStartedAt: number | null = null;
-	let finalGauges: FinalGauges = aggregateGauges([]);
-	let nativeOwnerTelemetry = buildNativeOwnerTelemetry([], []);
 	let serversClosed = false;
-	const drainTasks: Promise<void>[] = [];
-	const reviewRequired: string[] = [];
-	const allocatorRelief: AllocatorReliefTelemetry[] = [];
-	let warmupTelemetry: RssWarmupTelemetry = {
-		kind: "not-run",
-		serverWarmupCycles: 0,
-		serversWarmed: 0,
-		sameProcess: false,
-		streamStackWarmed: false,
-		streamWarmupSessions: 0,
-		streamWarmupStreamsOpened: 0,
-		datagramStackWarmed: false,
-		datagramWarmupSessions: 0,
-		datagramWarmupDatagramsReceived: 0,
-		nativeClientPrewarmed: false,
-		allocatorReliefApplied: false,
-		processRestarted: false,
-	};
-
 	try {
+		const configFailures = validateScaleCampaignConfig(config);
+		if (configFailures.length > 0) {
+			throw new Error(configFailures.join("\n"));
+		}
+
+		const failures: string[] = [];
+		const mainClientPlans = buildMainClientPlans(config);
+		const rampMs =
+			config.sessions >= 10000 && config.workloadMode === "probe" ? 16000 : 0;
+		const clientBin = await ensureClientBinary(rampMs > 0);
+		const serverSessionCaps = Array.from(
+			{ length: config.serverCount },
+			(_, serverIndex) =>
+				mainClientPlans
+					.filter((plan) => plan.serverIndex === serverIndex)
+					.reduce((sum, plan) => sum + plan.requestedSessions, 0),
+		);
+		const metricsSnapshotters: Array<
+			() => ReturnType<ReturnType<typeof createServer>["metricsSnapshot"]>
+		> = [];
+		const serverObservedPeerIps = new Set<string>();
+		const coldStartMemory = await sampleComparatorMemory();
+		let serviceReadyMemory = coldStartMemory;
+		let peakMemory = coldStartMemory;
+		let preCloseMemory = coldStartMemory;
+		let postCloseMemory = coldStartMemory;
+		let peakRssMb = coldStartMemory.rssMb;
+		let peakLiveSessions = 0;
+		let peakStreams = 0;
+		let peakQueuedBytesGlobal = 0;
+		let serverDatagramSends = 0;
+		let probeBatchTail = 0;
+		let serverDatagramsReceived = 0;
+		const readerCounts: ReaderCounts = {};
+		const readerRun = crypto.randomUUID();
+		const serverDatagramsReceivedByPort: Record<string, number> = {};
+		let serverBidiStreamsOpened = 0;
+		let serverUniStreamsOpened = 0;
+		let serverStreamsAccepted = 0;
+		const serverStreamsAcceptedByPort: Record<string, number> = {};
+		let serverDatagramErrors = 0;
+		let serverStreamErrors = 0;
+		let liveSetHeldMs = 0;
+		let liveSetStartedAt: number | null = null;
+		let finalGauges: FinalGauges = aggregateGauges([]);
+		let nativeOwnerTelemetry = buildNativeOwnerTelemetry([], []);
+		const drains = new WorkloadDrains();
+		const reviewRequired: string[] = [];
+		const allocatorRelief: AllocatorReliefTelemetry[] = [];
+		let warmupTelemetry: RssWarmupTelemetry = {
+			kind: "not-run",
+			serverWarmupCycles: 0,
+			serversWarmed: 0,
+			sameProcess: false,
+			streamStackWarmed: false,
+			streamWarmupSessions: 0,
+			streamWarmupStreamsOpened: 0,
+			datagramStackWarmed: false,
+			datagramWarmupSessions: 0,
+			datagramWarmupDatagramsReceived: 0,
+			nativeClientPrewarmed: false,
+			allocatorReliefApplied: false,
+			processRestarted: false,
+		};
+
 		const warmup = await warmNativeServerForRssBaseline(
 			clientBin,
 			cert,
@@ -2680,13 +3513,24 @@ async function runOneCampaign(
 						sessionCap,
 						config.overloadSessionsPerServer,
 						(session) => {
+							if (drains.sealed) {
+								failures.push(
+									"server session admitted after workload drain seal",
+								);
+								session.close();
+								return;
+							}
 							serverObservedPeerIps.add(session.peer.ip);
 							const port = servers[i]!.address.port;
 							const portKey = String(port);
-							const countDatagram = () => {
-								serverDatagramsReceived += 1;
+							const countDatagram = (count = 1) => {
+								serverDatagramsReceived += count;
 								serverDatagramsReceivedByPort[portKey] =
-									(serverDatagramsReceivedByPort[portKey] ?? 0) + 1;
+									(serverDatagramsReceivedByPort[portKey] ?? 0) + count;
+							};
+							const recordEcho = (tail: number) => {
+								serverDatagramSends++;
+								probeBatchTail += tail;
 							};
 							const countStream = () => {
 								serverStreamsAccepted += 1;
@@ -2695,38 +3539,49 @@ async function runOneCampaign(
 							};
 							const drainDeadline =
 								Date.now() +
+								rampMs +
 								Math.max(5_000, config.durationSec * 1_000 + 5_000);
 							let sessionDatagramProbeSent = false;
 							if (
 								config.datagramsPerSec > 0 &&
 								(config.workloadMode === "drain-all" ||
-									(config.workloadMode === "single-reader" &&
+									config.workloadMode === "single-reader" ||
+									(config.workloadMode === "unread-pressure" &&
 										!serverDatagramProbeDone))
 							) {
+								const selected = !serverDatagramProbeDone;
 								serverDatagramProbeDone = true;
 								const task = (async () => {
-									if (config.workloadMode === "drain-all") {
-										const iterator = session
-											.incomingDatagrams()
-											[Symbol.asyncIterator]();
-										try {
-											const next = iterator.next();
-											const result =
-												session.metricsSnapshot().queuedBytes > 0
-													? await next
-													: await nextBeforeDeadline(next, drainDeadline);
-											if (!result || result.done) return;
-											countDatagram();
-											await session.sendDatagram(result.value);
-											serverDatagramSends += 1;
-											sessionDatagramProbeSent = true;
-										} finally {
-											await iterator.return?.();
-										}
+									if (config.workloadMode === "single-reader") {
+										readerCounts[portKey] ??= {
+											expected: config.datagramsPerSec * config.durationSec,
+											delivered: 0,
+											discarded: 0,
+										};
+									}
+									const counts = readerCounts[portKey];
+									const sequence =
+										counts && selected
+											? new ReaderSequence(counts.expected)
+											: undefined;
+									if (counts && !selected) {
 										await drainSessionDatagramsBeforeDeadline(
 											session,
 											drainDeadline,
+											(count) => {
+												counts.discarded += count;
+												countDatagram(count);
+											},
+											true,
+										);
+										return;
+									}
+									if (config.workloadMode === "drain-all") {
+										await echoProbeAndDrain(
+											session,
+											drainDeadline,
 											countDatagram,
+											recordEcho,
 										);
 										return;
 									}
@@ -2737,12 +3592,18 @@ async function runOneCampaign(
 									try {
 										while (Date.now() < drainDeadline) {
 											const next = iterator.next();
-											const result =
-												session.metricsSnapshot().queuedBytes > 0
-													? await next
-													: await nextBeforeDeadline(next, drainDeadline);
+											const result = await nextBeforeDeadline(
+												next,
+												drainDeadline,
+											);
 											if (!result || result.done) break;
 											countDatagram();
+											if (counts && sequence) {
+												sequence.accept(result.value, readerRun);
+												counts.id = sequence.id;
+												counts.max = sequence.max;
+												counts.delivered++;
+											}
 											if (!sessionDatagramProbeSent) {
 												const data = result.value;
 												await session.sendDatagram(data);
@@ -2754,7 +3615,7 @@ async function runOneCampaign(
 										await iterator.return?.();
 									}
 								})();
-								drainTasks.push(task);
+								drains.track(task);
 								task.catch((error) => {
 									serverDatagramErrors += 1;
 									failures.push(
@@ -2763,7 +3624,8 @@ async function runOneCampaign(
 								});
 							}
 							if (
-								config.workloadMode === "drain-all" &&
+								(config.workloadMode === "drain-all" ||
+									config.workloadMode === "single-reader") &&
 								config.streamsPerSec > 0
 							) {
 								const task = drainSessionStreamsBeforeDeadline(
@@ -2771,7 +3633,7 @@ async function runOneCampaign(
 									drainDeadline,
 									countStream,
 								);
-								drainTasks.push(task);
+								drains.track(task);
 								task.catch((error) => {
 									serverStreamErrors += 1;
 									failures.push(
@@ -2783,30 +3645,13 @@ async function runOneCampaign(
 								config.workloadMode === "probe" &&
 								config.datagramsPerSec > 0
 							) {
-								const task = (async () => {
-									const iterator = session
-										.incomingDatagrams()
-										[Symbol.asyncIterator]();
-									try {
-										const result = await nextBeforeDeadline(
-											iterator.next(),
-											drainDeadline,
-										);
-										if (!result || result.done) return;
-										countDatagram();
-										const data = result.value;
-										await session.sendDatagram(data);
-										serverDatagramSends += 1;
-									} finally {
-										await iterator.return?.();
-									}
-									await drainSessionDatagramsBeforeDeadline(
-										session,
-										drainDeadline,
-										countDatagram,
-									);
-								})();
-								drainTasks.push(task);
+								const task = echoProbeAndDrain(
+									session,
+									drainDeadline,
+									countDatagram,
+									recordEcho,
+								);
+								drains.track(task);
 								task.catch((error) => {
 									serverDatagramErrors += 1;
 									failures.push(
@@ -2826,7 +3671,7 @@ async function runOneCampaign(
 										serverUniStreamsOpened += 1;
 									},
 								);
-								drainTasks.push(task);
+								drains.track(task);
 								task.catch((error) => {
 									serverStreamErrors += 1;
 									failures.push(
@@ -2845,7 +3690,7 @@ async function runOneCampaign(
 										serverUniStreamsOpened += 1;
 									},
 								);
-								drainTasks.push(task);
+								drains.track(task);
 								task.catch((error) => {
 									serverStreamErrors += 1;
 									failures.push(
@@ -2866,13 +3711,16 @@ async function runOneCampaign(
 
 		await Bun.sleep(1_500);
 
+		let measureFrom = Number.POSITIVE_INFINITY;
 		let polling = true;
 		const poller = (async () => {
 			while (polling) {
 				const snapshots = servers.map((server) => server.metricsSnapshot());
 				const gauges = aggregateGauges(snapshots);
 				finalGauges = gauges;
-				peakLiveSessions = Math.max(peakLiveSessions, gauges.sessionsActive);
+				const measuring = performance.now() >= measureFrom;
+				if (measuring)
+					peakLiveSessions = Math.max(peakLiveSessions, gauges.sessionsActive);
 				peakStreams = Math.max(peakStreams, gauges.streamsActive);
 				peakQueuedBytesGlobal = Math.max(
 					peakQueuedBytesGlobal,
@@ -2883,7 +3731,7 @@ async function runOneCampaign(
 					peakMemory = memorySample;
 				}
 				peakRssMb = Math.max(peakRssMb, memorySample.rssMb);
-				if (gauges.sessionsActive >= config.minLiveSessions) {
+				if (measuring && gauges.sessionsActive >= config.minLiveSessions) {
 					if (liveSetStartedAt == null) {
 						liveSetStartedAt = Date.now();
 					}
@@ -2933,8 +3781,10 @@ async function runOneCampaign(
 				}))
 				.map((plan) =>
 					runLoadClient(clientBin, plan, {
+						rampMs,
 						durationSec: config.durationSec,
 						datagramsPerSec: config.datagramsPerSec,
+						datagramGroup: config.datagramGroup,
 						streamsPerSec: config.streamsPerSec,
 						maxSessionErrors: 0,
 						// A loose per-client ceiling so the client does not exit 1
@@ -2955,15 +3805,17 @@ async function runOneCampaign(
 									)
 								: 0,
 						skipProbes: config.workloadMode !== "probe",
+						readerRun:
+							config.workloadMode === "single-reader" ? readerRun : undefined,
 					}),
 				),
 		);
-		const overloadPromise = runOverloadPhase(
-			config,
-			clientBin,
-			servers,
-			serverSessionCaps,
-		);
+		// Count live sessions only during the workload, never during the connection ramp.
+		measureFrom = performance.now() + rampMs;
+		const overloadPromise = (async () => {
+			if (rampMs) await Bun.sleep(rampMs);
+			return runOverloadPhase(config, clientBin, servers, serverSessionCaps);
+		})();
 		const [clientSummaries, overloadResult] = await Promise.all([
 			clientPromise,
 			overloadPromise,
@@ -2993,12 +3845,17 @@ async function runOneCampaign(
 		const { admissionShedCount } = overloadResult.evidence;
 
 		for (const summary of clientSummaries) {
+			if (summary.evidenceError)
+				failures.push(
+					`load-client ${summary.clientIndex}: ${summary.evidenceError}`,
+				);
+			if (rampMs) failures.push(...rampWorkloadFailures(config, summary));
 			if (summary.exitCode !== 0) {
 				failures.push(
 					`load-client ${summary.clientIndex} against ${summary.serverPort} exited ${summary.exitCode}: ${summary.stderr || "no stderr"}`,
 				);
 			}
-			if (summary.okSessions === 0) {
+			if (!summary.evidenceError && summary.okSessions === 0) {
 				failures.push(
 					`load-client ${summary.clientIndex} on ${summary.serverPort} established zero sessions`,
 				);
@@ -3016,12 +3873,17 @@ async function runOneCampaign(
 			}
 		}
 
-		if (globalSuccessRate < config.minSuccessRate) {
+		const incomplete = clientSummaries.some((client) => client.evidenceError);
+		if (incomplete)
+			failures.push(
+				"client admission and fairness unknown: incomplete primary evidence",
+			);
+		else if (globalSuccessRate < config.minSuccessRate) {
 			failures.push(
 				`global success rate ${globalSuccessRate.toFixed(4)} below required ${config.minSuccessRate.toFixed(4)}`,
 			);
 		}
-		if (fairnessGap > config.maxFairnessGap) {
+		if (!incomplete && fairnessGap > config.maxFairnessGap) {
 			failures.push(
 				`fairness gap ${fairnessGap.toFixed(4)} exceeded ${config.maxFairnessGap.toFixed(4)}`,
 			);
@@ -3050,38 +3912,46 @@ async function runOneCampaign(
 
 		const preCloseSnapshots = servers.map((server) => server.metricsSnapshot());
 		nativeOwnerTelemetry = buildNativeOwnerTelemetry(preCloseSnapshots, []);
-		const p99HandshakeMs = preCloseSnapshots
-			.map((snapshot) =>
-				percentileFromHistogram(snapshot.handshakeLatency, 0.99),
-			)
-			.filter((value): value is number => value != null);
-		const p99DatagramEnqueueMs = preCloseSnapshots
-			.map((snapshot) =>
-				percentileFromHistogram(snapshot.datagramEnqueueLatency, 0.99),
-			)
-			.filter((value): value is number => value != null);
-		const p99StreamOpenMs = preCloseSnapshots
-			.map((snapshot) =>
-				percentileFromHistogram(snapshot.streamOpenLatency, 0.99),
-			)
-			.filter((value): value is number => value != null);
+		const serverEndpoints = servers.map((server) => ({ ...server.address }));
+		const ports = serverEndpoints.map((endpoint) => endpoint.port);
+		const handshake = portLatency(
+			ports,
+			preCloseSnapshots.map((s) => s.handshakeLatency),
+		);
+		const enqueue = portLatency(
+			ports,
+			preCloseSnapshots.map((s) => s.datagramEnqueueLatency),
+		);
+		const opening = portLatency(
+			ports,
+			preCloseSnapshots.map((s) => s.streamOpenLatency),
+		);
+		const p99Handshake = handshake.worst;
+		const p99Datagram = enqueue.worst;
+		const p99Stream = opening.worst;
 
-		const p99Handshake =
-			p99HandshakeMs.length > 0 ? Math.max(...p99HandshakeMs) : null;
-		const p99Datagram =
-			p99DatagramEnqueueMs.length > 0
-				? Math.max(...p99DatagramEnqueueMs)
-				: null;
-		const p99Stream =
-			p99StreamOpenMs.length > 0 ? Math.max(...p99StreamOpenMs) : null;
-
-		const drainSettledBeforeEvidence = await Promise.race([
-			Promise.allSettled(drainTasks),
-			Bun.sleep(5_000).then(() => null),
-		]);
-		if (drainSettledBeforeEvidence === null && drainTasks.length > 0) {
+		const drainSettledBeforeEvidence = await drains.sealAndWait(5_000);
+		if (drainSettledBeforeEvidence === null) {
 			failures.push("server workload drains did not settle within 5000ms");
 		}
+
+		// Freeze the workload evidence synchronously at the drain boundary:
+		// producers that outlive the seal keep mutating the live counters for
+		// live failure collection, but grading and the artifact see one frozen
+		// copy, and all timeouts stay exactly as before.
+		const frozenWorkload = snapshotWorkloadEvidence({
+			probeBatchTail,
+			serverDatagramSends,
+			serverDatagramsReceived,
+			readerCounts,
+			serverDatagramsReceivedByPort,
+			serverBidiStreamsOpened,
+			serverUniStreamsOpened,
+			serverStreamsAccepted,
+			serverStreamsAcceptedByPort,
+			serverDatagramErrors,
+			serverStreamErrors,
+		});
 
 		failures.push(
 			...evaluateWorkloadEvidence({
@@ -3090,15 +3960,7 @@ async function runOneCampaign(
 				workloadMode: config.workloadMode,
 				minDeliveryRatio: config.minDeliveryRatio,
 				clientSummaries,
-				serverDatagramSends,
-				serverDatagramsReceived,
-				serverDatagramsReceivedByPort,
-				serverBidiStreamsOpened,
-				serverUniStreamsOpened,
-				serverStreamsAccepted,
-				serverStreamsAcceptedByPort,
-				serverDatagramErrors,
-				serverStreamErrors,
+				...frozenWorkload,
 				p99HandshakeMs: p99Handshake,
 				p99DatagramEnqueueMs: p99Datagram,
 				p99StreamOpenMs: p99Stream,
@@ -3121,16 +3983,9 @@ async function runOneCampaign(
 		}
 		preCloseMemory = await sampleComparatorMemory();
 
-		// Keep awaitWithTimeout("server.close", ...) visible as the shutdown contract.
 		const closeStartedAt = performance.now();
 		const closeResults = await Promise.all(
-			servers.map((server) =>
-				awaitWithTimeout(
-					"server.close",
-					server.close(),
-					SERVER_CLOSE_TIMEOUT_MS,
-				),
-			),
+			servers.map((server) => closeCampaignServer(server)),
 		);
 		for (const result of closeResults) {
 			const relief = toAllocatorReliefTelemetry("campaign", result);
@@ -3217,10 +4072,8 @@ async function runOneCampaign(
 					snapshot.nativeUniRecvHandlesLive,
 				].some((value) => typeof value === "number" && value > 0),
 		);
-		// Drop all JS references to closed native handles and settled workload
-		// promises before measuring residency. Keeping these wrappers alive would
+		// Drop all JS references to closed native handles before measuring residency. Keeping these wrappers alive would
 		// make the evidence measure harness retention instead of server close.
-		drainTasks.length = 0;
 		metricsSnapshotters.length = 0;
 		if (typeof Bun.gc === "function") {
 			for (let pass = 0; pass < 3; pass += 1) {
@@ -3302,8 +4155,32 @@ async function runOneCampaign(
 			);
 		}
 
+		// Independent final copy at report time: producers that moved counters
+		// after the freeze show up as deltas that can only fail the campaign,
+		// and producers still outstanding are labelled unknown.
+		const lateAssessment = lateWorkloadAssessment(
+			frozenWorkload,
+			snapshotWorkloadEvidence({
+				probeBatchTail,
+				serverDatagramSends,
+				serverDatagramsReceived,
+				readerCounts,
+				serverDatagramsReceivedByPort,
+				serverBidiStreamsOpened,
+				serverUniStreamsOpened,
+				serverStreamsAccepted,
+				serverStreamsAcceptedByPort,
+				serverDatagramErrors,
+				serverStreamErrors,
+			}),
+			drains.pending,
+		);
+		failures.push(...lateAssessment.failures);
+
 		return {
+			serverEndpoints,
 			label: config.label,
+			rampMs,
 			sessions: config.sessions,
 			durationSec: config.durationSec,
 			serverCount: config.serverCount,
@@ -3317,15 +4194,8 @@ async function runOneCampaign(
 			peakQueuedBytesGlobal,
 			peakRssMb: Number(peakRssMb.toFixed(3)),
 			finalRssMb: Number(finalRssMb.toFixed(3)),
-			serverDatagramSends,
-			serverDatagramsReceived,
-			serverDatagramsReceivedByPort,
-			serverBidiStreamsOpened,
-			serverUniStreamsOpened,
-			serverStreamsAccepted,
-			serverStreamsAcceptedByPort,
-			serverDatagramErrors,
-			serverStreamErrors,
+			...workloadArtifactFields(frozenWorkload, config.workloadMode),
+			lateWorkload: lateAssessment.report,
 			sourceIdentityCount,
 			sourcePrefixCount,
 			sourceIdentityProof,
@@ -3337,27 +4207,93 @@ async function runOneCampaign(
 			finalGauges,
 			memory,
 			nativeOwnerTelemetry,
+			trafficAttribution: {
+				serverLatencyScope: "campaign-including-setup",
+				clientWorkload: clientSummaries.map((summary) =>
+					measuredClientTraffic(summary, config.workloadMode),
+				),
+			},
+			latencyByPort: {
+				handshake: handshake.evidence,
+				datagramEnqueue: enqueue.evidence,
+				streamOpen: opening.evidence,
+			},
+			latencySnapshotsByPort: preCloseSnapshots.map((snapshot, i) => ({
+				port: ports[i]!,
+				handshake: snapshot.handshakeLatency ?? null,
+				datagramEnqueue: snapshot.datagramEnqueueLatency ?? null,
+				streamOpen: snapshot.streamOpenLatency ?? null,
+			})),
 			p99HandshakeMs: p99Handshake,
 			p99DatagramEnqueueMs: p99Datagram,
 			p99StreamOpenMs: p99Stream,
 			clientSummaries,
-			failures,
+			failures: [...failures],
 			reviewRequired,
 		};
 	} finally {
 		if (!serversClosed) {
 			await Promise.allSettled(
-				servers.map((server) =>
-					awaitWithTimeout(
-						"server.close",
-						server.close(),
-						SERVER_CLOSE_TIMEOUT_MS,
-					),
-				),
+				servers.map((server) => closeCampaignServer(server)),
 			);
 		}
 		cert.cleanup();
 	}
+}
+
+function h7Settings() {
+	return {
+		batchRequested: process.env.WEBTRANSPORT_DATAGRAM_BATCH ?? null,
+		diagnosticsRequested:
+			process.env.WEBTRANSPORT_DATAGRAM_BATCH_DIAGNOSTICS ?? null,
+		payloadRequested: process.env.WEBTRANSPORT_PAYLOAD_DELIVERY ?? null,
+		...__TESTING__.datagramBatchConfigForTests(),
+		payload: __TESTING__.nativePayloadDeliveryModeForTests(),
+	};
+}
+export function h7Failures(
+	c: ScaleCampaignConfig,
+	source = sourceMetadata(),
+	settings = h7Settings(),
+	expected = process.env.LOAD_SCALE_EXPECTED_SHA,
+) {
+	const failures: string[] = [];
+	if (
+		!expected ||
+		!/^[a-f0-9]{40}$/.test(expected) ||
+		expected !== source.sha ||
+		source.dirty !== false
+	)
+		failures.push("H7 requires a clean expected SHA");
+	if (
+		settings.batchRequested !== "64" ||
+		settings.batchSize !== 64 ||
+		settings.diagnosticsRequested !== null ||
+		settings.diagnosticsEnabled ||
+		settings.payloadRequested !== null ||
+		settings.payload !== "arraybuffer"
+	)
+		failures.push("H7 requires default delivery with batch 64");
+	if (
+		!["single-reader", "drain-all"].includes(c.workloadMode) ||
+		c.sessions !== 200 ||
+		c.durationSec !== 180 ||
+		c.serverCount !== 1 ||
+		c.clientCount !== 1 ||
+		c.datagramsPerSec !== 1000 ||
+		c.streamsPerSec !== 5 ||
+		!(c.minDeliveryRatio >= 0.95) ||
+		c.minSuccessRate !== 1 ||
+		!(c.maxRssMb <= 1024) ||
+		!(c.maxRecoveryRssRatio <= 1.25) ||
+		c.maxStreamErrorRate !== 0 ||
+		CLIENT_BIN_OVERRIDE !== null ||
+		acknowledgedReviewRequested()
+	)
+		failures.push("invalid H7 workload");
+	if (c.datagramGroup !== undefined)
+		failures.push("H7 refuses grouped datagrams");
+	return failures;
 }
 
 export async function runScaleCampaign(config: ScaleCampaignConfig) {
@@ -3369,9 +4305,25 @@ export async function runScaleCampaign(config: ScaleCampaignConfig) {
 			"LOAD_SCALE_ACK_REVIEW=1 is refused for artifacts under .release-evidence/: release evidence must never carry acknowledged review-required diagnostics",
 		);
 	}
+	if (
+		config.datagramGroup !== undefined &&
+		(process.env.LOAD_SCALE_H7_EVIDENCE === "1" ||
+			residencyAudit() ||
+			resolve(config.artifactPath).includes(".release-evidence"))
+	) {
+		throw new Error(
+			"LOAD_SCALE_DATAGRAM_GROUP is refused for H7 evidence, residency audits and artifacts under .release-evidence/: grouped datagrams are a diagnostic scenario",
+		);
+	}
 	let summary: RunSummary;
 	try {
+		const h7 = process.env.LOAD_SCALE_H7_EVIDENCE === "1";
+		if (h7) {
+			const failures = h7Failures(config);
+			if (failures.length) throw new Error(failures.join(", "));
+		}
 		summary = await runOneCampaign(config);
+		if (h7) summary.failures.push(...h7Failures(config));
 	} catch (error) {
 		const emptyGauges = aggregateGauges([]);
 		const sourceIdentityProof = buildSourceIdentityProof([]);
@@ -3431,38 +4383,158 @@ export async function runScaleCampaign(config: ScaleCampaignConfig) {
 			reviewRequired: ["campaign aborted before memory evidence"],
 		};
 	}
+	if (config.datagramGroup !== undefined) {
+		summary.scenario = "grouped-datagrams";
+		summary.datagramGroup = config.datagramGroup;
+	}
 	mkdirSync(dirname(config.artifactPath), { recursive: true });
 	writeFileSync(
 		config.artifactPath,
 		JSON.stringify(buildArtifactDocument(config, summary), null, 2),
 	);
-	return summary;
+	return reportedSummary(summary);
+}
+
+// Zero is a measurement. Do not publish parser placeholders as client
+// observations when the process failed or the transcript could not be verified.
+// Keep both raw pipes, process status and independent server observations.
+export function reportedSummary(summary: RunSummary) {
+	const clients = summary.clientSummaries ?? [];
+	const invalid = new Set(
+		clients.filter((c) => c.evidenceError).map((c) => c.clientIndex),
+	);
+	if (clients.length && !invalid.size) return summary;
+	const source = summary.trafficAttribution;
+	return {
+		...summary,
+		failures: [...summary.failures, "incomplete primary client statistics"],
+		totalOkSessions: null,
+		globalSuccessRate: null,
+		fairnessGap: null,
+		clientSummaries: clients.map((c) =>
+			!invalid.has(c.clientIndex)
+				? c
+				: {
+						...c,
+						okSessions: null,
+						sessionErrors: null,
+						datagramsSent: null,
+						datagramErrors: null,
+						streamsOpened: null,
+						loadStreamsOpened: null,
+						streamErrors: null,
+						successRate: null,
+						skippedTicks: null,
+						expiredTicks: null,
+						lateSends: null,
+						maxScheduleLagNs: null,
+						maxSubmissionNs: null,
+					},
+		),
+		trafficAttribution: source && {
+			...source,
+			clientWorkload: source.clientWorkload.map((row) =>
+				invalid.has(row.clientIndex)
+					? { ...row, datagrams: null, streams: null }
+					: row,
+			),
+		},
+	};
 }
 
 /**
  * A summary is promotable only when it is fully green: any failure or any
  * unresolved review-required diagnostic blocks release-evidence promotion.
+ * A diagnostic scenario is never promotable.
  */
 export function isPromotable(summary: {
+	scenario?: string;
 	failures: string[];
 	reviewRequired: string[];
 }): boolean {
-	return summary.failures.length === 0 && summary.reviewRequired.length === 0;
+	return (
+		summary.scenario === undefined &&
+		summary.failures.length === 0 &&
+		summary.reviewRequired.length === 0
+	);
 }
 
 export function acknowledgedReviewRequested(): boolean {
 	return process.env.LOAD_SCALE_ACK_REVIEW === "1";
 }
 
+// Record provenance after sampling. Never export unrelated environment data.
+function residencyHost() {
+	const e = process.env;
+	let isolatedTcache = false;
+	let glibc: string | null = null;
+	if (process.platform === "linux") {
+		try {
+			const startup = readFileSync("/proc/self/environ", "utf8")
+				.split("\0")
+				.filter((v) => v.startsWith("GLIBC_TUNABLES="));
+			isolatedTcache = isDeepStrictEqual(startup, [
+				"GLIBC_TUNABLES=glibc.malloc.tcache_count=0",
+			]);
+			if (readFileSync("/proc/self/maps", "utf8").includes("/libc.so.6")) {
+				glibc =
+					spawnSync("getconf", ["GNU_LIBC_VERSION"], {
+						encoding: "utf8",
+						timeout: 2000,
+					}).stdout?.trim() || null;
+			}
+		} catch {
+			glibc = null;
+		}
+	}
+	return {
+		platform: process.platform,
+		kernel: release(),
+		hostDigest: createHash("sha256").update(hostname()).digest("hex"),
+		arch: process.arch,
+		glibc,
+		isolatedTcache,
+		pid: process.pid,
+		serverWorkers: e.WEBTRANSPORT_NATIVE_SERVER_WORKERS,
+		tokioWorkers: e.TOKIO_WORKER_THREADS,
+		batch: e.WEBTRANSPORT_DATAGRAM_BATCH,
+		addonOverride: !!e.WEBTRANSPORT_NATIVE_ADDON_PATH,
+	};
+}
+
 export function buildArtifactDocument(
 	config: ScaleCampaignConfig,
 	summary: RunSummary,
 ) {
+	const report = reportedSummary(summary);
 	return {
 		createdAt: new Date().toISOString(),
+		...(residencyAudit() ? { residencyHost: residencyHost() } : {}),
 		bunVersion: Bun.version,
+		serverReceiveRuntimeRequested:
+			process.env.WEBTRANSPORT_NATIVE_SERVER_RECV_RUNTIME ?? null,
 		rustcVersion: rustcVersion(),
 		source: sourceMetadata(),
+		...(report === summary && summary.readerCounts
+			? {
+					readerWindow: {
+						durationSec: config.durationSec,
+						serverDeadlineFromAcceptMs: config.durationSec * 1000 + 5000,
+					},
+					readerMetrics: Object.fromEntries(
+						Object.entries(summary.readerCounts).map(([port, c]) => [
+							port,
+							readerMetrics(
+								port,
+								c,
+								summary.clientSummaries,
+								config.durationSec,
+							),
+						]),
+					),
+				}
+			: {}),
+		...(process.env.LOAD_SCALE_H7_EVIDENCE === "1" ? { h7: h7Settings() } : {}),
 		// Environment knobs that change what the load-client tolerates must be
 		// visible in the evidence, not silently inherited from the CI job env.
 		loadClientEnv: {
@@ -3473,15 +4545,25 @@ export function buildArtifactDocument(
 		authoritativeRssBaseline: RSS_AUTHORITATIVE_BASELINE,
 		rssBaselinePolicy: RSS_BASELINE_POLICY,
 		processIsolatedRss: processIsolatedRssTelemetry(),
-		promotable: isPromotable(summary),
+		promotable: isPromotable(report),
 		acknowledgedReviewRequired:
 			acknowledgedReviewRequested() && summary.reviewRequired.length > 0,
 		config,
-		summary,
+		summary: report,
 	};
 }
 
-function configFromEnv(): ScaleCampaignConfig {
+function datagramGroupFromEnv(): { datagramGroup?: number } {
+	const raw = process.env.LOAD_SCALE_DATAGRAM_GROUP;
+	if (raw === undefined || raw === "1") return {};
+	if (!/^[1-9]\d?$/.test(raw) || Number(raw) > 64)
+		throw new Error(
+			`LOAD_SCALE_DATAGRAM_GROUP must be an integer from 1 to 64, got ${JSON.stringify(raw)}`,
+		);
+	return { datagramGroup: Number(raw) };
+}
+
+export function configFromEnv(): ScaleCampaignConfig {
 	const launches: ClientLaunchConfig[] = (() => {
 		const raw = process.env.LOAD_SCALE_CLIENT_LAUNCHES_JSON?.trim();
 		if (!raw) {
@@ -3501,8 +4583,10 @@ function configFromEnv(): ScaleCampaignConfig {
 		}));
 	})();
 	const sessions = Number(process.env.LOAD_SCALE_SESSIONS ?? "10000");
-	const clientCount = Number(
-		process.env.LOAD_SCALE_CLIENT_COUNT ?? String(launches.length || 1),
+	const clientCount = scaleGeneratorCount(
+		sessions,
+		launches.length,
+		process.env.LOAD_SCALE_CLIENT_COUNT,
 	);
 	return {
 		label: process.env.LOAD_SCALE_LABEL ?? "distributed-scale",
@@ -3513,6 +4597,7 @@ function configFromEnv(): ScaleCampaignConfig {
 		basePort: Number(process.env.LOAD_SCALE_BASE_PORT ?? "0"),
 		datagramsPerSec: Number(process.env.LOAD_SCALE_DATAGRAMS_PER_SEC ?? "200"),
 		streamsPerSec: Number(process.env.LOAD_SCALE_STREAMS_PER_SEC ?? "2"),
+		...datagramGroupFromEnv(),
 		workloadMode: (process.env.LOAD_SCALE_WORKLOAD_MODE ??
 			"probe") as ScaleWorkloadMode,
 		minDeliveryRatio: Number(
@@ -3540,7 +4625,10 @@ function configFromEnv(): ScaleCampaignConfig {
 			process.env.LOAD_SCALE_MIN_LIVE_SET_HOLD_MS ?? "1000",
 		),
 		minSourceIdentityCount: Number(
-			process.env.LOAD_SCALE_MIN_SOURCE_IDENTITIES ?? String(clientCount),
+			process.env.LOAD_SCALE_MIN_SOURCE_IDENTITIES ??
+				(sessions >= 10000 && !process.env.LOAD_SCALE_CLIENT_COUNT
+					? Math.max(2, launches.length)
+					: clientCount),
 		),
 		overloadSessionsPerServer: Number(
 			process.env.LOAD_SCALE_OVERLOAD_SESSIONS_PER_SERVER ?? "32",
@@ -3568,6 +4656,10 @@ if (import.meta.main) {
 			console.log(JSON.stringify(summary, null, 2));
 			if (summary.failures.length > 0) {
 				process.exit(1);
+			}
+			if (summary.scenario) {
+				console.error("diagnostic scenario, not promotable");
+				process.exit(3);
 			}
 			if (!isPromotable(summary) && !acknowledgedReviewRequested()) {
 				console.error(

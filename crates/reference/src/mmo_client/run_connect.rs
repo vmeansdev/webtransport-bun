@@ -1,9 +1,9 @@
 use super::*;
-use crate::g6_sharding::{placement_slot, OpeningRecord, OPENING};
-use std::sync::atomic::Ordering;
+use crate::g6_sharding::{OPENING, OpeningRecord, placement_slot};
 use std::sync::Arc;
+use std::sync::atomic::Ordering;
 use std::time::{Duration, Instant};
-use tokio::sync::{watch, Semaphore};
+use tokio::sync::{Semaphore, watch};
 use tokio::task::JoinHandle;
 
 struct SessionLaunch {

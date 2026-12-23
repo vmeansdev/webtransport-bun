@@ -1,5 +1,4 @@
-import { isDeepStrictEqual } from "node:util";
-import { RELEASE_FAULT_PROFILES } from "../../../tools/interop/udp-fault-proxy.ts";
+import { browserCases, validBrowserConfig } from "./browser-cases.ts";
 import {
 	isObject,
 	parsedJson,
@@ -11,24 +10,22 @@ import type { ProofContext, ProofSpec } from "./types.ts";
 // ---------------------------------------------------------------------------
 // validators
 
-type CommandRecord = {
-	schemaVersion: number;
-	kind: string;
-	commit: string;
-	command: string[];
-	exitCode: number;
-	platform?: { os?: string };
-};
-
+import {
+	checkMatrix,
+	type RecordFile,
+	summaryMatches,
+} from "./command-matrix.ts";
 export function commandRecords(
 	ctx: ProofContext,
 	spec: Extract<ProofSpec, { kind: "command-records" }>,
+	id: string,
 ): string[] {
 	const problems: string[] = [];
 	const docs = parsedJson(ctx.members);
 	const records = docs.filter(
 		(d) => isObject(d.doc) && d.doc.kind === "command",
-	) as { name: string; doc: CommandRecord }[];
+	) as RecordFile[];
+	problems.push(...checkMatrix(id, records, ctx.tag));
 	const minRecords = spec.minRecords ?? 1;
 	if (records.length < minRecords)
 		problems.push(
@@ -50,6 +47,8 @@ export function commandRecords(
 		if (!isObject(doc) || doc.kind !== "summary") continue;
 		if (doc.commit !== ctx.commit)
 			problems.push(`${name}: summary records another commit`);
+		if (!summaryMatches(name, doc.records, records))
+			problems.push(`${name}: summary does not match command identities`);
 		if (doc.recordCount !== records.length)
 			problems.push(
 				`${name}: summary recordCount does not match the bundled records`,
@@ -79,6 +78,11 @@ export function commandRecords(
 }
 
 type Spec = {
+	file?: unknown;
+	id?: unknown;
+	title?: unknown;
+	line?: unknown;
+	column?: unknown;
 	ok?: unknown;
 	specs?: unknown;
 	suites?: unknown;
@@ -98,6 +102,7 @@ function collectSpecs(suites: unknown, into: Spec[]): void {
 export function playwrightReport(
 	ctx: ProofContext,
 	spec: Extract<ProofSpec, { kind: "playwright-report" }>,
+	claimId: string,
 ): string[] {
 	const reports = parsedJson(ctx.members).filter(
 		(d) =>
@@ -105,11 +110,33 @@ export function playwrightReport(
 	);
 	if (reports.length === 0)
 		return ["no Playwright JSON report (config/suites/stats)"];
-	const problems = requireProvenance(ctx, "a Playwright report");
+	return [
+		...requireProvenance(ctx, "a Playwright report"),
+		...browserExecutionProblems(claimId, reports, spec.minExpected),
+	];
+}
+
+// Used at upload with a fresh --list inventory and at promotion with the
+// reviewed registry. Only promotion has the Actions provenance envelope.
+export function browserExecutionProblems(
+	claimId: string,
+	reports: { name: string; doc: unknown }[],
+	minExpected = 1,
+	discovered?: ReadonlyMap<string, string>,
+): string[] {
+	const problems: string[] = [];
+	const lane = browserCases.get(claimId);
+	if (!lane || reports.length !== 1)
+		return ["expected exactly one registered browser report"];
+	const remaining = new Set(lane.cases.map((item) => JSON.stringify(item)));
 	for (const { name, doc } of reports) {
-		const report = doc as Record<string, unknown>;
+		if (!isObject(doc) || !isObject(doc.stats) || !Array.isArray(doc.suites))
+			return ["missing Playwright execution report"];
+		const report = doc;
+		if (!validBrowserConfig(claimId, report.config))
+			problems.push(`${name}: incorrect browser or server configuration`);
 		const stats = report.stats as Record<string, unknown>;
-		const minExpected = spec.minExpected ?? 1;
+
 		if (
 			!positiveInt(stats.expected) ||
 			(stats.expected as number) < minExpected
@@ -118,85 +145,114 @@ export function playwrightReport(
 		if (stats.unexpected !== 0)
 			problems.push(`${name}: stats.unexpected is not 0`);
 		if (stats.flaky !== 0) problems.push(`${name}: stats.flaky is not 0`);
-		if (Array.isArray(report.errors) && report.errors.length > 0)
+		if (!Array.isArray(report.errors) || report.errors.length > 0)
 			problems.push(`${name}: reporter recorded errors`);
 		const specs: Spec[] = [];
 		collectSpecs(report.suites, specs);
 		if (specs.length === 0) problems.push(`${name}: no test specs`);
+		const identities = new Set<string>();
+		let passed = 0,
+			skipped = 0;
+		for (const spec of specs) {
+			if (
+				typeof spec.id !== "string" ||
+				!spec.id ||
+				!Array.isArray(spec.tests) ||
+				!spec.tests.length
+			) {
+				problems.push(`${name}: missing Playwright spec identity or tests`);
+				continue;
+			}
+			for (const test of spec.tests) {
+				if (
+					!isObject(test) ||
+					!Array.isArray(test.results) ||
+					test.results.length !== 1 ||
+					!isObject(test.results[0])
+				) {
+					problems.push(`${name}: missing or retried Playwright execution`);
+					continue;
+				}
+				const identity = JSON.stringify([spec.id, test.projectId]);
+				if (identities.has(identity))
+					problems.push(`${name}: duplicate Playwright execution`);
+				identities.add(identity);
+				const result = test.results[0];
+				if (
+					discovered &&
+					discovered.get(JSON.stringify([spec.file, spec.title])) !==
+						JSON.stringify([spec.id, spec.line, spec.column])
+				)
+					problems.push(
+						`${name}: execution does not match discovered Playwright identity`,
+					);
+				if (
+					!Number.isSafeInteger(result.workerIndex) ||
+					(result.workerIndex as number) < 0 ||
+					!Number.isSafeInteger(result.parallelIndex) ||
+					(result.parallelIndex as number) < 0 ||
+					typeof result.duration !== "number" ||
+					!Number.isFinite(result.duration) ||
+					result.duration < 0
+				)
+					problems.push(`${name}: invalid Playwright worker or duration`);
+				if (
+					test.projectId !== lane.project ||
+					test.projectName !== lane.project ||
+					!remaining.delete(JSON.stringify([spec.file, spec.title]))
+				)
+					problems.push(`${name}: unexpected browser case or project`);
+				if (
+					result.error !== undefined ||
+					result.errorLocation !== undefined ||
+					result.retry !== 0 ||
+					!Array.isArray(result.errors) ||
+					result.errors.length !== 0
+				)
+					problems.push(`${name}: contradictory browser result`);
+				if (
+					test.status === "skipped" &&
+					test.expectedStatus === "skipped" &&
+					result.status === "skipped" &&
+					spec.title === "getStats returns connection stats when available" &&
+					[test.annotations, result.annotations].every(
+						(entries) =>
+							Array.isArray(entries) &&
+							entries.length === 1 &&
+							isObject(entries[0]) &&
+							entries[0].type === "skip" &&
+							entries[0].description ===
+								"Browser does not implement WebTransport.getStats",
+					)
+				) {
+					skipped++;
+					continue;
+				}
+				if (
+					[test.annotations, result.annotations].some(
+						(entries) =>
+							!Array.isArray(entries) ||
+							entries.some(
+								(entry) =>
+									isObject(entry) &&
+									["skip", "fixme", "fail"].includes(String(entry.type)),
+							),
+					) ||
+					test.status !== "expected" ||
+					test.expectedStatus !== "passed" ||
+					result.status !== "passed"
+				) {
+					problems.push(`${name}: required Playwright case did not pass`);
+					continue;
+				}
+				passed++;
+			}
+		}
+		if (remaining.size) problems.push(`${name}: incomplete browser suite`);
+		if (stats.expected !== passed || stats.skipped !== skipped)
+			problems.push(`${name}: Playwright totals disagree with executions`);
 		if (specs.some((s) => s.ok !== true))
 			problems.push(`${name}: a spec is not ok`);
-	}
-	return problems;
-}
-
-/**
- * The seeded UDP fault matrix (tools/interop/tests/fault-matrix.spec.ts):
- * its own evidence record must show every registered profile ran, recovered
- * (the bidi payload round-tripped) and actually injected its fault, bound to
- * the candidate; the run's Playwright report must show the case passed.
- */
-export function faultMatrix(
-	ctx: ProofContext,
-	spec: Extract<ProofSpec, { kind: "fault-matrix" }>,
-): string[] {
-	const docs = parsedJson(ctx.members);
-	const records = docs.filter(
-		(d) =>
-			isObject(d.doc) &&
-			Array.isArray((d.doc as Record<string, unknown>).scenarios),
-	);
-	if (records.length !== 1)
-		return ["expected exactly one fault-matrix evidence record"];
-	const report = playwrightReport(
-		{ ...ctx, members: ctx.members.filter((m) => m.name !== records[0]?.name) },
-		{ kind: "playwright-report", minExpected: 1, files: [] },
-	);
-	const problems = report.map((problem) => `report: ${problem}`);
-	const record = records[0]?.doc as Record<string, unknown>;
-	if (record.status !== "passed")
-		problems.push("fault matrix status is not passed");
-	if (record.sourceCommit !== ctx.commit)
-		problems.push("fault matrix sourceCommit is not the candidate");
-	const scenarios = record.scenarios as unknown[];
-	if (!scenarios.every(isObject))
-		return [...problems, "fault matrix contains a malformed scenario"];
-	const names = scenarios.map((s) =>
-		isObject(s.profile) ? s.profile.name : undefined,
-	);
-	if (JSON.stringify(names) !== JSON.stringify(spec.profiles))
-		problems.push(
-			`fault matrix scenarios are not exactly ${spec.profiles.join(", ")}`,
-		);
-	for (const scenario of scenarios) {
-		// Evidence must never select the counters used to validate itself.
-		const submitted = scenario.profile;
-		const name =
-			isObject(submitted) && typeof submitted.name === "string"
-				? submitted.name
-				: "unknown";
-		const profile = RELEASE_FAULT_PROFILES.find((p) => p.name === name);
-		if (!profile || !isDeepStrictEqual(submitted, profile))
-			problems.push(
-				`${name}: fault profile does not match the registered configuration`,
-			);
-		if (!profile) continue;
-		const stats = isObject(scenario.stats) ? scenario.stats : {};
-		if (scenario.payload !== `fault-matrix-${name}`)
-			problems.push(`${name}: payload did not round-trip`);
-		const injected = (key: string) => positiveInt(stats[key]);
-		if (profile.lossRate && !injected("dropped"))
-			problems.push(`${name}: no loss injected`);
-		if (profile.duplicateRate && !injected("duplicated"))
-			problems.push(`${name}: no duplication injected`);
-		if (profile.reorderRate && !injected("reordered"))
-			problems.push(`${name}: no reordering injected`);
-		if ((profile.delayMs || profile.jitterMs) && !injected("delayed"))
-			problems.push(`${name}: no delay injected`);
-		if (profile.burstLoss && !injected("burstDropped"))
-			problems.push(`${name}: no burst loss injected`);
-		if (profile.blackHole && !injected("blackHoled"))
-			problems.push(`${name}: no black hole injected`);
-		if (!injected("forwarded")) problems.push(`${name}: nothing was forwarded`);
 	}
 	return problems;
 }

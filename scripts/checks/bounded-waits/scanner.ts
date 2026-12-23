@@ -1,10 +1,6 @@
 import { readFileSync } from "node:fs";
 import ts from "typescript";
-import {
-	enclosingStatement,
-	maybeRegisterAlias,
-	resolveRawMethodAlias,
-} from "./aliases.ts";
+import { bindings, enclosingStatement, unwrap } from "./aliases.ts";
 import {
 	enclosingFunctionName,
 	isCanonicalHelper,
@@ -13,7 +9,6 @@ import {
 	ANNOTATION_GRAMMAR,
 	ANNOTATION_MARKER,
 	MIN_REASON_WORDS,
-	type Scope,
 	type WaitHit,
 } from "./config.ts";
 import {
@@ -43,15 +38,7 @@ function scanSource(
 	const hits: WaitHit[] = [];
 	const sourceLines = sourceText.split(/\r?\n/);
 	const usedAnnotationLines = new Set<number>();
-	const scopeStack: Scope[] = [new Map()];
-
-	function pushScope(): void {
-		scopeStack.push(new Map());
-	}
-
-	function popScope(): void {
-		scopeStack.pop();
-	}
+	const aliases = bindings(sourceFile);
 
 	function recordHit(
 		node: ts.Node,
@@ -134,43 +121,20 @@ function scanSource(
 				});
 		}
 
-		const createsScope =
-			ts.isBlock(node) ||
-			ts.isCaseBlock(node) ||
-			ts.isCatchClause(node) ||
-			ts.isFunctionLike(node);
-		if (createsScope) {
-			pushScope();
-		}
-
-		if (ts.isVariableDeclaration(node)) {
-			maybeRegisterAlias(node, scopeStack);
-		}
-		if (ts.isBinaryExpression(node)) {
-			maybeRegisterAlias(node, scopeStack);
-		}
-
+		aliases.visit(node);
 		if (ts.isCallExpression(node)) {
-			const directMethod = resolveRawMethodAlias(node.expression, scopeStack);
+			const directMethod = aliases.resolve(node.expression);
 			if (directMethod) {
-				if (!isSyncBoundedNextCall(node)) {
+				if (!isSyncBoundedNextCall(node, aliases.symbol)) {
 					recordHit(
 						node,
-						ts.isIdentifier(node.expression) ? "alias" : "method",
+						ts.isIdentifier(unwrap(node.expression)) ? "alias" : "method",
 						directMethod.methodName,
 					);
 				}
-			} else if (
-				ts.isPropertyAccessExpression(node.expression) &&
-				node.expression.name.text === "bind"
-			) {
-				const boundMethod = resolveRawMethodAlias(
-					node.expression.expression,
-					scopeStack,
-				);
-				if (boundMethod) {
-					recordHit(node, "bind", boundMethod.methodName);
-				}
+			} else {
+				const boundMethod = aliases.bound(node);
+				if (boundMethod) recordHit(node, "bind", boundMethod.methodName);
 			}
 		}
 		if (ts.isForOfStatement(node) && node.awaitModifier) {
@@ -178,10 +142,6 @@ function scanSource(
 		}
 
 		ts.forEachChild(node, visit);
-
-		if (createsScope) {
-			popScope();
-		}
 	}
 
 	visit(sourceFile);

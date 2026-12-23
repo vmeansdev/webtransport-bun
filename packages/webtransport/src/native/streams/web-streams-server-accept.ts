@@ -1,6 +1,5 @@
 import { isSessionCloseError, toWebTransportError } from "../error-helpers.js";
-import { disposeHandlesAfter } from "./session-streams.js";
-import type { StreamRegistry } from "./stream-common.js";
+import { disposeHandle, type StreamRegistry } from "./stream-common.js";
 import type { ServerStreamResource } from "./web-streams-server-resource.js";
 
 /**
@@ -24,8 +23,6 @@ export type ServerIncomingStreamLoopOptions<TStream> = {
 	isClosed: () => boolean;
 	/** Ends the accepted streams when the session ends. */
 	ended?: SessionEndSignal;
-	/** Defers their wire teardown (see ServerStreamResource.endWithSession). */
-	wireAfter?: Promise<unknown>;
 	/** Learns of every stream handed to the application, and of its end. */
 	idle?: StreamRegistry;
 };
@@ -34,8 +31,7 @@ export type ServerIncomingStreamLoopOptions<TStream> = {
 export function createServerIncomingStreamLoop<TStream>(
 	options: ServerIncomingStreamLoopOptions<TStream>,
 ): ReadableStream<TStream> {
-	const { accept, discardAccepted, wrap, isClosed, ended, wireAfter, idle } =
-		options;
+	const { accept, discardAccepted, wrap, isClosed, ended, idle } = options;
 	let cancelled = false;
 	const activeStreams = new Set<ServerStreamResource>();
 	const removeActiveStream = (resource: ServerStreamResource) => {
@@ -43,7 +39,7 @@ export function createServerIncomingStreamLoop<TStream>(
 		idle?.delete(resource.activity);
 	};
 	const endActiveStreams = () => {
-		for (const stream of activeStreams) stream.endWithSession(wireAfter);
+		for (const stream of activeStreams) stream.endWithSession();
 		activeStreams.clear();
 	};
 	ended?.onEnd(endActiveStreams);
@@ -59,10 +55,9 @@ export function createServerIncomingStreamLoop<TStream>(
 				const nativeStream = await accept();
 				if (isClosed()) {
 					// The session can end after native accepts the stream and before
-					// this continuation runs. Keep its handle until wire close even
-					// if the consumer also cancelled in the meantime.
-					if (nativeStream)
-						disposeHandlesAfter(wireAfter ?? Promise.resolve(), [nativeStream]);
+					// this continuation runs, whether or not the consumer cancelled in
+					// the meantime.
+					disposeHandle(nativeStream);
 					endActiveStreams();
 					if (!cancelled) controller.close();
 					return;

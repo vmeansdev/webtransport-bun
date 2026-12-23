@@ -14,8 +14,9 @@
  * wire settles the peer's `draining`.
  */
 
-import { describe, expect, it } from "bun:test";
+import { describe, expect, it, spyOn } from "bun:test";
 import { createServer, type ServerSession } from "../../../src/index.js";
+import { __TESTING__ } from "../../../src/internal.js";
 import {
 	nextWithTimeout,
 	readWithTimeout,
@@ -37,7 +38,8 @@ async function markOnTokenDatagram(
 	const iter = session.incomingDatagrams()[Symbol.asyncIterator]();
 	const decoder = new TextDecoder();
 	try {
-		while (true) {
+		const deadline = Date.now() + TOKEN_DATAGRAM_TIMEOUT_MS;
+		while (Date.now() < deadline) {
 			const received = await nextWithTimeout(
 				iter,
 				TOKEN_DATAGRAM_TIMEOUT_MS,
@@ -52,7 +54,11 @@ async function markOnTokenDatagram(
 			}
 		}
 	} finally {
-		await iter.return?.();
+		await withTimeout(
+			Promise.resolve(iter.return?.()),
+			TOKEN_DATAGRAM_TIMEOUT_MS,
+			"release token reader",
+		);
 	}
 }
 
@@ -65,7 +71,11 @@ async function captureServerSession(
 ): Promise<ServerSession> {
 	const deadline = Date.now() + 5000;
 	while (!getSession() && Date.now() < deadline) {
-		await client.sendDatagram(new TextEncoder().encode(token));
+		await withTimeout(
+			client.sendDatagram(new TextEncoder().encode(token)),
+			TOKEN_DATAGRAM_TIMEOUT_MS,
+			"send token",
+		);
 		await Bun.sleep(25);
 	}
 	const session = getSession();
@@ -113,9 +123,22 @@ describe("native GOAWAY send path", () => {
 				},
 			);
 
-			// The send under test. Nothing closes; only a real wire GOAWAY can
-			// settle `draining` while the session keeps working.
-			session.goAway();
+			// The peer merges two wire signals. Witness which handle method is called too.
+			const proto = __TESTING__.nativeAddonForTests?.SessionHandle.prototype;
+			if (!proto) throw new Error("native server handle unavailable");
+			const goAway = spyOn(proto, "goAway");
+			const drain = spyOn(proto, "drain");
+			try {
+				session.goAway();
+				expect(
+					goAway,
+					"GOAWAY must be requested on the native handle",
+				).toHaveBeenCalledTimes(1);
+				expect(drain).not.toHaveBeenCalled();
+			} finally {
+				goAway.mockRestore();
+				drain.mockRestore();
+			}
 			await withTimeout(client.draining, 5000, "native goaway peer observe");
 
 			// A GOAWAY is a warning, not an ending: the session must still be open
@@ -136,9 +159,14 @@ describe("native GOAWAY send path", () => {
 			for (;;) {
 				const part = await readWithTimeout(reader, 5000, "stream after GOAWAY");
 				if (part.done) break;
+				if (!part.value.byteLength || chunks.length >= 3)
+					throw new Error("unexpected GOAWAY stream data");
 				chunks.push(part.value);
 			}
-			expect(Buffer.concat(chunks)).toEqual(payload);
+			expect(
+				Buffer.concat(chunks),
+				"GOAWAY stream payload must remain intact",
+			).toEqual(Buffer.from([1, 2, 3]));
 			await withTimeout(
 				accepted.value.writable.close(),
 				5000,

@@ -29,7 +29,11 @@ use crate::bytes;
 /// Error frame parsing.
 #[derive(Debug, thiserror::Error)]
 pub enum ParseError {
-    /// Error for unknown frame ID.
+    /// A frame type reserved for HTTP/2 compatibility (RFC 9114 §7.2.8).
+    #[error("reserved HTTP/2 frame type")]
+    ReservedFrame,
+
+    /// An unsupported frame, after consuming its length and entire payload.
     #[error("cannot parse HTTP3 frame as ID is unknown")]
     UnknownFrame,
 
@@ -98,6 +102,13 @@ impl FrameKind {
     #[inline(always)]
     pub const fn is_id_exercise(id: VarInt) -> bool {
         id.into_inner() >= 0x21 && ((id.into_inner() - 0x21) % 0x1f == 0)
+    }
+
+    fn read_kind(id: VarInt) -> Result<Option<Self>, ParseError> {
+        if matches!(id.into_inner(), 0x02 | 0x06 | 0x08 | 0x09) {
+            return Err(ParseError::ReservedFrame);
+        }
+        Ok(Self::parse(id))
     }
 
     const fn parse(id: VarInt) -> Option<Self> {
@@ -178,7 +189,8 @@ impl<'a> Frame<'a> {
         Frame::new(FrameKind::Goaway, Cow::Owned(payload), None)
     }
 
-    /// Returns the identifier carried by a [`FrameKind::Goaway`] frame.
+    /// Returns the identifier carried by a [`FrameKind::Goaway`] frame,
+    /// or `None` if the payload is not exactly one complete variable-length integer.
     ///
     /// # Panics
     ///
@@ -187,7 +199,8 @@ impl<'a> Frame<'a> {
         assert!(matches!(self.kind, FrameKind::Goaway));
 
         let mut payload = self.payload();
-        payload.get_varint()
+        let id = payload.get_varint()?;
+        payload.is_empty().then_some(id)
     }
 
     /// Creates a new frame of type [`FrameKind::Data`].
@@ -223,11 +236,11 @@ impl<'a> Frame<'a> {
         R: BytesReader<'a>,
     {
         let kind = match bytes_reader.get_varint() {
-            Some(kind_id) => FrameKind::parse(kind_id).ok_or(ParseError::UnknownFrame)?,
+            Some(kind_id) => FrameKind::read_kind(kind_id)?,
             None => return Ok(None),
         };
 
-        if matches!(kind, FrameKind::WebTransport) {
+        if matches!(kind, Some(FrameKind::WebTransport)) {
             let session_id = match bytes_reader.get_varint() {
                 Some(session_id) => SessionId::try_from_varint(session_id)
                     .map_err(|InvalidSessionId| ParseError::InvalidSessionId)?,
@@ -237,18 +250,19 @@ impl<'a> Frame<'a> {
             Ok(Some(Self::new_webtransport(session_id)))
         } else {
             let payload_len = match bytes_reader.get_varint() {
-                Some(payload_len) => payload_len.into_inner() as usize,
+                Some(payload_len) => payload_len.into_inner(),
                 None => return Ok(None),
             };
 
-            if payload_len > Self::MAX_PARSE_PAYLOAD_ALLOWED {
+            if payload_len > Self::MAX_PARSE_PAYLOAD_ALLOWED as u64 {
                 return Err(ParseError::PayloadTooBig);
             }
 
-            let Some(payload) = bytes_reader.get_bytes(payload_len) else {
+            let Some(payload) = bytes_reader.get_bytes(payload_len as usize) else {
                 return Ok(None);
             };
 
+            let kind = kind.ok_or(ParseError::UnknownFrame)?;
             Ok(Some(Self::new(kind, Cow::Borrowed(payload), None)))
         }
     }
@@ -264,45 +278,7 @@ impl<'a> Frame<'a> {
     where
         R: AsyncRead + Unpin + ?Sized,
     {
-        use crate::bytes::BytesReaderAsync;
-
-        let kind_id = reader.get_varint().await?;
-        let kind = FrameKind::parse(kind_id).ok_or(IoReadError::Parse(ParseError::UnknownFrame))?;
-
-        if matches!(kind, FrameKind::WebTransport) {
-            let session_id =
-                SessionId::try_from_varint(reader.get_varint().await.map_err(|e| match e {
-                    bytes::IoReadError::ImmediateFin => bytes::IoReadError::UnexpectedFin,
-                    _ => e,
-                })?)
-                .map_err(|InvalidSessionId| IoReadError::Parse(ParseError::InvalidSessionId))?;
-
-            Ok(Self::new_webtransport(session_id))
-        } else {
-            let payload_len = reader
-                .get_varint()
-                .await
-                .map_err(|e| match e {
-                    bytes::IoReadError::ImmediateFin => bytes::IoReadError::UnexpectedFin,
-                    _ => e,
-                })?
-                .into_inner() as usize;
-
-            if payload_len > Self::MAX_PARSE_PAYLOAD_ALLOWED {
-                return Err(IoReadError::Parse(ParseError::PayloadTooBig));
-            }
-
-            let mut payload = vec![0; payload_len];
-
-            reader.get_buffer(&mut payload).await.map_err(|e| match e {
-                bytes::IoReadError::ImmediateFin => bytes::IoReadError::UnexpectedFin,
-                _ => e,
-            })?;
-
-            payload.shrink_to_fit();
-
-            Ok(Self::new(kind, Cow::Owned(payload), None))
-        }
+        FrameReader::default().read(reader).await
     }
 
     /// Reads a [`Frame`] from a [`BufferReader`].

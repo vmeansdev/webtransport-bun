@@ -1,12 +1,13 @@
 /** Fault-matrix, provenance and content-allowlist proofs for release evidence. */
 import { afterEach, describe, expect, it, setDefaultTimeout } from "bun:test";
+import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import {
 	type RegisteredClaim,
 	validateClaimProof,
 } from "../../../../scripts/release-claims.ts";
-import { faultMatrix } from "../../../../scripts/release-evidence/claims/command-proofs.ts";
+import { faultMatrix } from "../../../../scripts/release-evidence/claims/fault-proof.ts";
 import {
 	contentProblems,
 	opaqueRunReason,
@@ -57,16 +58,35 @@ function faultMatrixEvidence(commit: string) {
 			profile: structuredClone(profile),
 			stats: {
 				seen: 120,
-				forwarded: 110,
-				dropped: profile.lossRate ? 9 : 0,
+				forwarded: profile.lossRate
+					? 111
+					: profile.blackHole
+						? 106
+						: profile.burstLoss
+							? 117
+							: profile.duplicateRate
+								? 127
+								: 120,
+				dropped: profile.lossRate
+					? 9
+					: profile.blackHole
+						? 14
+						: profile.burstLoss
+							? 3
+							: 0,
 				duplicated: profile.duplicateRate ? 7 : 0,
-				delayed: profile.delayMs || profile.jitterMs ? 110 : 0,
+				delayed:
+					profile.delayMs || profile.jitterMs
+						? 120
+						: profile.reorderRate
+							? 8
+							: 0,
 				reordered: profile.reorderRate ? 8 : 0,
 				blackHoled: profile.blackHole ? 14 : 0,
 				burstDropped: profile.burstLoss ? 3 : 0,
 			},
 			payload: `fault-matrix-${profile.name}`,
-			durationMs: 2345.5,
+			durationMs: 2345,
 		})),
 	};
 }
@@ -76,7 +96,10 @@ describe("fault-matrix proof", () => {
 	const claim = committedClaim("fault-matrix");
 	const encode = (value: unknown) =>
 		new TextEncoder().encode(JSON.stringify(value, null, 2));
-	const members = (evidence: unknown, report: unknown = playwrightReport()) => [
+	const members = (
+		evidence: unknown,
+		report: unknown = playwrightReport("fault-matrix"),
+	) => [
 		{ name: "fault-matrix.json", data: encode(evidence) },
 		{ name: "fault-matrix-report.json", data: encode(report) },
 	];
@@ -115,6 +138,18 @@ describe("fault-matrix proof", () => {
 	};
 
 	it("registers exactly the profiles the matrix runs", () => {
+		expect(
+			RELEASE_FAULT_PROFILES.map((p) => p.name),
+			"independent fault inventory",
+		).toEqual([
+			"seeded-loss",
+			"seeded-duplication",
+			"seeded-reordering",
+			"fixed-delay",
+			"seeded-jitter",
+			"burst-loss",
+			"black-hole-recovery",
+		]);
 		expect(claim.proof.kind).toBe("fault-matrix");
 		expect((claim.proof as { profiles: string[] }).profiles).toEqual(
 			RELEASE_FAULT_PROFILES.map((p) => p.name),
@@ -129,9 +164,10 @@ describe("fault-matrix proof", () => {
 	});
 
 	it("is tool output: refused from --local", () => {
-		expect(check(faultMatrixEvidence(commit), "local")).toContain(
-			"GitHub Actions run",
-		);
+		expect(
+			check(faultMatrixEvidence(commit), "local"),
+			"outer matrix provenance",
+		).toContain("fault-matrix is tool output");
 	});
 
 	it("refuses a failed, unbound or incomplete matrix", () => {
@@ -229,7 +265,13 @@ describe("fault-matrix proof", () => {
 			expect(direct(matrix).join("\n")).toContain(
 				"fault profile does not match",
 			);
-			expect(check(matrix)).not.toBe("");
+			expect(check(matrix), "profile rejection stage").toContain(
+				replacement === undefined
+					? "missing field profile"
+					: typeof replacement === "object" && replacement !== null
+						? "fault profile does not match"
+						: "/profile: must be an object",
+			);
 		});
 	}
 
@@ -243,29 +285,139 @@ describe("fault-matrix proof", () => {
 		expect(check(matrix)).toContain("seeded-loss: no loss injected");
 	});
 
-	for (const count of [0, -1, 0.5, "1"]) {
+	for (const count of [0, -1, 0.5, "1", Number.MAX_SAFE_INTEGER + 1]) {
 		it(`rejects invalid injected and forwarded counts ${JSON.stringify(count)}`, () => {
 			for (const field of ["dropped", "forwarded"]) {
 				const matrix = faultMatrixEvidence(commit);
 				Object.assign(scenarioAt(matrix, 0).stats, { [field]: count });
-				expect(direct(matrix)).toContain(
+				expect(direct(matrix), "safe positive packet count").toContain(
 					field === "dropped"
 						? "seeded-loss: no loss injected"
 						: "seeded-loss: nothing was forwarded",
 				);
-				expect(check(matrix)).not.toBe("");
+				expect(check(matrix), "counter rejection stage").toContain(
+					!Number.isSafeInteger(count)
+						? `/stats/${field}: must be an integer`
+						: field === "dropped"
+							? "seeded-loss: no loss injected"
+							: "seeded-loss: nothing was forwarded",
+				);
 			}
 		});
 	}
 
+	it("R5E15 burst counts must be attainable under a directional packet split", () => {
+		const matrix = faultMatrixEvidence(commit);
+		const stats = scenarioAt(matrix, 5).stats;
+		const trial = (seen: number, dropped: number) => {
+			Object.assign(stats, {
+				seen,
+				dropped,
+				burstDropped: dropped,
+				forwarded: seen - dropped,
+			});
+			return check(matrix);
+		};
+		expect(trial(196, 6)).toBe("");
+		expect(trial(196, 3)).toBe("");
+		expect(
+			trial(196, 2),
+			"burst loss cannot undercount both directions",
+		).toContain("burst-loss: inconsistent packet accounting");
+		expect(
+			trial(11, 1),
+			"burst loss cannot precede its start packet",
+		).toContain("burst-loss: inconsistent packet accounting");
+		expect(trial(20, 4)).toContain(
+			"burst-loss: inconsistent packet accounting",
+		);
+	});
+
+	it("R5E16 fault proof requires complete consistent evidence over the actual outage", () => {
+		const matrix = faultMatrixEvidence(commit);
+		expect(check(matrix)).toBe("");
+		expect(
+			check({ ...matrix, error: "cleanup failed" }),
+			"failure cannot accompany passed fault evidence",
+		).toContain("passed fault matrix records an error");
+		expect(check({ ...matrix, schemaVersion: 2 })).toContain(
+			"unexpected fault matrix schema",
+		);
+		expect(
+			check({ ...matrix, finishedAt: undefined }),
+			"fault evidence must finish",
+		).toContain("valid completion interval");
+		expect(check({ ...matrix, finishedAt: matrix.startedAt })).toContain(
+			"valid completion interval",
+		);
+		expect(
+			check({ ...matrix, finishedAt: "2026-10-30T09:59:59.999Z" }),
+		).toContain("valid completion interval");
+		expect(
+			check({ ...matrix, finishedAt: "2026-10-30T10:00:15.000Z" }),
+			"fault scenarios cannot overlap",
+		).toContain("scenarios exceed the reported interval");
+		expect(direct({ ...matrix, startedAt: "2026" })).toContain(
+			"fault matrix missing a valid completion interval",
+		);
+		expect(direct({ ...matrix, finishedAt: [matrix.finishedAt] })).toContain(
+			"fault matrix missing a valid completion interval",
+		);
+		const outage = scenarioAt(matrix, 6);
+		outage.durationMs = 0;
+		expect(check(matrix)).toContain("invalid scenario duration");
+		outage.durationMs = -10;
+		expect(check(matrix)).toContain("invalid scenario duration");
+		outage.durationMs = 1579.5;
+		expect(check(matrix)).toContain("invalid scenario duration");
+		outage.durationMs = 1249;
+		expect(
+			check(matrix),
+			"outage must complete before successful recovery",
+		).toContain("scenario stopped before black-hole recovery");
+	});
+
+	it("R5E8 fault proof conserves packets and binds the fault project", () => {
+		const matrix = faultMatrixEvidence(commit);
+		expect(check(matrix)).toBe("");
+		expect(check(matrix, "github-actions", playwrightReport())).toContain(
+			"incorrect browser or server configuration",
+		);
+		const stats = scenarioAt(matrix, 0).stats;
+		stats.forwarded++;
+		expect(check(matrix), "fault proof requires packet conservation").toContain(
+			"inconsistent packet accounting",
+		);
+		stats.forwarded--;
+		stats.seen = 0;
+		expect(check(matrix)).toContain("inconsistent packet accounting");
+		stats.seen = 120;
+		stats.delayed = 5;
+		expect(check(matrix)).toContain("inconsistent packet accounting");
+	});
 	it("refuses a failing report and unknown fields", () => {
 		const report = {
-			...playwrightReport(),
-			stats: { ...playwrightReport().stats, expected: 0, unexpected: 1 },
+			...playwrightReport("fault-matrix"),
+			stats: {
+				...playwrightReport("fault-matrix").stats,
+				expected: 0,
+				unexpected: 1,
+			},
 		};
-		expect(
-			check(faultMatrixEvidence(commit), "github-actions", report),
-		).toContain("report:");
+		const problems = check(
+			faultMatrixEvidence(commit),
+			"github-actions",
+			report,
+		);
+		expect(problems, "expected report floor").toContain(
+			"report: fault-matrix-report.json: stats.expected must be at least 1",
+		);
+		expect(problems, "unexpected result rejection").toContain(
+			"report: fault-matrix-report.json: stats.unexpected is not 0",
+		);
+		expect(problems, "report execution reconciliation").toContain(
+			"Playwright totals disagree with executions",
+		);
 		const extra = { ...faultMatrixEvidence(commit), env: { HOME: "/x" } };
 		expect(check(extra)).toContain("unknown field");
 	});
@@ -275,11 +427,14 @@ describe("native command proof", () => {
 	const commit = "0123456789abcdef0123456789abcdef01234567";
 	const gates = nativeGates(commit);
 	const claim = committedClaim("native-local-gates");
-	const expected = gates["commands/bun-test.json"].command;
+	const expected = gates["commands/bun-test-Linux.json"].command;
 	const check = (command: string[]) => {
 		const members = Object.entries({
 			...gates,
-			"commands/bun-test.json": { ...gates["commands/bun-test.json"], command },
+			"commands/bun-test-Linux.json": {
+				...gates["commands/bun-test-Linux.json"],
+				command,
+			},
 		}).map(([name, value]) => ({
 			name,
 			data: new TextEncoder().encode(JSON.stringify(value)),
@@ -292,6 +447,46 @@ describe("native command proof", () => {
 		});
 	};
 
+	it("R5E9 native gates require both Linux commands from the selected producer", () => {
+		const checkLane = (
+			record: ReturnType<typeof commandRecord>,
+			extra = false,
+		) => {
+			const docs: Record<string, unknown> = {
+				"commands/bun-test-Linux.json": record,
+				"commands/cargo-test-Linux.json":
+					gates["commands/cargo-test-Linux.json"],
+			};
+			if (extra)
+				docs["commands/extra.json"] = commandRecord(commit, "extra", [
+					"echo",
+					"unused",
+				]);
+			return validateClaimProof(claim, {
+				commit,
+				producerKind: "github-actions",
+				root: PROJECT_ROOT,
+				members: Object.entries(docs).map(([name, value]) => ({
+					name,
+					data: new TextEncoder().encode(JSON.stringify(value)),
+				})),
+			}).join("\n");
+		};
+		const bun = gates["commands/bun-test-Linux.json"];
+		expect(checkLane(bun)).toBe("");
+		expect(
+			checkLane({ ...bun, platform: { ...bun.platform, os: "darwin" } }),
+			"native producer must be Linux",
+		).toContain("missing exact command lane bun-test-Linux");
+		expect(
+			checkLane({ ...bun, name: "bun-test-macOS" }),
+			"native record cannot change lanes",
+		).toContain("missing exact command lane bun-test-Linux");
+		expect(
+			checkLane(bun, true),
+			"native pair cannot include unrelated records",
+		).toContain("expected exactly 2 command lanes");
+	});
 	it("requires the actual argv and refuses narrower suites and other executables", () => {
 		expect(check(expected)).toEqual([]);
 		for (const command of [
@@ -308,9 +503,9 @@ describe("native command proof", () => {
 	it("publishes the precise exclusion glob and still rejects host paths inside arguments", () => {
 		const scrubArgv = (command: string[]) =>
 			scrubFile(
-				"commands/bun-test.json",
+				"commands/bun-test-Linux.json",
 				new TextEncoder().encode(
-					JSON.stringify({ ...gates["commands/bun-test.json"], command }),
+					JSON.stringify({ ...gates["commands/bun-test-Linux.json"], command }),
 				),
 				{ repoRoots: [], redactHostPaths: false, forbiddenLiterals: [] },
 			);
@@ -345,13 +540,19 @@ describe("supply-chain-provenance proof", () => {
 		"audit",
 		"signatures",
 	]);
+	install.platform.os = "linux";
+	audit.platform.os = "linux";
 	const summary = (count: number) => ({
 		schemaVersion: 1,
 		kind: "summary",
 		commit,
 		generatedAt: "2026-10-30T10:06:00.000Z",
 		recordCount: count,
-		records: [],
+		records: [install, audit].slice(-count).map(({ name, artifactSha256 }) => ({
+			name,
+			path: `commands/${name}.json`,
+			artifactSha256,
+		})),
 	});
 	const encode = (value: unknown) =>
 		new TextEncoder().encode(JSON.stringify(value, null, 2));
@@ -367,6 +568,7 @@ describe("supply-chain-provenance proof", () => {
 			...contentProblems(members, claim.proof.files),
 			...validateClaimProof(claim, {
 				commit,
+				tag: "v1.0.0-rc.1",
 				producerKind,
 				members,
 				root: PROJECT_ROOT,
@@ -414,6 +616,191 @@ describe("supply-chain-provenance proof", () => {
 	});
 });
 
+function soakFixture(commit: string) {
+	return {
+		mode: "aggregate",
+		status: "pass",
+		segmentCount: 1,
+		expectedSegmentCount: 1,
+		candidateCommit: commit,
+		seed: "campaign-2026-10-30",
+		continuityTokenDigest: "b".repeat(64),
+		source: { head: commit, dirty: false },
+		workflowSource: { ref: "refs/tags/v1.0.0-rc.2", sha: commit },
+		runnerType: "self-hosted",
+		runnerMode: "dedicated",
+		runnerProfile: "large",
+		rates: { sessions: 500, datagramsPerSec: 500, streamsPerSec: 5 },
+		thresholds: {
+			maxSessionErrors: 0,
+			maxDatagramErrors: 0,
+			maxStreamErrors: 0,
+			rssTrendMaxRel: 0.1,
+			rssTrendMinAbsMb: 32,
+			rssCeilMb: 1750,
+			maxGapMs: 60000,
+		},
+		debugKnobs: {
+			heapDebug: false,
+			heapDebugIntervalMs: 0,
+			committedAbortMb: 2200,
+		},
+		h7Delivery: {
+			datagramBatchRequested: 64,
+			datagramBatchResolved: 64,
+			payloadDeliveryRequested: "default",
+			payloadDeliveryResolved: "default",
+			diagnosticsEnabled: false,
+		},
+		datagramsSent: 1000,
+		datagramsReceived: 1000,
+		deliveryRatio: 1,
+		toolchain: {
+			bun: "1.3.14",
+			rustc: "rustc 1.100.1 (a1b2c3d4e 2026-07-01)",
+			cc: {
+				path: "/usr/bin/cc",
+				version: "cc (Ubuntu 13.2.0) 13.2.0",
+				versionSha256: createHash("sha256")
+					.update("cc (Ubuntu 13.2.0) 13.2.0")
+					.digest("hex"),
+			},
+			cxx: {
+				path: "/usr/bin/c++",
+				version: "c++ (Ubuntu 13.2.0) 13.2.0",
+				versionSha256: createHash("sha256")
+					.update("c++ (Ubuntu 13.2.0) 13.2.0")
+					.digest("hex"),
+			},
+		},
+		segments: [
+			{
+				index: 1,
+				file: "soak-segment-01-of-01.json",
+				finalStateHash: "c".repeat(64),
+				startedAtMs: 1,
+				endedAtMs: 86400001,
+				status: "pass",
+			},
+		],
+		totalDurationSeconds: 86400,
+		aggregateHash: "d".repeat(64),
+	};
+}
+
+describe("soak claim proof", () => {
+	const commit = "0123456789abcdef0123456789abcdef01234567";
+	function check(
+		input: ReturnType<typeof soakFixture>,
+		hours = 24,
+		reseal = true,
+	) {
+		const { aggregateHash, ...payload } = input;
+		const canonical = (value: unknown): unknown => {
+			if (Array.isArray(value)) return value.map(canonical);
+			if (value && typeof value === "object")
+				return Object.fromEntries(
+					Object.entries(value)
+						.sort(([a], [b]) => a.localeCompare(b))
+						.map(([key, v]) => [key, canonical(v)]),
+				);
+			return value;
+		};
+		const doc = {
+			...payload,
+			aggregateHash: reseal
+				? createHash("sha256")
+						.update(JSON.stringify(canonical(payload)))
+						.digest("hex")
+				: aggregateHash,
+		};
+		return validateClaimProof(committedClaim(`soak-${hours}h`), {
+			producerKind: "github-actions",
+			root: PROJECT_ROOT,
+			commit,
+			members: [
+				{
+					name: `soak/soak-aggregate-${hours}h.json`,
+					data: new TextEncoder().encode(JSON.stringify(doc)),
+				},
+			],
+		});
+	}
+	it("R5E24 checks sealed campaign source, configured time, elapsed time and counters", () => {
+		const doc = soakFixture(commit);
+		expect(check(doc)).toEqual([]);
+		expect(check(doc, 24, false)).toEqual(["aggregate hash mismatch"]);
+		expect(
+			check({ ...doc, source: { head: "b".repeat(40), dirty: false } }),
+		).toEqual(["aggregate source head differs from candidate"]);
+		expect(check({ ...doc, totalDurationSeconds: 86399 })).toEqual([
+			"aggregate configured duration differs from claim",
+		]);
+		expect(check({ ...doc, datagramsReceived: 1001 })).toEqual([
+			"invalid aggregate datagram count",
+		]);
+		expect(check({ ...doc, deliveryRatio: 0.5 })).toEqual([
+			"aggregate delivery ratio differs from counters",
+		]);
+		const one = doc.segments[0];
+		if (!one) throw new Error("missing fixture segment");
+		expect(check({ ...doc, segments: [{ ...one, index: 19 }] })).toEqual([
+			"aggregate segment position or filename differs",
+		]);
+		expect(
+			check({
+				...doc,
+				segments: [{ ...one, file: "soak-segment-02-of-01.json" }],
+			}),
+		).toEqual(["aggregate segment position or filename differs"]);
+		expect(
+			check({ ...doc, segments: [{ ...one, endedAtMs: 1 + 86400000 }] }),
+		).toEqual([]);
+		expect(
+			check({ ...doc, segments: [{ ...one, endedAtMs: 1 + 86399999 }] }),
+		).toEqual(["insufficient measured segment duration"]);
+		expect(
+			check({ ...doc, segments: [{ ...one, startedAtMs: 2, endedAtMs: 1 }] }),
+		).toEqual(["insufficient measured segment duration"]);
+		expect(check({ ...doc, runnerType: "unknown" })).toContain(
+			"unexpected soak runner or campaign geometry",
+		);
+		expect(
+			check({ ...doc, thresholds: { ...doc.thresholds, maxGapMs: 300001 } }),
+		).toEqual(["invalid campaign gap policy"]);
+	});
+	it("R5E24 checks hosted 24h and 72h gap and overlap independently", () => {
+		for (const hours of [24, 72]) {
+			const doc = soakFixture(commit);
+			const one = doc.segments[0];
+			if (!one) throw new Error("missing segment");
+			const count = hours === 24 ? 5 : 15;
+			const hosted = (gap: number) => ({
+				...doc,
+				runnerType: "github-hosted",
+				segmentCount: count,
+				expectedSegmentCount: count,
+				totalDurationSeconds: hours * 3600,
+				segments: Array.from({ length: count }, (_, i) => ({
+					...one,
+					index: i + 1,
+					file: `soak-segment-${String(i + 1).padStart(2, "0")}-of-${String(count).padStart(2, "0")}.json`,
+					startedAtMs: 1 + i * (17280000 + gap),
+					endedAtMs: 17280001 + i * (17280000 + gap),
+				})),
+			});
+			expect(check(hosted(60000), hours)).toEqual([]);
+			expect(check(hosted(-5000), hours)).toEqual([]);
+			expect(check(hosted(60001), hours)).toContain(
+				"aggregate segment gap or overlap exceeds policy",
+			);
+			expect(check(hosted(-5001), hours)).toContain(
+				"aggregate segment gap or overlap exceeds policy",
+			);
+		}
+	});
+});
+
 // ---- content allowlist -----------------------------------------------------
 
 describe("evidence content allowlist", () => {
@@ -458,16 +845,30 @@ describe("evidence content allowlist", () => {
 		it(`refuses base64 split by ${JSON.stringify(separator)} in a free-text field`, () => {
 			const gates = nativeGates(commit);
 			const record = {
-				...gates["commands/cargo-test.json"],
+				...gates["commands/cargo-test-Linux.json"],
 				command: ["cargo", "test", chunked(separator)],
 			};
 			const problems = contentProblems(
-				[member("ci/commands/cargo-test.json", record)],
+				[member("ci/commands/cargo-test-Linux.json", record)],
 				filesFor("native-local-gates"),
 			);
 			// (a line break in a one-line field is refused outright)
 			expect(problems.join("\n")).toMatch(/opaque run|encoded|non-printable/);
-			expect(problems.join("\n")).not.toContain(secret.slice(0, 8));
+			const diagnostic = problems.join("\n");
+			expect(diagnostic, "no split argument disclosure").not.toContain(
+				chunked(separator),
+			);
+			// A prefix-only check misses a leaked middle or final quartet.
+			const encoded = secret.match(/.{4}/g) ?? [];
+			expect(encoded.join("")).toBe(secret);
+			for (const [index, chunk] of encoded.entries())
+				expect(
+					diagnostic,
+					"no encoded chunk disclosure at " + index,
+				).not.toContain(chunk);
+			expect(diagnostic, "no decoded disclosure").not.toMatch(
+				/LOKALISE|supersecretvalue/,
+			);
 		});
 		it(`the scanner also rejoins base64 split by ${JSON.stringify(separator)}`, () => {
 			const result = scrubFile(
@@ -517,7 +918,7 @@ describe("evidence content allowlist", () => {
 		for (const separator of ["\n", "\n\n", "\r\n!!\r\n"])
 			expect(
 				opaqueRunReason((secret.match(/.{1,4}/g) ?? []).join(separator)),
-			).toBeDefined();
+			).toBeTruthy();
 		// Natural notes stay accepted.
 		expect(
 			review(
@@ -579,8 +980,9 @@ describe("evidence content allowlist", () => {
 				})),
 			},
 		};
+		const expected = structuredClone(report);
 		const clean = sanitizeReport(raw);
-		expect(clean).toEqual(report);
+		expect(clean).toEqual(expected);
 		for (const [claim, name] of [
 			["chromium-native-interop", "interop-evidence.json"],
 			["chromium-wasm-interop", "interop-evidence-wasm.json"],
@@ -736,7 +1138,7 @@ describe("evidence content allowlist", () => {
 							{
 								files: [
 									{
-										filename: "<repo>/crates/native/src/limits.rs",
+										filename: "<repo>/crates/core/src/limits.rs",
 										segments: [[1, 1, 5, true, true, false]],
 										branches: [[3, 5, 3, 20, 1, 0, 0, 0, 4]],
 										expansions: [],
@@ -764,7 +1166,7 @@ describe("evidence content allowlist", () => {
 										count: 5,
 										regions: [[1, 1, 3, 2, 5, 0, 0, 0]],
 										branches: [],
-										filenames: ["<repo>/crates/native/src/limits.rs"],
+										filenames: ["<repo>/crates/core/src/limits.rs"],
 									},
 								],
 								totals: {
@@ -802,66 +1204,10 @@ describe("evidence content allowlist", () => {
 			[
 				"soak-24h",
 				[
-					member("soak/soak-aggregate-0123456789ab-5x.json", {
-						mode: "aggregate",
-						status: "pass",
-						segmentCount: 1,
-						expectedSegmentCount: 1,
-						candidateCommit: commit,
-						seed: "campaign-2026-10-30",
-						continuityTokenDigest: "b".repeat(64),
-						source: { head: commit, dirty: false },
-						workflowSource: { ref: "refs/tags/v1.0.0-rc.2", sha: commit },
-						runnerType: "self-hosted",
-						runnerMode: "dedicated",
-						runnerProfile: "large",
-						rates: { sessions: 500, datagramsPerSec: 500, streamsPerSec: 5 },
-						thresholds: {
-							maxSessionErrors: 0,
-							maxDatagramErrors: 0,
-							maxStreamErrors: 0,
-							rssTrendMaxRel: 0.1,
-							rssTrendMinAbsMb: 32,
-							rssCeilMb: 1750,
-							maxGapMs: 60000,
-						},
-						debugKnobs: {
-							heapDebug: false,
-							heapDebugIntervalMs: 0,
-							committedAbortMb: 2200,
-						},
-						h7Delivery: {
-							datagramBatchRequested: 64,
-							datagramBatchResolved: 64,
-							payloadDeliveryRequested: "default",
-							payloadDeliveryResolved: "default",
-							diagnosticsEnabled: false,
-						},
-						datagramsSent: 1000,
-						datagramsReceived: 1000,
-						deliveryRatio: 1,
-						toolchain: {
-							bun: "1.3.14",
-							rustc: "rustc 1.95.0 (a1b2c3d4e 2026-07-01)",
-							cc: { path: "/usr/bin/cc", version: "cc (Ubuntu 13.2.0) 13.2.0" },
-							cxx: {
-								path: "/usr/bin/c++",
-								version: "c++ (Ubuntu 13.2.0) 13.2.0",
-							},
-						},
-						segments: [
-							{
-								index: 1,
-								file: "soak-segment-01-of-01.json",
-								finalStateHash: "c".repeat(64),
-								startedAtMs: 1,
-								endedAtMs: 86400001,
-								status: "pass",
-							},
-						],
-						totalDurationSeconds: 86400,
-						aggregateHash: "d".repeat(64),
-					}),
+					member(
+						"soak/soak-aggregate-0123456789ab-5x.json",
+						soakFixture(commit),
+					),
 				],
 			],
 			[

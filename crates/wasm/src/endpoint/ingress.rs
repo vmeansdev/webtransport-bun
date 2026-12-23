@@ -67,7 +67,7 @@ impl WtEndpoint {
         let Some(stream) = session.in_streams.get(&id) else {
             return 0;
         };
-        required_slots_for_in_stream(stream.kind, stream.is_bidi, stream.handle.is_some())
+        required_slots_for_in_stream(stream.kind, stream.is_bidi, stream.handle().is_some())
     }
 
     pub fn recv(&mut self, now: Instant, source: SocketAddr, data: &[u8]) {
@@ -119,14 +119,14 @@ impl WtEndpoint {
                                 now + std::time::Duration::from_millis(self.handshake_timeout_ms),
                             );
                             self.sessions.insert(handle, wt_session);
-                            if self.is_server {
-                                if let Err(err) =
+                            if self.is_server
+                                && let Err(err) =
                                     self.rate_limiter.attach_connection(id, source, now)
-                                {
-                                    self.set_last_error(err.clone());
-                                    self.close_conn_with_detail(id, 0, b"rate limited", err, now);
-                                    return;
-                                }
+                            {
+                                let detail = err.to_string();
+                                self.set_last_error(detail.clone());
+                                self.close_conn_with_detail(id, 0, b"rate limited", detail, now);
+                                return;
                             }
                             self.handshake_reservations.insert(handle, handshake);
                             affected = Some(handle);

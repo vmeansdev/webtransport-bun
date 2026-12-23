@@ -10,6 +10,7 @@ import {
 	connect,
 	createServer,
 	type ServerSession,
+	WebTransportError,
 } from "../../../src/index.js";
 import { generateLocalhostCert } from "../../helpers/certs.js";
 import {
@@ -49,6 +50,7 @@ function nodeWrite(stream: Writable, bytes: Uint8Array): Promise<void> {
  * stream: after its first read, or at once when it reads late.
  */
 async function serverSendsThenCloses(kind: Kind, mode: Mode) {
+	let finished = false;
 	const server = createServer({
 		host: "127.0.0.1",
 		port: 0,
@@ -78,11 +80,24 @@ async function serverSendsThenCloses(kind: Kind, mode: Mode) {
 			const finish = mode !== "unfinished";
 			if (uni) {
 				await nodeWrite(uni, rest);
-				if (finish) await new Promise<void>((resolve) => uni.end(resolve));
+				if (finish) {
+					await withTimeout(
+						new Promise<void>((resolve, reject) =>
+							uni.end((err?: Error | null) => (err ? reject(err) : resolve())),
+						),
+						WAIT_MS,
+						"finish uni",
+					);
+					finished = uni.writableFinished;
+				}
 			} else {
 				const writer = accepted.value.writable.getWriter();
 				await writer.write(rest);
-				if (finish) await writer.close();
+				if (finish) {
+					await writer.close();
+					await withTimeout(writer.closed, WAIT_MS, "finish bidi");
+					finished = true;
+				}
 			}
 			session.close({ code: 4000, reason: "done" });
 		},
@@ -119,7 +134,7 @@ async function serverSendsThenCloses(kind: Kind, mode: Mode) {
 			await forEachWithTimeout(stream, WAIT_MS, "read", (chunk) => {
 				if (bytes === 0 && kind === "uni" && mode !== "late") signal();
 				const data = chunk as Buffer;
-				if (mode === "reading" && mismatch === -1) {
+				if (mismatch === -1) {
 					for (let i = 0; i < data.length; i++)
 						if (data[i] !== payloadByte(bytes + i)) {
 							mismatch = bytes + i;
@@ -129,7 +144,11 @@ async function serverSendsThenCloses(kind: Kind, mode: Mode) {
 				bytes += data.byteLength;
 			});
 		} catch (err) {
-			end = (err as { code?: string }).code ?? String(err);
+			const failure = err;
+			expect(failure, "typed stream closure error").toBeInstanceOf(
+				WebTransportError,
+			);
+			end = (failure as WebTransportError).code;
 		}
 		// A rejected onSession also ends a pending read with E_SESSION_CLOSED.
 		// Require the intentional close after all writes in every mode.
@@ -139,8 +158,18 @@ async function serverSendsThenCloses(kind: Kind, mode: Mode) {
 			code: 4000,
 			reason: "done",
 		});
-		if (mode === "reading")
-			expect(mismatch, "first corrupt payload offset").toBe(-1);
+		expect(finished, "finished late-read premise").toBe(mode !== "unfinished");
+		expect(bytes, "no more bytes than offered").toBeLessThanOrEqual(
+			mode === "late" ? LATE_BYTES : BYTES,
+		);
+		if (mode === "unfinished" && kind === "uni")
+			expect(bytes).toBeGreaterThan(0);
+		expect(
+			mismatch,
+			mode === "unfinished"
+				? "unfinished stream prefix integrity"
+				: "first corrupt payload offset",
+		).toBe(-1);
 		return { bytes, end };
 	} finally {
 		await withTimeout(server.close(), WAIT_MS, "server shutdown");

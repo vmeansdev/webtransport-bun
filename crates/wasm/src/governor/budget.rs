@@ -8,6 +8,14 @@ pub enum StreamKind {
     Uni,
 }
 
+impl StreamKind {
+    /// The kind a `bidi` flag names, for the bindgen boundary and the
+    /// peer-stream state that still carries the QUIC direction as a flag.
+    pub fn from_bidi(bidi: bool) -> Self {
+        if bidi { Self::Bidi } else { Self::Uni }
+    }
+}
+
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct GovernorSnapshot {
     pub sessions_active: usize,
@@ -36,9 +44,16 @@ pub struct Governor {
     pub(super) inner: Rc<RefCell<GovernorInner>>,
 }
 
+/// A charge against the governor, released on drop unless it was handed on.
 pub struct Reservation {
-    pub(super) inner: Option<Rc<RefCell<GovernorInner>>>,
-    pub(super) kind: Option<ReservationKind>,
+    /// `None` only once the charge has been released or transferred.
+    pub(super) armed: Option<Armed>,
+}
+
+/// The governor a live reservation charged and what it holds there.
+pub(super) struct Armed {
+    pub(super) inner: Rc<RefCell<GovernorInner>>,
+    pub(super) kind: ReservationKind,
 }
 
 #[derive(Clone, Debug)]
@@ -91,6 +106,11 @@ pub(super) struct GovernorInner {
 }
 
 impl Governor {
+    // Exception (T2, proposal-p4 4.73): PeerRateLimiter::new also validates
+    // these limits. Each public constructor guards its own input,
+    // since tests call them directly; a validated-limits type would churn
+    // every caller for a construction-time cost. Expires with a third
+    // constructor taking the same limits or a validated-options type.
     pub fn new(limits: WasmLimits) -> Result<Self, String> {
         limits.validate()?;
         Ok(Self {

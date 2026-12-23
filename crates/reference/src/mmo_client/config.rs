@@ -16,6 +16,8 @@ pub(super) const MAX_IDLE: Duration = Duration::from_secs(60);
 pub(super) const MAX_RECORDED_ERRORS: usize = 5;
 
 pub(super) const JOIN_TIMEOUT: Duration = Duration::from_secs(20);
+/// Bound on joining session tasks after they were aborted at JOIN_TIMEOUT.
+pub(super) const ABORTED_JOIN_TIMEOUT: Duration = Duration::from_secs(5);
 
 pub(super) const DEFAULT_PHASE_BARRIER_TIMEOUT_MS: u64 = 60_000;
 
@@ -49,6 +51,11 @@ pub(super) const EXIT_RSS_GUARD: i32 = 91;
 /// would dominate the window.
 pub(super) const SEVER_CLOSE_CODE: u32 = 0;
 
+// Exception (T3/T4, proposal-p4 4.56): phases stay `u8` constants, matched
+// with a catch-all in `send_window_kind`. They travel in the phase `watch`
+// channel and into recorded output, and spec 3.17 keeps load generation as it
+// is: a mistake here shifts send windows of sealed comparisons. Expires with
+// the next instrument revision, which should use `enum Phase` with `repr(u8)`.
 pub(super) const PHASE_CONNECT: u8 = 0;
 
 pub(super) const PHASE_STEADY: u8 = 1;

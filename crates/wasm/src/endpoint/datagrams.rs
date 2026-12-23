@@ -3,13 +3,15 @@
 use super::*;
 
 impl WtEndpoint {
-    pub(super) fn datagram_payload_for_session(
+    /// The session a datagram is for and its payload, still inside `dg`: it
+    /// is copied out only once the checks below keep it.
+    pub(super) fn datagram_payload_for_session<'a>(
         session: &Session,
-        dg: &[u8],
-    ) -> Option<(u64, Vec<u8>)> {
+        dg: &'a [u8],
+    ) -> Option<(u64, &'a [u8])> {
         let (qsid, payload) = h3::unwrap_datagram(dg)?;
         let sid = session.session_for_qsid(qsid)?;
-        Some((u64::from(sid), payload.to_vec()))
+        Some((u64::from(sid), payload))
     }
 
     pub(super) fn drain_datagrams(&mut self, h: ConnectionHandle, now: Instant) {
@@ -62,9 +64,8 @@ impl WtEndpoint {
                     self.rate_limiter
                         .check_connection(now, id, RateLimitDimension::DatagramIngress)
                 {
-                    let rate_limited = err.starts_with("E_RATE_LIMITED");
-                    self.set_last_error(err);
-                    if rate_limited {
+                    self.set_last_error(err.message());
+                    if err.is_rate_limited() {
                         self.count_session_datagram_dropped(h, session_id);
                         continue;
                     }
@@ -87,7 +88,7 @@ impl WtEndpoint {
             if let Err(err) = self.try_push_event(WtEvent::Datagram {
                 conn: id,
                 session_id,
-                data: payload,
+                data: payload.to_vec(),
             }) {
                 // Does not fit the queued-byte budget (the event-slot cap is
                 // checked at the top of the loop, so it cannot be the cause):
@@ -171,7 +172,7 @@ impl WtEndpoint {
     /// Like native, the payload must fit the session's and the endpoint's
     /// queued-byte budgets at the moment of sending; it holds no reservation
     /// past this call. When it does not fit the call fails with
-    /// [`DATAGRAM_BUDGET_FULL`] so the host can wait for capacity.
+    /// `DATAGRAM_BUDGET_FULL` so the host can wait for capacity.
     pub fn send_datagram(&mut self, conn_id: u32, session_id: u64, payload: &[u8]) -> bool {
         if datagram_payload_exceeds_caps(
             payload.len(),
@@ -231,7 +232,22 @@ impl WtEndpoint {
                     self.set_last_error("E_LIMIT_EXCEEDED: maxDatagramSize exceeded");
                     false
                 }
-                Err(_) => {
+                // Native reports a peer that never negotiated QUIC datagrams as
+                // a closed session: a dead end that waiting never frees up.
+                Err(SendDatagramError::UnsupportedByPeer) => {
+                    self.set_last_error("E_SESSION_CLOSED: peer does not support datagrams");
+                    false
+                }
+                // Every transport the engine builds enables datagrams, so a
+                // local config without them is an engine fault, not a session
+                // state the application could act on.
+                Err(SendDatagramError::Disabled) => {
+                    self.set_last_error("E_INTERNAL: datagrams are disabled locally");
+                    false
+                }
+                // Unreachable while `drop` is true (quinn drops the oldest), and
+                // a full queue if it ever were not.
+                Err(SendDatagramError::Blocked(_)) => {
                     self.set_last_error("E_QUEUE_FULL: datagram send queue blocked");
                     false
                 }

@@ -1,8 +1,17 @@
+// Frozen instrument (exception, proposal-p4 4.53): the per-tick phase-file
+// read and its text match, the two connection-list clones, the live-player
+// list collected per slice, the per-tick snapshot aggregate and the fresh
+// snapshot datagram buffer are part of the measured relay. Spec 3.17 keeps measurement cadence and load generation as
+// they are, and changing them would move server CPU and phase-boundary timing
+// in sealed comparisons; the WebSocket comparator carries its own costs.
+// Expires with the next g6 instrument revision (a new campaign baseline),
+// which should read the phase off-worker as a parsed enum, aggregate the
+// snapshot once, and send `Bytes`.
 use super::*;
-use crate::g6_protocol::{encode_snapshot_datagram, observe_tick, G6ServerCorePlan};
+use crate::g6_protocol::{G6ServerCorePlan, encode_snapshot_datagram, observe_tick};
 use std::path::PathBuf;
-use std::sync::atomic::Ordering;
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 use tokio::time::MissedTickBehavior;
 
@@ -61,6 +70,7 @@ pub(super) async fn emitter_loop(
     shared: Arc<SharedState>,
     phase_path: Option<PathBuf>,
     options: Options,
+    stop: Arc<AtomicBool>,
 ) {
     let plan = G6ServerCorePlan::registered();
     let interval = Duration::from_millis(plan.slice_ms);
@@ -115,7 +125,10 @@ pub(super) async fn emitter_loop(
                 }
             }
         }
-        if phase == "stop" {
+        // Without a phase file the phase is always "steady"; the flag is
+        // then the only way out. Checked after this tick's measurement, as
+        // the "stop" phase is.
+        if phase == "stop" || stop.load(Ordering::Relaxed) {
             break;
         }
         if phase != "steady" {

@@ -12,14 +12,15 @@ impl WtEndpoint {
             return;
         };
         loop {
-            let hdr = match self
-                .sessions
-                .get(&h)
-                .and_then(|s| s.pending_client_connects.get(&stream_id))
-            {
-                Some(pending) => decode_frame_header(&pending.rx),
+            let (pending, decoder) = match self.sessions.get_mut(&h).and_then(|s| {
+                s.pending_client_connects
+                    .get_mut(&stream_id)
+                    .map(|p| (p, &s.qpack_decoder))
+            }) {
+                Some(pair) => pair,
                 None => return,
             };
+            let hdr = decode_connect_header(&pending.rx, ConnectPhase::Response);
             let (header, total, ftype) = match hdr {
                 FrameHdr::Ready {
                     header,
@@ -27,35 +28,40 @@ impl WtEndpoint {
                     ftype,
                 } => (header, total, ftype),
                 FrameHdr::Incomplete => return,
+                FrameHdr::Unexpected => {
+                    self.close_conn_protocol_error(
+                        h,
+                        H3_FRAME_UNEXPECTED,
+                        b"unexpected CONNECT frame",
+                    );
+                    return;
+                }
                 FrameHdr::TooLarge => {
                     self.close_conn_protocol_error(h, H3_EXCESSIVE_LOAD, b"H3 frame too large");
                     return;
                 }
             };
             if ftype != h3::frame::HEADERS {
-                self.sessions
-                    .get_mut(&h)
-                    .and_then(|s| s.pending_client_connects.get_mut(&stream_id))
-                    .map(|pending| pending.rx.drain(..total));
+                pending.rx.consume(total);
                 continue;
             }
-            let decode_result = match self.sessions.get(&h).and_then(|s| {
-                s.pending_client_connects
-                    .get(&stream_id)
-                    .map(|p| h3::decode_field_section(&p.rx[header..total], &s.qpack_decoder))
-            }) {
-                Some(res) => res,
-                None => return,
-            };
+            let decode_result = h3::decode_field_section(&pending.rx[header..total], decoder);
             let Some(headers) =
                 self.finish_connect_header_decode(h, Some(stream_id), decode_result)
             else {
                 return;
             };
-            self.sessions
-                .get_mut(&h)
-                .and_then(|s| s.pending_client_connects.get_mut(&stream_id))
-                .map(|pending| pending.rx.drain(..total));
+            // Header processing may call back into the endpoint. Reacquire
+            // the session once for both consumption and promotion.
+            let Some(session) = self.sessions.get_mut(&h) else {
+                return;
+            };
+            let std::collections::hash_map::Entry::Occupied(mut entry) =
+                session.pending_client_connects.entry(stream_id)
+            else {
+                return;
+            };
+            entry.get_mut().rx.consume(total);
             let status: Option<u16> = headers
                 .iter()
                 .find(|(k, _)| k == ":status")
@@ -64,14 +70,11 @@ impl WtEndpoint {
                 ConnectStatusKind::Success => {
                     // Whatever followed the 200 in the same flight (a close
                     // capsule, say) belongs to the session now.
-                    if let Some(s) = self.sessions.get_mut(&h) {
-                        if let Some(pending) = s.pending_client_connects.remove(&stream_id) {
-                            if !pending.rx.is_empty() {
-                                s.extra_rx.insert(stream_id, pending.rx);
-                            }
-                        }
-                        s.extra_sessions.insert(stream_id);
+                    let pending = entry.remove();
+                    if !pending.rx.is_empty() {
+                        session.extra_rx.insert(stream_id, pending.rx);
                     }
+                    session.extra_sessions.insert(stream_id);
                     // Before the capsules that trailed the 2xx are processed.
                     self.on_session_established(h, stream_id);
                     self.push_event(WtEvent::SessionEstablished {

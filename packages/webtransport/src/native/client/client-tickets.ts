@@ -1,14 +1,15 @@
-import { getNativeOrThrow } from "../addon.js";
 import { E_INVALID_ARGUMENT, WebTransportError } from "../../shared/errors.js";
+import { getNativeOrThrow } from "../addon.js";
+import { toWebTransportError } from "../error-helpers.js";
 import {
 	assertClientBooleanOptions,
 	assertClientOptionKeys,
 } from "../options/option-keys.js";
-import type { ClientOptions } from "../types/types-client-options.js";
 import {
 	mapServerCertificateHashes,
 	validateClientOptions,
 } from "../options/validate-client.js";
+import type { ClientOptions } from "../types/types-client-options.js";
 
 /** @internal The client `tls` options as the addon reads them. */
 export function mapClientTlsOptions(tls: ClientOptions["tls"]):
@@ -76,10 +77,16 @@ export function exportTicketVault(
 	const native = getNativeOrThrow();
 	assertVaultArguments(opts, "serverName", serverName, true);
 	if (typeof native.exportZeroRttVault !== "function") return null;
-	return native.exportZeroRttVault(
-		clientIdentityOptsJson(opts),
-		serverName ?? null,
-	);
+	// The addon is the one judge of a valid name; its refusal (an invalid
+	// `serverName` is E_INVALID_ARGUMENT) reaches the caller with its code.
+	try {
+		return native.exportZeroRttVault(
+			clientIdentityOptsJson(opts),
+			serverName ?? null,
+		);
+	} catch (err) {
+		throw toWebTransportError(err);
+	}
 }
 
 /**
@@ -95,5 +102,9 @@ export function importTicketVault(
 	const native = getNativeOrThrow();
 	assertVaultArguments(opts, "token", token, false);
 	if (typeof native.importZeroRttVault !== "function") return false;
-	return native.importZeroRttVault(clientIdentityOptsJson(opts), token);
+	try {
+		return native.importZeroRttVault(clientIdentityOptsJson(opts), token);
+	} catch (err) {
+		throw toWebTransportError(err);
+	}
 }

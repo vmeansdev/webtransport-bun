@@ -13,7 +13,7 @@
  * What covers the rest:
  *  - the resolver's own behaviour (number-over-boolean precedence, explicit 0,
  *    clamping, malformed values) — the Rust unit tests around
- *    `parse_qpack_max_table_capacity` in crates/native/src/client.rs;
+ *    `parse_qpack_max_table_capacity` in crates/core/src/client.rs;
  *  - the option actually reaching the wire — the Chromium interop gate in
  *    tools/interop, which waits on the server's advertised-capacity line and
  *    drives a real browser QPACK encoder against it;
@@ -32,9 +32,9 @@ import { describe, expect, it } from "bun:test";
 import {
 	connect,
 	createServer,
+	E_INVALID_ARGUMENT,
 	type ServerSession,
 	WebTransportError,
-	E_INVALID_ARGUMENT,
 } from "../../../src/index.js";
 import { forEachWithTimeout, nextWithTimeout } from "../../helpers/harness.js";
 

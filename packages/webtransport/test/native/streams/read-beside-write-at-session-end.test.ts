@@ -34,24 +34,39 @@ if (!generated) throw new Error("failed to generate the test certificate");
 const cert = generated;
 afterAll(() => cert.cleanup());
 
-async function replyThenClose(session: PortableServerSession): Promise<void> {
+type Round = { pending: boolean; observed: boolean };
+async function replyThenClose(
+	session: PortableServerSession,
+	round: Round,
+): Promise<void> {
 	const accepted = await readWithTimeout(
 		session.incomingBidirectionalStreams.getReader(),
 		WAIT_MS,
 		"accept",
 	);
 	if (accepted.done) return;
-	await readWithTimeout(accepted.value.readable.getReader(), WAIT_MS, "go");
+	const go = await readWithTimeout(
+		accepted.value.readable.getReader(),
+		WAIT_MS,
+		"go",
+	);
+	round.observed =
+		round.pending &&
+		!go.done &&
+		go.value.byteLength > 0 &&
+		go.value.every((byte) => byte === 0);
 	const writer = accepted.value.writable.getWriter();
 	await writer.write(new Uint8Array(REPLY).fill(5));
 	await writer.close();
 	session.close({ code: 4000, reason: "done" });
 }
 
-async function startServer(backend: "native" | "wasm") {
+async function startServer(backend: "native" | "wasm", round: Round) {
+	const onSession = (session: PortableServerSession) =>
+		replyThenClose(session, round);
 	const tls = { certPem: cert.certPem, keyPem: cert.keyPem };
 	if (backend === "native") {
-		return createServer({ backend, port: 0, tls, onSession: replyThenClose });
+		return createServer({ backend, port: 0, tls, onSession });
 	}
 	const udp = await BunUdpTransport.bind("127.0.0.1", 0);
 	return createServer({
@@ -60,42 +75,62 @@ async function startServer(backend: "native" | "wasm") {
 		tls,
 		wasmModule: await loadWasmModule(),
 		wasmBind: async () => udp,
-		onSession: replyThenClose,
+		onSession,
 	});
 }
 
 type Outcome = { bytes: number; end: string; write: string };
 
-async function facadeRound(url: string): Promise<Outcome> {
+async function facadeRound(url: string, round: Round): Promise<Outcome> {
 	const wt = new WebTransport(url, { tls: { insecureSkipVerify: true } });
 	wt.closed.catch(() => {});
 	try {
 		await withTimeout(wt.ready, WAIT_MS, "ready");
 		const stream = await wt.createBidirectionalStream();
 		const writer = stream.writable.getWriter();
-		const write = writer.write(new Uint8Array(BLOCKED_WRITE)).then(
-			() => "resolved",
-			(e: { code?: string }) => e.code ?? "error",
-		);
+		round.pending = true;
+		round.observed = false;
+		const write = writer
+			.write(new Uint8Array(BLOCKED_WRITE))
+			.finally(() => {
+				round.pending = false;
+			})
+			.then(
+				() => "resolved",
+				(e: { code?: string }) => e.code ?? "error",
+			);
 		const reader = stream.readable.getReader();
 		let bytes = 0;
+		let intact = true;
 		let end = "clean";
 		try {
 			for (;;) {
 				const next = await readWithTimeout(reader, WAIT_MS, "reply");
 				if (next.done) break;
+				intact &&= next.value.every((byte) => byte === 5);
 				bytes += next.value.byteLength;
+				if (!next.value.byteLength || bytes > 100_000)
+					throw new Error("invalid reply size");
 			}
 		} catch (e) {
 			end = (e as { code?: string }).code ?? "error";
 		}
+		expect(round.observed, "server must see the write before replying").toBe(
+			true,
+		);
+		expect(intact, "reply must preserve every byte").toBe(true);
+		expect(bytes, "full 100000-byte reply required").toBe(100_000);
+		expect(
+			await withTimeout(wt.closed, WAIT_MS, "closed"),
+			"intentional close required after finish",
+		).toMatchObject({ closeCode: 4000, reason: "done" });
 		return { bytes, end, write: await withTimeout(write, WAIT_MS, "write") };
 	} finally {
 		wt.close();
 	}
 }
 
-async function nodeRound(url: string): Promise<Outcome> {
+async function nodeRound(url: string, round: Round): Promise<Outcome> {
 	const session = await withTimeout(
 		connect(url, { tls: { insecureSkipVerify: true } }),
 		WAIT_MS,
@@ -104,11 +139,16 @@ async function nodeRound(url: string): Promise<Outcome> {
 	try {
 		const stream = (await session.createBidirectionalStream()) as Duplex;
 		stream.on("error", () => {});
+		round.pending = true;
+		round.observed = false;
 		const write = new Promise<string>((resolve) =>
 			stream.write(new Uint8Array(BLOCKED_WRITE), (e) =>
 				resolve((e as { code?: string } | null)?.code ?? "resolved"),
 			),
 		);
+		void write.then(() => {
+			round.pending = false;
+		});
 		const done = new Promise<string>((resolve) => {
 			// The readable may emit FIN before the pending write errors the shared Duplex.
 			stream.once("close", () => resolve("closed without error"));
@@ -117,10 +157,21 @@ async function nodeRound(url: string): Promise<Outcome> {
 			);
 		});
 		let bytes = 0;
+		let intact = true;
 		stream.on("data", (chunk: Uint8Array) => {
+			intact &&= chunk.every((byte) => byte === 5);
 			bytes += chunk.byteLength;
 		});
 		const end = await withTimeout(done, WAIT_MS, "reply");
+		expect(round.observed, "server must see the write before replying").toBe(
+			true,
+		);
+		expect(intact, "reply must preserve every byte").toBe(true);
+		expect(bytes, "full 100000-byte reply required").toBe(100_000);
+		expect(
+			await withTimeout(session.closed, WAIT_MS, "closed"),
+			"intentional close required after finish",
+		).toMatchObject({ code: 4000, reason: "done" });
 		return { bytes, end, write: await withTimeout(write, WAIT_MS, "write") };
 	} finally {
 		session.close();
@@ -132,20 +183,24 @@ for (const backend of ["native", "wasm"] as const) {
 		`a native client read beside a blocked write, ${backend} server`,
 		() => {
 			it("reads the reply through on the W3C facade and a Node Duplex", async () => {
-				const server = await startServer(backend);
+				const round = { pending: false, observed: false };
+				const server = await startServer(backend, round);
+				let completed = 0;
 				const url = `https://127.0.0.1:${server.address.port}`;
 				try {
 					for (let i = 0; i < ROUNDS; i++) {
-						expect(await facadeRound(url)).toEqual({
+						expect(await facadeRound(url, round)).toEqual({
 							bytes: REPLY,
 							end: "clean",
 							write: "E_SESSION_CLOSED",
 						});
-						const node = await nodeRound(url);
+						const node = await nodeRound(url, round);
 						expect(node.bytes).toBe(REPLY);
 						expect(node.end).toBe("E_SESSION_CLOSED");
 						expect(node.write).toBe("E_SESSION_CLOSED");
+						completed++;
 					}
+					expect(completed, "all six rounds required").toBe(6);
 				} finally {
 					await withTimeout(server.close(), WAIT_MS, "server close");
 				}

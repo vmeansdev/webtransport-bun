@@ -51,11 +51,44 @@ pub(crate) fn shared_0rtt_client_ticket_count(server_name: &str) -> usize {
     shared_0rtt_ticket_store().client_ticket_count(&host)
 }
 
-pub(super) fn ticket_store_for_0rtt(share_process: bool) -> Arc<InMemoryTicketStore> {
-    if share_process {
-        shared_0rtt_ticket_store()
-    } else {
-        Arc::new(InMemoryTicketStore::new(256))
+/// Whether an endpoint offers or accepts 0-RTT, and whose ticket store backs it.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum ZeroRttMode {
+    #[default]
+    Off,
+    /// 0-RTT with a ticket store of the endpoint's own.
+    Private,
+    /// 0-RTT with the process-shared ticket store (loopback only).
+    SharedProcess,
+}
+
+/// Why `shareProcess0RttTicketStore` without `enable0Rtt` is refused: it only
+/// chooses where 0-RTT tickets live, so it would change nothing. The same text
+/// as the JavaScript facade's refusal.
+pub const SHARE_WITHOUT_0RTT: &str = "shareProcess0RttTicketStore requires enable0Rtt: true";
+
+impl ZeroRttMode {
+    /// The mode the JavaScript `enable0Rtt` and `shareProcess0RttTicketStore`
+    /// flags name, refusing the pair that would be a silent no-op.
+    pub fn from_flags(
+        enable_0rtt: bool,
+        share_process_ticket_store: bool,
+    ) -> Result<Self, &'static str> {
+        match (enable_0rtt, share_process_ticket_store) {
+            (false, false) => Ok(Self::Off),
+            (false, true) => Err(SHARE_WITHOUT_0RTT),
+            (true, false) => Ok(Self::Private),
+            (true, true) => Ok(Self::SharedProcess),
+        }
+    }
+}
+
+/// The ticket store `mode` uses, or `None` when 0-RTT is off.
+pub(super) fn ticket_store_for_0rtt(mode: ZeroRttMode) -> Option<Arc<InMemoryTicketStore>> {
+    match mode {
+        ZeroRttMode::Off => None,
+        ZeroRttMode::Private => Some(Arc::new(InMemoryTicketStore::new(256))),
+        ZeroRttMode::SharedProcess => Some(shared_0rtt_ticket_store()),
     }
 }
 
@@ -63,8 +96,8 @@ pub(super) fn ticket_store_for_0rtt(share_process: bool) -> Arc<InMemoryTicketSt
 /// endpoint offers 0-RTT from tickets a prior endpoint minted only with the
 /// same crypto config (rustls resumes only into a compatible config), so it is
 /// shared; the transport is each endpoint's own, built from its limits.
-pub(super) fn shared_0rtt_accept_any_client_crypto(
-) -> Result<Arc<quinn_proto::crypto::rustls::QuicClientConfig>, String> {
+pub(super) fn shared_0rtt_accept_any_client_crypto()
+-> Result<Arc<quinn_proto::crypto::rustls::QuicClientConfig>, String> {
     static CRYPTO: OnceLock<Arc<quinn_proto::crypto::rustls::QuicClientConfig>> = OnceLock::new();
     if let Some(crypto) = CRYPTO.get() {
         return Ok(Arc::clone(crypto));
@@ -73,7 +106,7 @@ pub(super) fn shared_0rtt_accept_any_client_crypto(
         Ok(crypto) => crypto,
         Err(error) => return Err(format!("E_INTERNAL: client crypto config: {error}")),
     };
-    configure_client_early_data(&mut crypto, true, shared_0rtt_ticket_store());
+    configure_client_early_data(&mut crypto, Some(shared_0rtt_ticket_store()));
     let qcc = match quinn_proto::crypto::rustls::QuicClientConfig::try_from(crypto) {
         Ok(qcc) => qcc,
         Err(error) => return Err(format!("E_INTERNAL: invalid QUIC client config: {error}")),
@@ -83,7 +116,13 @@ pub(super) fn shared_0rtt_accept_any_client_crypto(
 
 pub(super) fn parse_sni_entries(
     value: Option<&serde_json::Value>,
-) -> Result<Vec<(String, std::sync::Arc<rustls::sign::CertifiedKey>)>, String> {
+) -> Result<
+    Vec<(
+        crate::server_tls::SniName,
+        std::sync::Arc<rustls::sign::CertifiedKey>,
+    )>,
+    String,
+> {
     let entries = match value {
         None | Some(serde_json::Value::Null) => return Ok(Vec::new()),
         Some(serde_json::Value::Array(entries)) => entries,

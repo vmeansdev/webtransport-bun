@@ -1,12 +1,25 @@
 import { expect, jest, test } from "bun:test";
-import { cpSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import {
+	copyFileSync,
+	mkdirSync,
+	mkdtempSync,
+	rmSync,
+	symlinkSync,
+	unlinkSync,
+	writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { PassThrough } from "node:stream";
 import { fileURLToPath } from "node:url";
 import { connectWithNative } from "../../src/native/client/client-connect.js";
 import { ReadGroupPump } from "../../src/native/recv/read-group-pump.js";
 import { metricsToPrometheus } from "../../src/native/server/prometheus.js";
-import { disposeHandlesAfter } from "../../src/native/streams/session-streams.js";
+import { SessionStreams } from "../../src/native/streams/session-streams.js";
+import {
+	WT_ENDED_WITH_SESSION,
+	WT_SESSION_END,
+} from "../../src/native/streams/stream-common.js";
 import { WeakRefSet } from "../../src/native/streams/weak-ref-set.js";
 import { WasmClientLog } from "../../src/wasm/client/client-log.js";
 import { DatagramWaiters } from "../../src/wasm/manager/manager-datagram-waiters.js";
@@ -16,17 +29,29 @@ import {
 	WasmCertRotator,
 } from "../../src/wasm/server/wasm-cert.js";
 import { readWithTimeout, withTimeout } from "../helpers/harness.js";
+import { nativeFailure } from "../helpers/native-failure.js";
 
 test("missing and non-Error wasm artifacts preserve loader diagnostics and cause", async () => {
 	const root = mkdtempSync(join(tmpdir(), "wt-load-error-"));
+	const links: string[] = [];
+	const source = fileURLToPath(new URL("../../src", import.meta.url));
 	try {
 		for (const kind of ["missing", "primitive"]) {
 			const dir = join(root, kind);
-			cpSync(
-				fileURLToPath(new URL("../../src", import.meta.url)),
-				join(dir, "src"),
-				{ recursive: true },
-			);
+			// Keep the real entrypoint isolated so its relative wasm-dist import
+			// resolves inside this fixture. Share only its static dependencies.
+			const src = join(dir, "src");
+			mkdirSync(src, { recursive: true });
+			copyFileSync(join(source, "wasm.ts"), join(src, "wasm.ts"));
+			for (const name of ["shared", "wasm"]) {
+				const link = join(src, name);
+				symlinkSync(
+					join(source, name),
+					link,
+					process.platform === "win32" ? "junction" : "dir",
+				);
+				links.push(link);
+			}
 			if (kind === "primitive") {
 				const glue = join(dir, "wasm-dist", "node");
 				mkdirSync(glue, { recursive: true });
@@ -47,6 +72,7 @@ test("missing and non-Error wasm artifacts preserve loader diagnostics and cause
 			);
 		}
 	} finally {
+		for (const link of links) unlinkSync(link);
 		rmSync(root, { recursive: true, force: true });
 	}
 });
@@ -189,6 +215,7 @@ test("certificate generation requires callable wasm glue", () => {
 
 test("failed rotation reporter preserves original failure and schedules retry", () => {
 	jest.useFakeTimers();
+	jest.setSystemTime(new Date("2026-03-01T00:00:00Z"));
 	const original = console.error;
 	const seen: unknown[][] = [];
 	const cause = new Error("distribution");
@@ -217,7 +244,7 @@ test("failed rotation reporter preserves original failure and schedules retry", 
 				throw new Error("reporter");
 			},
 		);
-		jest.advanceTimersByTime(12 * 86400000);
+		jest.advanceTimersByTime(12 * 86400000 - 3600000);
 		expect(seen).toHaveLength(1);
 		expect(seen[0]?.[1]).toBe(cause);
 		jest.advanceTimersByTime(59_999);
@@ -247,38 +274,40 @@ test("a legacy histogram without cumulative samples keeps its total and supplies
 	]);
 });
 
-test("a disposal failure cannot suppress subsequent handles on resolve or reject", async () => {
-	for (const failed of [false, true]) {
-		const disposed: number[] = [];
-		const release = Promise.withResolvers<void>();
-		disposeHandlesAfter(release.promise, [
-			{
-				dispose() {
-					disposed.push(1);
-					throw Error("released");
-				},
-			},
-			{
-				dispose() {
-					disposed.push(2);
-				},
-			},
-		]);
-		expect(disposed).toEqual([]);
-		if (failed) release.reject(Error("closed"));
-		else release.resolve();
-		await Promise.resolve();
-		expect(disposed).toEqual([1, 2]);
-	}
+test("a disposal failure cannot suppress subsequent handles at a session's end", () => {
+	const disposed: number[] = [];
+	const streams = new SessionStreams();
+	const handles = [1, 2].map((id) => ({
+		dispose() {
+			disposed.push(id);
+			if (id === 1) throw Error("released");
+		},
+	}));
+	for (const handle of handles)
+		streams.track(
+			Object.assign(new PassThrough(), {
+				[WT_SESSION_END]() {},
+				[WT_ENDED_WITH_SESSION]: () => true,
+			}),
+			handle,
+		);
+	streams.end();
+	expect(disposed).toEqual([1, 2]);
 });
 
 test("strict and ordinary native handshake timeout names preserve the same code", async () => {
 	for (const strict of [true, false]) {
 		const pending = connectWithNative(
-			{ connect() {} } as never,
+			{
+				connect: (
+					_url: string,
+					_opts: string,
+					_closed: unknown,
+					cb: (err: Error) => void,
+				) => cb(nativeFailure("E_HANDSHAKE_TIMEOUT: connect timed out")),
+			} as never,
 			"https://127.0.0.1:1",
 			"{}",
-			1,
 			strict,
 		);
 		await expect(

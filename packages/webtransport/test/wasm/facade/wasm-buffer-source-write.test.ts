@@ -14,12 +14,12 @@ import {
 	type WasmSession,
 	type WasmTransportManager,
 } from "../../../src/wasm/api.js";
-import { BunUdpTransport } from "../../../src/wasm/transport/bun-udp.js";
+import { WasmWebTransport } from "../../../src/wasm/facade/wasm-webtransport.js";
 import {
 	toWasmServerSession,
 	type WasmServerSession,
 } from "../../../src/wasm/server/wasm-server-session.js";
-import { WasmWebTransport } from "../../../src/wasm/facade/wasm-webtransport.js";
+import { BunUdpTransport } from "../../../src/wasm/transport/bun-udp.js";
 import {
 	nextWithTimeout,
 	readWithTimeout,

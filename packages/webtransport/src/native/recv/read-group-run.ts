@@ -9,6 +9,7 @@ import {
 	type Sink,
 	settlePull,
 } from "./read-group-diag.js";
+import { isNativeFailure, type NativeFailure } from "../native-failure.js";
 
 export type ReadGroupPumpHooks = {
 	group: NativeReadGroup;
@@ -64,7 +65,7 @@ export async function runReadGroupPump(
 function dispatchEntry(
 	hooks: ReadGroupPumpHooks,
 	key: number,
-	value: number | Uint8Array | string | null,
+	value: number | Uint8Array | NativeFailure | null,
 ): void {
 	const sink = hooks.getSink(key);
 	if (!sink || !sink.controller) return;
@@ -72,8 +73,8 @@ function dispatchEntry(
 		hooks.onReleased(key);
 		return;
 	}
-	if (typeof value === "string") {
-		hooks.onFail(key, new Error(value));
+	if (isNativeFailure(value)) {
+		hooks.onFail(key, value);
 		return;
 	}
 	if (value === null) {
@@ -96,7 +97,7 @@ function dispatchEntry(
 
 /**
  * Start one stream's native feeder with the first pull's demand (one read).
- * A feeder that cannot start, or ends with an error code, fails the stream.
+ * A feeder that cannot start, or ends with a failure, fails the stream.
  */
 export function launchFeeder(opts: {
 	group: NativeReadGroup;
@@ -114,7 +115,7 @@ export function launchFeeder(opts: {
 		return;
 	}
 	feeding.add(key);
-	let fed: Promise<string | null | undefined>;
+	let fed: Promise<NativeFailure | null | undefined>;
 	try {
 		// The batch knob carries: 0 (off) makes the feeder loop `read()`, a
 		// budget makes it loop `readBatch(budget)`, the same chunks the direct
@@ -128,9 +129,9 @@ export function launchFeeder(opts: {
 		return;
 	}
 	fed.then(
-		(code) => {
+		(failure) => {
 			feeding.delete(key);
-			if (typeof code === "string") fail(new Error(code));
+			if (failure) fail(failure);
 		},
 		(err: unknown) => {
 			feeding.delete(key);

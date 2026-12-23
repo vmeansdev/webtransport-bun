@@ -4,6 +4,7 @@
  * results (rig: test/helpers/engine-parity-rig.ts).
  */
 import { describe, expect, test } from "bun:test";
+import { WebTransportError } from "../../src/index.js";
 import {
 	type BudgetRig,
 	type ByobReader,
@@ -25,6 +26,17 @@ import {
 } from "../helpers/harness.js";
 import { wasmAvailable } from "../helpers/wasm-availability.js";
 
+function quietDeadline(ms: number) {
+	return (error: unknown) => {
+		if (
+			error instanceof Error &&
+			error.message === `timeout after ${ms}ms: datagram`
+		)
+			return null;
+		throw error;
+	};
+}
+
 /**
  * A server with `maxDatagramSize: 500` and a client that allows 1200: the
  * client sends 500-, 501- and 900-byte datagrams. What the server delivers
@@ -36,14 +48,22 @@ async function inboundOversizeDatagrams(engine: Engine) {
 		const incoming = rig.session.incomingDatagrams()[Symbol.asyncIterator]();
 		const writer = rig.client.datagrams.writable.getWriter();
 		const delivered: number[] = [];
-		for (const size of [500, 501, 900]) {
-			await writer.write(new Uint8Array(size));
-		}
-		for (;;) {
-			const next = await nextWithTimeout(incoming, 400, "datagram").catch(
-				() => null,
+		const offered = [500, 501, 900];
+		expect(offered, "one byte beyond size limit").toEqual([500, 501, 900]);
+		for (const size of offered) {
+			await withTimeout(
+				writer.write(new Uint8Array(size)),
+				WAIT_MS,
+				"oversize test write",
 			);
-			if (!next || next.done) break;
+		}
+		writer.releaseLock();
+		while (delivered.length < 4) {
+			const next = await nextWithTimeout(incoming, 400, "datagram").catch(
+				quietDeadline(400),
+			);
+			if (!next) break;
+			if (next.done) throw new Error("unexpected datagram EOF");
 			delivered.push(next.value.byteLength);
 		}
 		return { delivered, drops: rig.drops() };
@@ -66,9 +86,11 @@ async function concurrentDatagramReads(
 		const client = await rig.wrapSession({ datagramsReadableType: "bytes" });
 		const session = await rig.session();
 		const readable = client.datagrams.readable as ReadableStream<Uint8Array>;
+		let byob = false;
 		const read: () => Promise<{ done: boolean; value?: Uint8Array }> =
 			mode === "byob"
 				? (() => {
+						byob = true;
 						const r = (
 							readable as unknown as {
 								getReader(o: { mode: "byob" }): ByobReader;
@@ -88,10 +110,15 @@ async function concurrentDatagramReads(
 						const r = readable.getReader();
 						return () => readWithTimeout(r, WAIT_MS, "read");
 					})();
+		expect(byob, "exercise BYOB reader").toBe(mode === "byob");
 		const reads = Array.from({ length: count }, () => read());
 		const results: unknown[] = [];
 		for (let i = 0; i < count; i++) {
-			await session.sendDatagram(Uint8Array.of(i + 1));
+			await withTimeout(
+				session.sendDatagram(Uint8Array.of(i + 1)),
+				WAIT_MS,
+				"concurrent read datagram",
+			);
 			results.push(
 				await outcome(async () => {
 					const r = await withTimeout(
@@ -99,6 +126,7 @@ async function concurrentDatagramReads(
 						2000,
 						`datagram read ${i + 1}`,
 					);
+					expect(r).toHaveProperty("done", false);
 					return Array.from(r.value ?? []);
 				}),
 			);
@@ -137,7 +165,10 @@ async function pendingDatagramReadAtSessionEnd(
 					)
 				: readWithTimeout(readable.getReader(), WAIT_MS, "pending read");
 		// Let the read reach the source and park there before the close.
-		await sleep(100);
+		expect(
+			await settledWithin(pending, 100),
+			"read must be pending before closing",
+		).toBe("pending");
 		if (closer === "client") client.close();
 		else session.close();
 		const r = await outcome(() => pending);
@@ -163,19 +194,33 @@ async function clientDatagramDrops(engine: Engine) {
 		const session = await rig.session();
 		const SENT = 30;
 		for (let i = 0; i < SENT; i++) {
-			await session.sendDatagram(new Uint8Array(1000).fill(i));
+			await withTimeout(
+				session.sendDatagram(new Uint8Array(1000).fill(i)),
+				WAIT_MS,
+				"paced send",
+			);
 			await sleep(5);
 		}
 		await sleep(300);
 		const reader = client.datagrams.readable.getReader();
+		const observed = new Set<number>();
 		let delivered = 0;
-		for (;;) {
+		while (delivered <= SENT) {
 			const next = await readWithTimeout(reader, 300, "datagram").catch(
-				() => null,
+				quietDeadline(300),
 			);
-			if (!next || next.done) break;
+			if (!next) break;
+			if (next.done) throw new Error("early datagram close");
+			const tag = next.value[0]!;
+			expect(tag).toBeLessThan(SENT);
+			expect(next.value).toEqual(new Uint8Array(1000).fill(tag));
+			observed.add(tag);
 			delivered++;
 		}
+		expect(
+			observed.size,
+			"delivered datagrams have unique sequence numbers",
+		).toBe(delivered);
 		reader.releaseLock();
 		const stats = await withTimeout<{
 			datagrams?: { droppedIncoming?: number };
@@ -200,9 +245,14 @@ const SHORT_BACKPRESSURE_MS = 300;
 /** How a send ended and whether it took about `expectedMs` or returned at once. */
 async function timedSend(send: () => Promise<void>, expectedMs = 0) {
 	const start = performance.now();
+	let failure: unknown;
 	const result = await outcome(() =>
-		withTimeout(send(), WAIT_MS, "datagram send"),
+		withTimeout(send(), WAIT_MS, "datagram send").catch((error) => {
+			failure = error;
+			throw error;
+		}),
 	);
+	if ("error" in result) expect(failure).toBeInstanceOf(WebTransportError);
 	const elapsed = performance.now() - start;
 	const timing =
 		elapsed < 100
@@ -257,9 +307,9 @@ async function fillServerBudget(rig: BudgetRig) {
  */
 async function fillServerBudgetFully(rig: BudgetRig) {
 	const writer = rig.client.datagrams.writable.getWriter();
-	for (let i = 0; i < 2; i += 1) {
+	for (let i = 0; i < 2; i++) {
 		await withTimeout(
-			writer.write(new Uint8Array(1050).fill(1)),
+			writer.write(new Uint8Array(1050).fill(i + 1)),
 			WAIT_MS,
 			"client datagram write",
 		);
@@ -302,9 +352,22 @@ function datagramBudgetCases(): ParityCase[] {
 						[Symbol.asyncIterator]();
 					const read = await outcome(async () => {
 						const next = await nextWithTimeout(iterator, WAIT_MS, "read");
+						expect(next.value, "entire budget filler delivered").toEqual(
+							new Uint8Array(1050).fill(1),
+						);
 						return next.value?.[0];
 					});
 					const sent = await outcome(() => withTimeout(send, WAIT_MS, "send"));
+					const peer = rig.client.datagrams.readable.getReader();
+					const packet = await readWithTimeout(
+						peer,
+						WAIT_MS,
+						"unblocked datagram",
+					);
+					expect(packet.value, "unblocked datagram reaches client").toEqual(
+						new Uint8Array(1200),
+					);
+					peer.releaseLock();
 					return {
 						whileFull,
 						read,
@@ -378,6 +441,10 @@ function datagramBudgetCases(): ParityCase[] {
 						await sleep(50);
 						const secondSend = rig.session.sendDatagram(new Uint8Array(50));
 						secondSend.catch(() => {});
+						expect(
+							await settledWithin(secondSend, 30),
+							"small follower cannot overtake head",
+						).toBe("pending");
 						const first = await firstSend;
 						const second = await outcome(() =>
 							withTimeout(secondSend, WAIT_MS, "second send"),
@@ -443,6 +510,10 @@ function datagramBudgetCases(): ParityCase[] {
 					const afterRelease = await timedSend(() =>
 						rig.session.sendDatagram(new Uint8Array(1200)),
 					);
+					expect(
+						counterDelta(rig, before),
+						"recovered send cannot add a wait",
+					).toEqual({ wait: 1, timeout: 0 });
 					return { first, second, counters, firstAfterRead, afterRelease };
 				});
 			},
@@ -458,6 +529,7 @@ function datagramBudgetCases(): ParityCase[] {
 						await fillServerBudget(rig);
 						const payload = new Uint8Array(1200);
 						let refused = 0;
+						let closed = 0;
 						let otherOutcomes = 0;
 						const sends = Array.from({ length: 20_000 }, () =>
 							rig.session.sendDatagram(payload).then(
@@ -465,7 +537,16 @@ function datagramBudgetCases(): ParityCase[] {
 									otherOutcomes += 1;
 								},
 								(error: { code?: string }) => {
-									if (error?.code === "E_QUEUE_FULL") refused += 1;
+									if (
+										error instanceof WebTransportError &&
+										error.code === "E_QUEUE_FULL"
+									)
+										refused += 1;
+									else if (
+										error instanceof WebTransportError &&
+										error.code === "E_SESSION_CLOSED"
+									)
+										closed++;
 									else otherOutcomes += 1;
 								},
 							),
@@ -479,6 +560,11 @@ function datagramBudgetCases(): ParityCase[] {
 						const result = { waiting, refused, otherOutcomes };
 						rig.session.close({ code: 1 });
 						await withTimeout(Promise.all(sends), WAIT_MS, "parked sends");
+						expect({ closed, refused, otherOutcomes }).toEqual({
+							closed: 1,
+							refused: 19999,
+							otherOutcomes: 0,
+						});
 						return result;
 					},
 				);
@@ -496,12 +582,36 @@ function datagramBudgetCases(): ParityCase[] {
 			async run(engine) {
 				return withBudgetRig(
 					engine,
-					{ ...TINY_BUDGET, backpressureTimeoutMs: SHORT_BACKPRESSURE_MS },
+					{
+						maxDatagramSize: 500,
+						maxQueuedBytesPerSession: 8192,
+						maxQueuedBytesPerStream: 8192,
+						backpressureTimeoutMs: SHORT_BACKPRESSURE_MS,
+					},
 					async (rig) => {
 						const before = rig.counters();
 						const send = await timedSend(() =>
 							rig.session.sendDatagram(new Uint8Array(5000)),
 						);
+						const atBoundary = await timedSend(() =>
+							rig.session.sendDatagram(new Uint8Array(500)),
+						);
+						expect(
+							atBoundary,
+							"legal server boundary must fit independently of queue cap",
+						).toEqual({ result: { ok: "undefined" }, timing: "immediate" });
+						const aboveBoundary = await timedSend(() =>
+							rig.session.sendDatagram(new Uint8Array(501)),
+						);
+						expect(
+							aboveBoundary,
+							"one byte over server maximum must fail",
+						).toEqual({
+							result: {
+								error: { code: "E_QUEUE_FULL", message: "E_QUEUE_FULL" },
+							},
+							timing: "immediate",
+						});
 						return { send, counters: counterDelta(rig, before) };
 					},
 				);
@@ -528,7 +638,7 @@ function datagramBudgetCases(): ParityCase[] {
 							const before = rig.counters();
 							const pending = rig.session.sendDatagram(new Uint8Array(1200));
 							pending.catch(() => {});
-							await sleep(100);
+							expect(await settledWithin(pending, 100)).toBe("pending");
 							if (closer === "server") rig.session.close({ code: 1 });
 							else rig.client.close();
 							const send = await timedSend(() => pending);
@@ -570,18 +680,51 @@ function datagramBudgetCases(): ParityCase[] {
 								),
 							),
 						);
-						return { sends, counters: counterDelta(rig, before) };
+						const counters = counterDelta(rig, before);
+						// Launch a separate staggered pair while the input queue remains full.
+						// A follower given the head deadline would expire roughly 150 ms early.
+						const afterWave = rig.counters();
+						const head = timedSend(
+							() => rig.session.sendDatagram(new Uint8Array(200)),
+							SHORT_BACKPRESSURE_MS,
+						);
+						expect(
+							await settledWithin(head, 150),
+							"head must survive stagger interval",
+						).toBe("pending");
+						const tail = timedSend(
+							() => rig.session.sendDatagram(new Uint8Array(200)),
+							SHORT_BACKPRESSURE_MS,
+						);
+						const expired = await head;
+						expect(expired).toEqual({
+							result: {
+								error: {
+									code: "E_BACKPRESSURE_TIMEOUT",
+									message: "E_BACKPRESSURE_TIMEOUT",
+								},
+							},
+							timing: "after the timeout",
+						});
+						expect(
+							await settledWithin(tail, 20),
+							"later send keeps its own deadline",
+						).toBe("pending");
+						expect(await tail).toEqual(expired);
+						expect(counterDelta(rig, afterWave)).toEqual({
+							wait: 2,
+							timeout: 2,
+						});
+						return { sends, counters };
 					},
 				);
 			},
 		},
 		{
 			name: "concurrent server sendDatagrams on a full budget all send once the application reads",
-			// Each failed attempt counts, and on native two sends retrying at
-			// once can briefly crowd each other out, so only the floor is fixed.
 			expected: {
 				sends: Array(5).fill({ ok: "undefined" }),
-				counters: { waitsAtLeastOnePerSend: true, timeout: 0 },
+				counters: { wait: 5, timeout: 0 },
 			},
 			async run(engine) {
 				return withBudgetRig(engine, FULLY_FILLABLE_BUDGET, async (rig) => {
@@ -591,7 +734,9 @@ function datagramBudgetCases(): ParityCase[] {
 						rig.session.sendDatagram(new Uint8Array(200)),
 					);
 					for (const p of pending) p.catch(() => {});
-					await sleep(100);
+					expect(await settledWithin(Promise.race(pending), 100)).toBe(
+						"pending",
+					);
 					const iterator = rig.session
 						.incomingDatagrams()
 						[Symbol.asyncIterator]();
@@ -600,9 +745,10 @@ function datagramBudgetCases(): ParityCase[] {
 						pending.map((p) => outcome(() => withTimeout(p, WAIT_MS, "send"))),
 					);
 					const { wait, timeout } = counterDelta(rig, before);
+					expect(wait, "each waiting call counts exactly once").toBe(5);
 					return {
 						sends,
-						counters: { waitsAtLeastOnePerSend: wait >= 5, timeout },
+						counters: { wait, timeout },
 					};
 				});
 			},
@@ -618,8 +764,9 @@ function datagramBudgetCases(): ParityCase[] {
 						[Symbol.asyncIterator]();
 					const lengths: (number | string)[] = [];
 					for (let i = 0; i < 2; i += 1) {
-						const next = await nextWithTimeout(iterator, 1000, "read").catch(
-							() => null,
+						const next = await nextWithTimeout(iterator, 1000, "read");
+						expect(next.value, "independent unread payloads").toEqual(
+							new Uint8Array(1050).fill(i + 1),
 						);
 						lengths.push(next && !next.done ? next.value.byteLength : "none");
 					}
@@ -644,9 +791,25 @@ function datagramBudgetCases(): ParityCase[] {
 								waitUntilAvailable?: boolean;
 							}): Promise<unknown>;
 						};
-						const held = await session.createBidirectionalStream();
+						const held = await withTimeout(
+							session.createBidirectionalStream(),
+							WAIT_MS,
+							"hold stream",
+						);
+						if (!held || typeof held !== "object")
+							throw new Error("invalid slot owner");
+						const owner = new WeakSet([held]);
 						const code = async (open: () => Promise<unknown>) => {
-							const result = await outcome(open);
+							let failure: unknown;
+							const result = await outcome(() =>
+								withTimeout(open(), WAIT_MS, "open capped stream").catch(
+									(error) => {
+										failure = error;
+										throw error;
+									},
+								),
+							);
+							expect(failure).toBeInstanceOf(WebTransportError);
 							return "error" in result
 								? { error: { code: result.error.code } }
 								: result;
@@ -654,15 +817,21 @@ function datagramBudgetCases(): ParityCase[] {
 						const before = rig.limitExceeded();
 						const plain = await code(() => session.createBidirectionalStream());
 						const afterPlain = rig.limitExceeded();
-						const waited = await code(() =>
+						const waiting = code(() =>
 							session.createBidirectionalStream({ waitUntilAvailable: true }),
 						);
+						expect(
+							await settledWithin(waiting, 50),
+							"stream refusal must wait for available credit",
+						).toBe("pending");
+						const waited = await waiting;
 						const counted = {
 							plain: afterPlain - before,
 							waited: rig.limitExceeded() - afterPlain,
 						};
 						// Still referenced: a collected native stream gives its slot back.
 						expect(held).toBeDefined();
+						expect(owner.has(held), "same live stream owner").toBe(true);
 						return { plain, waited, counted };
 					},
 				);
@@ -685,6 +854,7 @@ function datagramBudgetCases(): ParityCase[] {
 					async (rig) => {
 						await fillServerBudgetFully(rig);
 						const sent: number[] = [];
+						const reasons: unknown[] = [];
 						const refused: { tag: number; code?: string }[] = [];
 						const sends = [1, 2, 3, 4, 5].map((tag) =>
 							rig.session.sendDatagram(new Uint8Array(500).fill(tag)).then(
@@ -692,6 +862,7 @@ function datagramBudgetCases(): ParityCase[] {
 									sent.push(tag);
 								},
 								(error: { code?: string }) => {
+									reasons.push(error);
 									refused.push({ tag, code: error?.code });
 								},
 							),
@@ -702,6 +873,9 @@ function datagramBudgetCases(): ParityCase[] {
 							WAIT_MS,
 							5,
 							"waiting-byte refusal",
+						);
+						expect(reasons[0], "typed waiting-byte refusal").toBeInstanceOf(
+							WebTransportError,
 						);
 						expect(refused).toStrictEqual([{ tag: 5, code: "E_QUEUE_FULL" }]);
 						expect(sent).toStrictEqual([]);
@@ -721,6 +895,9 @@ function datagramBudgetCases(): ParityCase[] {
 								"client datagram",
 							);
 							if (done) break;
+							expect(value, "complete parked payload").toEqual(
+								new Uint8Array(500).fill(i + 1),
+							);
 							received.push(value[0] as number);
 						}
 						reader.releaseLock();
@@ -744,9 +921,23 @@ function datagramBudgetCases(): ParityCase[] {
 					{},
 					async (rig) => {
 						const writer = rig.client.datagrams.writable.getWriter();
+						const closed = writer.closed.then(
+							() => null,
+							(error) => error,
+						);
 						const write = await timedSend(() =>
 							writer.write(new Uint8Array(NEVER_FITS)),
 						);
+						const rejection = await withTimeout(
+							closed,
+							WAIT_MS,
+							"over-budget writer closed",
+						);
+						expect(
+							rejection,
+							"client writer errors on refused datagram",
+						).toBeInstanceOf(WebTransportError);
+						expect(rejection).toMatchObject({ code: "E_QUEUE_FULL" });
 						writer.releaseLock();
 						return { write };
 					},
@@ -768,14 +959,41 @@ const cases: ParityCase[] = [
 			return withRig(engine, {}, async (rig) => {
 				const client = await rig.open();
 				const session = await rig.session();
+				let rootError: unknown;
 				const serverSend = await outcome(() =>
-					session.sendDatagram(new Uint8Array(5000)),
+					withTimeout(
+						session.sendDatagram(new Uint8Array(5000)),
+						WAIT_MS,
+						"root oversize",
+					).catch((error) => {
+						rootError = error;
+						throw error;
+					}),
 				);
+				expect(rootError).toBeInstanceOf(WebTransportError);
 				const writer = client.datagrams.writable.getWriter();
 				// W3C: an oversize write is discarded and resolves.
-				const facadeWrite = await outcome(() =>
-					writer.write(new Uint8Array(5000)),
+				const bytes = new Uint8Array(5000);
+				expect(bytes.length, "oversize facade input").toBeGreaterThan(
+					client.datagrams.maxDatagramSize,
 				);
+				const facadeWrite = await outcome(() => writer.write(bytes));
+				const incoming = session.incomingDatagrams()[Symbol.asyncIterator]();
+				await withTimeout(
+					writer.write(Uint8Array.of(17, 25)),
+					WAIT_MS,
+					"post-discard marker",
+				);
+				const marker = await nextWithTimeout(
+					incoming,
+					WAIT_MS,
+					"post-discard marker",
+				);
+				expect(
+					marker.value,
+					"oversize facade write discarded before marker",
+				).toEqual(Uint8Array.of(17, 25));
+				expect(session.metricsSnapshot().datagramsIn).toBe(1);
 				writer.releaseLock();
 				return { serverSend, facadeWrite };
 			});
@@ -815,8 +1033,17 @@ const cases: ParityCase[] = [
 describe.skipIf(!wasmAvailable)("engine parity (native vs wasm)", () => {
 	for (const c of cases) {
 		test(c.name, async () => {
-			const native = await c.run("native");
-			const wasm = await c.run("wasm");
+			const exercised: Engine[] = [];
+			const run = (engine: Engine) => {
+				exercised.push(engine);
+				return c.run(engine);
+			};
+			const native = await run("native");
+			const wasm = await run("wasm");
+			expect(exercised, "exercise both implementations").toEqual([
+				"native",
+				"wasm",
+			]);
 			expect(wasm).toStrictEqual(native);
 			expect(c).toHaveProperty("expected");
 			expect(native).toStrictEqual(c.expected);

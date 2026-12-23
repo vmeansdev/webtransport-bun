@@ -1,6 +1,6 @@
 {
   "expiresOn": "2027-01-12",
-  "napiCargoLockSha256": "266eefb7567c84036ff680788e53cdf2919cc0f1d5f3a12c2540774e802501d6",
+  "napiCargoLockSha256": "cb848297ae6899ab364775acabdd6798ad4aaee50e3beedeb4e3deb01933943c",
   "findings": [
     {
       "alert": 49,
@@ -13,134 +13,92 @@
         24
       ],
       "score": "7.5",
-      "sourceSha256": "836519d736d968b13f7a7e636d96fecc3cf5a774a72dad5d591bf4d92bf3f3bf",
+      "sourceSha256": "d77f4a3def61fbdf55ad9cd343d8924bc07c91e0b7c3d49c1cbdb83cfb072f4d",
       "flowsSha256": "77e9f01f29eb09d99173ef75c486b8fa9d3899ae02029e3cbaa42204335239a4"
-    },
-    {
-      "alert": 63,
-      "rule": "rust/cleartext-logging",
-      "path": "crates/native/src/runtime_events.rs",
-      "region": [
-        106,
-        13,
-        112,
-        37
-      ],
-      "score": "7.5",
-      "sourceSha256": "acf0d464dac4fbfbb25eec23382fe15e70657d0989449fe2e3e287fea486d696",
-      "flowsSha256": "8b46fdd131cead7e8c06ad5fe4fa46e5e3e694f8136396988f46d14eee189f89"
     },
     {
       "alert": 64,
       "rule": "rust/access-invalid-pointer",
       "path": "crates/native/src/client/session_handle.rs",
       "region": [
-        18,
+        19,
         12,
-        18,
+        19,
         31
       ],
       "score": "7.5",
-      "sourceSha256": "e38cf4b7cd0874757b01db28ca93615e949618857b02786186db65d7b0166f98",
-      "flowsSha256": "cb202e49b7826bbfd00c721c42956bec77a9c4d8a18ff13a1568f5cd9def042f"
+      "sourceSha256": "3dec3e6f34a1308a4901fa672cb04efd62e842790fcb6c32d181b13af71a347f",
+      "flowsSha256": "9323cef87c86eeb8dd84cf7a99d4e59faedc0ece6c6edb8222ad03123cf3ef68"
     },
     {
       "alert": 65,
       "rule": "rust/access-invalid-pointer",
-      "path": "crates/native/src/client_stream/bidi_handle.rs",
+      "path": "crates/core/src/client_stream/bidi_handle.rs",
       "region": [
-        15,
+        77,
         12,
-        15,
+        77,
         34
       ],
       "score": "7.5",
-      "sourceSha256": "871b3c0eca6ce13d378d4aebd1612d5f4effdf1a194e1e7a4eea476ae4a4dd49",
-      "flowsSha256": "13874f490ba6eefaef1ee0f97764dd43d7afe37d6680b65ad40ac999dd7b230a"
+      "sourceSha256": "56b79e6d800ba2485a05b536c0e0937133e357fc686078371b36a699e9210bf0",
+      "flowsSha256": "f5245c084c907b5f0110f969429d2de4d1f5abfd83f5c3ef8d7dc890515b2939"
     },
     {
       "alert": 66,
       "rule": "rust/access-invalid-pointer",
-      "path": "crates/native/src/client_stream/uni_recv_handle.rs",
+      "path": "crates/core/src/client_stream/uni_recv_handle.rs",
       "region": [
-        15,
+        52,
         12,
-        15,
+        52,
         31
       ],
       "score": "7.5",
-      "sourceSha256": "9fed5c3e52b693a5e5da642e6a98e7be09b0a62fbbf2b470b85f3ff1d644b98a",
-      "flowsSha256": "11ff74dfc0c201d1f562806be9624cc843bfb51fe6bbe1c20156e7afaf652809"
+      "sourceSha256": "724e78801117507e3c9e0ec066fc88460820bb03fd01792ae2db32adb6e003bf",
+      "flowsSha256": "aee110ff9f60499fdeafaf0a40846acf4bfca6d40a71a457f4842a3982b10a30"
     },
     {
       "alert": 67,
       "rule": "rust/access-invalid-pointer",
-      "path": "crates/native/src/client_stream/uni_send_handle.rs",
+      "path": "crates/core/src/client_stream/uni_send_handle.rs",
       "region": [
-        13,
+        32,
         12,
-        13,
+        32,
         31
       ],
       "score": "7.5",
-      "sourceSha256": "c0b8a673d43bea4e72bd8e218f50cd28c39c2c0b4ffb4e8e62d6e90406afd50a",
-      "flowsSha256": "fd3b35796d387746bcaf16d2774db0c045b6e0c07fa9c5f37badadbd2db47956"
+      "sourceSha256": "d2db5aa4df048956583514fb5879e6a5de5f213fe04171614155f3a57e11647f",
+      "flowsSha256": "51761d26ac7471e9a9c9cc0a37c8f8f3ac26f17e739c05ac33ad4384c6dd4bcc"
     },
     {
       "alert": 68,
       "rule": "rust/access-invalid-pointer",
       "path": "crates/native/src/read_group/napi_handle.rs",
       "region": [
-        67,
+        101,
         12,
-        67,
+        101,
         27
       ],
       "score": "7.5",
-      "sourceSha256": "23cf9b4583fbb09cf592c91bfcadb67d9884e680ade6122d85d03778777f0748",
-      "flowsSha256": "81933af85b6328bae0315740e01fe5fefe7427f3e9da55ab4eea2db2013e235e"
+      "sourceSha256": "a9cfb8943f008258db829a08aec613bd3bf6bd2e8fba8140db3530f3f3bfca00",
+      "flowsSha256": "484a00390adb76162935502cf84a6c167c0f7b06dfc0f8b12d48a6d5b7b35df3"
     },
     {
       "alert": 69,
       "rule": "rust/access-invalid-pointer",
       "path": "crates/native/src/session_napi.rs",
       "region": [
-        22,
+        23,
         12,
-        22,
+        23,
         25
       ],
       "score": "7.5",
-      "sourceSha256": "9a3e9c19e8255dee1d5ed099f4b721998a4c1c8b59aea42a230168442a6496be",
-      "flowsSha256": "04e060af27eb2427b41154294423ce938e72a7e72c7a625d710acd58c8c744fe"
-    },
-    {
-      "alert": 70,
-      "rule": "rust/cleartext-logging",
-      "path": "vendor/quinn-proto-fork/src/connection/mtud.rs",
-      "region": [
-        27,
-        13,
-        27,
-        70
-      ],
-      "score": "7.5",
-      "sourceSha256": "3a2917c053a6ec79e277a2fc895cf20ba8cde2b1fe8b3b8b1c96584062acf782",
-      "flowsSha256": "c22c7ce18ed16fb239d55a1a4ac731a61c6034039af516372464941d80fe2200"
-    },
-    {
-      "alert": 71,
-      "rule": "rust/cleartext-logging",
-      "path": "vendor/quinn-proto-fork/src/packet.rs",
-      "region": [
-        497,
-        13,
-        498,
-        53
-      ],
-      "score": "7.5",
-      "sourceSha256": "b73d99c36983c4c0cb47e6cc38ba7f723e2f924e397aedd63bf9b8e4cf6a57a9",
-      "flowsSha256": "02ab80303e07f1d71e24503eabaf9d51c146af775c65fd239f629c2f2a5a2e27"
+      "sourceSha256": "52ff089881f7617657db19adbead67afa77cefc3b77ce0f6f212467771643810",
+      "flowsSha256": "82e2c4e720c89b9445d3a4e2e4997ad3c68a18aa2c324bfdbf23c0919452fada"
     }
   ]
 }

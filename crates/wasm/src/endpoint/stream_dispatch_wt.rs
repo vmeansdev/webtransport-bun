@@ -37,7 +37,6 @@ impl WtEndpoint {
         &mut self,
         h: ConnectionHandle,
         id: StreamId,
-        known_session_ids: &HashSet<u64>,
         multi_session_peer: bool,
         finished: bool,
         now: Instant,
@@ -45,12 +44,24 @@ impl WtEndpoint {
         let Some(s) = self.sessions.get_mut(&h) else {
             return InStreamRoute::None;
         };
+        // Only a stream whose session id is still unread decodes it, and the
+        // decoded id is checked against the live sessions before the stream
+        // is borrowed mutably, so the lookup allocates nothing.
+        let decoded = s
+            .in_streams
+            .get(&id)
+            .filter(|st| st.wt_session_id().is_none())
+            .and_then(|st| crate::varint::decode(&st.buf));
+        let known = decoded.is_some_and(|(sid, _)| {
+            s.live_connect_streams()
+                .any(|connect| u64::from(connect) == sid)
+        });
         let Some(st) = s.in_streams.get_mut(&id) else {
             return InStreamRoute::None;
         };
-        if !st.sid_read {
-            if let Some((sid, n)) = crate::varint::decode(&st.buf) {
-                if !known_session_ids.contains(&sid) {
+        if st.wt_session_id().is_none() {
+            if let Some((sid, n)) = decoded {
+                if !known {
                     st.buf.clear();
                     return InStreamRoute::RejectWt {
                         error: "E_SESSION_CLOSED: unknown WebTransport session id".into(),
@@ -58,12 +69,11 @@ impl WtEndpoint {
                         code: VarInt::from_u32(crate::wt_error::WT_BUFFERED_STREAM_REJECTED),
                     };
                 }
-                st.sid_read = true;
-                st.wt_session_id = Some(sid);
-                st.buf.drain(..n);
+                st.set_wt_session(sid);
+                st.buf.consume(n);
                 let record = s.recv_flow.iter_mut().find(|(k, _)| u64::from(**k) == sid);
                 if let Some((&session, rec)) = record {
-                    let within = rec.flow.note_peer_opened(st.is_bidi);
+                    let within = rec.flow.note_peer_opened(st.stream_kind());
                     if !within && (multi_session_peer || rec.peer_sent_capsule) {
                         st.buf.clear();
                         return InStreamRoute::FlowViolation {
@@ -76,15 +86,15 @@ impl WtEndpoint {
                 return InStreamRoute::None;
             }
         }
-        if !st.sid_read {
+        let Some(session_id) = st.wt_session_id() else {
             return InStreamRoute::None;
-        }
+        };
         let mut opened: Option<(u32, u64, u32, bool)> = None;
-        if st.handle.is_none() {
+        if st.handle().is_none() {
             let handle = self.next_stream;
-            let session_id = st.wt_session_id.unwrap_or(0);
+            let stream_kind = st.stream_kind();
             if i32::try_from(handle).is_err() {
-                release_recv_credit(&mut s.recv_flow, session_id, st.is_bidi);
+                release_recv_credit(&mut s.recv_flow, session_id, stream_kind);
                 st.buf.clear();
                 return InStreamRoute::RejectWt {
                     error: "E_LIMIT_EXCEEDED: stream handle space exhausted".into(),
@@ -95,24 +105,18 @@ impl WtEndpoint {
             let Some(&conn_id) = self.handle_to_id.get(&h) else {
                 return InStreamRoute::None;
             };
-            let stream_kind = if st.is_bidi {
-                StreamKind::Bidi
-            } else {
-                StreamKind::Uni
-            };
-            if self.is_server {
-                if let Err(err) =
+            if self.is_server
+                && let Err(err) =
                     self.rate_limiter
                         .check_connection(now, conn_id, RateLimitDimension::StreamOpen)
-                {
-                    release_recv_credit(&mut s.recv_flow, session_id, st.is_bidi);
-                    st.buf.clear();
-                    return InStreamRoute::RejectWt {
-                        error: err.into(),
-                        bidi: st.is_bidi,
-                        code: remap_wt_app_error(0),
-                    };
-                }
+            {
+                release_recv_credit(&mut s.recv_flow, session_id, stream_kind);
+                st.buf.clear();
+                return InStreamRoute::RejectWt {
+                    error: err.message().into(),
+                    bidi: st.is_bidi,
+                    code: remap_wt_app_error(0),
+                };
             }
             let reservation = match self
                 .governor
@@ -120,7 +124,7 @@ impl WtEndpoint {
             {
                 Ok(reservation) => reservation,
                 Err(err) => {
-                    release_recv_credit(&mut s.recv_flow, session_id, st.is_bidi);
+                    release_recv_credit(&mut s.recv_flow, session_id, stream_kind);
                     st.buf.clear();
                     return InStreamRoute::RejectWt {
                         error: err,
@@ -130,7 +134,7 @@ impl WtEndpoint {
                 }
             };
             self.next_stream += 1;
-            st.handle = Some(handle);
+            st.set_handle(handle);
             self.stream_index.insert(handle, (h, id));
             self.rev_index.insert((h, id), handle);
             self.stream_sessions.insert(handle, session_id);
@@ -145,9 +149,9 @@ impl WtEndpoint {
                 .insert(handle, halves | if counted { STREAM_COUNTED } else { 0 });
             opened = Some((conn_id, session_id, handle, st.is_bidi));
         }
-        match st.handle {
+        match st.handle() {
             Some(handle) => {
-                let payload = std::mem::take(&mut st.buf);
+                let payload = st.buf.take_unread();
                 InStreamRoute::WtData {
                     handle,
                     payload,

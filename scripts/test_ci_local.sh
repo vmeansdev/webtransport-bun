@@ -20,7 +20,7 @@ echo "[ci-local] cargo fmt --check"
 cargo +"$RUST_TOOLCHAIN" fmt --check
 
 echo "[ci-local] cargo clippy"
-cargo +"$RUST_TOOLCHAIN" clippy --workspace -- -D clippy::all
+cargo +"$RUST_TOOLCHAIN" clippy --locked --workspace --all-targets -- -D warnings
 
 echo "[ci-local] cargo test --workspace"
 cargo +"$RUST_TOOLCHAIN" test --workspace
@@ -61,6 +61,7 @@ bun scripts/check-api-surface.ts
 
 echo "[ci-local] structural lint"
 bun scripts/check-structure.ts
+bun scripts/check-core-deps.ts
 
 echo "[ci-local] unit tests (fresh process x${WEBTRANSPORT_COLD_LOOP_COUNT:-10})"
 bun run test:packages:cold-loop

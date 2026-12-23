@@ -1,48 +1,62 @@
 /**
  * A native server's W3C stream whose read or write fails because its session
  * is ending (E_SESSION_CLOSED, which the peer's WT_SESSION_GONE also reads
- * as) ends with the session: it sends no STOP_SENDING or RESET_STREAM and
- * keeps its handle until the session's end tears it down after the close.
+ * as) ends with the session: it asks for no STOP_SENDING or RESET_STREAM and
+ * keeps its handle until the session's end disposes it.
  * Until 1.0.0 such a failure stopped and reset the stream with code 0 at once,
  * on the still-open connection. Driven on a recording stand-in handle, since
  * the wire cannot show a frame the peer ignores once its session ended.
  */
+
 import { describe, expect, test } from "bun:test";
+import { WebTransportError } from "../../../src/index.js";
 import { createServerBidiWebStreams } from "../../../src/native/streams/web-streams-server-bidi.js";
 import { createServerIncomingUniWebReadable } from "../../../src/native/streams/web-streams-server-uni.js";
 import { readWithTimeout, withTimeout } from "../../helpers/harness.js";
+import { nativeFailure } from "../../helpers/native-failure.js";
 
 const WAIT_MS = 2000;
 
-function recordingHandle(readResult: string, writeResult: string | null) {
+function recordingHandle(readCode: string, writeCode: string | null) {
+	const readResult = nativeFailure(readCode);
+	const writeResult = writeCode && nativeFailure(writeCode);
 	const calls: string[] = [];
+	const sends: string[] = [];
 	const handle = {
 		read: async () => readResult,
 		readBatch: async () => readResult,
-		write: async () => writeResult,
-		finishWait: async () => writeResult,
+		write: async () => {
+			sends.push("write");
+			return writeResult;
+		},
+		finishWait: async () => {
+			sends.push("close");
+			return writeResult;
+		},
 		stopSending: (code: number) => void calls.push(`stop ${code}`),
 		reset: (code: number) => void calls.push(`reset ${code}`),
 		dispose: () => void calls.push("dispose"),
 	};
-	return { calls, handle };
+	return { calls, handle, sends };
 }
 
 async function failure(p: Promise<unknown>) {
 	try {
 		await withTimeout(p, WAIT_MS, "settle");
 	} catch (err) {
-		return (err as { code?: string }).code;
+		const failure = err;
+		expect(
+			failure,
+			"native server stream rejection must be typed",
+		).toBeInstanceOf(WebTransportError);
+		if ((failure as WebTransportError).code === "E_SESSION_CLOSED")
+			expect(failure).toMatchObject({
+				source: "session",
+				streamErrorCode: null,
+			});
+		return (failure as WebTransportError).code;
 	}
 	return "resolved";
-}
-
-function closedLater() {
-	let close!: () => void;
-	const closed = new Promise<void>((r) => {
-		close = r;
-	});
-	return { closed, close };
 }
 
 describe("a native server stream its session's end failed", () => {
@@ -64,27 +78,27 @@ describe("a native server stream its session's end failed", () => {
 		expect(calls).toEqual([]);
 		expect(disposed).toEqual([]);
 
-		const { closed, close } = closedLater();
-		resource.endWithSession(closed);
-		await Bun.sleep(10);
-		expect(calls).toEqual([]);
-		close();
-		await closed;
-		await Bun.sleep(0);
-		expect(calls).toEqual(["stop 0", "reset 0", "dispose"]);
+		resource.endWithSession();
+		expect(calls).toEqual(["dispose"]);
 		expect(disposed).toEqual([resource]);
+		expect(disposed[0], "dispose the original resource exactly once").toBe(
+			resource,
+		);
 	});
 
 	test("a bidi write and a close send nothing", async () => {
 		for (const how of ["write", "close"] as const) {
-			const { calls, handle } = recordingHandle("", "E_SESSION_CLOSED");
-			handle.read = () => new Promise<string>(() => {});
+			const { calls, handle, sends } = recordingHandle("", "E_SESSION_CLOSED");
+			handle.read = () => new Promise<never>(() => {});
 			handle.readBatch = handle.read;
 			const { stream } = createServerBidiWebStreams(handle as never, () => {});
 			const writer = stream.writable.getWriter();
 			const first =
 				how === "write" ? writer.write(Uint8Array.of(1)) : writer.close();
 			expect(await failure(first)).toBe("E_SESSION_CLOSED");
+			expect(sends, "identify write versus finish independently").toEqual([
+				how,
+			]);
 			expect(calls).toEqual([]);
 		}
 	});
@@ -99,12 +113,10 @@ describe("a native server stream its session's end failed", () => {
 			await failure(readWithTimeout(readable.getReader(), WAIT_MS, "read")),
 		).toBe("E_SESSION_CLOSED");
 		expect(calls).toEqual([]);
-		const { closed, close } = closedLater();
-		resource.endWithSession(closed);
-		close();
-		await closed;
-		await Bun.sleep(0);
-		expect(calls).toEqual(["stop 0", "dispose"]);
+		resource.endWithSession();
+		expect(calls, "an ended uni stream asks nothing of the peer").toEqual([
+			"dispose",
+		]);
 	});
 
 	test("any other failure still stops and resets with code 0 at once", async () => {

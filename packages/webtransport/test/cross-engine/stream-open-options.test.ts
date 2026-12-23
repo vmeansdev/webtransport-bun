@@ -14,11 +14,11 @@ import {
 	WebTransport,
 	WebTransportError,
 } from "../../src/index.js";
+import type { NativeStreamOpener } from "../../src/native/addon-types.js";
+import type { NativeFailure } from "../../src/native/native-failure.js";
 import {
 	adoptOpenedStream,
-	boundNativeCapacityWait,
-	createPollingCapacityWaiter,
-	openStreamWithWait,
+	openNativeStream,
 } from "../../src/native/streams/stream-open.js";
 import {
 	SendScheduler,
@@ -29,6 +29,7 @@ import { createServer as createWasmServer } from "../../src/wasm/server/wasm-cre
 import { InMemoryRelay } from "../../src/wasm/transport/wasm-relay.js";
 import { generateLocalhostCert } from "../helpers/certs.js";
 import { sleep, withTimeout } from "../helpers/harness.js";
+import { nativeFailure } from "../helpers/native-failure.js";
 import { nextRelayPort } from "../helpers/network.js";
 import { loadWasmModule, wasmAvailable } from "../helpers/wasm-availability.js";
 
@@ -162,47 +163,91 @@ async function wasmPair() {
 	};
 }
 
+const watch = { reportRefusals: <T>(opening: Promise<T>) => opening };
+
+/** A native handle whose plain opens are refused with `refusal`, and whose
+ * waiting opens succeed. */
+function opener(refusal?: NativeFailure) {
+	const calls: string[] = [];
+	const stream = { id: 1 } as never;
+	const now = (kind: string) => async () => {
+		calls.push(kind);
+		return refusal ?? stream;
+	};
+	const within = (kind: string) => async (ms: number, refused: boolean) => {
+		calls.push(`${kind} within ${ms} ${refused}`);
+		return stream;
+	};
+	const handle: NativeStreamOpener = {
+		createBidiStream: now("bidi"),
+		createUniStream: now("uni"),
+		openBidiStreamWithin: within("bidi"),
+		openUniStreamWithin: within("uni"),
+	};
+	return { handle, calls, stream };
+}
+
 describe("session stream-open options", () => {
 	test("invalid wait flags reject before a native open", async () => {
-		let attempts = 0;
+		const { handle, calls } = opener();
 		for (const value of [0, "false", null, {}]) {
 			await expect(
-				openStreamWithWait(
-					async () => ++attempts,
+				openNativeStream(
+					handle,
+					"bidi",
 					{ waitUntilAvailable: value as boolean },
 					50,
-					() => false,
+					watch,
 				),
 			).rejects.toMatchObject({ code: "E_INVALID_ARGUMENT" });
 		}
-		expect(attempts).toBe(0);
+		expect(calls).toEqual([]);
 	});
 
-	test("capacity waiters retain receiver, direction and remaining budget", async () => {
-		const calls: string[] = [];
-		const handle = {
-			async waitBidiCapacity(ms: number) {
-				expect(this).toBe(handle);
-				calls.push("bidi:" + ms);
-			},
-			async waitUniCapacity(ms: number) {
-				expect(this).toBe(handle);
-				calls.push("uni:" + ms);
-			},
-		};
-		await boundNativeCapacityWait(handle, "bidi")!(17);
-		await boundNativeCapacityWait(handle, "uni")!(31);
-		expect(calls).toEqual(["bidi:17", "uni:31"]);
-		expect(boundNativeCapacityWait({}, "uni")).toBeUndefined();
+	test("a refused open waits in the addon only when asked to, and says whose limit it met", async () => {
+		const atLimit = nativeFailure("E_LIMIT_EXCEEDED");
+		const noCredit = nativeFailure("E_LIMIT_EXCEEDED: no credit", {
+			noPeerCredit: true,
+		});
+		for (const kind of ["bidi", "uni"] as const) {
+			const direct = opener(atLimit);
+			await expect(
+				openNativeStream(direct.handle, kind, undefined, 50, watch),
+			).rejects.toBe(atLimit);
+			expect(direct.calls).toEqual([kind]);
+			for (const [refusal, alreadyRefused] of [
+				[atLimit, true],
+				[noCredit, false],
+			] as const) {
+				const { handle, calls, stream } = opener(refusal);
+				expect(
+					await openNativeStream(
+						handle,
+						kind,
+						{ waitUntilAvailable: true },
+						50.9,
+						watch,
+					),
+				).toBe(stream);
+				expect(calls).toEqual([kind, `${kind} within 50 ${alreadyRefused}`]);
+			}
+			const other = nativeFailure("E_SESSION_CLOSED");
+			const failed = opener(other);
+			await expect(
+				openNativeStream(
+					failed.handle,
+					kind,
+					{ waitUntilAvailable: true },
+					50,
+					watch,
+				),
+			).rejects.toBe(other);
+			expect(failed.calls).toEqual([kind]);
+		}
 	});
 
-	test("closure during a polling wait or during adoption never hands out a dead stream", async () => {
+	test("closure during adoption never hands out a dead stream", () => {
 		let closed = false;
-		const poll = createPollingCapacityWaiter(() => closed);
-		await poll(1);
-		closed = true;
-		await expect(poll(20)).rejects.toMatchObject({ code: "E_SESSION_CLOSED" });
-		closed = false;
 		const stream = {};
 		expect(
 			adoptOpenedStream(

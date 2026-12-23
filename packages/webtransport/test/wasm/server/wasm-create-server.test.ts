@@ -221,15 +221,15 @@ describe("wasm createServer plug-and-play", () => {
 			});
 			await client.sendDatagram(new TextEncoder().encode("ephemeral"));
 
-			await waitFor(
+			const echoed = await waitFor<Uint8Array | null>(
 				() => dgram,
 				(value) => value !== null,
 				5000,
 				5,
 				"ephemeral-port datagram echo",
 			);
-			expect(new TextDecoder().decode(dgram as unknown as Uint8Array)).toBe(
-				"ephemeral",
+			expect(echoed, "exact ephemeral UDP bytes").toEqual(
+				new TextEncoder().encode("ephemeral"),
 			);
 
 			await clientMgr.close();
@@ -322,7 +322,9 @@ describe("wasm createServer plug-and-play", () => {
 		};
 		try {
 			const ephemeral = await DirectSocketsUdpTransport.bind("127.0.0.1", 0);
-			expect(seen.at(-1)).toEqual({ localAddress: "127.0.0.1" });
+			expect(seen.at(-1), "omit localPort on ephemeral bind").toStrictEqual({
+				localAddress: "127.0.0.1",
+			});
 			expect(ephemeral.localPort).toBe(51234);
 			await ephemeral.close();
 
@@ -381,7 +383,7 @@ describe("wasm createServer plug-and-play", () => {
 			});
 			await client.sendDatagram(new TextEncoder().encode("pnp-dg"));
 
-			await waitFor(
+			const echoed = await waitFor<Uint8Array | null>(
 				() => dgram,
 				(value) => value !== null,
 				3000,
@@ -389,8 +391,8 @@ describe("wasm createServer plug-and-play", () => {
 				"datagram echo",
 			);
 
-			expect(new TextDecoder().decode(dgram as unknown as Uint8Array)).toBe(
-				"pnp-dg",
+			expect(echoed, "exact relay datagram bytes").toEqual(
+				new TextEncoder().encode("pnp-dg"),
 			);
 
 			await clientMgr.close();
@@ -528,9 +530,9 @@ describe("wasm createServer plug-and-play", () => {
 				{ certHashBase64: pinnedHash },
 			);
 
-			const echoes: string[] = [];
+			const echoes: Uint8Array[] = [];
 			client.onDatagram((data) => {
-				echoes.push(new TextDecoder().decode(data));
+				echoes.push(data.slice());
 			});
 
 			const SENDS = 40;
@@ -602,18 +604,56 @@ describe("wasm createServer plug-and-play", () => {
 			);
 
 			// ...and still echoes once the rotation has settled.
-			const before = new Set(echoes);
-			expect(before).toEqual(
-				new Set(Array.from({ length: SENDS }, (_, i) => `load-${i}`)),
+			const encode = (value: string) => new TextEncoder().encode(value);
+			const hex = (bytes: Uint8Array) => Buffer.from(bytes).toString("hex");
+			expect(echoes.map(hex).sort(), "exact load datagrams").toEqual(
+				Array.from({ length: SENDS }, (_, i) =>
+					hex(encode(`load-${i}`)),
+				).sort(),
 			);
-			await client.sendDatagram(new TextEncoder().encode("post-rotation"));
-			await waitFor(
-				() => echoes.includes("post-rotation"),
-				Boolean,
+			const post = encode("post-rotation");
+			await client.sendDatagram(post.slice());
+			const received = await waitFor(
+				() => echoes[SENDS],
+				(value) => value !== undefined,
 				5000,
 				5,
 				"post-rotation echo",
 			);
+			expect(received, "exact post-rotation bytes").toEqual(post);
+
+			// Finish the echo check before opening this second client. Closing a
+			// UDP peer can leave a pending ECONNREFUSED on the shared Linux socket
+			// that drops the next unrelated send. No echo is retried.
+			// An unchanged name list also fits a stale mapping. Verify the bytes selected
+			// for an independent connection using only the new certificate's pin.
+			const freshUdp = await BunUdpTransport.connect(
+				"127.0.0.1",
+				server.address.port,
+			);
+			try {
+				const fresh = await withTimeout(
+					connectWasm(
+						wasm,
+						freshUdp,
+						"b.example",
+						"127.0.0.1:0",
+						`127.0.0.1:${server.address.port}`,
+						{ certHashBase64: replacement.hashBase64 },
+					).then(
+						({ manager }) => ({ manager }),
+						(error: unknown) => ({ error }),
+					),
+					5000,
+					"replacement certificate handshake",
+				);
+				expect(fresh, "new connection pins replacement").toHaveProperty(
+					"manager",
+				);
+				if ("manager" in fresh) await fresh.manager.close();
+			} finally {
+				await freshUdp.close();
+			}
 
 			await clientMgr.close();
 			await clientUdp.close();
@@ -660,7 +700,11 @@ describe("wasm createServer plug-and-play", () => {
 					certPem: "not-a-cert",
 					keyPem: "not-a-key",
 				}),
-			).rejects.toThrow(/E_TLS/);
+				"upsert material refusal code",
+			).rejects.toMatchObject({
+				code: "E_TLS",
+				message: expect.stringMatching(/E_TLS/),
+			});
 			expect(server.tlsSnapshot().sniServerNames).toEqual(["keep.example"]);
 
 			await expect(
@@ -674,7 +718,11 @@ describe("wasm createServer plug-and-play", () => {
 						},
 					],
 				}),
-			).rejects.toThrow(/E_TLS/);
+				"batch material refusal code",
+			).rejects.toMatchObject({
+				code: "E_TLS",
+				message: expect.stringMatching(/E_TLS/),
+			});
 			// The batch was rejected wholesale — the removal did not land either.
 			expect(server.tlsSnapshot().sniServerNames).toEqual(["keep.example"]);
 
@@ -725,36 +773,41 @@ describe("wasm createServer plug-and-play", () => {
 				tls: { allowSelfSigned: true },
 			});
 			try {
-				const update = (payload: object) =>
-					server.updateTls(payload as never).catch((e: unknown) => e);
-				const codeOf = (err: unknown) => (err as { code?: string }).code;
-				expect(codeOf(await update({ certPem: "junk", keyPem: "junk" }))).toBe(
-					"E_TLS",
-				);
-				expect(codeOf(await update({ certPem: gen.certPem }))).toBe(
-					"E_INVALID_ARGUMENT",
-				);
-				expect(codeOf(await update({ unknownSniPolicy: "bogus" }))).toBe(
-					"E_INVALID_ARGUMENT",
-				);
-				expect(codeOf(await update({ sniRemove: "a.example" }))).toBe(
-					"E_INVALID_ARGUMENT",
-				);
-				expect(
-					codeOf(
-						await update({
-							sniUpsert: [
-								{ serverName: "", certPem: gen.certPem, keyPem: gen.keyPem },
-							],
-						}),
-					),
-				).toBe("E_INVALID_ARGUMENT");
+				const update = (payload: object) => server.updateTls(payload as never);
+				const invalid = { code: "E_INVALID_ARGUMENT" };
+				await expect(
+					update({ certPem: "junk", keyPem: "junk" }),
+					"bad PEM rejects",
+				).rejects.toMatchObject({ code: "E_TLS" });
+				await expect(
+					update({ certPem: gen.certPem }),
+					"half pair rejects",
+				).rejects.toMatchObject(invalid);
+				const policy = server.tlsSnapshot().unknownSniPolicy;
+				await expect(
+					update({ unknownSniPolicy: "bogus" }),
+					"invalid policy rejects",
+				).rejects.toMatchObject(invalid);
+				expect(server.tlsSnapshot().unknownSniPolicy).toBe(policy);
+				// Seed the named entry so coercing a scalar into an array would succeed.
+				await server.upsertSniCert({ serverName: "a.example", ...pems(gen) });
+				await expect(
+					update({ sniRemove: "a.example" }),
+					"scalar removal rejects",
+				).rejects.toMatchObject(invalid);
+				await expect(
+					update({ sniUpsert: [{ serverName: "", ...pems(gen) }] }),
+					"empty upsert name rejects",
+				).rejects.toMatchObject(invalid);
+				expect(server.tlsSnapshot().sniServerNames).toEqual(["a.example"]);
 			} finally {
 				await server.close();
 			}
 			// A closed endpoint keeps its own code instead of reading as E_TLS.
-			const closed = await server.updateTls({}).catch((e: unknown) => e);
-			expect((closed as { code?: string }).code).toBe("E_SESSION_CLOSED");
+			await expect(
+				server.updateTls({}),
+				"closed endpoint rejects",
+			).rejects.toMatchObject({ code: "E_SESSION_CLOSED" });
 		},
 	);
 
@@ -800,6 +853,22 @@ describe("wasm createServer plug-and-play", () => {
 					server.updateTls({ sni: entries(1025) }),
 				).rejects.toMatchObject({ code: "E_LIMIT_EXCEEDED" });
 				expect(server.tlsSnapshot().sniServerNames).toEqual([]);
+				// The inclusive boundary must work, and clearing a populated map on
+				// refusal must not look like the valid empty-map case above.
+				const full = entries(1024);
+				const names = full.map((entry) => entry.serverName).sort();
+				await expect(
+					server.updateTls({ sni: full }),
+					"inclusive SNI ceiling",
+				).resolves.toBeUndefined();
+				expect(server.tlsSnapshot().sniServerNames).toEqual(names);
+				await expect(
+					server.updateTls({ sni: entries(1025) }),
+				).rejects.toMatchObject({ code: "E_LIMIT_EXCEEDED" });
+				expect(
+					server.tlsSnapshot().sniServerNames,
+					"over-cap refusal keeps full map",
+				).toEqual(names);
 			} finally {
 				await server.close();
 			}
@@ -878,6 +947,7 @@ describe("wasm createServer plug-and-play", () => {
 		"a rejected async onSession is reported, not left unhandled",
 		async () => {
 			const relay = new InMemoryRelay();
+			const failure = new Error("handler blew up");
 			const serverAddr = { address: "127.0.0.1", port: 4439 };
 			const clientAddr = { address: "127.0.0.1", port: 5549 };
 
@@ -888,7 +958,7 @@ describe("wasm createServer plug-and-play", () => {
 				wasm,
 				bind: async () => relay.endpoint(serverAddr),
 				onSession: async () => {
-					throw new Error("handler blew up");
+					throw failure;
 				},
 			});
 
@@ -914,6 +984,7 @@ describe("wasm createServer plug-and-play", () => {
 				"async onSession rejection reported",
 			);
 			expect(reported).toHaveLength(1);
+			expect(reported[0], "original callback error").toBe(failure);
 			expect(String(reported[0])).toContain("handler blew up");
 
 			await clientMgr.close();
@@ -925,9 +996,7 @@ describe("wasm createServer plug-and-play", () => {
 	// crates/conformance/sni-server-names.json; these tests pin the public
 	// surface (the same cases tls.test.ts pins for the native server).
 	const duplicateDetail = (twin: string, name: string, normalized: string) =>
-		new RegExp(
-			`E_INVALID_ARGUMENT: .*duplicate serverName entry after normalization: "${twin}" conflicts with "${name}" as "${normalized}"`,
-		);
+		`duplicate serverName entry after normalization: "${twin}" conflicts with "${name}" as "${normalized}"`;
 
 	test.skipIf(!wasmAvailable)(
 		"a name and its twin after normalization are refused in every entry point and change nothing",
@@ -1000,7 +1069,8 @@ describe("wasm createServer plug-and-play", () => {
 				);
 				expect(error, label).not.toBeNull();
 				expect(error?.code, label).toBe("E_INVALID_ARGUMENT");
-				expect(error?.message, label).toMatch(
+				expect(error?.message, label).toStartWith("E_INVALID_ARGUMENT: ");
+				expect(error?.message, `duplicate name detail: ${label}`).toContain(
 					label.startsWith("differently")
 						? duplicateDetail(" foo.EXAMPLE. ", "Foo.example", "foo.example")
 						: detail,
@@ -1099,12 +1169,24 @@ describe("wasm createServer plug-and-play", () => {
 			await expect(
 				server.removeSniCert("xn--bcher-kva.example"),
 			).rejects.toMatchObject({ code: "E_INVALID_ARGUMENT" });
-			await expect(server.removeSniCert(" Missing.EXAMPLE. ")).rejects.toThrow(
-				/unknown serverName entry: missing\.example$/,
-			);
+			await expect(
+				server.removeSniCert(" Missing.EXAMPLE. "),
+				"missing normalized name code",
+			).rejects.toMatchObject({
+				code: "E_INVALID_ARGUMENT",
+				message: expect.stringMatching(
+					/unknown serverName entry: missing\.example$/,
+				),
+			});
 			await expect(
 				server.updateTls({ sniRemove: ["BÜCHER.missing"] }),
-			).rejects.toThrow(/unknown serverName entry: xn--bcher-kva\.missing$/);
+				"missing IDNA batch name code",
+			).rejects.toMatchObject({
+				code: "E_INVALID_ARGUMENT",
+				message: expect.stringMatching(
+					/unknown serverName entry: xn--bcher-kva\.missing$/,
+				),
+			});
 			await server.close();
 		},
 		15_000,

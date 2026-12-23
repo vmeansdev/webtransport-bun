@@ -21,7 +21,8 @@ async function main() {
 		workloadMode: (process.env.LOAD_SCALE_WORKLOAD_MODE ?? "probe") as
 			| "probe"
 			| "drain-all"
-			| "single-reader",
+			| "single-reader"
+			| "unread-pressure",
 		minDeliveryRatio: Number(
 			process.env.LOAD_SCALE_MIN_DELIVERY_RATIO ?? "0.95",
 		),

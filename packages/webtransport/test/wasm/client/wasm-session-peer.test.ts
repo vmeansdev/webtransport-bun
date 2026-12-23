@@ -20,15 +20,15 @@ describe("wasm session peer", () => {
 		"each side reports the other's address, matching native ServerSession.peer",
 		async () => {
 			const relay = new InMemoryRelay();
-			const serverAddr = { address: "127.0.0.1", port: 4471 };
-			const clientAddr = { address: "127.0.0.1", port: 5571 };
+			const serverAddr = { address: "192.0.2.41", port: 4471 };
+			const clientAddr = { address: "198.51.100.55", port: 5571 };
 
-			let accepted: WasmSession | null = null;
+			const accepted = Promise.withResolvers<WasmSession>();
 			const server = createWasmServer(
 				wasm,
 				relay.endpoint(serverAddr),
 				(session: WasmSession) => {
-					accepted = session;
+					accepted.resolve(session);
 				},
 				`${serverAddr.address}:${serverAddr.port}`,
 				`${clientAddr.address}:${clientAddr.port}`,
@@ -41,28 +41,26 @@ describe("wasm session peer", () => {
 				`${clientAddr.address}:${clientAddr.port}`,
 				`${serverAddr.address}:${serverAddr.port}`,
 			);
-			await session.ready;
+			try {
+				await withTimeout(session.ready, 3000, "session ready");
 
-			await withTimeout(
-				(async () => {
-					while (accepted === null) await Bun.sleep(5);
-				})(),
-				5000,
-				"wasm server accepted a session",
-			);
-
-			// The client's view is the server's bind address, and vice versa.
-			expect(session.peer).toEqual({
-				ip: serverAddr.address,
-				port: serverAddr.port,
-			});
-			expect((accepted as unknown as WasmSession).peer).toEqual({
-				ip: clientAddr.address,
-				port: clientAddr.port,
-			});
-
-			manager.close();
-			server.close();
+				const remote = await withTimeout(
+					accepted.promise,
+					5000,
+					"wasm server accepted a session",
+				);
+				// The client's view is the server's bind address, and vice versa.
+				expect(session.peer, "client sees remote server").toEqual({
+					ip: serverAddr.address,
+					port: serverAddr.port,
+				});
+				expect(remote.peer, "server sees remote client").toEqual({
+					ip: clientAddr.address,
+					port: clientAddr.port,
+				});
+			} finally {
+				await Promise.all([manager.close(), server.close()]);
+			}
 		},
 	);
 
@@ -70,8 +68,8 @@ describe("wasm session peer", () => {
 		"peer falls back to 0.0.0.0:0 once the connection is gone",
 		async () => {
 			const relay = new InMemoryRelay();
-			const serverAddr = { address: "127.0.0.1", port: 4472 };
-			const clientAddr = { address: "127.0.0.1", port: 5572 };
+			const serverAddr = { address: "192.0.2.41", port: 4472 };
+			const clientAddr = { address: "198.51.100.55", port: 5572 };
 
 			const server = createWasmServer(
 				wasm,
@@ -88,13 +86,24 @@ describe("wasm session peer", () => {
 				`${clientAddr.address}:${clientAddr.port}`,
 				`${serverAddr.address}:${serverAddr.port}`,
 			);
-			await session.ready;
-			expect(session.peer.port).toBe(serverAddr.port);
+			try {
+				await withTimeout(session.ready, 3000, "session ready");
+				expect(session.peer).toEqual({
+					ip: serverAddr.address,
+					port: serverAddr.port,
+				});
 
-			manager.close();
-			expect(session.peer).toEqual({ ip: "0.0.0.0", port: 0 });
+				const closing = manager.close();
+				expect(session.peer).toEqual({ ip: "0.0.0.0", port: 0 });
 
-			server.close();
+				await withTimeout(closing, 3000, "manager closes");
+				expect(session.peer, "after manager shutdown").toEqual({
+					ip: "0.0.0.0",
+					port: 0,
+				});
+			} finally {
+				await Promise.all([manager.close(), server.close()]);
+			}
 		},
 	);
 });

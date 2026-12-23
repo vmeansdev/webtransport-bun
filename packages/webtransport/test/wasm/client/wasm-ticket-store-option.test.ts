@@ -8,7 +8,12 @@
 
 import { describe, expect, test } from "bun:test";
 import {
+	E_INVALID_ARGUMENT,
+	WebTransportError,
+} from "../../../src/shared/errors.js";
+import {
 	connectWasm,
+	connectWasmUnified,
 	createUnifiedClient,
 	createWasmServer,
 	MemoryTicketStoreHost,
@@ -16,12 +21,8 @@ import {
 	serveOverUdp,
 	validateWasmConnectOptions,
 } from "../../../src/wasm/api.js";
-import { createServer as createWasmRootServer } from "../../../src/wasm/server/wasm-create-server.js";
 import type { WasmModule } from "../../../src/wasm/endpoint/endpoint.js";
-import {
-	E_INVALID_ARGUMENT,
-	WebTransportError,
-} from "../../../src/shared/errors.js";
+import { createServer as createWasmRootServer } from "../../../src/wasm/server/wasm-create-server.js";
 import { InMemoryRelay } from "../../../src/wasm/transport/wasm-relay.js";
 
 // Every case is refused before the module is touched.
@@ -54,6 +55,18 @@ const entryPoints: [string, (opts: Record<string, unknown>) => unknown][] = [
 			connectWasm(noWasm, relay.a, "localhost", undefined, undefined, opts),
 	],
 	[
+		"connectWasmUnified",
+		(opts) =>
+			connectWasmUnified(
+				noWasm,
+				relay.a,
+				"localhost",
+				undefined,
+				undefined,
+				opts,
+			),
+	],
+	[
 		"createUnifiedClient",
 		(opts) =>
 			createUnifiedClient({
@@ -70,6 +83,18 @@ for (const [name, call] of entryPoints) {
 	describe(name, () => {
 		test("refuses a ticketStore that is not a store", async () => {
 			const take = async () => null;
+			const put = async () => {};
+			for (const ticketStore of [{ put }, { take: 5, put }])
+				expect(
+					await refusal(() => call({ enable0Rtt: true, ticketStore })),
+					"ticketStore requires callable take",
+				).toEqual(invalid(NOT_A_STORE));
+			expect(
+				await refusal(() =>
+					call({ enable0Rtt: true, ticketStore: { take, put: 5 } }),
+				),
+				"ticketStore requires callable put",
+			).toEqual(invalid(NOT_A_STORE));
 			for (const ticketStore of [
 				5,
 				"",

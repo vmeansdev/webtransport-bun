@@ -1016,7 +1016,7 @@ mod test {
         assert!(!dedup.missing_in_interval(0, 4));
         dedup.insert(160);
         assert!(!dedup.missing_in_interval(0, 4));
-        assert!(!dedup.missing_in_interval(0, 140));
+        assert!(!dedup.missing_in_interval(0, 139));
         assert!(dedup.missing_in_interval(0, 160));
     }
 
@@ -1045,8 +1045,17 @@ mod test {
 
         dedup.insert(500);
         assert_eq!(dedup.smallest_missing_in_interval(0, 500), Some(372));
+        // The helper requires both endpoints to have arrived. Fill the second
+        // oldest slot, then the oldest, without advancing the high-water mark.
+        dedup.insert(373);
         assert_eq!(dedup.smallest_missing_in_interval(0, 373), Some(372));
+        dedup.insert(372);
         assert_eq!(dedup.smallest_missing_in_interval(0, 372), None);
+        assert_eq!(
+            dedup.smallest_missing_in_interval(0, 500),
+            Some(374),
+            "oldest two tracked slots filled"
+        );
     }
 
     #[test]

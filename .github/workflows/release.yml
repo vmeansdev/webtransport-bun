@@ -5,7 +5,12 @@ on:
   push:
     tags:
       - "v*"
-  workflow_dispatch: {}
+  workflow_dispatch:
+    inputs:
+      defer_distributed_scale:
+        description: "Defer the advisory distributed campaign for branch verification only"
+        type: boolean
+        default: false
 
 permissions: {}
 
@@ -17,14 +22,14 @@ jobs:
   security:
     name: Security gates (blocking)
     runs-on: ubuntu-24.04
-    timeout-minutes: 20
+    timeout-minutes: 10
     permissions:
       contents: read
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
       - uses: dtolnay/rust-toolchain@4cda84d5c5c54efe2404f9d843567869ab1699d4 # stable action resolved 2026-07-21
         with:
-          toolchain: 1.95.0
+          toolchain: 1.100.1
       - name: Cargo audit (Rust dependencies)
         run: |
           cargo install cargo-audit --locked --version 0.22.2
@@ -36,7 +41,7 @@ jobs:
           scan-type: fs
           scan-ref: .
           format: table
-          ignore-unfixed: true
+          ignore-unfixed: false
           severity: CRITICAL,HIGH
           exit-code: "1"
       - name: Trivy vulnerability scan (libraries)
@@ -47,14 +52,73 @@ jobs:
           format: table
           scanners: vuln
           vuln-type: library
-          ignore-unfixed: true
+          ignore-unfixed: false
           severity: CRITICAL,HIGH
           exit-code: "1"
 
+  rust-database:
+    name: Finalize full Rust CodeQL database
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      actions: read
+      security-events: write
+    env:
+      CODEQL_ACTION_DIFF_INFORMED_QUERIES: "false"
+      CODEQL_OVERLAY_DATABASE_MODE: none
+    outputs:
+      artifact: ${{ steps.transfer.outputs.artifact-id }}
+      digest: ${{ steps.pack.outputs.digest }}
+      revision: ${{ steps.pack.outputs.revision }}
+      version: ${{ steps.pack.outputs.version }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+      - name: Cache Rust extractor dependencies
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ~/.cargo/git/db
+            ${{ runner.temp }}/codeql-cargo
+          key: codeql-cargo-v1-${{ runner.os }}-${{ hashFiles('**/Cargo.lock', '**/Cargo.toml', 'rust-toolchain.toml') }}
+      - name: Configure Rust extractor Cargo target
+        run: echo "CODEQL_EXTRACTOR_RUST_OPTION_CARGO_TARGET_DIR=$RUNNER_TEMP/codeql-cargo" >> "$GITHUB_ENV"
+
+      - name: Initialize CodeQL
+        id: init
+        uses: github/codeql-action/init@e4c79b4e9ebfe577d446333c2e31ed81079e7b03 # v4 resolved 2026-07-22
+        with:
+          db-location: ${{ runner.temp }}/codeql_databases
+          languages: rust
+          build-mode: none
+          config-file: ./.github/codeql/codeql-config.yml
+      - name: Finalize without evaluating queries in this job
+        uses: github/codeql-action/analyze@e4c79b4e9ebfe577d446333c2e31ed81079e7b03
+        with:
+          skip-queries: true
+          upload: never
+          upload-database: false
+      - run: bash scripts/test-codeql-transfer.sh
+      - id: pack
+        env:
+          CODEQL_VERSION: ${{ steps.init.outputs.codeql-version }}
+        run: bash scripts/codeql-transfer.sh pack
+      - id: transfer
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: rust-db-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/rust-db.tar.zst
+          compression-level: 0
+          if-no-files-found: error
+          retention-days: 1
+
   codeql:
+    needs: rust-database
     name: CodeQL
     runs-on: ubuntu-24.04
-    timeout-minutes: 30
+    timeout-minutes: 10
     env:
       # Gate the whole checkout, including existing results outside a PR diff.
       CODEQL_ACTION_DIFF_INFORMED_QUERIES: "false"
@@ -70,11 +134,33 @@ jobs:
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
       - name: Initialize CodeQL
+        id: init
         uses: github/codeql-action/init@e4c79b4e9ebfe577d446333c2e31ed81079e7b03 # v4 resolved 2026-07-22
         with:
+          db-location: ${{ runner.temp }}/codeql_databases
           languages: ${{ matrix.language }}
           build-mode: none
           config-file: ./.github/codeql/codeql-config.yml
+      - name: Require this run's finalized database
+        if: matrix.language == 'rust'
+        env:
+          ARTIFACT: ${{ needs.rust-database.outputs.artifact }}
+        run: '[[ "$ARTIFACT" =~ ^[0-9]+$ ]]'
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        if: matrix.language == 'rust'
+        with:
+          artifact-ids: ${{ needs.rust-database.outputs.artifact }}
+          merge-multiple: true
+          path: ${{ runner.temp }}
+      - name: Verify and restore the finalized Rust database
+        if: matrix.language == 'rust'
+        env:
+          REVISION: ${{ needs.rust-database.outputs.revision }}
+          VERSION: ${{ needs.rust-database.outputs.version }}
+          DIGEST: ${{ needs.rust-database.outputs.digest }}
+          CODEQL_VERSION: ${{ steps.init.outputs.codeql-version }}
+        run: bash scripts/codeql-transfer.sh restore
+
       - name: Perform CodeQL Analysis
         id: analyze
         uses: github/codeql-action/analyze@e4c79b4e9ebfe577d446333c2e31ed81079e7b03 # v4 resolved 2026-07-22
@@ -96,7 +182,7 @@ jobs:
     name: Parity (W3C facade)
     needs: [security, codeql, build]
     runs-on: ubuntu-24.04
-    timeout-minutes: 30
+    timeout-minutes: 10
     permissions:
       contents: read
     env:
@@ -108,13 +194,13 @@ jobs:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
       - uses: dtolnay/rust-toolchain@4cda84d5c5c54efe2404f9d843567869ab1699d4 # stable action resolved 2026-07-21
         with:
-          toolchain: 1.95.0
+          toolchain: 1.100.1
           targets: wasm32-unknown-unknown
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
         with:
-          bun-version: "1.4.5"
+          bun-version: "1.5.0"
       - name: Install wasm C toolchain
-        run: sudo apt-get update && sudo apt-get install -y clang lld llvm
+        run: bash scripts/install-wasm-ubuntu.sh
       - name: Install wasm-bindgen-cli (pinned to crate version)
         run: cargo install wasm-bindgen-cli --version 0.2.121 --locked
       - name: Install deps
@@ -133,7 +219,7 @@ jobs:
           dir="$RUNNER_TEMP/shipped-prebuilds"
           name=webtransport-native.linux-x64-gnu.node
           test -f "$dir/$name"
-          (cd "$dir" && grep -E "^[0-9a-f]{64}  $name\$" SHA256SUMS | sha256sum -c -)
+          bun scripts/verify-shipped-addon.ts "$dir" "$name"
           echo "WEBTRANSPORT_NATIVE_ADDON_PATH=$dir/$name" >> "$GITHUB_ENV"
       - name: Assert the package loads the shipped addon
         run: |
@@ -169,18 +255,84 @@ jobs:
           if-no-files-found: error
           retention-days: 90
 
+  native-browsers:
+    name: Native prebuild + ${{ matrix.installed }} + ${{ matrix.downloaded }}
+    needs: build
+    runs-on: macos-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    strategy:
+      fail-fast: false
+      matrix:
+        # One installed app and one pinned download per Mac. Run them
+        # sequentially so they never share a live server or browser profile.
+        include:
+          - installed: chrome
+            downloaded: edge
+          - installed: firefox
+            downloaded: opera
+          - installed: safari
+            downloaded: brave
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6
+        with:
+          bun-version: "1.5.0"
+      - run: bun install --frozen-lockfile
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          name: prebuilds-darwin-arm64
+          path: ${{ runner.temp }}/native-browser
+      - name: Verify the shipped addon
+        id: verify
+        run: |
+          set -euo pipefail
+          dir="$RUNNER_TEMP/native-browser"
+          name=webtransport-native.darwin-arm64.node
+          bun scripts/verify-shipped-addon.ts "$dir" "$name"
+          echo "WEBTRANSPORT_NATIVE_ADDON_PATH=$dir/$name" >> "$GITHUB_ENV"
+      - name: Exercise ${{ matrix.installed }}
+        id: installed
+        timeout-minutes: 2
+        env:
+          BROWSER: ${{ matrix.installed }}
+        run: bash tools/interop/run-native-desktop.sh "$BROWSER"
+      - name: Exercise ${{ matrix.downloaded }}
+        id: downloaded
+        # A failed first probe must not suppress the other browser.
+        if: ${{ !cancelled() && steps.verify.outcome == 'success' }}
+        timeout-minutes: 5
+        env:
+          BROWSER: ${{ matrix.downloaded }}
+        run: bash tools/interop/run-native-desktop.sh "$BROWSER"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: ${{ !cancelled() && steps.installed.outcome == 'success' }}
+        with:
+          name: native-browser-${{ matrix.installed }}
+          path: .release-evidence/browsers/${{ matrix.installed }}.json
+          if-no-files-found: error
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: ${{ !cancelled() && steps.downloaded.outcome == 'success' }}
+        with:
+          name: native-browser-${{ matrix.downloaded }}
+          path: .release-evidence/browsers/${{ matrix.downloaded }}.json
+          if-no-files-found: error
+
   interop:
     name: Interop (Chromium)
     needs: [security, codeql, build]
     runs-on: ubuntu-24.04
-    timeout-minutes: 20
+    timeout-minutes: 10
     permissions:
       contents: read
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
         with:
-          bun-version: "1.4.5"
+          bun-version: "1.5.0"
       - name: Install deps
         run: bun install --frozen-lockfile
       # Gate the binary that ships: the linux-x64 prebuild from this run's
@@ -197,7 +349,7 @@ jobs:
           dir="$RUNNER_TEMP/shipped-prebuilds"
           name=webtransport-native.linux-x64-gnu.node
           test -f "$dir/$name"
-          (cd "$dir" && grep -E "^[0-9a-f]{64}  $name\$" SHA256SUMS | sha256sum -c -)
+          bun scripts/verify-shipped-addon.ts "$dir" "$name"
           echo "WEBTRANSPORT_NATIVE_ADDON_PATH=$dir/$name" >> "$GITHUB_ENV"
       - name: Assert the package loads the shipped addon
         run: |
@@ -243,20 +395,20 @@ jobs:
     name: Fuzz smoke (blocking)
     needs: [security, codeql]
     runs-on: ubuntu-24.04
-    timeout-minutes: 35
+    timeout-minutes: 10
     permissions:
       contents: read
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
       - uses: dtolnay/rust-toolchain@4cda84d5c5c54efe2404f9d843567869ab1699d4 # stable action resolved 2026-07-21
         with:
-          toolchain: 1.95.0
+          toolchain: 1.100.1
           components: llvm-tools-preview
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
         with:
-          bun-version: "1.4.5"
+          bun-version: "1.5.0"
       - name: Put llvm-symbolizer on PATH
-        # Same as fuzz.yml: the pinned 1.95.0 llvm-tools-preview ships no
+        # Same as fuzz.yml: the pinned 1.100.1 llvm-tools-preview ships no
         # llvm-symbolizer, so release-smoke falls back to the runner's LLVM.
         run: |
           sym="$(command -v llvm-symbolizer || true)"
@@ -264,7 +416,7 @@ jobs:
             sym="$(find /usr/lib -maxdepth 3 -path '/usr/lib/llvm-*/bin/llvm-symbolizer' -executable -print | sort -V | tail -1)"
           fi
           if [ -z "$sym" ]; then
-            sudo apt-get update -q && sudo apt-get install -y -q llvm
+            bash scripts/install-wasm-ubuntu.sh symbolizer
             sym="$(command -v llvm-symbolizer)"
           fi
           mkdir -p "$RUNNER_TEMP/llvm-bin"
@@ -272,7 +424,7 @@ jobs:
           echo "$RUNNER_TEMP/llvm-bin" >> "$GITHUB_PATH"
           "$RUNNER_TEMP/llvm-bin/llvm-symbolizer" --version | head -2
       - name: Install pinned fuzz tooling
-        run: rustup run 1.95.0 cargo install cargo-fuzz --locked --version 0.13.1
+        run: rustup run 1.100.1 cargo install cargo-fuzz --locked --version 0.13.1
       - name: Install deps
         run: bun install --frozen-lockfile
       - name: Build fuzz targets
@@ -280,7 +432,7 @@ jobs:
         # fuzzing, not building (the first target timed out compiling).
         working-directory: tools/fuzz
         # Same invocation shape as release-smoke's `cargo fuzz run`.
-        run: rustup run 1.95.0 cargo fuzz build --fuzz-dir . --sanitizer none
+        run: rustup run 1.100.1 cargo fuzz build --fuzz-dir . --sanitizer none
       - name: Release fuzz smoke
         run: bun run fuzz:release-smoke
       - name: Validate the public fuzz report
@@ -295,21 +447,55 @@ jobs:
           if-no-files-found: error
           retention-days: 90
 
+  coverage-tools:
+    name: Build locked coverage tools
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    env:
+      RUSTC_BOOTSTRAP: "1"
+    outputs:
+      artifact: ${{ steps.transfer.outputs.artifact-id }}
+      digest: ${{ steps.build.outputs.digest }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+      - uses: dtolnay/rust-toolchain@4cda84d5c5c54efe2404f9d843567869ab1699d4
+        with:
+          toolchain: 1.100.1
+          components: llvm-tools-preview
+          targets: wasm32-unknown-unknown
+      - id: build
+        run: |
+          root=$(mktemp -d)
+          cargo install cargo-llvm-cov --version 0.8.7 --locked --root "$root"
+          cargo install wasm-bindgen-cli --version 0.2.121 --locked --root "$root"
+          tar -C "$root" -cf "$RUNNER_TEMP/tools.tar" bin
+          digest=$(sha256sum "$RUNNER_TEMP/tools.tar")
+          echo "digest=${digest%% *}" >> "$GITHUB_OUTPUT"
+      - id: transfer
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: coverage-tools-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/tools.tar
+          if-no-files-found: error
+          retention-days: 1
+
   coverage:
     name: Coverage floors (blocking)
-    needs: [security, codeql]
-    # Body is coverage.yml's job verbatim (native + wasm + Bun coverage and the
-    # risk-module floor check), so the release gate enforces the same floors.
+    needs: [security, codeql, coverage-tools]
+    # Only CLI compilation runs separately. Keep the native, WASM and Bun
+    # coverage and risk-module floors aligned with coverage.yml.
     runs-on: ubuntu-24.04
-    timeout-minutes: 45
+    timeout-minutes: 10
     permissions:
       contents: read
     env:
       WEBTRANSPORT_SUPPRESS_INSECURE_SKIP_VERIFY_WARN: "1"
       # cargo-llvm-cov --branch emits -Z coverage-options=branch, which the
-      # pinned stable 1.95.0 rejects unless bootstrap is set. This is the same
+      # pinned stable 1.100.1 rejects unless bootstrap is set. This is the same
       # escape hatch cargo-llvm-cov applies internally; it keeps the pinned
-      # 1.95.0 compiler (no nightly), only unlocking the branch flag.
+      # 1.100.1 compiler (no nightly), only unlocking the branch flag.
       RUSTC_BOOTSTRAP: "1"
       # ring compiles C for wasm32; use LLVM's clang/llvm-ar (not the macOS
       # brew paths build-wasm.sh defaults to). Mirrors the green wasm job.
@@ -319,21 +505,37 @@ jobs:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
       - uses: dtolnay/rust-toolchain@4cda84d5c5c54efe2404f9d843567869ab1699d4 # stable action resolved 2026-07-21
         with:
-          toolchain: 1.95.0
+          toolchain: 1.100.1
           components: llvm-tools-preview
           targets: wasm32-unknown-unknown
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
         with:
-          bun-version: "1.4.5"
+          bun-version: "1.5.0"
       - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5.6.0
         with:
           python-version: "3.12.10"
       - name: Install wasm C toolchain
-        run: sudo apt-get update && sudo apt-get install -y clang lld llvm
-      - name: Install coverage tooling
-        run: cargo install cargo-llvm-cov --version 0.8.7 --locked
-      - name: Install wasm-bindgen-cli (pinned to crate version)
-        run: cargo install wasm-bindgen-cli --version 0.2.121 --locked
+        run: bash scripts/install-wasm-ubuntu.sh
+      - name: Require this run's coverage tools
+        env:
+          ARTIFACT: ${{ needs.coverage-tools.outputs.artifact }}
+        run: '[[ "$ARTIFACT" =~ ^[0-9]+$ ]]'
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          artifact-ids: ${{ needs.coverage-tools.outputs.artifact }}
+          merge-multiple: true
+          path: ${{ runner.temp }}
+      - name: Verify the locked coverage tools
+        env:
+          DIGEST: ${{ needs.coverage-tools.outputs.digest }}
+        run: |
+          [[ "$DIGEST" =~ ^[0-9a-f]{64}$ ]]
+          echo "$DIGEST  $RUNNER_TEMP/tools.tar" | sha256sum --check -
+          root=$(mktemp -d)
+          tar -C "$root" -xf "$RUNNER_TEMP/tools.tar"
+          test "$("$root/bin/cargo-llvm-cov" llvm-cov --version)" = "cargo-llvm-cov 0.8.7"
+          test "$("$root/bin/wasm-bindgen" --version)" = "wasm-bindgen 0.2.121"
+          echo "$root/bin" >> "$GITHUB_PATH"
       - name: Install deps
         run: bun install --frozen-lockfile
       # The Bun coverage step runs the full packages/ suite, which loads the
@@ -354,8 +556,13 @@ jobs:
         run: cargo llvm-cov --workspace --branch --json --output-path coverage/native-coverage.json
       - name: WASM coverage
         run: cargo llvm-cov --manifest-path crates/wasm/Cargo.toml --branch --json --output-path coverage/wasm-coverage.json
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4 resolved 2026-07-22
+        with:
+          node-version: "24.17.0"
       - name: Bun coverage
         timeout-minutes: 10
+        env:
+          WEBTRANSPORT_FIXTURE_LIFECYCLE: "1"
         run: |
           # One process per test file in a pool; the wasm suite shares one
           # process because Bun's LCOV has no per-function records, so the
@@ -381,27 +588,28 @@ jobs:
           from pathlib import Path
 
           native_floors = {
-              "crates/native/src/limits.rs": (90.0, 90.0, 80.0),
+              "crates/core/src/limits.rs": (90.0, 90.0, 80.0),
               # Logic modules only — TLS rotation + close-drain in server.rs;
               # session capacity/datagram/stream helpers in session.rs.
               # Bind/retry spawn lives in server_spawn.rs (unit-tested, not floored).
               # NAPI/bindings live in *_napi.rs (not floored).
-              "crates/native/src/server.rs": (90.0, 90.0, 80.0),
-              "crates/native/src/server/drain.rs": (90.0, 90.0, 80.0),
-              "crates/native/src/server/tls_rotation.rs": (90.0, 90.0, 80.0),
-              "crates/native/src/session.rs": (90.0, 90.0, 80.0),
-              "crates/native/src/session/datagrams_park.rs": (90.0, 90.0, 80.0),
-              "crates/native/src/session/datagrams_recv.rs": (90.0, 90.0, 80.0),
-              "crates/native/src/session/datagrams_send.rs": (90.0, 90.0, 80.0),
-              "crates/native/src/session/stream_discard.rs": (90.0, 90.0, 80.0),
-              "crates/native/src/session/streams.rs": (90.0, 90.0, 80.0),
-              "crates/native/src/spawn_tracked.rs": (90.0, 90.0, 80.0),
+              "crates/core/src/server.rs": (90.0, 90.0, 80.0),
+              "crates/core/src/server/drain.rs": (90.0, 90.0, 80.0),
+              "crates/core/src/server/tls_rotation.rs": (90.0, 90.0, 80.0),
+              "crates/core/src/session.rs": (90.0, 90.0, 80.0),
+              "crates/core/src/session/datagrams_park.rs": (90.0, 90.0, 80.0),
+              "crates/core/src/session/datagrams_recv.rs": (90.0, 90.0, 80.0),
+              "crates/core/src/session/datagrams_send.rs": (90.0, 90.0, 80.0),
+              "crates/core/src/session/stream_discard.rs": (90.0, 90.0, 80.0),
+              "crates/core/src/session/streams.rs": (90.0, 90.0, 80.0),
+              "crates/core/src/spawn_tracked.rs": (90.0, 90.0, 80.0),
           }
           wasm_floors = {
               "crates/wasm/src/governor.rs": (90.0, 90.0, 80.0),
               "crates/wasm/src/governor/budget.rs": (90.0, 90.0, 80.0),
               "crates/wasm/src/governor/budget_streams.rs": (90.0, 90.0, 80.0),
               "crates/wasm/src/governor/budget_tokens.rs": (90.0, 90.0, 80.0),
+              "crates/wasm/src/governor/limits.rs": (90.0, 90.0, 80.0),
               "crates/wasm/src/governor/rate_bucket.rs": (90.0, 90.0, 80.0),
               "crates/wasm/src/governor/rate_limiter.rs": (90.0, 90.0, 80.0),
               "crates/wasm/src/governor/rate_limiter_ops.rs": (90.0, 90.0, 80.0),
@@ -426,9 +634,11 @@ jobs:
               "crates/wasm/src/endpoint/datagrams.rs": (90.0, 90.0, 80.0),
               "crates/wasm/src/endpoint/drive.rs": (90.0, 90.0, 80.0),
               "crates/wasm/src/endpoint/events.rs": (90.0, 90.0, 80.0),
+              "crates/wasm/src/endpoint/in_stream.rs": (90.0, 90.0, 80.0),
               "crates/wasm/src/endpoint/ingress.rs": (90.0, 90.0, 80.0),
               "crates/wasm/src/endpoint/inspection.rs": (90.0, 90.0, 80.0),
               "crates/wasm/src/endpoint/predicates.rs": (90.0, 90.0, 80.0),
+              "crates/wasm/src/endpoint/primary.rs": (90.0, 90.0, 80.0),
               "crates/wasm/src/endpoint/protocol_io.rs": (90.0, 90.0, 80.0),
               "crates/wasm/src/endpoint/qpack.rs": (90.0, 90.0, 80.0),
               "crates/wasm/src/endpoint/session_capsules.rs": (90.0, 90.0, 80.0),
@@ -642,7 +852,7 @@ jobs:
     name: Benchmark regression (advisory)
     needs: [security, codeql]
     runs-on: ubuntu-24.04
-    timeout-minutes: 45
+    timeout-minutes: 10
     permissions:
       contents: read
     env:
@@ -651,10 +861,10 @@ jobs:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
       - uses: dtolnay/rust-toolchain@4cda84d5c5c54efe2404f9d843567869ab1699d4 # stable action resolved 2026-07-21
         with:
-          toolchain: 1.95.0
+          toolchain: 1.100.1
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
         with:
-          bun-version: "1.4.5"
+          bun-version: "1.5.0"
       # build:native resolves @napi-rs/cli from node_modules, so deps first.
       - name: Install deps
         run: bun install --frozen-lockfile
@@ -672,6 +882,7 @@ jobs:
           retention-days: 90
 
   distributed-scale:
+    if: github.event_name != 'workflow_dispatch' || github.ref_type != 'branch' || inputs.defer_distributed_scale != true
     # Advisory per Nikita (2026-11-08): scale-10k-multisource is gaRequired
     # false and a hosted runner cannot carry 10k sessions; capacity is covered
     # by the G1-G11 gate ruling. It runs and attaches its evidence but cannot
@@ -679,7 +890,7 @@ jobs:
     name: Distributed scale >=10k sessions (advisory)
     needs: [security, codeql]
     runs-on: ubuntu-24.04
-    timeout-minutes: 60
+    timeout-minutes: 10
     outputs:
       # success only when the campaign itself passed; evidence-assets packages
       # the scale evidence only then (a failed advisory run's artifact carries
@@ -693,10 +904,10 @@ jobs:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
       - uses: dtolnay/rust-toolchain@4cda84d5c5c54efe2404f9d843567869ab1699d4 # stable action resolved 2026-07-21
         with:
-          toolchain: 1.95.0
+          toolchain: 1.100.1
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
         with:
-          bun-version: "1.4.5"
+          bun-version: "1.5.0"
       # build:native resolves @napi-rs/cli from node_modules, so deps first.
       - name: Install deps
         run: bun install --frozen-lockfile
@@ -721,12 +932,13 @@ jobs:
       contents: read
     with:
       ref: ${{ github.sha }}
+      version: ${{ github.ref_type == 'tag' && github.ref_name || '' }}
 
   package-consumers:
     name: Exact package consumers (${{ matrix.os }} / Node ${{ matrix.node-version }})
     needs: [build]
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 45
+    timeout-minutes: 10
     permissions:
       contents: read
     defaults:
@@ -765,11 +977,11 @@ jobs:
           merge-multiple: true
       - uses: dtolnay/rust-toolchain@4cda84d5c5c54efe2404f9d843567869ab1699d4 # stable action resolved 2026-07-21
         with:
-          toolchain: 1.95.0
+          toolchain: 1.100.1
           targets: wasm32-unknown-unknown
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
         with:
-          bun-version: "1.4.5"
+          bun-version: "1.5.0"
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4 resolved 2026-07-22
         with:
           node-version: ${{ matrix.node-version }}
@@ -782,10 +994,7 @@ jobs:
       # toolchain per OS and export the exact CC/AR into the environment.
       - name: Install wasm C toolchain (Linux)
         if: runner.os == 'Linux'
-        run: |
-          sudo apt-get update && sudo apt-get install -y clang lld llvm
-          echo "CC_wasm32_unknown_unknown=clang" >> "$GITHUB_ENV"
-          echo "AR_wasm32_unknown_unknown=llvm-ar" >> "$GITHUB_ENV"
+        run: bash scripts/install-wasm-ubuntu.sh
       - name: Install wasm C toolchain (macOS)
         if: runner.os == 'macOS'
         run: |
@@ -816,6 +1025,8 @@ jobs:
       - name: Install dependencies
         run: bun install --frozen-lockfile
       - name: Build and smoke the exact tarball in every supported runtime
+        env:
+          WEBTRANSPORT_PACKAGE_MATRIX_NODE: ${{ matrix.node-version }}
         run: |
           set -euo pipefail
           if [[ "$GITHUB_REF" == refs/tags/v* ]]; then
@@ -836,8 +1047,8 @@ jobs:
       - name: Smoke the exact tarball's darwin-x64 prebuild under Rosetta 2
         if: runner.os == 'macOS' && matrix.node-version == '22.23.1'
         env:
-          BUN_X64_URL: https://github.com/oven-sh/bun/releases/download/bun-v1.4.5/bun-darwin-x64-baseline.zip
-          BUN_X64_SHA256: fb0121739a7e80e7511b6bfe4d2116422b48ba18a013acadef0c425348e95891
+          BUN_X64_URL: https://github.com/oven-sh/bun/releases/download/bun-v1.5.0/bun-darwin-x64-baseline.zip
+          BUN_X64_SHA256: 4a680c67c2534ead464546ef32f541a74de6559790ff9876e029e937d0dfc4ec
         run: |
           set -euo pipefail
           if ! /usr/bin/arch -x86_64 /usr/bin/true 2>/dev/null; then
@@ -869,6 +1080,7 @@ jobs:
       [
         build,
         interop,
+        native-browsers,
         parity,
         coverage,
         bench-regress,
@@ -890,6 +1102,11 @@ jobs:
         with:
           pattern: prebuilds-*
           path: prebuilds
+          merge-multiple: true
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          pattern: c-library-*
+          path: c-library
           merge-multiple: true
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         with:
@@ -917,11 +1134,11 @@ jobs:
           path: distributed-scale-evidence
       - uses: dtolnay/rust-toolchain@4cda84d5c5c54efe2404f9d843567869ab1699d4 # stable action resolved 2026-07-21
         with:
-          toolchain: 1.95.0
+          toolchain: 1.100.1
           targets: wasm32-unknown-unknown
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
         with:
-          bun-version: "1.4.5"
+          bun-version: "1.5.0"
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4 resolved 2026-07-22
         with:
           node-version: "22.23.1"
@@ -931,7 +1148,7 @@ jobs:
       - name: Install exact npm CLI
         run: npm install --global npm@11.18.0
       - name: Install wasm C toolchain
-        run: sudo apt-get update && sudo apt-get install -y clang lld llvm
+        run: bash scripts/install-wasm-ubuntu.sh
       - name: Install exact wasm-bindgen-cli
         run: cargo install wasm-bindgen-cli --version 0.2.121 --locked
       - name: Verify required evidence (CI-EVIDENCE-A)
@@ -958,8 +1175,21 @@ jobs:
           bun scripts/write-sha256sums.ts prebuilds
           cd prebuilds
           shasum -a 256 -c SHA256SUMS
+      - name: Checksums of the C library archives (all targets)
+        run: |
+          set -euo pipefail
+          cd c-library
+          for target in darwin-arm64 darwin-x64 linux-x64 win32-x64-msvc; do
+            test -f "webtransport-c-$target.tar.gz" || {
+              echo "::error::Missing C library archive for $target"
+              exit 1
+            }
+          done
+          shasum -a 256 webtransport-c-*.tar.gz > webtransport-c-SHA256SUMS
+          shasum -a 256 -c webtransport-c-SHA256SUMS
       - name: Build and smoke the exact npm package tarball
         env:
+          WEBTRANSPORT_PACKAGE_MATRIX_NODE: "22.23.1"
           RELEASE_TAG: ${{ github.ref_name }}
         run: |
           set -euo pipefail
@@ -1037,6 +1267,9 @@ jobs:
           path: .release-evidence/npm-publish-input/
           if-no-files-found: error
           retention-days: 90
+      - name: The C header is frozen (stable tags)
+        if: ${{ !contains(github.ref_name, '-') }}
+        run: bun scripts/check-c-abi.ts --frozen
       - name: GA evidence gate (stable tags)
         # A stable tag publishes only a promoted candidate: the evidence record
         # on main must be ready, the GA tag must point at the candidate commit
@@ -1066,6 +1299,7 @@ jobs:
         with:
           files: |
             prebuilds/*
+            c-library/*
             packages/webtransport/*.tgz
             interop-evidence/*
             parity-evidence/*
@@ -1100,7 +1334,7 @@ jobs:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
         with:
-          bun-version: "1.4.5"
+          bun-version: "1.5.0"
       - name: Fetch, scrub and package this run's evidence artifacts
         env:
           # fetch reads this run and its artifact listing back from the

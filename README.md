@@ -32,6 +32,8 @@
 - Run WebTransport server and client in-process in Bun, Node, or Deno.
 - Keep ops predictable with queue/memory/rate limits and backpressure timeouts.
 - Use browser clients (Chromium interop tested in CI).
+- Use the same engine from C, or any language that can call C ([C API](docs/C_API.md)).
+- Try the early Swift and Python packages ([Swift](bindings/swift/README.md), [Python](bindings/python/README.md)).
 
 ## Who This Is For
 
@@ -119,16 +121,16 @@ Detailed migration playbook:
   workflows stamp the published version. The canonical release status lives in
   `docs/release-status.json`; the native root entrypoint and `/wasm` are
   candidate surfaces, not stable/GA.
-- Configured release targets: Bun (`>= 1.3.14`), Node, and Deno. Candidate support remains unclaimed until the matching entries in
+- Configured release targets: Bun (`1.5.x`), Node, and Deno. Candidate support remains unclaimed until the matching entries in
   `docs/release-status.json` have passing evidence.
 - Server and client APIs are available from `@webtransport-bun/webtransport`.
 - Known limits: Chromium-focused browser interop target. Readiness remains pending in `docs/release-status.json` until the external evidence gates close.
-- Known runtime hazard: Bun `<= 1.3.13` permanently leaks one `WritableStream` (plus its rejection `Error`) for every stream whose close is rejected — e.g. any peer that drops its receive half. Long-running servers on those runtimes exhaust memory; the library warns once at startup (`WEBTRANSPORT_SUPPRESS_RUNTIME_VERSION_WARN=1` silences it). Use Bun `>= 1.3.14`.
+- Known runtime hazard: Bun `<= 1.3.13` permanently leaks one `WritableStream` (plus its rejection `Error`) for every stream whose close is rejected — e.g. any peer that drops its receive half. Long-running servers on those runtimes exhaust memory; the library warns once at startup (`WEBTRANSPORT_SUPPRESS_RUNTIME_VERSION_WARN=1` silences it). Use Bun `1.5.x`.
 
 ## Configured Target Matrix
 
 ### Runtime
-- Bun `>= 1.3.14`
+- Bun `1.5.x`
 - Node `>= 18` (`engines.node`); CI runs the package-consumer smoke on Node
   18.20.4, 20.19.0 and 22.23.1
 - Deno (npm + Node-API addon support); CI runs the same smoke on Deno 2.9.3
@@ -565,7 +567,8 @@ From repository root:
 
 ```bash
 cargo fmt --check
-cargo clippy --workspace -- -D clippy::all
+cargo clippy --locked --workspace --all-targets -- -D warnings
+bun run check:rust
 cargo test --workspace
 bun run typecheck
 bun test packages/

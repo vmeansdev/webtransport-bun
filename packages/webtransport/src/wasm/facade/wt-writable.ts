@@ -6,6 +6,7 @@ import {
 } from "../../shared/facade-streams.js";
 import { withW3CBrowserName } from "../../shared/options/w3c-client-options.js";
 import type { SendPolicy, SendScheduler } from "../../shared/send-scheduler.js";
+import { sessionWritable } from "../../shared/session-writable.js";
 import type { WasmStream } from "../api.js";
 
 /**
@@ -21,40 +22,45 @@ export function streamWritable(
 ): WebTransportSendStream {
 	const progress = { bytesWritten: 0 };
 	const named = (error: unknown) => withW3CBrowserName(error, strictW3CErrors);
-	const writable = new WritableStream<Uint8Array>({
-		write(chunk) {
-			// Taken by underlying bytes once, before any length arithmetic. No
-			// copy: the sink's write promise stays pending until writeAll has
-			// handed every byte to the engine (which snapshots before yielding).
-			const bytes = toUint8Array(chunk);
-			const length = bytes.byteLength;
-			const run = async () => {
+	const writable = sessionWritable(
+		stream,
+		stream._sessionEndedBeforeTakeover,
+		strictW3CErrors,
+		{
+			write(chunk) {
+				// Taken by underlying bytes once, before any length arithmetic. No
+				// copy: the sink's write promise stays pending until writeAll has
+				// handed every byte to the engine (which snapshots before yielding).
+				const bytes = toUint8Array(chunk);
+				const length = bytes.byteLength;
+				const run = async () => {
+					try {
+						await stream.writeAll(bytes);
+					} catch (error) {
+						throw named(error);
+					}
+					progress.bytesWritten += length;
+					onBytesSent?.(length);
+				};
+				if (scheduler) {
+					return scheduler.enqueue(policy, run);
+				}
+				return run();
+			},
+			// Resolves once the peer acknowledged the FIN, as on native.
+			async close() {
 				try {
-					await stream.writeAll(bytes);
+					await stream.finish();
 				} catch (error) {
 					throw named(error);
 				}
-				progress.bytesWritten += length;
-				onBytesSent?.(length);
-			};
-			if (scheduler) {
-				return scheduler.enqueue(policy, run);
-			}
-			return run();
+			},
+			abort(reason) {
+				const { code, error } = teardownStreamErrorCode(reason);
+				stream.reset(code);
+				if (error) throw error;
+			},
 		},
-		// Resolves once the peer acknowledged the FIN, as on native.
-		async close() {
-			try {
-				await stream.finish();
-			} catch (error) {
-				throw named(error);
-			}
-		},
-		abort(reason) {
-			const { code, error } = teardownStreamErrorCode(reason);
-			stream.reset(code);
-			if (error) throw error;
-		},
-	});
+	);
 	return exposeSendStream(writable, policy, progress, scheduler);
 }

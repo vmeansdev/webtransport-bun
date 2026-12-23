@@ -1,5 +1,6 @@
-# Native addon prebuilds for every release target, shared by release.yml and
-# channels.yml so a channel build ships exactly what a release build would.
+# Native addon prebuilds and C library archives for every release target,
+# shared by release.yml and channels.yml so a channel build ships exactly what
+# a release build would.
 name: build-prebuilds
 on:
   workflow_call:
@@ -13,11 +14,16 @@ on:
         required: false
         default: ""
         type: string
+      version:
+        description: "Version the C library's package files name; empty takes package.json's"
+        required: false
+        default: ""
+        type: string
 
 permissions: {}
 
 env:
-  # Highest glibc symbol version the linux-x64 addon may require. The Linux
+  # Highest glibc symbol version the linux-x64 binaries may require. The Linux
   # leg builds inside a glibc 2.28 container and fails if the binary needs
   # more. docs/COMPATIBILITY.md states this same number.
   GLIBC_FLOOR: "2.28"
@@ -64,7 +70,7 @@ jobs:
         include: ${{ fromJSON(needs.plan.outputs.matrix) }}
     runs-on: ${{ matrix.os }}
     container: ${{ matrix.container }}
-    timeout-minutes: ${{ github.event_name == 'pull_request' && 10 || 45 }}
+    timeout-minutes: 10
     permissions:
       contents: read
     defaults:
@@ -80,10 +86,10 @@ jobs:
           persist-credentials: false
       - uses: dtolnay/rust-toolchain@4cda84d5c5c54efe2404f9d843567869ab1699d4 # stable action resolved 2026-07-21
         with:
-          toolchain: 1.95.0
+          toolchain: 1.100.1
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
         with:
-          bun-version: "1.4.5"
+          bun-version: "1.5.0"
       - name: Install deps
         run: bun install --frozen-lockfile
       - name: Build native addon (${{ matrix.target }})
@@ -101,23 +107,38 @@ jobs:
           cd packages/webtransport && bun run prebuild:native
           cd ../..
           bun scripts/write-sha256sums.ts packages/webtransport/prebuilds
+      - name: C library (${{ matrix.target }})
+        # Packs it, then builds and runs examples/c against the archive.
+        env:
+          NAME: ${{ matrix.target }}
+          RUST_TARGET: ${{ matrix.rust_target }}
+          VERSION: ${{ inputs.version }}
+        run: |
+          args=(--name "$NAME" --target "$RUST_TARGET" --version "$VERSION")
+          # The runner is arm64 and starts no x64 program.
+          if [ "$NAME" = darwin-x64 ]; then args+=(--no-run); fi
+          bun scripts/package-c-library.ts "${args[@]}"
       - name: Enforce glibc floor (linux-x64)
         if: matrix.target == 'linux-x64'
         run: |
           set -euo pipefail
-          addon=packages/webtransport/prebuilds/webtransport-native.linux-x64-gnu.node
-          test -f "$addon"
-          objdump -T "$addon" > "$RUNNER_TEMP/dynsyms.txt"
-          versions="$(grep -oE 'GLIBC_[0-9]+(\.[0-9]+)*' "$RUNNER_TEMP/dynsyms.txt" | sed 's/^GLIBC_//' | sort -Vu)"
-          max="$(printf '%s\n' "$versions" | tail -1)"
-          echo "Highest required GLIBC symbol version: ${max:-none} (floor $GLIBC_FLOOR)"
+          tar -xzf dist/c/webtransport-c-linux-x64.tar.gz -C "$RUNNER_TEMP"
           bad=0
-          for v in $versions; do
-            if [ "$(printf '%s\n%s\n' "$v" "$GLIBC_FLOOR" | sort -V | tail -1)" != "$GLIBC_FLOOR" ]; then
-              echo "::error::$addon requires GLIBC_$v, above the documented floor $GLIBC_FLOOR"
-              grep "GLIBC_$v)" "$RUNNER_TEMP/dynsyms.txt" || true
-              bad=1
-            fi
+          for binary in \
+            packages/webtransport/prebuilds/webtransport-native.linux-x64-gnu.node \
+            "$RUNNER_TEMP/webtransport-c-linux-x64/lib/libwebtransport.so.1"; do
+            test -f "$binary"
+            objdump -T "$binary" > "$RUNNER_TEMP/dynsyms.txt"
+            versions="$(grep -oE 'GLIBC_[0-9]+(\.[0-9]+)*' "$RUNNER_TEMP/dynsyms.txt" | sed 's/^GLIBC_//' | sort -Vu)"
+            max="$(printf '%s\n' "$versions" | tail -1)"
+            echo "$binary: highest required GLIBC symbol version: ${max:-none} (floor $GLIBC_FLOOR)"
+            for v in $versions; do
+              if [ "$(printf '%s\n%s\n' "$v" "$GLIBC_FLOOR" | sort -V | tail -1)" != "$GLIBC_FLOOR" ]; then
+                echo "::error::$binary requires GLIBC_$v, above the documented floor $GLIBC_FLOOR"
+                grep "GLIBC_$v)" "$RUNNER_TEMP/dynsyms.txt" || true
+                bad=1
+              fi
+            done
           done
           exit "$bad"
       - name: Upload prebuilds
@@ -125,5 +146,12 @@ jobs:
         with:
           name: prebuilds-${{ matrix.target }}
           path: packages/webtransport/prebuilds/*
+          if-no-files-found: error
+          retention-days: 30
+      - name: Upload the C library
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4 resolved 2026-07-22
+        with:
+          name: c-library-${{ matrix.target }}
+          path: dist/c/*.tar.gz
           if-no-files-found: error
           retention-days: 30

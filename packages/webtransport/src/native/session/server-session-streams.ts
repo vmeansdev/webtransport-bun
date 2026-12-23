@@ -1,8 +1,4 @@
-import {
-	E_SESSION_CLOSED,
-	unwrapNativeValue,
-	WebTransportError,
-} from "../../shared/errors.js";
+import { E_SESSION_CLOSED, WebTransportError } from "../../shared/errors.js";
 import type { ErrorCode } from "../../shared/types.js";
 import type {
 	NativeBidiStreamHandle,
@@ -11,16 +7,12 @@ import type {
 } from "../addon-types.js";
 import { toWebTransportError } from "../error-helpers.js";
 import { registerSessionWebStreams } from "../server/server-internals.js";
+import { SessionStreams } from "../streams/session-streams.js";
 import {
-	disposeHandlesAfter,
+	disposeHandle,
 	type NativeDisposable,
-	SessionStreams,
-} from "../streams/session-streams.js";
-import {
-	adoptOpenedStream,
-	boundNativeCapacityWait,
-	openStreamWithWait,
-} from "../streams/stream-open.js";
+} from "../streams/stream-common.js";
+import { adoptOpenedStream, openNativeStream } from "../streams/stream-open.js";
 import { WeakRefSet } from "../streams/weak-ref-set.js";
 import {
 	createServerBidiWebStreams,
@@ -56,9 +48,6 @@ export class ServerSessionStreams {
 		private readonly isClosed: () => boolean,
 		/** Learns of every stream handed to the application, and of its end. */
 		private readonly idle: SessionIdleStreams,
-		/** The session's closed promise: the streams' wire teardown and their
-		 * native handles' disposal wait for it. */
-		private readonly wireAfter: Promise<unknown>,
 	) {
 		this.nodeStreams = new SessionStreams(idle);
 	}
@@ -70,17 +59,13 @@ export class ServerSessionStreams {
 	): Promise<unknown> {
 		if (this.isClosed())
 			throw new WebTransportError(E_SESSION_CLOSED as ErrorCode);
-		const open =
-			kind === "bidi"
-				? () => this.nativeHandle.createBidiStream()
-				: () => this.nativeHandle.createUniStream();
 		try {
-			return await openStreamWithWait(
-				this.idle.reportRefusals(() => open().then(unwrapNativeValue)),
+			return await openNativeStream(
+				this.nativeHandle,
+				kind,
 				options,
 				this.streamOpenWaitTimeoutMs,
-				this.isClosed,
-				boundNativeCapacityWait(this.nativeHandle, kind),
+				this.idle,
 			);
 		} catch (err) {
 			throw toWebTransportError(err);
@@ -136,16 +121,14 @@ export class ServerSessionStreams {
 
 	/** The session ended: end every stream it opened that is still live. */
 	end(): void {
-		const orphaned: WeakRef<NativeDisposable>[] = [];
 		for (const ref of this.#webHandles) {
 			const resource = this.#webResources.get(ref)?.deref();
 			this.#webResources.delete(ref);
-			if (resource) resource.endWithSession(this.wireAfter);
-			else orphaned.push(ref);
+			if (resource) resource.endWithSession();
+			else disposeHandle(ref.deref());
 		}
 		this.#webHandles.clear();
-		disposeHandlesAfter(this.wireAfter, orphaned);
-		this.nodeStreams.end(this.wireAfter);
+		this.nodeStreams.end();
 	}
 
 	#trackWeb<T>(
@@ -165,7 +148,7 @@ export class ServerSessionStreams {
 				this.idle.delete(r.activity);
 			});
 			if (this.isClosed()) {
-				resource.endWithSession(this.wireAfter);
+				resource.endWithSession();
 			} else {
 				ref = this.#webHandles.add(handle);
 				this.#webResources.set(ref, new WeakRef(resource));

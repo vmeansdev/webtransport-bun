@@ -28,6 +28,11 @@ test("sink flags and default framing follow layout v1", () => {
 	expect(cutter.push(Uint8Array.of(9))).toEqual([Uint8Array.of(3, 8, 9)]);
 });
 test("reject malformed frame layouts before accepting input", () => {
+	expect(
+		() =>
+			new FrameCutter({ ...defaults, headerBytes: 3, lengthWidth: 3 } as never),
+		"reject width three even when it fits",
+	).toThrow(/E_SINK_BAD_OPTIONS/);
 	for (const bad of [
 		{ headerBytes: 0 },
 		{ headerBytes: 65, maxFrameBytes: 65 },
@@ -87,6 +92,13 @@ for (const width of [1, 2, 4, 8] as const)
 				expect(() => new FrameCutter(config).push(invalid)).toThrow(
 					/E_SINK_FRAME_FAULT/,
 				);
+				if (includes) {
+					invalid[low] = header - 1;
+					expect(
+						() => new FrameCutter(config).push(invalid),
+						"reject header minus one",
+					).toThrow(/E_SINK_FRAME_FAULT/);
+				}
 				invalid[low] = 0;
 				if (includes)
 					expect(() => new FrameCutter(config).push(invalid)).toThrow(
@@ -98,3 +110,29 @@ for (const width of [1, 2, 4, 8] as const)
 					).toEqual([invalid.slice(0, header)]);
 			});
 		}
+
+for (const endian of ["le", "be"] as const)
+	test("multi-byte frame length " + endian, () => {
+		const config = {
+			headerBytes: 8,
+			lengthWidth: 8 as const,
+			lengthOffset: 0,
+			maxFrameBytes: 265,
+			endianness: endian,
+		};
+		const wire = new Uint8Array(265);
+		const view = new DataView(wire.buffer);
+		view.setBigUint64(0, 265n, endian === "le");
+		wire[264] = 77;
+		const expected = wire.slice();
+		const cutter = new FrameCutter(config);
+		expect(
+			cutter.push(wire.subarray(0, 9)),
+			"retain high-order length bits",
+		).toEqual([]);
+		expect(cutter.push(wire.subarray(9))).toEqual([expected]);
+		view.setBigUint64(0, (1n << 56n) + 265n, endian === "le");
+		expect(() => new FrameCutter(config).push(wire)).toThrow(
+			/E_SINK_FRAME_FAULT/,
+		);
+	});

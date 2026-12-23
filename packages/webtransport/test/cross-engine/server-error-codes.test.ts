@@ -21,6 +21,8 @@ import {
 import type { WasmWebTransportServer } from "../../src/wasm/server/wasm-create-server.js";
 import { generateCertForNames } from "../helpers/certs.js";
 
+import { withTimeout } from "../helpers/harness.js";
+
 const cert = generateCertForNames(["localhost", "127.0.0.1"]);
 const ecCert = generateCertForNames(["localhost", "127.0.0.1"], 10, "ec");
 if (!cert || !ecCert) throw new Error("failed to generate test certificates");
@@ -45,6 +47,15 @@ function syncError(fn: () => unknown): unknown {
 	throw new Error("expected a synchronous throw");
 }
 
+async function tlsRejection(operation: Promise<unknown>): Promise<unknown> {
+	return withTimeout(operation, 3000, "server TLS operation").then(
+		() => {
+			throw new Error("server TLS operation must reject, never fulfill");
+		},
+		(error: unknown) => error,
+	);
+}
+
 function expectCode(err: unknown, code: ErrorCode): void {
 	expect(err).toBeInstanceOf(WebTransportError);
 	expect((err as WebTransportError).code).toBe(code);
@@ -62,7 +73,7 @@ function server(opts: Partial<ServerOptions> = {}): WebTransportServer {
 
 describe("createServer synchronous failures carry their code", () => {
 	const badPorts: Array<[string, unknown]> = [
-		["missing", undefined],
+		["explicit undefined", undefined],
 		["null", null],
 		["a string", "4433"],
 		["negative", -1],
@@ -76,6 +87,14 @@ describe("createServer synchronous failures carry their code", () => {
 			expectCode(err, E_INVALID_ARGUMENT);
 		});
 	}
+
+	it("missing port is E_INVALID_ARGUMENT", () => {
+		const err = syncError(() =>
+			// @ts-expect-error Omit the key entirely to distinguish absence from explicit undefined.
+			createServer({ host: "127.0.0.1", tls, onSession: () => {} }),
+		);
+		expectCode(err, E_INVALID_ARGUMENT);
+	});
 
 	it("a port already in use", async () => {
 		const first = server();
@@ -192,9 +211,9 @@ describe("server TLS methods reject with their code", () => {
 	it("updateCert with junk PEM", async () => {
 		const s = server();
 		try {
-			const err = await s
-				.updateCert({ certPem: "junk", keyPem: "junk" })
-				.catch((e: unknown) => e);
+			const err = await tlsRejection(
+				s.updateCert({ certPem: "junk", keyPem: "junk" }),
+			);
 			expect(err).toBeInstanceOf(WebTransportError);
 			expect((err as WebTransportError).code).toBe(E_TLS);
 		} finally {
@@ -205,9 +224,9 @@ describe("server TLS methods reject with their code", () => {
 	it("updateTls with junk PEM", async () => {
 		const s = server();
 		try {
-			const err = await s
-				.updateTls({ certPem: "junk", keyPem: "junk" })
-				.catch((e: unknown) => e);
+			const err = await tlsRejection(
+				s.updateTls({ certPem: "junk", keyPem: "junk" }),
+			);
 			expect(err).toBeInstanceOf(WebTransportError);
 			expect((err as WebTransportError).code).toBe(E_TLS);
 		} finally {
@@ -223,7 +242,7 @@ describe("server TLS methods reject with their code", () => {
 				() => s.replaceSniCerts([entry]),
 				() => s.upsertSniCert(entry),
 			]) {
-				const err = await op().catch((e: unknown) => e);
+				const err = await tlsRejection(op());
 				expect(err).toBeInstanceOf(WebTransportError);
 				expect((err as WebTransportError).code).toBe(E_TLS);
 			}
@@ -235,7 +254,7 @@ describe("server TLS methods reject with their code", () => {
 	it("removeSniCert of an unknown name is E_INVALID_ARGUMENT", async () => {
 		const s = server();
 		try {
-			const err = await s.removeSniCert("nope.test").catch((e: unknown) => e);
+			const err = await tlsRejection(s.removeSniCert("nope.test"));
 			expect(err).toBeInstanceOf(WebTransportError);
 			expect((err as WebTransportError).code).toBe(E_INVALID_ARGUMENT);
 		} finally {
@@ -252,7 +271,7 @@ describe("server TLS methods reject with their code", () => {
 				() => s.removeSniCert("*"),
 				() => s.replaceSniCerts([entry, { ...entry, serverName: "A.test" }]),
 			]) {
-				const err = await op().catch((e: unknown) => e);
+				const err = await tlsRejection(op());
 				expect(err).toBeInstanceOf(WebTransportError);
 				expect((err as WebTransportError).code).toBe(E_INVALID_ARGUMENT);
 			}
@@ -277,7 +296,7 @@ describe("server TLS methods reject with their code", () => {
 				() => s.replaceSniCerts(entries),
 				() => s.updateTls({ ...tls, sni: entries }),
 			]) {
-				const err = await op().catch((e: unknown) => e);
+				const err = await tlsRejection(op());
 				expect(err).toBeInstanceOf(WebTransportError);
 				expect((err as WebTransportError).code).toBe(E_LIMIT_EXCEEDED);
 				expect(s.tlsSnapshot().sniServerNames).toEqual(["retained.test"]);
@@ -311,7 +330,7 @@ describe("server TLS methods reject with their code", () => {
 				() => s.updateTls({ certPem: tls.certPem, keyPem: "" }),
 				() => s.updateTls({ certPem: "", keyPem: tls.keyPem }),
 			]) {
-				const err = await op().catch((e: unknown) => e);
+				const err = await tlsRejection(op());
 				expect(err).toBeInstanceOf(WebTransportError);
 				expect((err as WebTransportError).code).toBe(E_INVALID_ARGUMENT);
 			}
@@ -323,9 +342,9 @@ describe("server TLS methods reject with their code", () => {
 	it("SNI management without an explicit default certificate is E_INVALID_ARGUMENT", async () => {
 		const s = server({ tls: { certPem: "", keyPem: "" } });
 		try {
-			const err = await s
-				.upsertSniCert({ serverName: "a.test", ...tls })
-				.catch((e: unknown) => e);
+			const err = await tlsRejection(
+				s.upsertSniCert({ serverName: "a.test", ...tls }),
+			);
 			expect(err).toBeInstanceOf(WebTransportError);
 			expect((err as WebTransportError).code).toBe(E_INVALID_ARGUMENT);
 		} finally {
@@ -374,7 +393,7 @@ describe("server TLS methods reject with their code", () => {
 				],
 			];
 			for (const [op, code] of refused) {
-				const err = await op().catch((e: unknown) => e);
+				const err = await tlsRejection(op());
 				expect(err).toBeInstanceOf(WebTransportError);
 				expect((err as WebTransportError).code).toBe(code);
 				expect(s.tlsSnapshot()).toEqual({
@@ -395,7 +414,7 @@ describe("server TLS methods reject with their code", () => {
 				{ unknownSniPolicy: "default" as const },
 				{ sniRemove: ["a.test"] },
 			]) {
-				const err = await s.updateTls(patch).catch((e: unknown) => e);
+				const err = await tlsRejection(s.updateTls(patch));
 				expect(err).toBeInstanceOf(WebTransportError);
 				expect((err as WebTransportError).code).toBe(E_INVALID_ARGUMENT);
 			}
@@ -412,9 +431,9 @@ describe("server TLS methods reject with their code", () => {
 	it("updateTls with tls.caPem is E_UNSUPPORTED_ARGUMENT", async () => {
 		const s = server();
 		try {
-			const err = await s
-				.updateTls({ ...tls, caPem: cert.certPem } as never)
-				.catch((e: unknown) => e);
+			const err = await tlsRejection(
+				s.updateTls({ ...tls, caPem: cert.certPem } as never),
+			);
 			expect(err).toBeInstanceOf(WebTransportError);
 			expect((err as WebTransportError).code).toBe(E_UNSUPPORTED_ARGUMENT);
 		} finally {
@@ -425,9 +444,9 @@ describe("server TLS methods reject with their code", () => {
 	it("setUnknownSniPolicy with an unknown policy is E_INVALID_ARGUMENT", async () => {
 		const s = server();
 		try {
-			const err = await s
-				.setUnknownSniPolicy("bogus" as "reject")
-				.catch((e: unknown) => e);
+			const err = await tlsRejection(
+				s.setUnknownSniPolicy("bogus" as "reject"),
+			);
 			expect(err).toBeInstanceOf(WebTransportError);
 			expect((err as WebTransportError).code).toBe(E_INVALID_ARGUMENT);
 			// The policy in force is untouched.
@@ -440,7 +459,7 @@ describe("server TLS methods reject with their code", () => {
 	it("TLS methods on a closed server", async () => {
 		const s = server();
 		await s.close();
-		const err = await s.updateCert(tls).catch((e: unknown) => e);
+		const err = await tlsRejection(s.updateCert(tls));
 		expect(err).toBeInstanceOf(WebTransportError);
 		expect((err as WebTransportError).code).toBe("E_SESSION_CLOSED");
 	});

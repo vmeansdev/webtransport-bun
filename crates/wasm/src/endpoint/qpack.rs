@@ -29,10 +29,10 @@ impl WtEndpoint {
         stream_id: StreamId,
         encoded: h3::EncodedHeaders,
     ) {
-        if !encoded.encoder_stream.is_empty() {
-            if let Some(enc_sid) = self.sessions.get(&h).and_then(|s| s.qpack_encoder_send) {
-                self.write_protocol(h, enc_sid, &encoded.encoder_stream, false);
-            }
+        if !encoded.encoder_stream.is_empty()
+            && let Some(enc_sid) = self.sessions.get(&h).and_then(|s| s.qpack_encoder_send)
+        {
+            self.write_protocol(h, enc_sid, &encoded.encoder_stream, false);
         }
         self.write_protocol(h, stream_id, &encoded.headers_frame, false);
     }
@@ -67,15 +67,15 @@ impl WtEndpoint {
             return;
         };
         s.qpack_blocked_streams.remove(&sid);
-        if s.qpack_decoder.max_table_capacity() > 0 {
-            if let Some(decoder) = s.qpack_decoder_send {
-                self.write_protocol(
-                    h,
-                    decoder,
-                    &h3::encode_stream_cancellation(u64::from(sid)),
-                    false,
-                );
-            }
+        if s.qpack_decoder.max_table_capacity() > 0
+            && let Some(decoder) = s.qpack_decoder_send
+        {
+            self.write_protocol(
+                h,
+                decoder,
+                &h3::encode_stream_cancellation(u64::from(sid)),
+                false,
+            );
         }
     }
 
@@ -157,7 +157,7 @@ impl WtEndpoint {
         if self
             .sessions
             .get(&h)
-            .map(|s| s.connect_self_opened && !s.connect_rx.is_empty())
+            .map(|s| s.primary.is_self_opened() && !s.connect_rx.is_empty())
             .unwrap_or(false)
         {
             self.parse_client_connect(h);

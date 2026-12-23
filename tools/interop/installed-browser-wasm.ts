@@ -18,9 +18,17 @@
  */
 
 import { existsSync } from "node:fs";
-import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { mkdtemp, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import {
+	cleanupFixtures,
+	finishFixture,
+	installedCertHash,
+	launchProfile,
+	matchesInstalledBrowser,
+	validInstalledOutcome,
+} from "./installed-browser-proof.ts";
 
 const HEALTH_URL = "http://127.0.0.1:4436";
 const QUIC_URL = "https://127.0.0.1:4435";
@@ -44,7 +52,9 @@ async function runInPage(
 	hashBase64: string,
 	resetCode: number,
 	resetCodeMayBeZero: boolean,
+	allowCreditRetry: boolean,
 ): Promise<Report> {
+	class Deadline extends Error {}
 	const bounded = <T>(
 		promise: PromiseLike<T>,
 		label: string,
@@ -54,13 +64,34 @@ async function runInPage(
 		return Promise.race([
 			promise,
 			new Promise<never>((_, reject) => {
-				timer = setTimeout(() => reject(new Error(`${label} timeout`)), ms);
+				timer = setTimeout(() => reject(new Deadline(`${label} timeout`)), ms);
 			}),
 		]).finally(() => clearTimeout(timer));
 	};
 	const encode = (text: string) => new TextEncoder().encode(text);
 	const decode = (bytes: Uint8Array | undefined) =>
-		bytes ? new TextDecoder().decode(bytes) : null;
+		bytes
+			? new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(bytes)
+			: null;
+	const echo = async (
+		reader: ReadableStreamDefaultReader<Uint8Array>,
+		expected: string,
+	) => {
+		const bytes = encode(expected);
+		let offset = 0;
+		for (;;) {
+			const next = await bounded(reader.read(), "echo payload or FIN");
+			if (next.done)
+				return {
+					ok: offset === bytes.length,
+					got: decode(bytes.subarray(0, offset)),
+				};
+			if (!next.value.length || next.value.length > bytes.length - offset)
+				throw Error("empty or oversized echo");
+			for (const byte of next.value)
+				if (byte !== bytes[offset++]) throw Error("invalid echo byte");
+		}
+	};
 	const hash = Uint8Array.from(atob(hashBase64), (c) => c.charCodeAt(0));
 	const connect = async (label: string) => {
 		const wt = new WebTransport(quicUrl, {
@@ -111,15 +142,14 @@ async function runInPage(
 				"bidi write",
 			);
 			await bounded(writer.close(), "bidi close");
-			const reader = stream.readable.getReader();
-			let got = "";
-			for (;;) {
-				const { value, done } = await bounded(reader.read(), "bidi read");
-				if (done) break;
-				got += decode(value);
+			try {
+				return await echo(
+					stream.readable.getReader(),
+					"Hello WebTransport from Bun!",
+				);
+			} finally {
+				wt.close();
 			}
-			wt.close();
-			return { ok: got === "Hello WebTransport from Bun!", got };
 		},
 		async uniEcho() {
 			const wt = await connect("uni");
@@ -134,14 +164,15 @@ async function runInPage(
 				wt.incomingUnidirectionalStreams.getReader().read(),
 				"incoming uni",
 			);
-			if (!stream) return { ok: false, got: "no incoming uni stream" };
-			const { value } = await bounded(
-				(stream as ReadableStream<Uint8Array>).getReader().read(),
-				"incoming uni payload",
-			);
-			wt.close();
-			const got = decode(value);
-			return { ok: got === "Uni stream echo test!", got };
+			try {
+				if (!stream) return { ok: false, got: "no incoming uni stream" };
+				return await echo(
+					(stream as ReadableStream<Uint8Array>).getReader(),
+					"Uni stream echo test!",
+				);
+			} finally {
+				wt.close();
+			}
 		},
 		async reconnects() {
 			let completed = 0;
@@ -245,7 +276,8 @@ async function runInPage(
 					try {
 						return await bounded(wt.createUnidirectionalStream(), label, 2_000);
 					} catch (e) {
-						if (attempt === 2) throw e;
+						if (!allowCreditRetry || !(e instanceof Deadline) || attempt === 2)
+							throw e;
 						reopened += 1;
 					}
 				}
@@ -267,9 +299,9 @@ async function runInPage(
 			wt.close();
 			// Abandoned opens are only expected from Firefox; anywhere else one
 			// would mean the server withheld stream credit.
-			const reopenAllowed = navigator.userAgent.includes("Firefox");
+
 			return {
-				ok: opened === want && (reopened === 0 || reopenAllowed),
+				ok: opened === want && (reopened === 0 || allowCreditRetry),
 				got: { opened, want, reopened, note },
 			};
 		},
@@ -311,7 +343,10 @@ async function runInPage(
 				note = String(e);
 			}
 			wt.close();
-			return { ok: got === want, got: { got, want, note } };
+			return {
+				ok: got === want && note === "complete",
+				got: { got, want, note },
+			};
 		},
 		async serverPush() {
 			const want = 24 * 1024 * 1024;
@@ -332,12 +367,16 @@ async function runInPage(
 					const part = await bounded(reader.read(), `push at ${got}`);
 					if (part.done) break;
 					got += part.value.length;
+					if (got > want) throw Error("oversized server push");
 				}
 			} catch (e) {
 				note = String(e);
 			}
 			wt.close();
-			return { ok: got === want, got: { got, want, note } };
+			return {
+				ok: got === want && note === "complete",
+				got: { got, want, note },
+			};
 		},
 	};
 
@@ -407,67 +446,69 @@ async function openBrowser(url: string): Promise<() => Promise<void>> {
 			stdout: "inherit",
 			stderr: "inherit",
 		});
-		if ((await opened.exited) !== 0) throw new Error("could not open Safari");
+		await finishFixture(opened, "open");
 		// The tab stays: closing it would need an automation permission.
 		return async () => {};
 	}
 	if (browser === "chrome") {
 		const profile = await mkdtemp(join(tmpdir(), "wt-chrome-profile-"));
-		// No flag relaxes certificate checks: the page pins the server's
-		// certificate with serverCertificateHashes, as a real application would.
-		const chrome = Bun.spawn(
+		return launchProfile(profile, () => {
+			// No flag relaxes certificate checks: the page pins the server's
+			// certificate with serverCertificateHashes, as a real application would.
+			const chrome = Bun.spawn(
+				[
+					chromeBin,
+					"--headless=new",
+					`--user-data-dir=${profile}`,
+					"--no-first-run",
+					"--no-default-browser-check",
+					"--disable-background-networking",
+					url,
+				],
+				{ stdout: "ignore", stderr: "ignore" },
+			);
+			return chrome;
+		});
+	}
+	const profile = await mkdtemp(join(tmpdir(), "wt-firefox-profile-"));
+	return launchProfile(profile, async () => {
+		// A first run otherwise opens welcome pages and asks to be the default.
+		await writeFile(
+			join(profile, "user.js"),
 			[
-				chromeBin,
-				"--headless=new",
-				`--user-data-dir=${profile}`,
-				"--no-first-run",
-				"--no-default-browser-check",
-				"--disable-background-networking",
+				'user_pref("browser.shell.checkDefaultBrowser", false);',
+				'user_pref("browser.aboutwelcome.enabled", false);',
+				'user_pref("datareporting.policy.dataSubmissionEnabled", false);',
+				'user_pref("toolkit.telemetry.reportingpolicy.firstRun", false);',
+				'user_pref("app.update.enabled", false);',
+				"",
+			].join("\n"),
+		);
+		const firefox = Bun.spawn(
+			[
+				firefoxBin,
+				"-headless",
+				"-no-remote",
+				"-new-instance",
+				"-profile",
+				profile,
 				url,
 			],
 			{ stdout: "ignore", stderr: "ignore" },
 		);
-		return async () => {
-			chrome.kill();
-			await Promise.race([chrome.exited, Bun.sleep(5_000)]);
-			await rm(profile, { recursive: true, force: true });
-		};
-	}
-	const profile = await mkdtemp(join(tmpdir(), "wt-firefox-profile-"));
-	// A first run otherwise opens welcome pages and asks to be the default.
-	await writeFile(
-		join(profile, "user.js"),
-		[
-			'user_pref("browser.shell.checkDefaultBrowser", false);',
-			'user_pref("browser.aboutwelcome.enabled", false);',
-			'user_pref("datareporting.policy.dataSubmissionEnabled", false);',
-			'user_pref("toolkit.telemetry.reportingpolicy.firstRun", false);',
-			'user_pref("app.update.enabled", false);',
-			"",
-		].join("\n"),
-	);
-	const firefox = Bun.spawn(
-		[
-			firefoxBin,
-			"-headless",
-			"-no-remote",
-			"-new-instance",
-			"-profile",
-			profile,
-			url,
-		],
-		{ stdout: "ignore", stderr: "ignore" },
-	);
-	return async () => {
-		firefox.kill();
-		await Promise.race([firefox.exited, Bun.sleep(5_000)]);
-		await rm(profile, { recursive: true, force: true });
-	};
+		return firefox;
+	});
 }
 
-const server = Bun.spawn(["bun", "run", "wasm-server.ts"], {
+const runId = crypto.randomUUID();
+const server = Bun.spawn([process.execPath, "run", "wasm-server.ts"], {
+	ipc() {},
 	cwd: import.meta.dir,
-	env: { ...process.env, WT_IDLE_TIMEOUT_MS: "60000" },
+	env: {
+		...process.env,
+		WT_IDLE_TIMEOUT_MS: "60000",
+		WT_INSTALLED_BROWSER_INSTANCE: runId,
+	},
 	stdout: "inherit",
 	stderr: "inherit",
 });
@@ -479,32 +520,29 @@ try {
 	let hashBase64: string | undefined;
 	const startDeadline = Date.now() + SERVER_START_MS;
 	while (!hashBase64 && Date.now() < startDeadline) {
+		if (server.exitCode !== null || server.signalCode !== null)
+			throw Error("WASM server exited during startup");
 		try {
 			const res = await fetch(`${HEALTH_URL}/cert-hash`, {
 				signal: AbortSignal.timeout(1_000),
 			});
-			const body = (await res.json()) as {
-				hashBase64?: string;
-				executionIdentity?: string;
-			};
-			if (body.executionIdentity !== "wasm-under-bun") {
-				throw new Error(`wrong execution identity: ${body.executionIdentity}`);
-			}
-			hashBase64 = body.hashBase64;
+			if (!res.ok) throw Error("failed WASM health request");
+			hashBase64 = installedCertHash(await res.json(), runId);
 		} catch {
 			await Bun.sleep(200);
 		}
 	}
 	if (!hashBase64) throw new Error("wasm server did not report a cert hash");
 
+	const route = "/result/" + crypto.randomUUID();
 	const html = `<!doctype html><meta charset="utf-8"><title>${browser} wasm interop</title>
 <pre id="out">running</pre>
 <script>
-(${runInPage.toString()})(${JSON.stringify(QUIC_URL)}, ${JSON.stringify(hashBase64)}, ${RESET_CODE}, ${browser === "safari"})
+(${runInPage.toString()})(${JSON.stringify(QUIC_URL)}, ${JSON.stringify(hashBase64)}, ${RESET_CODE}, ${browser === "safari"}, ${browser === "firefox"})
 	.catch((e) => ({ userAgent: navigator.userAgent, hasWebTransport: false, checks: {}, error: String(e) }))
 	.then((report) => {
 		document.getElementById("out").textContent = JSON.stringify(report, null, 1);
-		return fetch("/result", { method: "POST", body: JSON.stringify(report) });
+		return fetch(${JSON.stringify(route)}, { method: "POST", body: JSON.stringify(report) });
 	});
 </script>`;
 
@@ -516,7 +554,7 @@ try {
 		hostname: "127.0.0.1",
 		port: PAGE_PORT,
 		async fetch(req) {
-			if (new URL(req.url).pathname === "/result") {
+			if (req.method === "POST" && new URL(req.url).pathname === route) {
 				deliver((await req.json()) as Report);
 				return new Response("ok");
 			}
@@ -536,7 +574,9 @@ try {
 	]);
 
 	console.log(`${tag}: ${report.userAgent}`);
-	if (!report.hasWebTransport) {
+	if (!matchesInstalledBrowser(browser, report.userAgent))
+		throw Error("Unexpected installed browser identity");
+	if (report.hasWebTransport !== true) {
 		throw new Error(
 			browser === "safari"
 				? "this Safari has no WebTransport (needs Safari 26.4+)"
@@ -546,7 +586,7 @@ try {
 	let failed = 0;
 	for (const name of EXPECTED_CHECKS) {
 		const outcome = report.checks[name];
-		const ok = outcome?.ok === true;
+		const ok = validInstalledOutcome(browser, name, outcome);
 		if (!ok) failed += 1;
 		console.log(
 			`  ${ok ? "PASS" : "FAIL"} ${name} ${JSON.stringify(outcome?.got ?? "not run")}`,
@@ -559,8 +599,12 @@ try {
 } catch (e) {
 	console.error(`${tag}: ${(e as Error).message}`);
 } finally {
-	await closeBrowser();
-	page?.stop(true);
-	server.kill();
+	await cleanupFixtures([
+		closeBrowser,
+		async () => {
+			await page?.stop(true);
+		},
+		() => finishFixture(server, "server"),
+	]);
 }
 process.exit(exitCode);

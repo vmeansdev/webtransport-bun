@@ -116,6 +116,12 @@ workloads. Public API behavior follows [SPEC.md](SPEC.md).
 - For positive finite validity, floor to whole days and clamp to 1–14.
   Use the effective lifetime for both initial and replacement generation.
   Rotate before expiry by the smaller of two days and a quarter lifetime.
+  Measure expiry from the same integer Unix start second supplied to the
+  generator (the current whole second minus 3,600 seconds). Convert it
+  to milliseconds before adding the lifetime. Charge generation and
+  distribution time against that deadline. Deliver the newly generated
+  certificate to the callback and expose it as `currentCert`. A failed
+  generation leaves the previous certificate intact.
 - Maintain one pending timer with a delay of 1,000 through 2³¹ − 1 ms.
   Stop cancels it. Repeated stop is harmless and stopping within the
   rotation callback must prevent rescheduling.

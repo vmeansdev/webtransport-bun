@@ -4,11 +4,15 @@ use super::*;
 
 impl Governor {
     pub fn transfer_to_host(&self, mut reservation: Reservation) -> Result<u32, String> {
-        let Some(kind) = reservation.kind.take() else {
+        // Taken by value, a reservation is still armed here: only Drop and
+        // this call disarm one. The branch stays an error, not a panic, because
+        // a panic in wasm aborts the engine.
+        let Some(Armed {
+            inner: inner_rc,
+            kind,
+        }) = reservation.armed.take()
+        else {
             return Err("E_INTERNAL: reservation already consumed".to_string());
-        };
-        let Some(inner_rc) = reservation.inner.take() else {
-            return Err("E_INTERNAL: reservation missing governor".to_string());
         };
         match kind {
             ReservationKind::QueuedBytes { .. } => {
@@ -23,11 +27,10 @@ impl Governor {
                 inner.host_tokens.insert(token, HostToken { kind });
                 Ok(token)
             }
-            other => {
-                drop(Reservation {
-                    inner: Some(inner_rc),
-                    kind: Some(other),
-                });
+            other @ (ReservationKind::Handshake
+            | ReservationKind::Session { .. }
+            | ReservationKind::Stream { .. }) => {
+                drop(Reservation::new(inner_rc, other));
                 Err("E_INTERNAL: only queued-byte reservations can transfer to host".to_string())
             }
         }
@@ -43,7 +46,9 @@ impl Governor {
         let host = self.inner.borrow_mut().host_tokens.remove(&token)?;
         let context = match &host.kind {
             ReservationKind::QueuedBytes { conn, stream, .. } => Some((*conn, *stream)),
-            _ => None,
+            ReservationKind::Handshake
+            | ReservationKind::Session { .. }
+            | ReservationKind::Stream { .. } => None,
         };
         GovernorInner::release_kind(&mut self.inner.borrow_mut(), &host.kind);
         context
@@ -228,30 +233,15 @@ impl GovernorInner {
 impl Reservation {
     pub(super) fn new(inner: Rc<RefCell<GovernorInner>>, kind: ReservationKind) -> Self {
         Self {
-            inner: Some(inner),
-            kind: Some(kind),
+            armed: Some(Armed { inner, kind }),
         }
-    }
-
-    #[cfg(test)]
-    pub(super) fn clear_kind_for_test(&mut self) {
-        self.kind = None;
-    }
-
-    #[cfg(test)]
-    pub(super) fn clear_inner_for_test(&mut self) {
-        self.inner = None;
     }
 }
 
 impl Drop for Reservation {
     fn drop(&mut self) {
-        let Some(inner) = self.inner.take() else {
-            return;
-        };
-        let Some(kind) = self.kind.take() else {
-            return;
-        };
-        GovernorInner::release_kind(&mut inner.borrow_mut(), &kind);
+        if let Some(Armed { inner, kind }) = self.armed.take() {
+            GovernorInner::release_kind(&mut inner.borrow_mut(), &kind);
+        }
     }
 }

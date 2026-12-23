@@ -165,4 +165,22 @@ console.log("CLOSED");
 		expect(exitCode, stderr).toBe(0);
 		expect(stdout.split(/\r?\n/)).toContain("CLOSED");
 	}, 30_000);
+
+	// The handle outlives its close here, so only the close itself can let
+	// the event callbacks go: nothing finalizes the handle before exit.
+	it("a closed server lets the process exit while its handle is still held", async () => {
+		const { exitCode, stdout, stderr } = await runChild(
+			`
+const { createServer } = await import(PUBLIC_MODULE);
+const server = ${LISTEN};
+await server.close();
+(globalThis as { heldServer?: unknown }).heldServer = server;
+console.log("CLOSED");
+`,
+			{},
+			10_000,
+		);
+		expect(exitCode, stderr).toBe(0);
+		expect(stdout.split(/\r?\n/)).toContain("CLOSED");
+	}, 30_000);
 });

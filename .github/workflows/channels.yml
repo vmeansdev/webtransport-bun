@@ -65,7 +65,7 @@ jobs:
           persist-credentials: false
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
         with:
-          bun-version: "1.4.5"
+          bun-version: "1.5.0"
       - name: Resolve
         id: resolve
         env:
@@ -127,6 +127,7 @@ jobs:
       contents: read
     with:
       ref: ${{ needs.resolve.outputs.commit }}
+      version: ${{ needs.resolve.outputs.version }}
 
   package:
     name: Package and smoke the channel tarball
@@ -152,11 +153,11 @@ jobs:
           merge-multiple: true
       - uses: dtolnay/rust-toolchain@4cda84d5c5c54efe2404f9d843567869ab1699d4 # stable action resolved 2026-07-21
         with:
-          toolchain: 1.95.0
+          toolchain: 1.100.1
           targets: wasm32-unknown-unknown
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
         with:
-          bun-version: "1.4.5"
+          bun-version: "1.5.0"
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4 resolved 2026-07-22
         with:
           node-version: "22.23.1"
@@ -164,10 +165,7 @@ jobs:
         with:
           deno-version: "2.9.3"
       - name: Install wasm C toolchain
-        run: |
-          sudo apt-get update && sudo apt-get install -y clang lld llvm
-          echo "CC_wasm32_unknown_unknown=clang" >> "$GITHUB_ENV"
-          echo "AR_wasm32_unknown_unknown=llvm-ar" >> "$GITHUB_ENV"
+        run: bash scripts/install-wasm-ubuntu.sh
       - name: Install exact release tooling
         run: |
           npm install --global npm@11.18.0
@@ -190,6 +188,8 @@ jobs:
           bun scripts/write-sha256sums.ts prebuilds
           (cd prebuilds && shasum -a 256 -c SHA256SUMS)
       - name: Stamp the channel version and build the tarball
+        env:
+          WEBTRANSPORT_PACKAGE_MATRIX_NODE: "22.23.1"
         run: |
           set -euo pipefail
           # Stamped in this job (not taken from resolve) so the version is

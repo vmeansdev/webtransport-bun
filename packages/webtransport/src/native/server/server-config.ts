@@ -72,9 +72,14 @@ export function tlsUpdateToJson(tls: ServerTlsUpdate): string {
 
 /** @internal */
 export function tlsConfigToJson(tls: TlsOptions): string {
+	const certPem = decodePem(tls.certPem);
+	const keyPem = decodePem(tls.keyPem);
 	return JSON.stringify({
-		certPem: decodePem(tls.certPem),
-		keyPem: decodePem(tls.keyPem),
+		certPem,
+		keyPem,
+		// The addon generates a certificate only when asked;
+		// validateServerTlsOptions has already refused it where it is not allowed.
+		selfSigned: certPem.trim() === "" && keyPem.trim() === "",
 		caPem: decodePem(tls.caPem),
 		unknownSniPolicy: tls.unknownSniPolicy,
 		sni:

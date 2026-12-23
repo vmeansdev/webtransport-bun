@@ -1,5 +1,4 @@
 import { afterEach, describe, expect, spyOn, test } from "bun:test";
-import { MemoryTicketStoreHost } from "../../../src/wasm/endpoint/endpoint-types.js";
 import * as fs from "node:fs";
 import {
 	mkdirSync,
@@ -15,6 +14,7 @@ import {
 	FileTicketStoreHost,
 	IndexedDBTicketStoreHost,
 } from "../../../src/wasm/client/ticket-store-hosts.js";
+import { MemoryTicketStoreHost } from "../../../src/wasm/endpoint/endpoint-types.js";
 
 const BOUND_MS = 1000;
 

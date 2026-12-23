@@ -29,7 +29,12 @@ impl WtEndpoint {
         let Some(conn) = self.closing.get_mut(&h) else {
             return;
         };
-        drain_conn_transmits(conn, now, &mut self.endpoint_tx);
+        drain_conn_transmits(
+            conn,
+            now,
+            &mut self.transmit_scratch,
+            &mut owned_into(&mut self.endpoint_tx),
+        );
         while conn.poll().is_some() {}
         if conn.is_drained() {
             self.retire_closing(h);
@@ -78,10 +83,10 @@ impl WtEndpoint {
     pub(super) fn handle_closing_timeouts(&mut self, now: Instant) {
         let closing: Vec<ConnectionHandle> = self.closing.keys().copied().collect();
         for h in closing {
-            if let Some(c) = self.closing.get_mut(&h) {
-                if c.poll_timeout().is_some_and(|t| t <= now) {
-                    c.handle_timeout(now);
-                }
+            if let Some(c) = self.closing.get_mut(&h)
+                && c.poll_timeout().is_some_and(|t| t <= now)
+            {
+                c.handle_timeout(now);
             }
             self.service_closing(h, now);
         }

@@ -511,8 +511,9 @@ impl AckFrequencyConfig {
     /// This parameter represents the maximum amount of time that an endpoint waits before sending
     /// an ACK when the ack-eliciting threshold hasn't been reached.
     ///
-    /// The effective `max_ack_delay` will be clamped to be at least the peer's `min_ack_delay`
-    /// transport parameter, and at most the greater of the current path RTT or 25ms.
+    /// The requested delay is capped at the greater of the current path RTT or 25ms,
+    /// then raised to the peer's `min_ack_delay` if necessary. The peer's minimum
+    /// takes precedence even when it exceeds that cap.
     ///
     /// Defaults to `None`, in which case the peer's original `max_ack_delay` will be used, as
     /// obtained from its transport parameters.
@@ -736,9 +737,10 @@ impl MtuDiscoveryConfig {
     }
 
     /// Specifies the minimum MTU change to stop the MTU discovery phase.
-    /// Defaults to 20.
+    /// Defaults to 20 bytes. Zero selects one-byte resolution, the smallest
+    /// possible change. This prevents repeatedly probing an unchanged MTU.
     pub fn minimum_change(&mut self, value: u16) -> &mut Self {
-        self.minimum_change = value;
+        self.minimum_change = value.max(1);
         self
     }
 }

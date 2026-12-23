@@ -1,7 +1,7 @@
 """Contained ring probes. The runner permits inversions only in the named test."""
-GEOMETRY_FILE = "crates/native/src/stream_sink/geometry.rs"
-RING = "crates/native/src/stream_sink/ring.rs"
-PUSH = "crates/native/src/stream_sink/ring_push.rs"
+GEOMETRY_FILE = "crates/core/src/stream_sink/geometry.rs"
+RING = "crates/core/src/stream_sink/ring.rs"
+PUSH = "crates/core/src/stream_sink/ring_push.rs"
 NORMAL = "remainder >= rec_len + RECORD_HEADER_BYTES as u32"
 PAD = "remainder >= rec_len"
 GAP = "self.pending_gap_records > 0"
@@ -18,7 +18,7 @@ TARGETS = {
     488: (PUSH, f"else if {PAD} {{\n            Some(remainder)", PAD),
     489: (PUSH, None, "!payload.is_empty()"),
     490: (PUSH, None, "fill > self.high_water"),
-    491: (PUSH, None, "payload.len() > max_payload_bytes(self.data_capacity)"),
+    491: (PUSH, None, "payload.len() > cap"),
     492: (PUSH, f"let gap_cost = if {GAP} {{", GAP),
     493: (PUSH, None, "self.fill() + gap_cost + record_cost > usable"),
     494: (PUSH, None, """self
@@ -51,7 +51,7 @@ RUST = {
     488: (GEOMETRY, ["wrong placement for record 72"]),
     489: (DATA, ["the first payload word must be copied"]),
     490: (DATA, ["the peak includes the header"]),
-    491: (DATA, ["224 bytes must fit the payload cap", "E_SINK_OVERSIZED"]),
+    491: (DATA, ["an empty ring must admit a maximum-sized record", "Oversized { len: 224, cap: 224 }"]),
     492: (TERMINAL, ["without losses all 896 ordinary bytes must be usable"]),
     493: (DATA, ["an empty ring must admit a maximum-sized record"]),
     494: (TERMINAL, ["the first terminal must win"]),
@@ -78,7 +78,7 @@ def prepare(work, ids):
     """
     if not TARGETS.keys() & set(ids):
         return
-    _before(work / RING, "        std::ptr::write_bytes(base, 0, DATA_OFFSET);", """
+    _before(work / RING, "        unsafe { std::ptr::write_bytes(base, 0, DATA_OFFSET) };", """
         assert!(!base.is_null() && (base as usize) % 8 == 0);
         assert!(data_capacity.is_power_of_two());
         assert!((MIN_DATA_CAPACITY..=MAX_DATA_CAPACITY).contains(&data_capacity));

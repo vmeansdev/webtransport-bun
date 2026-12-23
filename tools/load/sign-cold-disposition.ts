@@ -41,7 +41,10 @@ const reason = arg("--reason");
 const raw = readFileSync(artifactPath, "utf8");
 const artifact = JSON.parse(raw) as {
 	promotable?: boolean;
+	config?: { datagramGroup?: number };
 	summary?: {
+		scenario?: string;
+		datagramGroup?: number;
 		failures?: string[];
 		reviewRequired?: string[];
 		memory?: {
@@ -54,6 +57,15 @@ const artifact = JSON.parse(raw) as {
 		};
 	};
 };
+
+if (
+	artifact.summary?.scenario !== undefined ||
+	artifact.summary?.datagramGroup !== undefined ||
+	artifact.config?.datagramGroup !== undefined
+) {
+	console.error("refusing to disposition a diagnostic scenario artifact");
+	process.exit(1);
+}
 
 const diagnostic = artifact.summary?.memory?.coldStartDiagnostic;
 if (diagnostic?.status !== "review-required") {

@@ -9,12 +9,14 @@ import type {
 	NativeBidiStreamHandle,
 	NativeRecvStreamHandle,
 	NativeSendStreamHandle,
+	NativeStreamOpener,
 } from "./addon-stream-types.js";
 import type {
 	QuicConnectionStats,
 	SessionMetricsSnapshot,
 } from "./types/types-metrics.js";
 import type { ServerTlsSnapshot } from "./types/types-tls.js";
+import type { NativeFailure } from "./native-failure.js";
 
 /** @internal */
 export type RequireLike = (id: string) => unknown;
@@ -61,10 +63,11 @@ export type {
 	NativeBidiStreamHandle,
 	NativeRecvStreamHandle,
 	NativeSendStreamHandle,
+	NativeStreamOpener,
 } from "./addon-stream-types.js";
 
 /** @internal */
-export interface NativeSessionHandle {
+export interface NativeSessionHandle extends NativeStreamOpener {
 	id: string;
 	peerIp: string;
 	peerPort: number;
@@ -100,10 +103,6 @@ export interface NativeSessionHandle {
 	discardUniStreams?: (timeoutMs?: number) => Promise<number | null>;
 	enableBidiDiscard?: () => void;
 	enableUniDiscard?: () => void;
-	createBidiStream(): Promise<NativeBidiStreamHandle | string>;
-	createUniStream(): Promise<NativeSendStreamHandle | string>;
-	waitBidiCapacity?: (remainingMs: number) => Promise<void>;
-	waitUniCapacity?: (remainingMs: number) => Promise<void>;
 	acceptBidiStream(): Promise<NativeBidiStreamHandle | null>;
 	acceptUniStream(): Promise<NativeRecvStreamHandle | null>;
 	handleBidiProbe?: () => Promise<boolean>;
@@ -122,9 +121,6 @@ export interface NativeSessionHandle {
 	waitDraining?: () => Promise<void>;
 	/** Connection-scoped H3 GOAWAY send (absent on older prebuilt addons). */
 	goAway?: () => void;
-	/** Client handles only: resolves once the ended session's QUIC connection
-	 * has closed (bounded), so its stream handles can be disposed. */
-	connectionClosed?: () => Promise<void>;
 }
 /** @internal */
 export type NativeConnectSessionHandle = {
@@ -243,6 +239,14 @@ export interface NativeAddon {
 	/** Event batcher tasks still running, server and client (absent on older
 	 * prebuilt addons). Diagnostic only. */
 	nativeEventBatchersLive?: () => number;
+	/** Open servers a JS environment's teardown would still close (absent on
+	 * older prebuilt addons). Diagnostic only. */
+	nativeUnclosedServers?: () => number;
+	/** A promise settled as server close settles its own (`"resolve"`,
+	 * `"reject"`, `"unsettled"`, `"reject-now"`) or as a session operation
+	 * does (`"value"`, `"value-panics"`); an unknown mode throws (absent on
+	 * older prebuilt addons). Diagnostic only. */
+	nativePromiseProbe?: (mode: string) => Promise<string | undefined>;
 	/** Which payload delivery path this process resolved: exactly
 	 * `"arraybuffer"` or `"buffer-copy"` (absent on older prebuilt addons). */
 	nativePayloadDeliveryMode?: () => string;

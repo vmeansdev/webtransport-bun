@@ -1,4 +1,5 @@
 import { expect, test } from "bun:test";
+import { WebTransportError } from "../../../src/index.js";
 import { openReadSink } from "../../../src/native/addon.js";
 import { sessionWebStreams } from "../../../src/native/server/server-internals.js";
 import { ServerSessionStreams } from "../../../src/native/session/server-session-streams.js";
@@ -8,7 +9,6 @@ import { withTimeout } from "../../helpers/harness.js";
 
 function serverPairs(
 	createBidiStream: () => Promise<object>,
-	wire: Promise<unknown>,
 	thresholdMs = 0,
 	isClosed = () => false,
 ) {
@@ -29,7 +29,6 @@ function serverPairs(
 		2000,
 		isClosed,
 		idle,
-		wire,
 	);
 	const facade = {};
 	streams.registerWebOpens(facade);
@@ -51,9 +50,8 @@ async function collectUntil(witnessed: () => boolean, label: string) {
 	if (!witnessed()) throw new Error(`collection unconfirmed: ${label}`);
 }
 
-test("a retained sink's handle is disposed after wire close when its server-opened pair is collected", async () => {
+test("a retained sink's handle is disposed at session end when its server-opened pair is collected", async () => {
 	const total = 16;
-	const wire = Promise.withResolvers<void>();
 	const disposed: number[] = [];
 	let opened = 0;
 	let stopped = 0;
@@ -74,7 +72,7 @@ test("a retained sink's handle is disposed after wire close when its server-open
 			sinkReleaseBuffer: () => true,
 			dispose: () => disposed.push(id),
 		};
-	}, wire.promise);
+	});
 	const collected = { active: 0, stopped: 0 };
 	const probe = new FinalizationRegistry<keyof typeof collected>(
 		(kind) => collected[kind]++,
@@ -98,28 +96,20 @@ test("a retained sink's handle is disposed after wire close when its server-open
 	probe.unregister(streams);
 	expect(stopped).toBe(total / 2);
 
+	expect(disposed).toEqual([]);
 	streams.end();
-	await Bun.sleep(0);
-	const beforeWireClose = disposed.length;
-	wire.resolve();
-	await Bun.sleep(0);
-	const afterWireClose = [...disposed].sort((a, b) => a - b);
+	const atEnd = [...disposed].sort((a, b) => a - b);
 	await withTimeout(
 		Promise.all(sinks.map((sink) => sink.close())),
 		2000,
 		"close retained sinks",
 	);
-	expect(beforeWireClose).toBe(0);
-	expect(afterWireClose).toEqual(Array.from({ length: total }, (_, i) => i));
+	expect(atEnd).toEqual(Array.from({ length: total }, (_, i) => i));
 	expect(stopped).toBe(total);
 }, 12000);
 
 test("either half of a server-opened bidi keeps its idle activity registered", async () => {
-	const { streams, idle, open } = serverPairs(
-		async () => ({}),
-		Promise.resolve(),
-		1,
-	);
+	const { streams, idle, open } = serverPairs(async () => ({}), 1);
 	const whole = await open();
 	const halves: (ReadableStream | WritableStream)[] = [];
 	const collected = { readable: 0, writable: 0, resource: 0 };
@@ -165,17 +155,23 @@ test("server refuses stream opens before allocation once its session ends", asyn
 			attempts++;
 			return {};
 		},
-		Promise.resolve(),
 		0,
 		() => true,
 	);
-	await expect(open()).rejects.toMatchObject({ code: "E_SESSION_CLOSED" });
+	const refusal = await open().then(
+		() => null,
+		(e) => e,
+	);
+	expect(
+		refusal,
+		"closed server stream opens reject with WebTransportError",
+	).toBeInstanceOf(WebTransportError);
+	expect(refusal).toMatchObject({ code: "E_SESSION_CLOSED" });
 	expect(attempts).toBe(0);
 });
 
-test("server disposal waits for wire close when a pending web stream open races shutdown", async () => {
+test("a pending web stream open that loses to shutdown disposes its handle", async () => {
 	let ended = false;
-	const wire = Promise.withResolvers<void>();
 	const pending = Promise.withResolvers<object>();
 	const opened = Promise.withResolvers<void>();
 	const { open } = serverPairs(
@@ -183,7 +179,6 @@ test("server disposal waits for wire close when a pending web stream open races 
 			opened.resolve();
 			return pending.promise;
 		},
-		wire.promise,
 		0,
 		() => ended,
 	);
@@ -197,8 +192,5 @@ test("server disposal waits for wire close when a pending web stream open races 
 		},
 	});
 	await expect(result).rejects.toMatchObject({ code: "E_SESSION_CLOSED" });
-	expect(disposed).toBe(0);
-	wire.resolve();
-	await Bun.sleep(0);
 	expect(disposed).toBe(1);
 });

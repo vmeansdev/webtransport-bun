@@ -176,6 +176,14 @@ contiguous space from the TAIL position to the region end, and every `recLen` a 
   < 64) plus the 64 B terminal record = 120 B, or a single ≤ 88 B pad-to-end terminal. A
   terminal record therefore always commits, even on a "full" ring, at every tail geometry —
   property-tested across tail positions.
+- In drop-newest mode, publish the pending DROPGAP before resumed data.
+  Before a terminal, publish that gap only if the gap and terminal together
+  fit the free space, including WRAP and padding. For example, with 128 bytes
+  free and 80 contiguous, a 32-byte gap, a 48-byte WRAP and a 56-byte error
+  would cost 136 bytes. Omit the gap and pad the error to 80 bytes. Never
+  overwrite unread data or delay the terminal. The header's dropped record
+  and byte counters still include every loss. The terminal's wire offset
+  includes the dropped bytes.
 - Open-time sizing rule: `32 + maxPayload ≤ dataCapacity/4` AND
   `32 + maxPayload ≤ dataCapacity − 128 − 32`, where `maxPayload` is the raw read cap
   (`min(64 KiB, dataCapacity/4 − 32)` for the native producer) or
@@ -223,7 +231,7 @@ unblock is noise against the stall itself, and the poll costs nothing when the r
 
 ## 6. Native architecture
 
-New file `crates/native/src/stream_sink.rs` (the probe-branch `frame_sink.rs` remains a harness
+New file `crates/core/src/stream_sink.rs` (the probe-branch `frame_sink.rs` remains a harness
 artifact and is not merged). Surface methods on `ClientBidiStreamHandle` and
 `ClientUniRecvHandle` cover **both endpoints and both directions** — server sessions return the
 same handle types (session_napi.rs:384,406,451; client.rs:185–188). `ClientUniSendHandle` has no
@@ -242,15 +250,19 @@ deferred reads temporarily take the RecvStream out and put it back (client_strea
   `Deferred | DirectReadActive | Bridged | Sink | Consumed`. `openReadSink` CASes
   `Deferred → Sink` and errors in-band otherwise (`E_SINK_READ_ACTIVE` for
   DirectReadActive/Bridged, `E_SINK_ALREADY_OPEN` for native Sink). `streamByteOffset` starts at bytes
-  already consumed by prior direct reads.
+  already consumed by prior direct reads. A receive bridge claims the parked stream with the
+  same kind of CAS (`Deferred → Bridged`) before taking it out of the slot, so a read racing a
+  direct read in flight sees `DirectReadActive` and reports `E_SINK_READ_ACTIVE` instead of
+  finding an empty slot and reporting `E_STREAM_RESET`.
 
 **Open path.** Sync napi `open_read_sink(sab_view: Uint8Array, opts) -> Either<SinkOpenInfo,
 String>` (never-reject: all failures are in-band strings). The TS wrapper allocates the SAB
-(native never creates one); native validates layout/options, writes the config line, takes the
-RecvStream via the CAS above, creates a `napi_ref` on the SAB held in the handle struct, and
-spawns the sink task on `RUNTIME`. **The sink task owns no napi values** — the Bun
-rejected-async self-ref leak class (client_stream.rs:1435) is structurally impossible on the hot
-path.
+(native never creates one); native refuses a view over anything but a SharedArrayBuffer
+(`E_SINK_BAD_BUFFER`: a plain ArrayBuffer can be detached under the running task), validates
+layout/options, writes the config line, takes the RecvStream via the CAS above, creates a
+`napi_ref` on the SAB held in the handle struct, and spawns the sink task on `RUNTIME`. **The
+sink task owns no napi values** — the Bun rejected-async self-ref leak class
+(client_stream.rs:1435) is structurally impossible on the hot path.
 
 **Sink task.** Owns the RecvStream; loops `read_chunk(min(64 KiB, cap/4 − 32), true)` directly
 (zero-copy discard precedent, client_stream.rs:224–240), bypassing the mpsc bridge entirely.
@@ -317,11 +329,12 @@ production. **Shape parity, not latency parity.**
 
 | Case | Behavior |
 |---|---|
-| Chunk/frame exceeds sizing rule | Raw: impossible (producer caps `read_chunk`). Framed: open-time `E_SINK_BAD_OPTIONS`; wire frame > `maxFrameBytes` → ERROR terminal + `stop()` (wire fault, like harness parse) |
+| Chunk/frame exceeds sizing rule | Raw: impossible (producer caps `read_chunk`). Framed: open-time `E_SINK_BAD_OPTIONS`; wire frame > `maxFrameBytes` → ERROR terminal + `stop()` (wire fault, like harness parse). Native first delivers every frame completed before the faulting header, whatever the chunk boundaries; the wasm cutter drops frames completed in the same chunk as the fault |
 | Consumer dead, block mode | fill → sender throttled (lossless) → heartbeat-based stall deadline → `stop(0)` + `E_SINK_STALLED` terminal + task exit |
 | Consumer dead, drop-newest | drops counted, DROPGAP records with `streamByteOffset` resync anchor; optional `idleTimeoutMs`; resources freed at stream/session close |
 | Consumer alive but slow | never killed (heartbeat ≠ progress); block mode throttles sender instead |
 | Native sink opened twice / after read active | in-band `E_SINK_ALREADY_OPEN` / `E_SINK_READ_ACTIVE` (tri-state CAS) |
+| Raw handle: second read while a direct read is in flight | in-band `E_SINK_READ_ACTIVE` (bridge claim CAS) |
 | `read()`/facade use after sink | in-band `E_SINK_ACTIVE`; Node Readable destroyed; W3C readable = errored stream |
 | Stream reset mid-frame | RESET terminal, app code in `aux`, `pendingPartialBytes` in stats |
 | Session close / dispose | Notify → terminal → EXITED → ref release after observed exit |
@@ -382,7 +395,7 @@ production. **Shape parity, not latency parity.**
   adversary-binary path vs the shared cargo target-dir — fixed locally, flagged for a proper
   `cargo metadata` fix; one documented churn-burst flake, passing in isolation and in the other
   full run), `tsc` clean. Read-path contract unchanged.
-- **Phase 2 — ring core:** `crates/native/src/stream_sink.rs` (ring writer + deframer + property
+- **Phase 2 — ring core:** `crates/core/src/stream_sink.rs` (ring writer + deframer + property
   tests + golden-vector emitter).
 
   **Phase 2 RESULT (2026-08-26): COMPLETE** — commit 2db6ea64. `SinkRing` (LAYOUT_VERSION 1

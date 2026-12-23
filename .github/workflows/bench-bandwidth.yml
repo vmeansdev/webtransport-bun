@@ -43,7 +43,7 @@ on:
       # to parse a workflow with more than 25 dispatch inputs. Any omitted key takes the default shown; unknown keys and
       # out-of-range values are refused in "Validate benchmark mode".
       sink_params:
-        description: 'sink-gate: JSON {"saturatePct":90,"soakSeconds":0,"runnerLabel":"heavy"}. saturatePct = receiver-loop saturation duty for the loaded cell; soakSeconds > 0 also runs the churn soak (86400 is the 24h gate); runnerLabel heavy|soak picks the self-hosted pool'
+        description: 'sink-gate: JSON {"saturatePct":90,"soakSeconds":0,"runnerLabel":"heavy"}. saturatePct = receiver-loop saturation duty (1..100) for the loaded cell; soakSeconds > 0 also runs the churn soak (86400 is the 24h gate); runnerLabel heavy|soak picks the self-hosted pool'
         required: false
         default: '{"saturatePct":90,"soakSeconds":0,"runnerLabel":"heavy"}'
         type: string
@@ -62,15 +62,29 @@ jobs:
         with:
           ref: ${{ github.event.inputs.candidate_commit }}
           persist-credentials: false
+      - name: Verify benchmark candidate
+        env:
+          CANDIDATE: ${{ github.event.inputs.candidate_commit }}
+          PROBE_ONLY: ${{ github.event.inputs.probe_only }}
+        run: |
+          set -euo pipefail
+          if ! [[ "$CANDIDATE" =~ ^[0-9a-f]{40}$ ]] || [ "$CANDIDATE" != "$(git rev-parse HEAD)" ]; then
+            echo "::error::candidate_commit must be the exact checked-out SHA"
+            exit 2
+          fi
+          case "$PROBE_ONLY" in
+            true|false) ;;
+            *) echo "::error::probe_only must be true or false"; exit 2 ;;
+          esac
       - uses: dtolnay/rust-toolchain@4cda84d5c5c54efe2404f9d843567869ab1699d4 # stable action resolved 2026-07-21
         with:
-          toolchain: 1.95.0
+          toolchain: 1.100.1
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4 resolved 2026-07-22
         with:
           node-version: "22.23.1"
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
         with:
-          bun-version: "1.4.5"
+          bun-version: "1.5.0"
       - name: GSO/GRO host probe
         if: ${{ github.event.inputs.probe_only == 'true' }}
         run: |
@@ -119,6 +133,7 @@ jobs:
           MEM_KB="$(awk '/MemTotal/ {print $2}' /proc/meminfo 2>/dev/null || echo 0)"
           echo "Runner: cpu=$CPUS mem=$((MEM_KB / 1024))MB"
       - name: Validate benchmark mode
+        id: benchmark-mode
         if: ${{ github.event.inputs.probe_only != 'true' }}
         env:
           MODE: ${{ github.event.inputs.mode }}
@@ -129,27 +144,18 @@ jobs:
             *) echo "::error::Unsupported benchmark mode: $MODE"; exit 2 ;;
           esac
           if [ "$MODE" = "sink-gate" ]; then
-            SINK_PARAMS="$SINK_PARAMS" bun -e '
-              const raw = process.env.SINK_PARAMS || "{}";
-              let p;
-              try { p = JSON.parse(raw); } catch { console.error("::error::sink_params is not JSON"); process.exit(2); }
-              if (p === null || typeof p !== "object" || Array.isArray(p)) { console.error("::error::sink_params must be a JSON object"); process.exit(2); }
-              const allowed = new Set(["saturatePct", "soakSeconds", "runnerLabel"]);
-              for (const k of Object.keys(p)) if (!allowed.has(k)) { console.error(`::error::sink_params: unknown key ${k}`); process.exit(2); }
-              const sat = Number(p.saturatePct ?? 90);
-              const soak = Number(p.soakSeconds ?? 0);
-              const label = p.runnerLabel ?? "heavy";
-              if (!Number.isInteger(sat) || sat < 0 || sat > 100) { console.error("::error::sink_params.saturatePct must be an integer 0..100"); process.exit(2); }
-              if (!Number.isInteger(soak) || soak < 0) { console.error("::error::sink_params.soakSeconds must be a non-negative integer"); process.exit(2); }
-              if (label !== "heavy" && label !== "soak") { console.error("::error::sink_params.runnerLabel must be heavy or soak"); process.exit(2); }
-              console.log(`sink-gate: saturatePct=${sat} soakSeconds=${soak} runnerLabel=${label}`);
-            '
+            bun scripts/check-sink-gate.ts --dispatch
           fi
       - name: Sink latency gate
         if: ${{ github.event.inputs.probe_only != 'true' && github.event.inputs.mode == 'sink-gate' }}
         env:
           WEBTRANSPORT_SUPPRESS_INSECURE_SKIP_VERIFY_WARN: "1"
-          SINK_SAT: ${{ fromJson(github.event.inputs.sink_params || '{}').saturatePct || '90' }}
+          SINK_SAT: ${{ steps.benchmark-mode.outputs.saturation }}
+          SINK_BENCH_STREAMS: "8"
+          SINK_BENCH_RATE_HZ: "100"
+          SINK_BENCH_PAYLOAD: "1024"
+          SINK_BENCH_WAKE_MS: "0.5"
+          SINK_BENCH_MODES: "facade,sink"
           CANDIDATE: ${{ github.event.inputs.candidate_commit }}
         run: |
           mkdir -p "$GITHUB_WORKSPACE/.bench-evidence"

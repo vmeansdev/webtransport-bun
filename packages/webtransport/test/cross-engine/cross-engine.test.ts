@@ -8,18 +8,19 @@
  * the systematic counterpart for mixed pairs.
  */
 import { afterAll, describe, expect, test } from "bun:test";
-import { connectWasm, WasmWebTransport } from "../../src/wasm/api.js";
-import { BunUdpTransport } from "../../src/wasm/transport/bun-udp.js";
 import {
 	createServer as createNativeRootServer,
 	WebTransport,
+	WebTransportError,
 } from "../../src/index.js";
 import {
 	createServer,
 	type PortableCreateServerOptions,
 	type PortableServerSession,
 } from "../../src/portable.js";
+import { connectWasm, WasmWebTransport } from "../../src/wasm/api.js";
 import { createServer as createWasmRootServer } from "../../src/wasm/server/wasm-create-server.js";
+import { BunUdpTransport } from "../../src/wasm/transport/bun-udp.js";
 import {
 	nextWithTimeout,
 	readWithTimeout,
@@ -243,12 +244,16 @@ async function withPair<T>(
 	try {
 		return await fn(rig);
 	} finally {
-		for (const c of local.reverse()) {
+		const failures: unknown[] = [];
+		for (const c of [...local.reverse(), closeServer]) {
 			try {
-				await c();
-			} catch {}
+				await withTimeout(Promise.resolve(c()), WAIT_MS, "pair cleanup");
+			} catch (error) {
+				failures.push(error);
+			}
 		}
-		await closeServer();
+		if (failures.length)
+			throw new AggregateError(failures, "pair cleanup failed");
 	}
 }
 
@@ -265,6 +270,10 @@ async function outcome(
 		const value = await fn();
 		return { ok: value === undefined ? "undefined" : value };
 	} catch (error) {
+		expect(
+			error,
+			"cross-engine operation must reject with WebTransportError",
+		).toBeInstanceOf(WebTransportError);
 		const e = error as {
 			code?: unknown;
 			source?: unknown;
@@ -274,7 +283,7 @@ async function outcome(
 			error: {
 				code: typeof e.code === "string" ? e.code : null,
 				source: e.source ?? null,
-				streamErrorCode: e.streamErrorCode ?? null,
+				streamErrorCode: e.streamErrorCode,
 			},
 		};
 	}
@@ -302,11 +311,17 @@ async function streamPair(rig: Rig) {
 	);
 	if (accepted.done) throw new Error("no incoming stream");
 	const serverReader = accepted.value.readable.getReader();
-	await readWithTimeout(serverReader, WAIT_MS, "server read");
+	expect(
+		await readWithTimeout(serverReader, WAIT_MS, "server read"),
+		"server received setup byte",
+	).toMatchObject({ done: false, value: Uint8Array.of(1) });
 	const serverWriter = accepted.value.writable.getWriter();
 	await withTimeout(serverWriter.write(Uint8Array.of(2)), WAIT_MS, "write");
 	const reader = stream.readable.getReader();
-	await readWithTimeout(reader, WAIT_MS, "client read");
+	expect(
+		await readWithTimeout(reader, WAIT_MS, "client read"),
+		"client received setup byte",
+	).toMatchObject({ done: false, value: Uint8Array.of(2) });
 	return {
 		client,
 		session,
@@ -647,46 +662,99 @@ const cases: CrossCase[] = [
 				}),
 		}),
 	),
-	{
-		name: "datagrams echo, the empty one and one of the largest size both sides allow",
-		expected: { echoed: ["0", "max"] },
-		run: (pair) =>
-			withPair(pair, {}, async (rig) => {
-				const client = await rig.open();
-				const session = await rig.session();
-				const incoming = session.incomingDatagrams()[Symbol.asyncIterator]();
-				void (async () => {
-					for (let i = 0; i < 40; i++) {
-						const next = await nextWithTimeout(incoming, WAIT_MS, "echo").catch(
-							() => null,
-						);
-						if (!next || next.done) return;
-						await session.sendDatagram(next.value).catch(() => {});
-					}
-				})();
-				const max = client.datagrams.maxDatagramSize;
-				const reader = client.datagrams.readable.getReader();
-				const writer = client.datagrams.writable.getWriter();
-				const echoed: string[] = [];
-				for (const size of [0, max]) {
-					// Unreliable: resend until the echo arrives, bounded.
-					for (let attempt = 0; attempt < 10; attempt++) {
-						await writer.write(new Uint8Array(size).fill(7));
-						const got = await outcome(() =>
-							readWithTimeout(reader, 300, "echo"),
-						);
-						if ("ok" in got) {
-							const value = (got.ok as { value?: Uint8Array }).value;
-							if (value?.length === size) {
-								echoed.push(size === 0 ? "0" : "max");
-								break;
-							}
+	...[false, true].map(
+		(dropFirst): CrossCase => ({
+			name:
+				"datagrams echo, the empty one and one of the largest size both sides allow" +
+				(dropFirst ? " after the first echo is lost" : ""),
+			expected: { echoed: ["0", "max"] },
+			run: (pair) =>
+				withPair(pair, {}, async (rig) => {
+					const client = await rig.open();
+					const session = await rig.session();
+					const incoming = session.incomingDatagrams()[Symbol.asyncIterator]();
+					const max = client.datagrams.maxDatagramSize;
+					const reader = client.datagrams.readable.getReader();
+					const writer = client.datagrams.writable.getWriter();
+					const echoed: string[] = [];
+					let emptyResent = false;
+					const echo = async () => {
+						for (let i = 0; i < 40; i++) {
+							const next = await nextWithTimeout(
+								incoming,
+								WAIT_MS,
+								"server echo",
+							);
+							if (next.done) return;
+							if (dropFirst && i === 0) continue;
+							await withTimeout(
+								session.sendDatagram(next.value),
+								WAIT_MS,
+								"server echo send",
+							);
 						}
-					}
-				}
-				return { echoed, maxIsPositive: max > 0 };
-			}),
-	},
+					};
+					const exchange = async () => {
+						try {
+							for (const size of [0, max]) {
+								// A per-attempt readWithTimeout would cancel the reader on the
+								// first loss. Keep one bounded read alive across resends.
+								const read = () =>
+									readWithTimeout(reader, WAIT_MS, "client echo");
+								let pending: ReturnType<typeof read> | undefined;
+								for (let attempt = 0; attempt < 10; attempt++) {
+									if (attempt > 0 && size === 0) emptyResent = true;
+									await withTimeout(
+										writer.write(new Uint8Array(size).fill(7)),
+										WAIT_MS,
+										"send datagram",
+									);
+									pending ??= read();
+									const got = await Promise.race([
+										pending,
+										sleep(300).then(() => null),
+									]);
+									if (got === null) continue;
+									pending = undefined;
+									if (got.done) throw new Error("echo reader ended early");
+									// A retransmitted empty echo can arrive after moving to max.
+									if (emptyResent && size > 0 && got.value.length === 0)
+										continue;
+									expect(
+										got.value,
+										"datagram echo must preserve every byte",
+									).toEqual(new Uint8Array(size).fill(7));
+									echoed.push(size === 0 ? "0" : "max");
+									break;
+								}
+								if (pending) {
+									throw new Error("datagram echo retry limit reached");
+								}
+							}
+						} finally {
+							client.close();
+							writer.releaseLock();
+							reader.releaseLock();
+						}
+					};
+					const [sent, received] = await Promise.allSettled([
+						echo(),
+						exchange(),
+					]);
+					if (sent.status === "rejected") throw sent.reason;
+					if (received.status === "rejected") throw received.reason;
+					if (dropFirst)
+						expect(
+							emptyResent,
+							"loss control must cause a retransmission",
+						).toBe(true);
+					return {
+						echoed,
+						maxIsPositive: Number.isSafeInteger(max) && max > 0,
+					};
+				}),
+		}),
+	),
 ];
 
 describe.skipIf(!wasmAvailable)("cross-engine pairs (client-observed)", () => {
@@ -694,6 +762,15 @@ describe.skipIf(!wasmAvailable)("cross-engine pairs (client-observed)", () => {
 		test(c.name, async () => {
 			const results: Record<string, unknown> = {};
 			for (const pair of PAIRS) results[label(pair)] = await c.run(pair);
+			expect(
+				Object.keys(results).sort(),
+				"all four distinct client/server pairs",
+			).toEqual([
+				"native client → native server",
+				"native client → wasm server",
+				"wasm client → native server",
+				"wasm client → wasm server",
+			]);
 			const want: Record<string, unknown> = {};
 			for (const pair of PAIRS) {
 				want[label(pair)] = c.documented

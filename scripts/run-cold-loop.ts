@@ -5,6 +5,8 @@ import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 
+import { killProcessTree } from "./cold-loop-cleanup.ts";
+
 const ROOT = resolve(import.meta.dir, "..");
 const INTEROP_DIR = join(ROOT, "tools", "interop");
 const DEFAULT_PACKAGE_TIMEOUT_MS = 15 * 60_000;
@@ -12,9 +14,6 @@ const DEFAULT_INTEROP_TIMEOUT_MS = 3 * 60_000;
 const DEFAULT_INTEROP_QUIC_PORT = 4433;
 const DEFAULT_INTEROP_HEALTH_PORT = 4434;
 const INTEROP_PORT_STRIDE = 4;
-const PROCESS_TREE_TERM_GRACE_MS = 250;
-const WINDOWS_TREE_KILL_TIMEOUT_MS = 2_000;
-
 export const DEFAULT_REQUIRED_COLD_LOOP_COUNT = 10;
 
 type Mode = "packages" | "interop";
@@ -112,65 +111,6 @@ export function buildInteropIterationState(
 	};
 }
 
-async function sleep(delayMs: number): Promise<void> {
-	await new Promise<void>((resolve) => globalThis.setTimeout(resolve, delayMs));
-}
-
-async function runBoundedWindowsTreeKill(pid: number): Promise<void> {
-	await new Promise<void>((resolvePromise) => {
-		let killer: ReturnType<typeof spawn>;
-		try {
-			killer = spawn("taskkill", ["/pid", String(pid), "/t", "/f"], {
-				stdio: "ignore",
-				windowsHide: true,
-			});
-		} catch {
-			resolvePromise();
-			return;
-		}
-
-		let settled = false;
-		let timer: ReturnType<typeof setTimeout> | undefined;
-		const finish = () => {
-			if (settled) return;
-			settled = true;
-			if (timer !== undefined) clearTimeout(timer);
-			resolvePromise();
-		};
-		timer = setTimeout(() => {
-			try {
-				killer.kill("SIGKILL");
-			} catch {
-				// The taskkill process may already have exited.
-			}
-			killer.unref();
-			finish();
-		}, WINDOWS_TREE_KILL_TIMEOUT_MS);
-		killer.once("error", finish);
-		killer.once("close", finish);
-	});
-}
-
-async function killProcessTree(pid: number | undefined): Promise<void> {
-	if (!pid) {
-		return;
-	}
-
-	if (process.platform === "win32") {
-		await runBoundedWindowsTreeKill(pid);
-		return;
-	}
-
-	for (const signal of ["SIGTERM", "SIGKILL"] as const) {
-		try {
-			process.kill(-pid, signal);
-		} catch {
-			// runChild creates a process group; it may already be gone.
-		}
-		await sleep(PROCESS_TREE_TERM_GRACE_MS);
-	}
-}
-
 export async function runChild(
 	label: string,
 	cwd: string,
@@ -185,32 +125,70 @@ export async function runChild(
 		detached: process.platform !== "win32",
 	});
 
+	return superviseChild(label, child, timeoutMs);
+}
+
+// Inherited stdio has no pipes to drain. A lost exit notification must
+// never defeat the deadline, even when signalling the whole group succeeds.
+export async function superviseChild(
+	label: string,
+	child: Pick<
+		ReturnType<typeof spawn>,
+		"pid" | "once" | "unref" | "exitCode" | "signalCode" | "kill"
+	>,
+	timeoutMs: number,
+): Promise<void> {
+	let timer: ReturnType<typeof setTimeout> | undefined;
 	let timedOut = false;
-	let cleanup: Promise<void> | undefined;
-	const timer = globalThis.setTimeout(() => {
-		timedOut = true;
-		cleanup = killProcessTree(child.pid);
-	}, timeoutMs);
-
-	let result: { code: number | null; signal: NodeJS.Signals | null };
+	const exit = new Promise<{
+		code: number | null;
+		signal: NodeJS.Signals | null;
+	}>((resolve, reject) => {
+		child.once("error", reject);
+		child.once("exit", (code, signal) => resolve({ code, signal }));
+		if (child.exitCode != null || child.signalCode != null)
+			resolve({ code: child.exitCode, signal: child.signalCode });
+	});
+	const deadline = new Promise<never>((_, reject) => {
+		timer = setTimeout(() => {
+			timedOut = true;
+			reject(new Error(`${label} timed out after ${timeoutMs}ms`));
+		}, timeoutMs);
+	});
+	let result: Awaited<typeof exit>;
 	try {
-		result = await new Promise<{
-			code: number | null;
-			signal: NodeJS.Signals | null;
-		}>((resolvePromise, rejectPromise) => {
-			child.once("error", rejectPromise);
-			child.once("exit", (code, signal) => resolvePromise({ code, signal }));
-		});
+		result = await Promise.race([exit, deadline]);
 	} catch (error) {
-		globalThis.clearTimeout(timer);
-		await (cleanup ?? killProcessTree(child.pid));
+		clearTimeout(timer);
+		await killProcessTree(child.pid);
+		if (timedOut && child.exitCode == null && child.signalCode == null) {
+			try {
+				child.kill("SIGKILL");
+			} catch {
+				/* Already gone. */
+			}
+			let grace: ReturnType<typeof setTimeout> | undefined;
+			try {
+				await Promise.race([
+					exit.catch(() => null),
+					new Promise<null>((resolve) => {
+						grace = setTimeout(() => resolve(null), 500);
+					}),
+				]);
+			} finally {
+				clearTimeout(grace);
+			}
+			if (child.exitCode == null && child.signalCode == null) {
+				child.unref();
+				throw new Error(
+					`${label} timed out after ${timeoutMs}ms, exit unconfirmed`,
+					{ cause: error },
+				);
+			}
+		}
 		throw error;
-	}
-
-	globalThis.clearTimeout(timer);
-	if (timedOut) {
-		await (cleanup ?? killProcessTree(child.pid));
-		throw new Error(`${label} timed out after ${timeoutMs}ms`);
+	} finally {
+		clearTimeout(timer);
 	}
 	if (result.code !== 0) {
 		await killProcessTree(child.pid);

@@ -13,7 +13,7 @@
  * (docs/PARITY_MATRIX.md, "WebTransport stream credit (`WT_MAX_STREAMS`)").
  */
 import { describe, expect, test } from "bun:test";
-import { WebTransport } from "../../src/index.js";
+import { WebTransport, WebTransportError } from "../../src/index.js";
 import {
 	createServer,
 	type PortableServerSession,
@@ -47,17 +47,31 @@ const cert = wasm
 	: null;
 
 /** Accept the session's first bidi stream and read it to its end, bounded. */
-async function acceptAndDrain(session: PortableServerSession) {
+async function acceptAndDrain(session: PortableServerSession, ending: Ending) {
 	const incoming = session.incomingBidirectionalStreams.getReader();
 	const next = await readWithTimeout(incoming, WAIT_MS, "accept");
 	incoming.releaseLock();
 	if (next.done) throw new Error("session ended before stream acceptance");
 	const reader = next.value.readable.getReader();
-	for (let i = 0; i < 100; i++) {
-		const r = await readWithTimeout(reader, WAIT_MS, "server read");
-		if (r.done) return;
+	const bytes: number[] = [];
+	try {
+		for (let i = 0; i < 3; i++) {
+			const next = await readWithTimeout(reader, WAIT_MS, "server read");
+			if (next.done) {
+				expect(ending, "reset must reach the first stream").toBe("finish+stop");
+				expect(bytes, "first slot must deliver its byte").toEqual([1]);
+				return;
+			}
+			bytes.push(...next.value);
+		}
+		throw new Error("first stream did not finish");
+	} catch (error) {
+		if (ending !== "reset+stop" || !(error instanceof WebTransportError))
+			throw error;
+		expect(error).toMatchObject({ code: "E_STREAM_RESET", streamErrorCode: 5 });
+	} finally {
+		reader.releaseLock();
 	}
-	throw new Error("first stream did not finish");
 }
 
 async function openClient(
@@ -155,9 +169,22 @@ async function run(
 			WAIT_MS,
 			"first end",
 		);
-		await withTimeout(first.readable.cancel(), WAIT_MS, "first cancel");
+		const firstReader = first.readable.getReader();
+		await withTimeout(firstReader.cancel(), WAIT_MS, "first cancel");
+		expect(
+			await Promise.race([
+				firstReader.closed.then(() => true),
+				sleep(50).then(() => false),
+			]),
+			"cancel the first receive half",
+		).toBe(true);
+		firstReader.releaseLock();
 		if (accept) {
-			await withTimeout(acceptAndDrain(session), WAIT_MS, "server drain");
+			await withTimeout(
+				acceptAndDrain(session, ending),
+				WAIT_MS,
+				"server drain",
+			);
 			await waitFor(
 				() => session.metricsSnapshot().streamsActive,
 				(n) => n === 0,
@@ -174,7 +201,18 @@ async function run(
 				"second open",
 			);
 		} catch (error) {
-			return `open ${(error as { code?: string }).code ?? String(error)}`;
+			const timeout = error;
+			expect(
+				timeout,
+				"open wait must reject with typed timeout",
+			).toBeInstanceOf(WebTransportError);
+			expect(session.metricsSnapshot().streamsActive).toBe(1);
+			await withTimeout(
+				acceptAndDrain(session, ending),
+				WAIT_MS,
+				"inspect held stream",
+			);
+			return `open ${(timeout as WebTransportError).code}`;
 		}
 		const w2 = second.writable.getWriter();
 		if (accept) {
@@ -192,7 +230,7 @@ async function run(
 				WAIT_MS,
 				"second payload",
 			);
-			expect(data.value).toEqual(Uint8Array.of(2));
+			expect(data.value, "second payload").toEqual(Uint8Array.of(2));
 			return "taken";
 		}
 		try {
@@ -201,16 +239,31 @@ async function run(
 				await sleep(20);
 			}
 		} catch (error) {
-			const e = error as { code?: string; streamErrorCode?: unknown };
+			const e = error as WebTransportError;
+			expect(
+				e,
+				"STOP must be a typed refusal with numeric code",
+			).toBeInstanceOf(WebTransportError);
+			expect(e.streamErrorCode).toBe(0);
+			expect(session.metricsSnapshot().streamsActive).toBe(1);
+			await withTimeout(
+				acceptAndDrain(session, ending),
+				WAIT_MS,
+				"inspect held stream",
+			);
 			return `write ${e.code ?? String(error)} ${String(e.streamErrorCode)}`;
 		}
 		return "no refusal observed";
 	} finally {
+		const errors: unknown[] = [];
 		for (const fn of cleanups.reverse()) {
 			try {
-				await fn();
-			} catch {}
+				await withTimeout(Promise.resolve(fn()), WAIT_MS, "cleanup");
+			} catch (error) {
+				errors.push(error);
+			}
 		}
+		if (errors.length) throw new AggregateError(errors, "cleanup failed");
 	}
 }
 
@@ -220,6 +273,16 @@ const pairs = ENGINES.flatMap((client) =>
 const label = (p: { client: Engine; server: Engine }) =>
 	`${p.client} client → ${p.server} server`;
 
+function verifyPairs(results: Record<string, string>) {
+	expect(Object.keys(results).sort(), "all four engine pairs required").toEqual(
+		[
+			"native client → native server",
+			"native client → wasm server",
+			"wasm client → native server",
+			"wasm client → wasm server",
+		],
+	);
+}
 describe.skipIf(!wasmAvailable)("stream slot of a peer bidi stream", () => {
 	for (const ending of ["finish+stop", "reset+stop"] as const) {
 		test(`never accepted, the peer's ${ending} keeps it held`, async () => {
@@ -237,6 +300,7 @@ describe.skipIf(!wasmAvailable)("stream slot of a peer bidi stream", () => {
 						? "open E_BACKPRESSURE_TIMEOUT"
 						: "write E_STOP_SENDING 0";
 			}
+			verifyPairs(results);
 			expect(results).toStrictEqual(want);
 		}, 60_000);
 	}
@@ -253,6 +317,7 @@ describe.skipIf(!wasmAvailable)("stream slot of a peer bidi stream", () => {
 			);
 			want[label(pair)] = "taken";
 		}
+		verifyPairs(results);
 		expect(results).toStrictEqual(want);
 	}, 60_000);
 });

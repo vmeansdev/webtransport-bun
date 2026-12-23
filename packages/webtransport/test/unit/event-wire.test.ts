@@ -1,9 +1,9 @@
 import { expect, test } from "bun:test";
-import { dispatchDecodedWasmEvent } from "../../src/wasm/endpoint/event-dispatch.js";
 import {
 	type DecodedWasmEvent,
 	decodeWasmEvent,
 } from "../../src/wasm/endpoint/event-decode.js";
+import { dispatchDecodedWasmEvent } from "../../src/wasm/endpoint/event-dispatch.js";
 
 // Internal v4 wire examples also used by crates/wasm/src/event_tests.rs.
 // Final token and detail fields may be absent from older producers.

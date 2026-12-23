@@ -66,6 +66,7 @@ export function entryAssetProblems(
 	data: Uint8Array,
 	registry: ClaimRegistry,
 	root: string,
+	tag?: string | null,
 ): string[] {
 	if (data.length !== entry.size)
 		return [
@@ -102,9 +103,10 @@ export function entryAssetProblems(
 		members,
 		{
 			commit: entry.commit,
+			tag,
 			status: entry.status,
 			claimIds: entry.claimIds,
-			producerKind: entry.producer.kind,
+			producer: entry.producer,
 		},
 		registry,
 		root,

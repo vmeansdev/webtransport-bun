@@ -1,0 +1,7 @@
+# Test code may unwrap, expect, panic, print and dbg: a failing test is the
+# report. Production code is held to the [workspace.lints] table.
+allow-unwrap-in-tests = true
+allow-expect-in-tests = true
+allow-panic-in-tests = true
+allow-print-in-tests = true
+allow-dbg-in-tests = true

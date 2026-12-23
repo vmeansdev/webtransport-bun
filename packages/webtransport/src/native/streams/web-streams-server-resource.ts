@@ -2,23 +2,30 @@ import { toUint8Array } from "../../shared/buffer-source.js";
 import {
 	checkStreamErrorCode,
 	E_SESSION_CLOSED,
-	isPeerStreamReset,
 	teardownStreamErrorCode,
-	unwrapNativeVoid,
 	WebTransportError,
 } from "../../shared/errors.js";
-import type { NativeReadableOwner } from "../recv/native-readable.js";
+import {
+	endSessionWriters,
+	sessionWritable,
+} from "../../shared/session-writable.js";
+import { StreamActivity } from "../../shared/stream-idle.js";
+import type { ErrorCode } from "../../shared/types.js";
 import {
 	openReadSinkOnNativeHandle,
 	type SinkCapableNativeHandle,
 	type StreamSinkHandle as StreamSinkHandleType,
 	type StreamSinkOptions as StreamSinkOptionsType,
 } from "../../sink/sink.js";
-import { StreamActivity } from "../../shared/stream-idle.js";
-import type { ErrorCode } from "../../shared/types.js";
 import type { NativeBidiStreamHandle } from "../addon-types.js";
 import { toWebTransportError } from "../error-helpers.js";
-import { endsWithSession } from "./stream-common.js";
+import type { NativeReadableOwner } from "../recv/native-readable.js";
+import {
+	disposeHandle,
+	endsWithSession,
+	streamError,
+} from "./stream-common.js";
+import { unwrapNative, isPeerStreamReset } from "../native-failure.js";
 
 /** @internal */
 export type ServerStreamResource = {
@@ -28,10 +35,8 @@ export type ServerStreamResource = {
 	/** The session ended: release the handle; the readable errors with
 	 * E_SESSION_CLOSED instead of closing as if the peer had finished, unless
 	 * a read was waiting: it then reads on to its end first, and the handle
-	 * is released after that. The stream's own wire teardown waits for
-	 * `wireAfter` (the session's closed promise), so it never races ahead of
-	 * the session close. */
-	endWithSession(wireAfter?: Promise<unknown>): void;
+	 * is released after that. */
+	endWithSession(): void;
 	reset(code?: number): void;
 	stopSending(code?: number): void;
 };
@@ -49,14 +54,12 @@ export class ServerBidiResource implements ServerStreamResource {
 	/** Set when the session ended before this stream finished by itself. */
 	sessionEnded = false;
 	/** The session ended with a read waiting: the readable reads on to its
-	 * end, then the stream is released after `wireAfter`. */
-	draining: { wireAfter?: Promise<unknown> } | null = null;
+	 * end, then the stream is released. */
+	draining = false;
 	/** The read failure that ended both halves; later writes fail with it.
 	 * A peer reset ends the readable alone. */
 	terminalError: WebTransportError | null = null;
-	/** A read or write failed because the session is ending: the stream ends
-	 * with it (`endWithSession`), whose teardown waits for the close. Torn
-	 * down now, it could put code 0 on the wire ahead of the close. */
+	/** Defer teardown until session close to avoid sending code 0 first. */
 	sessionGone = false;
 	readableDone = false;
 	writableDone = false;
@@ -76,59 +79,51 @@ export class ServerBidiResource implements ServerStreamResource {
 	}
 
 	getWritable(): WritableStream<Uint8Array> {
-		this.writableStream ??= new WritableStream<Uint8Array>(this);
+		const ended = this.sessionEnded;
+		this.writableStream ??= sessionWritable(this, ended, false, this);
 		return this.writableStream;
 	}
 
-	release(abort: boolean, code = 0, wireAfter?: Promise<unknown>): void {
+	release(abort: boolean, code = 0): void {
 		if (this.disposed) return;
 		this.disposed = true;
 		const current = this.handle;
 		this.handle = null;
-		const teardown = () => {
-			if (!current) return;
-			if (abort) {
-				try {
-					current.stopSending?.(code);
-				} catch {
-					// Session teardown may already have closed the stream.
-				}
-				try {
-					current.reset?.(code);
-				} catch {
-					// Session teardown may already have closed the stream.
-				}
+		if (abort) {
+			try {
+				current?.stopSending?.(code);
+			} catch {
+				// Session teardown may already have closed the stream.
 			}
 			try {
-				current.dispose?.();
+				current?.reset?.(code);
 			} catch {
-				// Resource disposal is best-effort during stream teardown.
+				// Session teardown may already have closed the stream.
 			}
-		};
-		if (wireAfter) wireAfter.then(teardown, teardown);
-		else teardown();
+		}
+		disposeHandle(current ?? undefined);
 		this.onDisposed(this);
 		// A group-fed readable detaches from the pump and settles.
 		this.readOwner.released?.();
 	}
 
-	endWithSession(wireAfter?: Promise<unknown>): void {
+	endWithSession(): void {
 		if (this.disposed || this.sessionEnded) return;
 		this.sessionEnded = true;
+		endSessionWriters(this);
 		if (this.readOwner.released?.()) {
 			this.sessionGone = true;
-			this.draining = { wireAfter };
+			this.draining = true;
 		} else {
-			this.release(true, 0, wireAfter);
+			this.release(false);
 		}
 	}
 
 	/** The drain ended: release the stream as its session's end would have. */
 	private drained(): void {
-		const draining = this.draining;
-		if (!draining) return;
-		this.draining = null;
-		this.release(true, 0, draining.wireAfter);
+		if (!this.draining) return;
+		this.draining = false;
+		this.release(false);
 	}
 
 	dispose(): void {
@@ -193,8 +188,8 @@ export class ServerBidiResource implements ServerStreamResource {
 	openReadSink(opts?: StreamSinkOptionsType): StreamSinkHandleType {
 		this.activity.touch();
 		const current = this.handle;
-		if (!current || this.disposed) throw new Error("E_STREAM_RESET");
-		if (this.didRead) throw new Error("E_SINK_READ_ACTIVE");
+		if (!current || this.disposed) throw streamError("E_STREAM_RESET");
+		if (this.didRead) throw streamError("E_SINK_READ_ACTIVE");
 		return this.activity.attachSink(
 			openReadSinkOnNativeHandle(
 				current as unknown as SinkCapableNativeHandle,
@@ -229,7 +224,7 @@ export class ServerBidiResource implements ServerStreamResource {
 		// stays as it was, as on wasm (the web writable is errored either way).
 		const bytes = toUint8Array(chunk);
 		try {
-			unwrapNativeVoid(await current.write(Buffer.from(bytes)));
+			unwrapNative(await current.write(Buffer.from(bytes)));
 		} catch (err) {
 			this.failSend(current, err);
 			throw toWebTransportError(err);
@@ -247,7 +242,7 @@ export class ServerBidiResource implements ServerStreamResource {
 		}
 		try {
 			const finish = current.finishWait ?? current.finish;
-			if (finish) unwrapNativeVoid((await finish.call(current)) ?? null);
+			if (finish) unwrapNative((await finish.call(current)) ?? null);
 			this.writableDone = true;
 			this.maybeRelease();
 		} catch (err) {

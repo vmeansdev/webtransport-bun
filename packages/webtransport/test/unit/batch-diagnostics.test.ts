@@ -1,6 +1,7 @@
 import { expect, test } from "bun:test";
 import type { DatagramSource } from "../../src/native/datagrams/datagrams.js";
 import { nextWithTimeout, withTimeout } from "../helpers/harness.js";
+import { nativeFailure } from "../helpers/native-failure.js";
 
 // Load a distinct instance synchronously. No other task can observe these
 // temporary settings and no shared counter needs resetting after the test.
@@ -111,7 +112,7 @@ for (const enabled of [false, true])
 		});
 		for (const size of [0, 3]) {
 			const closed = async (): Promise<never> => {
-				throw new Error("E_SESSION_CLOSED: closed");
+				throw nativeFailure("E_SESSION_CLOSED: closed");
 			};
 			expect(
 				(
@@ -151,7 +152,11 @@ test("stream counters exclude EOF and errors from mean bytes and reset every fie
 		elapsedMs: 0,
 		crossingsPerSecond: 0,
 	});
-	for (const value of [new Uint8Array(8), null, "E_STREAM_RESET"]) {
+	for (const value of [
+		new Uint8Array(8),
+		null,
+		nativeFailure("E_STREAM_RESET"),
+	]) {
 		const result = await api.readStreamChunk({
 			read: unexpected,
 			readBatch: async (size) => {

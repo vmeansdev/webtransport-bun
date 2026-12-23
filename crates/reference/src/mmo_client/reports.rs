@@ -1,5 +1,5 @@
 use super::*;
-use crate::g6_sharding::{server_id_for_slot, SERVER_CID_LEN};
+use crate::g6_sharding::{SERVER_CID_LEN, server_id_for_slot};
 use std::sync::atomic::Ordering;
 
 /// The anchored storm's process-level instants (sharded arms). Unix ms are

@@ -1,7 +1,8 @@
+import type { NativeFailure } from "../../src/native/native-failure.js";
 import type { __TESTING__ } from "../../src/internal.js";
 import { readWithTimeout } from "./harness.js";
 
-export type Value = Uint8Array | string | null;
+export type Value = Uint8Array | NativeFailure | null;
 export type Owner = Parameters<
 	typeof __TESTING__.createNativeByteReadableForTests
 >[0];
@@ -86,7 +87,7 @@ export function abandonedRead(
 }
 
 /** A group whose `next()` resolves when the test pushes entries. */
-export function fakeGroup() {
+export function fakeGroup(onDelivery?: (entries: number) => void) {
 	const grants: Array<[number, number]> = [];
 	const prepares: Array<[number, number]> = [];
 	const cancels: number[] = [];
@@ -112,6 +113,7 @@ export function fakeGroup() {
 		// Like native `next(maxEntries)`: at most `max` entries per crossing.
 		const out = backlog.slice(0, max * 2);
 		backlog = backlog.slice(max * 2);
+		onDelivery?.(out.length / 2);
 		w(out);
 	};
 	const group = {
@@ -192,18 +194,18 @@ export function fakeGroup() {
 
 export function feedable() {
 	const feeds: Array<[number, number, number]> = [];
-	let finish: (code: string | null) => void = () => {};
+	let finish: (failure: NativeFailure | null) => void = () => {};
 	return {
 		feeds,
 		handle: {
 			feedReadGroup: (g: number, key: number, max: number) => {
 				feeds.push([g, key, max]);
-				return new Promise<string | null>((r) => {
+				return new Promise<NativeFailure | null>((r) => {
 					finish = r;
 				});
 			},
 		},
-		finish: (code: string | null) => finish(code),
+		finish: (failure: NativeFailure | null) => finish(failure),
 	};
 }
 

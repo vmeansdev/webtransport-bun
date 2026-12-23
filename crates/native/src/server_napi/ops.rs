@@ -1,131 +1,143 @@
 //! ServerHandle lifecycle, TLS rotation, metrics snapshot, and datagram reflector helpers.
 
 use super::*;
+use crate::datagram_reflector::RuleError;
+use crate::error::WtError;
+use crate::napi_error::throw;
+use crate::promise_napi::SpawnSettled;
+use crate::server::{ensure_server_open, map_tls_rotation_error};
+use crate::server_tls::TlsRefusal;
+
+/// What a TLS rotation's promise rejects with when its task ends without
+/// settling it.
+const ROTATION_UNSETTLED: &str = "E_INTERNAL: server TLS rotation ended unsettled";
+
+fn with_core_state<T>(
+    core: &ServerCore,
+    f: impl FnOnce(&mut ServerRuntimeState) -> WtResult<T> + std::panic::UnwindSafe,
+) -> WtResult<T> {
+    panic_guard::catch_panic(|| {
+        let mut state = core
+            .server
+            .state
+            .lock()
+            .map_err(|_| WtError::exact("E_INTERNAL: server state lock poisoned"))?;
+        f(&mut state)
+    })
+}
 
 impl ServerHandle {
     pub(super) fn with_state<T>(
         &self,
-        f: impl FnOnce(&mut ServerRuntimeState) -> Result<T> + std::panic::UnwindSafe,
-    ) -> Result<T> {
-        panic_guard::catch_panic(|| {
-            let mut state = self
-                .state
-                .lock()
-                .map_err(|_| napi::Error::from_reason("E_INTERNAL: server state lock poisoned"))?;
-            f(&mut state)
+        f: impl FnOnce(&mut ServerRuntimeState) -> WtResult<T> + std::panic::UnwindSafe,
+    ) -> WtResult<T> {
+        with_core_state(&self.core, f)
+    }
+
+    /// A TLS rotation, run on the N-API runtime as an `async fn` method ran
+    /// it. Its task owns the core, not the handle, and its promise settles
+    /// through promise_napi, so a worker torn down with a rotation in flight
+    /// leaves both intact.
+    pub(super) fn rotate(
+        &self,
+        env: &Env,
+        f: impl FnOnce(&mut ServerRuntimeState) -> WtResult<()>
+        + std::panic::UnwindSafe
+        + Send
+        + 'static,
+    ) -> Result<JsObject> {
+        env.spawn_settled(ROTATION_UNSETTLED, self.rotation(f))
+    }
+
+    /// A rotation whose argument is read once the server is known to be open,
+    /// so a closed server is reported before a malformed request.
+    pub(super) fn rotate_parsed<T: 'static>(
+        &self,
+        env: &Env,
+        given: String,
+        parse: fn(&str) -> std::result::Result<T, TlsRefusal>,
+        apply: fn(&mut ServerRuntimeState, T) -> WtResult<()>,
+    ) -> Result<JsObject> {
+        self.rotate(env, move |state| {
+            ensure_server_open(state)?;
+            apply(state, parse(&given).map_err(map_tls_rotation_error)?)
         })
     }
 
-    pub(super) async fn close_impl(&self) -> Result<()> {
-        panic_guard::catch_panic(|| {
-            let mut state = self
-                .state
-                .lock()
-                .map_err(|_| napi::Error::from_reason("E_INTERNAL: server state lock poisoned"))?;
-            state.closed = true;
-            if let Some(tx) = state.shutdown_tx.take() {
-                let _ = tx.send(());
-            }
-            crate::rate_limit::cleanup_server_entries(self.server_id);
-            crate::datagram_reflector::clear_owner(self.server_id);
-            crate::session_registry::close_all_for_owner(
-                self.server_id,
-                crate::SERVER_CLOSING_CLOSE_CODE,
-                crate::SERVER_CLOSING_CLOSE_REASON.as_bytes(),
-            );
-            self.session_tx
-                .lock()
-                .map_err(|_| napi::Error::from_reason("E_INTERNAL: session tx lock poisoned"))?
-                .take();
-            self.log_tx
-                .lock()
-                .map_err(|_| napi::Error::from_reason("E_INTERNAL: log tx lock poisoned"))?
-                .take();
-            Ok(())
-        })?;
-        let metrics = Arc::clone(&self.metrics);
-        let close_err =
-            wait_for_server_drain(&metrics, self.server_id, CloseDrainTiming::production()).await;
-        // Sessions that were still draining re-created bucket entries for this
-        // server after the first cleanup; nothing can add more once drained.
-        crate::rate_limit::cleanup_server_entries(self.server_id);
-        if let Some(msg) = close_err {
-            return Err(napi::Error::from_reason(msg));
+    /// The rotation's task: owns the core, so it can outlive the handle.
+    pub(super) fn rotation<F>(&self, f: F) -> impl Future<Output = WtResult<()>> + Send + use<F>
+    where
+        F: FnOnce(&mut ServerRuntimeState) -> WtResult<()>
+            + std::panic::UnwindSafe
+            + Send
+            + 'static,
+    {
+        let core = Arc::clone(&self.core);
+        async move { with_core_state(&core, f) }
+    }
+
+    /// The core's shared close, begun on the JS thread before `close()`
+    /// returns. The server stays noted until the drain ends, so the
+    /// environment's teardown still takes its event callbacks back.
+    pub(super) fn closing(&self) -> impl Future<Output = WtResult<()>> + Send + use<> {
+        let closed = self.core.server.close();
+        let id = self.core.server.id;
+        async move {
+            let outcome = closed.await;
+            teardown::forget(id);
+            outcome
         }
-        Ok(())
     }
 
-    pub(super) fn metrics_snapshot_impl(&self) -> WtResult<crate::metrics::ServerMetricsSnapshot> {
-        panic_guard::catch_panic(|| {
-            let state = self
-                .state
-                .lock()
-                .map_err(|_| napi::Error::from_reason("E_INTERNAL: server state lock poisoned"))?;
-            // First, so the counters read below include the live sessions'
-            // receive-buffer evictions it folds in.
-            let quic = crate::session_registry::owner_quic_aggregate(self.server_id);
-            let mut snapshot = self
-                .metrics
-                .snapshot(Some(state.tls_resolver.metrics_snapshot()));
-            snapshot.native_session_registry_entries =
-                crate::session_registry::owner_entry_count(self.server_id) as u32;
-            snapshot.native_tracked_tasks =
-                crate::spawn_tracked::server_task_count(self.server_id) as u32;
-            snapshot.native_rate_limit_entries =
-                crate::rate_limit::owner_entry_count(self.server_id) as u32;
-            snapshot.native_async_ops_pending =
-                crate::async_ops::owner_pending(self.server_id).min(u32::MAX as u64) as u32;
-            let (bidi, uni_send, uni_recv) = crate::client_stream::live_native_stream_handles();
-            snapshot.native_bidi_handles_live = bidi as u32;
-            snapshot.native_uni_send_handles_live = uni_send as u32;
-            snapshot.native_uni_recv_handles_live = uni_recv as u32;
-            snapshot.sinks_active = Some(
-                crate::stream_sink::SINKS_ACTIVE.load(std::sync::atomic::Ordering::Relaxed) as u32,
-            );
-            snapshot.sink_dropped_records = Some(
-                crate::stream_sink::SINK_DROPPED_RECORDS_TOTAL
-                    .load(std::sync::atomic::Ordering::Relaxed) as f64,
-            );
-            snapshot.quic_sessions = Some(quic.sessions as f64);
-            snapshot.quic_udp_datagrams_received = Some(quic.udp_datagrams_received as f64);
-            snapshot.quic_udp_datagrams_sent = Some(quic.udp_datagrams_sent as f64);
-            snapshot.quic_datagram_frames_received = Some(quic.datagram_frames_received as f64);
-            snapshot.quic_datagram_frames_sent = Some(quic.datagram_frames_sent as f64);
-            snapshot.quic_packets_sent = Some(quic.packets_sent as f64);
-            snapshot.quic_packets_lost = Some(quic.packets_lost as f64);
-            Ok(snapshot)
-        })
-        .map_err(wt_from_reason)
+    /// A failure rejects the promise; only an environment that cannot make a
+    /// promise at all makes close() throw, and the close it asked for still
+    /// runs.
+    pub(super) fn close_impl(&self, env: &Env) -> Result<JsObject> {
+        env.spawn_settled("E_INTERNAL: server close ended unsettled", self.closing())
+    }
+
+    pub(super) fn metrics_snapshot_impl(
+        &self,
+    ) -> NapiReturn<crate::metrics_napi::ServerMetricsSnapshot> {
+        panic_guard::catch_panic(|| Ok(self.core.server.metrics_snapshot()?.into())).into_napi()
     }
 }
 
 impl ServerHandle {
     pub(super) fn set_datagram_reflector_impl(
         &self,
-        rule: Option<crate::datagram_reflector::DatagramReflectorRuleInput>,
+        env: Env,
+        rule: Option<crate::datagram_reflector_napi::DatagramReflectorRuleInput>,
     ) -> Result<()> {
         let compiled = match rule {
             None => None,
-            Some(input) => match crate::datagram_reflector::compile(&input) {
+            Some(input) => match crate::datagram_reflector_napi::compile_input(input) {
                 Ok(rule) => Some(std::sync::Arc::new(rule)),
-                Err(crate::datagram_reflector::RuleError::Shape(message)) => {
+                Err(refusal) => {
+                    match refusal {
+                        RuleError::Shape(message) => env.throw_type_error(&message, None)?,
+                        RuleError::Range(message) => env.throw_range_error(&message, None)?,
+                    }
                     return Err(napi::Error::new(
-                        napi::Status::InvalidArg,
-                        format!("TypeError: {message}"),
-                    ));
-                }
-                Err(crate::datagram_reflector::RuleError::Range(message)) => {
-                    return Err(napi::Error::new(
-                        napi::Status::InvalidArg,
-                        format!("RangeError: {message}"),
+                        napi::Status::PendingException,
+                        String::new(),
                     ));
                 }
             },
         };
-        crate::datagram_reflector::set_rule(self.server_id, compiled).map_err(|error| {
-            wt_from_reason(format!(
-                "E_INTERNAL: cannot start datagram reflector: {error}"
-            ))
+        crate::datagram_reflector::set_rule(self.core.server.id, compiled).map_err(|error| {
+            throw(
+                env,
+                wt_from_reason(format!(
+                    "E_INTERNAL: cannot start datagram reflector: {error}"
+                )),
+            )
         })
     }
+}
+
+/// The control's errors are codeless text, so they take the code here, once.
+pub(super) fn send_path_diagnostics_control(phase: Option<&str>) -> WtResult<String> {
+    crate::send_path_diagnostics::control(phase)
+        .map_err(|message| crate::error::from_code(crate::error::WtCode::EInternal, message))
 }

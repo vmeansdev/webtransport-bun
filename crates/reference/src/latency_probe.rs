@@ -22,6 +22,10 @@ use std::sync::atomic::{AtomicU64, Ordering};
 /// Read `CLOCK_MONOTONIC` in nanoseconds. Same counter the Bun side reads
 /// through `bun:ffi`, which is the whole reason one-way latency is meaningful.
 #[cfg(unix)]
+#[expect(
+    unsafe_code,
+    reason = "std hides CLOCK_MONOTONIC's raw value; one clock_gettime FFI call reads it into a local"
+)]
 pub fn monotonic_ns() -> u64 {
     let mut ts = libc::timespec {
         tv_sec: 0,

@@ -95,9 +95,7 @@ test("session + datagram + bidi + uni echo under advertised QPACK capacity, no Q
 				5000,
 				"qpack datagram read",
 			);
-			const dgramEcho = dgram.value
-				? new TextDecoder().decode(dgram.value)
-				: null;
+			const dgramEcho = dgram.value ? Array.from(dgram.value) : null;
 
 			// Bidi stream echo.
 			const bidiText = "qpack-bidi";
@@ -153,7 +151,9 @@ test("session + datagram + bidi + uni echo under advertised QPACK capacity, no Q
 	// Session established and every echo round-tripped: the connection did not
 	// fail QPACK under an advertised dynamic table.
 	expect(result.closed.closeCode).toBe(0);
-	expect(result.dgramEcho).toBe("qpack-datagram");
+	expect(result.dgramEcho).toEqual([
+		...new TextEncoder().encode("qpack-datagram"),
+	]);
 	expect(result.bidiEcho).toEqual(
 		Array.from(new TextEncoder().encode("qpack-bidi")),
 	);

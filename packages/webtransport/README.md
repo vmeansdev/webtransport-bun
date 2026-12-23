@@ -20,7 +20,7 @@ The package exposes the root entrypoint plus `/wasm`, `/portable` and
 
 ## Requirements
 
-- **Runtimes**: Bun >= 1.3.14, Node (Node-API compatible runtime), Deno (npm +
+- **Runtimes**: Bun 1.5.x, Node (Node-API compatible runtime), Deno (npm +
   Node-API addon support)
 - **Platforms**: macOS (arm64, x64), Linux (x64), Windows (x64)
 

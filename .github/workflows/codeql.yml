@@ -15,10 +15,70 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  rust-database:
+    name: Finalize full Rust CodeQL database
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      actions: read
+      security-events: write
+    env:
+      CODEQL_ACTION_DIFF_INFORMED_QUERIES: "false"
+      CODEQL_OVERLAY_DATABASE_MODE: none
+    outputs:
+      artifact: ${{ steps.transfer.outputs.artifact-id }}
+      digest: ${{ steps.pack.outputs.digest }}
+      revision: ${{ steps.pack.outputs.revision }}
+      version: ${{ steps.pack.outputs.version }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+      - name: Cache Rust extractor dependencies
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ~/.cargo/git/db
+            ${{ runner.temp }}/codeql-cargo
+          key: codeql-cargo-v1-${{ runner.os }}-${{ hashFiles('**/Cargo.lock', '**/Cargo.toml', 'rust-toolchain.toml') }}
+      - name: Configure Rust extractor Cargo target
+        run: echo "CODEQL_EXTRACTOR_RUST_OPTION_CARGO_TARGET_DIR=$RUNNER_TEMP/codeql-cargo" >> "$GITHUB_ENV"
+
+      - name: Initialize CodeQL
+        id: init
+        uses: github/codeql-action/init@e4c79b4e9ebfe577d446333c2e31ed81079e7b03 # v4 resolved 2026-07-21
+        with:
+          db-location: ${{ runner.temp }}/codeql_databases
+          languages: rust
+          build-mode: none
+          config-file: ./.github/codeql/codeql-config.yml
+
+      - name: Finalize without evaluating queries in this job
+        uses: github/codeql-action/analyze@e4c79b4e9ebfe577d446333c2e31ed81079e7b03
+        with:
+          skip-queries: true
+          upload: never
+          upload-database: false
+      - run: bash scripts/test-codeql-transfer.sh
+      - id: pack
+        env:
+          CODEQL_VERSION: ${{ steps.init.outputs.codeql-version }}
+        run: bash scripts/codeql-transfer.sh pack
+      - id: transfer
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: rust-db-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/rust-db.tar.zst
+          compression-level: 0
+          if-no-files-found: error
+          retention-days: 1
+
   analyze:
+    needs: rust-database
     name: Analyze (${{ matrix.language }})
     runs-on: ubuntu-24.04
-    timeout-minutes: ${{ github.event_name == 'pull_request' && 10 || 30 }}
+    timeout-minutes: 10
     env:
       # Gate the whole checkout, including existing results outside a PR diff.
       CODEQL_ACTION_DIFF_INFORMED_QUERIES: "false"
@@ -35,27 +95,34 @@ jobs:
       - name: Checkout
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
 
-      # Keep Cargo output outside the checkout and the fresh CodeQL database.
-      - name: Cache Rust extractor dependencies
-        if: matrix.language == 'rust'
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: |
-            ~/.cargo/registry/index
-            ~/.cargo/registry/cache
-            ~/.cargo/git/db
-            ${{ runner.temp }}/codeql-cargo
-          key: codeql-cargo-v1-${{ runner.os }}-${{ hashFiles('**/Cargo.lock', '**/Cargo.toml', 'rust-toolchain.toml') }}
-      - name: Configure Rust extractor Cargo target
-        if: matrix.language == 'rust'
-        run: echo "CODEQL_EXTRACTOR_RUST_OPTION_CARGO_TARGET_DIR=$RUNNER_TEMP/codeql-cargo" >> "$GITHUB_ENV"
-
       - name: Initialize CodeQL
+        id: init
         uses: github/codeql-action/init@e4c79b4e9ebfe577d446333c2e31ed81079e7b03 # v4 resolved 2026-07-21
         with:
+          db-location: ${{ runner.temp }}/codeql_databases
           languages: ${{ matrix.language }}
           build-mode: none
           config-file: ./.github/codeql/codeql-config.yml
+
+      - name: Require this run's finalized database
+        if: matrix.language == 'rust'
+        env:
+          ARTIFACT: ${{ needs.rust-database.outputs.artifact }}
+        run: '[[ "$ARTIFACT" =~ ^[0-9]+$ ]]'
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        if: matrix.language == 'rust'
+        with:
+          artifact-ids: ${{ needs.rust-database.outputs.artifact }}
+          merge-multiple: true
+          path: ${{ runner.temp }}
+      - name: Verify and restore the finalized Rust database
+        if: matrix.language == 'rust'
+        env:
+          REVISION: ${{ needs.rust-database.outputs.revision }}
+          VERSION: ${{ needs.rust-database.outputs.version }}
+          DIGEST: ${{ needs.rust-database.outputs.digest }}
+          CODEQL_VERSION: ${{ steps.init.outputs.codeql-version }}
+        run: bash scripts/codeql-transfer.sh restore
 
       - name: Perform CodeQL Analysis
         id: analyze

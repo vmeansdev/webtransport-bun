@@ -140,7 +140,10 @@ pub fn generate_ca_signed(
     })
 }
 
-#[cfg(all(test, not(target_arch = "wasm32")))]
+// Two attributes, not cfg(all(..)): clippy treats a module as test code only
+// when a cfg attribute names `test` at its top level.
+#[cfg(test)]
+#[cfg(not(target_arch = "wasm32"))]
 mod tests {
     use super::*;
 
@@ -215,10 +218,11 @@ mod tests {
 
         let (_, leaf) =
             x509_parser::parse_x509_certificate(&chain.leaf.cert_der).expect("leaf der");
-        assert!(leaf
-            .basic_constraints()
-            .expect("bc")
-            .is_none_or(|bc| !bc.value.ca));
+        assert!(
+            leaf.basic_constraints()
+                .expect("bc")
+                .is_none_or(|bc| !bc.value.ca)
+        );
         assert_eq!(leaf.issuer(), ca.subject(), "leaf must chain to the CA");
         assert_ne!(
             leaf.issuer(),

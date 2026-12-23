@@ -36,6 +36,7 @@ import { availableParallelism, tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { Glob } from "bun";
 import { mergeLcov } from "./lcov-merge.js";
+import { parseJunit } from "./packaging/parity-evidence/junit.ts";
 import { runAttempt } from "./test-attempt.js";
 
 const argv = process.argv.slice(2);
@@ -83,7 +84,7 @@ if (files.length === 0) {
 	process.exit(2);
 }
 
-// Bun 1.3.14 and 1.4.5 emit one JUnit suite per nonempty file. A
+// Bun 1.5.0 emits one JUnit suite per nonempty file. A
 // nested test command can print its own summary, even before an early exit.
 const reportsRoot = mkdtempSync(join(tmpdir(), "bun-pool-"));
 process.once("exit", () =>
@@ -105,25 +106,22 @@ function counts(xml: string, paths: string[]) {
 	let tests = 0,
 		skipped = 0,
 		failed = 0;
-	if (!xml.trimEnd().endsWith("</testsuites>")) return;
-	for (const [tag] of xml.matchAll(/^ {2}<testsuite [^>]+>/gm)) {
-		const file = / file="([^"]+)"/.exec(tag)?.[1];
-		const n = Number(/ tests="(\d+)"/.exec(tag)?.[1]);
-		const skip = Number(/ skipped="(\d+)"/.exec(tag)?.[1]);
-		const fail = Number(/ failures="(\d+)"/.exec(tag)?.[1]);
-		if (
-			!file ||
-			!pending.delete(
-				fileIdentity(file.replaceAll("&amp;", "&").replaceAll("\\", "/")),
-			) ||
-			!(n > 0 && skip + fail <= n)
-		)
-			return;
-		tests += n;
-		skipped += skip;
-		failed += fail;
+	let todo = 0;
+	try {
+		for (const suite of parseJunit(xml, true)) {
+			if (
+				!pending.delete(fileIdentity(suite.file.replaceAll("\\", "/"))) ||
+				suite.tests === 0
+			)
+				return;
+			tests += suite.tests;
+			skipped += suite.skipped;
+			failed += suite.failed;
+			todo += suite.cases.filter((c) => c.status === "todo").length;
+		}
+	} catch {
+		return;
 	}
-	const todo = [...xml.matchAll(/<skipped message="TODO"/g)].length;
 	if (pending.size || todo > skipped) return;
 	return {
 		tests: tests - skipped - failed,
@@ -195,10 +193,24 @@ const group = files.filter(inGroup);
 const standalone = files.filter((file) => !inGroup(file));
 const smoke =
 	"packages/webtransport/test/repo-gates/internal-package-artifact.test.ts";
-const beforePool = standalone.includes(smoke) ? [smoke] : undefined;
+// Git Bash starts several processes even for one H7 capacity decision.
+// On Windows avoid starting it alongside a full pool of nested CLI suites.
+// After close, the kernel can assign the released port to any concurrent
+// port-zero bind before the next synchronous createServer. Preserve the
+// one-shot assertion and keep competing pool listeners out of that interval.
+const isolated = new Set([
+	smoke,
+	"packages/webtransport/test/native/server/server-close-socket-release.test.ts",
+]);
+if (process.platform === "win32") {
+	isolated.add(
+		"packages/webtransport/test/repo-gates/internal-actions-policy-workflows.test.ts",
+	);
+}
+const beforePool = standalone.filter((f) => isolated.has(f)).map((f) => [f]);
 const queue: string[][] = [
 	...(group.length > 0 ? [group] : []),
-	...standalone.filter((f) => f !== smoke).map((f) => [f]),
+	...standalone.filter((f) => !isolated.has(f)).map((f) => [f]),
 ];
 const started = performance.now();
 const failed: string[][] = [];
@@ -219,12 +231,12 @@ async function runAndRecord(job: string[]) {
 	}
 	if (result.code !== 0) {
 		console.log(
-			`FAILED ${job === beforePool ? "before" : "in"} pool: ${file}\n${result.output}`,
+			`FAILED ${beforePool.includes(job) ? "before" : "in"} pool: ${file}\n${result.output}`,
 		);
 		failed.push(job);
 	}
 }
-if (beforePool) await runAndRecord(beforePool);
+for (const job of beforePool) await runAndRecord(job);
 await Promise.all(
 	Array.from({ length: Math.min(workers, queue.length) }, async () => {
 		for (
@@ -247,7 +259,7 @@ for (const job of failed) {
 
 	if (again.code === 0) {
 		console.log(
-			job === beforePool
+			beforePool.includes(job)
 				? `passed on retry, failed before the pool: ${name}`
 				: `passed alone, failed in the pool: ${name}`,
 		);

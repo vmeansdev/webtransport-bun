@@ -35,36 +35,49 @@ describe("a closed native client session gives its UDP socket back", () => {
 					const run = await runChild(
 						`import { readdirSync, readlinkSync } from "node:fs";
 const { connect } = await import(PUBLIC_MODULE);
+// Darwin sys/proc_info.h: PROC_PIDLISTFDS = 1, each proc_fdinfo is
+// an int32 fd and a uint32 type. Enumerate sockets directly, without
+// walking mounted file systems (lsof warnings can mask an empty result).
+const lib = process.platform === "darwin" ? (await import("bun:ffi")).dlopen(
+    "/usr/lib/libproc.dylib",
+    {proc_pidinfo: {args:["i32","i32","u64","ptr","i32"],returns:"i32"}},
+) : null;
 function sockets() {
 	if (process.platform === "linux") {
 		return readdirSync("/proc/self/fd").filter((fd) => {
-			try { return readlinkSync("/proc/self/fd/" + fd).startsWith("socket:"); } catch { return false; }
+			try { return readlinkSync("/proc/self/fd/" + fd).startsWith("socket:"); } catch (error) { if (error.code === "ENOENT") return false; throw error; }
 		}).length;
 	}
-	const probe = Bun.spawnSync(["lsof", "-nP", "-a", "-p", String(process.pid), "-i", "UDP"]);
-	const out = probe.stdout.toString().trim();
-	// lsof exits 1 with no output when there are no matching descriptors.
-	if (probe.exitCode !== 0 && !(probe.exitCode === 1 && !out && !probe.stderr.length)) {
-		throw new Error("lsof failed: " + probe.stderr.toString());
+	if (!lib) throw new Error("unsupported socket census");
+	const words = new Uint32Array(2 * 4096);
+	const bytes = lib.symbols.proc_pidinfo(process.pid, 1, 0n, words, words.byteLength);
+	if (bytes <= 0 || bytes % 8 !== 0 || bytes >= words.byteLength) {
+		throw new Error("incomplete descriptor census: " + bytes);
 	}
-	return out ? out.split("\\n").length - 1 : 0;
+	let count = 0;
+	for (let i = 1; i < bytes / 4; i += 2) {
+		if (words[i] === 2) count++; // PROX_FDTYPE_SOCKET
+	}
+	return count;
 }
 const url = "https://127.0.0.1:${server.address.port}/";
 const before = sockets();
 let live;
 const held = [];
+const clients = new WeakSet();
+const streams = new WeakSet();
+const write = stream => new Promise((resolve,reject) => stream.write(new Uint8Array([1]), error => error ? reject(new Error("each retained stream must accept a write", {cause:error})) : resolve()));
 for (let i = 0; i < 20; i++) {
 	const s = await connect(url, { tls: { insecureSkipVerify: true } });
-	held.push(s);
+	clients.add(s);held.push(s);
 	if (i === 0) live = sockets();
 	if (${withStreams}) {
 		const bidi = await s.createBidirectionalStream();
 		const uni = await s.createUnidirectionalStream();
-		await new Promise((r) => bidi.write(new Uint8Array([1]), r));
-		await new Promise((r) => uni.write(new Uint8Array([1]), r));
+		streams.add(bidi); streams.add(uni);
 		bidi.on("error", () => {});
 		uni.on("error", () => {});
-		held.push(bidi, uni);
+		await write(bidi);await write(uni);held.push(bidi, uni);
 	}
 	s.close();
 	await s.closed;
@@ -75,17 +88,23 @@ while (after > before && Date.now() < deadline) {
 	await Bun.sleep(50);
 	after = sockets();
 }
-report({ before, live, after, held: held.length });
+report({ before, live, after, held: held.length, clients: held.filter(x=>clients.has(x)).length, streams: held.filter(x=>streams.has(x)).length, unique: new Set(held).size });
 `,
 						{ WEBTRANSPORT_SUPPRESS_INSECURE_SKIP_VERIFY_WARN: "1" },
 						30_000,
 					);
-					const { before, live, after, held } = childResult(run);
+					const { before, live, after, held, clients, streams, unique } =
+						childResult(run);
 					// A broken census must not pass just because it always returns zero.
 					expect(live).toBeGreaterThan(before);
 					// Every session is still referenced, so nothing here waits on a GC.
 					expect(held).toBe(withStreams ? 60 : 20);
-					expect(after).toBe(before);
+					expect(clients, "every closed client identity retained").toBe(20);
+					expect(streams, "retain each original stream").toBe(
+						withStreams ? 40 : 0,
+					);
+					expect(unique).toBe(held);
+					expect(after, "no retained socket after close").toBe(before);
 				} finally {
 					await server.close();
 				}

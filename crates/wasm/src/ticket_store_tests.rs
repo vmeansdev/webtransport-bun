@@ -9,7 +9,7 @@ use quinn_proto::{
 };
 use web_time::Instant;
 
-use super::{configure_client_early_data, configure_server_early_data, InMemoryTicketStore};
+use super::{InMemoryTicketStore, configure_client_early_data, configure_server_early_data};
 use crate::spike::{client_crypto, server_crypto};
 
 const SERVER_ADDR: SocketAddr = SocketAddr::V4(SocketAddrV4::new(Ipv4Addr::LOCALHOST, 4433));
@@ -240,11 +240,11 @@ fn configs_with_early_data(
 ) -> Result<(rustls::ServerConfig, rustls::ClientConfig), String> {
     let (mut server_cfg, _cert) = server_crypto()?;
     server_cfg.alpn_protocols = alpn.iter().map(|p| p.to_vec()).collect();
-    configure_server_early_data(&mut server_cfg, enable, server_store);
+    configure_server_early_data(&mut server_cfg, enable.then_some(server_store));
 
     let mut client_cfg = client_crypto()?;
     client_cfg.alpn_protocols = alpn.iter().map(|p| p.to_vec()).collect();
-    configure_client_early_data(&mut client_cfg, enable, client_store);
+    configure_client_early_data(&mut client_cfg, enable.then_some(client_store));
     Ok((server_cfg, client_cfg))
 }
 
@@ -322,7 +322,11 @@ fn zero_rtt_rejected_when_server_disables_early_data() {
 
     // Keep the original credentials and storage. Change only early data.
     let mut server_cfg2 = server_cfg;
-    configure_server_early_data(&mut server_cfg2, false, server_store);
+    configure_server_early_data(&mut server_cfg2, None);
+    assert_eq!(
+        server_cfg2.max_early_data_size, 0,
+        "no store must turn early data off"
+    );
     let mut pair2 = Pair::new_with_client_config(server_cfg2, client_config).expect("pair2");
     let ch2 = pair2.begin_connect().expect("connect2");
     assert!(
@@ -366,7 +370,11 @@ fn early_data_disabled_skips_0rtt_even_with_shared_store() {
     // Keep verifier identity and the resumption store. A newly built config
     // would silently pass even if the disable switch stopped working.
     let mut client_off = client_on;
-    configure_client_early_data(&mut client_off, false, store.clone());
+    configure_client_early_data(&mut client_off, None);
+    assert!(
+        !client_off.enable_early_data,
+        "no store must stop offering early data"
+    );
     let mut pair2 = Pair::new(server_on, client_off).expect("pair2");
     let ch2 = pair2.begin_connect().expect("c2");
     assert_eq!(store.client_ticket_count("localhost"), available - 1);
@@ -383,7 +391,7 @@ fn early_data_disabled_skips_0rtt_even_with_shared_store() {
 /// holds this for reading; a test that clears or overfills the vault holds
 /// it for writing, so it cannot evict an entry another test is about to
 /// import.
-static VAULT_TESTS: std::sync::RwLock<()> = std::sync::RwLock::new(());
+pub(crate) static VAULT_TESTS: std::sync::RwLock<()> = std::sync::RwLock::new(());
 
 #[test]
 fn export_import_client_tickets_round_trips_across_stores() {

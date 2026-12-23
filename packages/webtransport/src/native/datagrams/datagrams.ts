@@ -1,12 +1,9 @@
 import { DATAGRAM_BATCH_MAX } from "./datagram-batch.js";
-import {
-	E_INTERNAL,
-	unwrapNativeVoid,
-	WebTransportError,
-} from "../../shared/errors.js";
+import { E_INTERNAL, WebTransportError } from "../../shared/errors.js";
 import type { ErrorCode } from "../../shared/types.js";
 import type { NativeSessionHandle } from "../addon-types.js";
 import { isSessionCloseError } from "../error-helpers.js";
+import { throwNativeCode } from "../native-failure.js";
 
 const DATAGRAM_BATCH_ENV = "WEBTRANSPORT_DATAGRAM_BATCH";
 /**
@@ -130,7 +127,7 @@ export function sendDatagramWithoutPromise(
 	if (typeof trySend !== "function") return false;
 	const code = trySend.call(handle, payload);
 	if (code === DATAGRAM_SEND_WOULD_BLOCK) return false;
-	unwrapNativeVoid(code);
+	throwNativeCode(code);
 	return true;
 }
 

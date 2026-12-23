@@ -21,6 +21,12 @@ pub(super) struct AckFrequencyState {
 }
 
 impl AckFrequencyState {
+    #[cfg(test)]
+    pub(super) fn last_sequence(&self) -> Option<u64> {
+        self.last_ack_frequency_frame
+    }
+
+
     pub(super) fn new(default_max_ack_delay: Duration) -> Self {
         Self {
             in_flight_ack_frequency_frame: None,
@@ -165,6 +171,39 @@ mod tests {
     use crate::Side;
 
     #[test]
+    fn configured_delay_respects_peer_floor_and_automatic_cap() {
+        let params = TransportParameters {
+            min_ack_delay: Some(12_345u32.into()),
+            max_ack_delay: 100u32.into(),
+            ..TransportParameters::default()
+        };
+        let mut encoded = Vec::new();
+        params.write(&mut encoded);
+        let params = TransportParameters::read(Side::Client, &mut encoded.as_slice()).unwrap();
+        let state = AckFrequencyState::new(Duration::from_millis(100));
+        let request = |micros| {
+            let mut config = AckFrequencyConfig::default();
+            config.max_ack_delay(Some(Duration::from_micros(micros)));
+            state.candidate_max_ack_delay(Duration::from_millis(5), &config, &params)
+        };
+        assert_eq!(
+            request(12_344),
+            Duration::from_micros(12_345),
+            "precise peer minimum"
+        );
+        assert_eq!(
+            request(18_000),
+            Duration::from_millis(18),
+            "explicit delay is honored"
+        );
+        assert_eq!(
+            request(25_001),
+            Duration::from_millis(25),
+            "automatic cap on a fast path"
+        );
+    }
+
+    #[test]
     fn peer_min_ack_delay_can_exceed_rtt() {
         let params = TransportParameters {
             min_ack_delay: Some(100_000u32.into()),
@@ -195,12 +234,28 @@ mod tests {
         params.write(&mut encoded);
         let params = TransportParameters::read(Side::Client, &mut encoded.as_slice())
             .expect("peer parameters must pass wire-level validation");
-        let state = AckFrequencyState::new(Duration::from_millis(100));
-        let delay = state.candidate_max_ack_delay(
-            Duration::from_millis(5),
-            &AckFrequencyConfig::default(),
-            &params,
+        let state = AckFrequencyState::new(Duration::from_millis(params.max_ack_delay.into()));
+        let request = |rtt| {
+            state.candidate_max_ack_delay(
+                Duration::from_millis(rtt),
+                &AckFrequencyConfig::default(),
+                &params,
+            )
+        };
+        assert_eq!(
+            request(5),
+            Duration::from_millis(100),
+            "peer floor takes precedence over RTT"
         );
-        assert_eq!(delay, Duration::from_millis(100));
+        assert_eq!(
+            request(150),
+            Duration::from_millis(150),
+            "RTT between peer limits"
+        );
+        assert_eq!(
+            request(250),
+            Duration::from_millis(200),
+            "peer maximum below RTT"
+        );
     }
 }

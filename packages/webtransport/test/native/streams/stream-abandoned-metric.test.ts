@@ -9,7 +9,7 @@ import {
 	type GeneratedCert,
 	generateCertForNames,
 } from "../../helpers/certs.js";
-import { readWithTimeout } from "../../helpers/harness.js";
+import { readWithTimeout, withTimeout } from "../../helpers/harness.js";
 import { connectWithRetry, openWTWithRetry } from "../../helpers/network.js";
 
 // A stream the application drops without reading it to the end, stopping it
@@ -83,19 +83,22 @@ describe("streamsAbandoned", () => {
 			expect(server.metricsSnapshot().streamsAbandoned).toBe(0);
 
 			// The client ends its side of every stream it is offered.
-			void (async () => {
-				const reader = client.incomingBidirectionalStreams.getReader();
-				for (;;) {
-					const next = await readWithTimeout(
-						reader,
-						WAIT_MS,
-						"incoming bidi stream",
-					).catch(() => null);
-					if (!next || next.done) return;
-					void next.value.writable.close().catch(() => {});
-				}
-			})();
-
+			const reader = client.incomingBidirectionalStreams.getReader();
+			const respond = async () => {
+				const next = await readWithTimeout(
+					reader,
+					WAIT_MS,
+					"incoming bidi stream",
+				);
+				if (next.done) throw new Error("expected incoming bidi stream");
+				await withTimeout(
+					next.value.writable.close(),
+					WAIT_MS,
+					"respond with FIN",
+				);
+			};
+			const response = respond();
+			void response.catch(() => {});
 			// The documented release rule, with every stream kept referenced so
 			// the garbage collector cannot be what releases it.
 			const active = () => server.metricsSnapshot().streamsActive;
@@ -111,6 +114,7 @@ describe("streamsAbandoned", () => {
 			held.push(endedOnly);
 			endedOnly.on("error", () => {});
 			endedOnly.end(new Uint8Array([1]));
+			await response;
 			await Bun.sleep(500);
 			expect(active()).toBe(1);
 			endedOnly.resume();
@@ -120,6 +124,7 @@ describe("streamsAbandoned", () => {
 			held.push(destroyed);
 			destroyed.on("error", () => {});
 			await write(destroyed);
+			await respond();
 			destroyed.destroy();
 			await settles(() => active() === 0, "destroy releases");
 
@@ -129,9 +134,31 @@ describe("streamsAbandoned", () => {
 			await settles(() => active() === 0, "ending an outgoing uni releases");
 			expect(server.metricsSnapshot().streamsAbandoned).toBe(0);
 			expect(held).toHaveLength(3);
+			for (const [index, owner] of [endedOnly, destroyed, uni].entries())
+				expect(held[index], "identity of all explicitly released streams").toBe(
+					owner,
+				);
+			const abandonment = () =>
+				warnings.filter((m) => m.includes("garbage collection"));
+			expect(
+				abandonment(),
+				"no abandonment warning before GC release",
+			).toHaveLength(0);
 
 			await openAndAbandon(session);
+			await respond();
+			await settles(
+				() =>
+					server.metricsSnapshot().streamsAbandoned === 1 &&
+					abandonment().length > 0,
+				"first abandonment counted and logged",
+			);
+			expect(
+				abandonment(),
+				"first abandonment must emit a stream warning",
+			).toEqual([expect.stringMatching(/stream.*garbage collection/i)]);
 			await openAndAbandon(session);
+			await respond();
 			await settles(
 				() => server.metricsSnapshot().streamsAbandoned === 2,
 				"abandoned streams counted",
@@ -145,6 +172,7 @@ describe("streamsAbandoned", () => {
 				warnings.filter((m) => m.includes("garbage collection")),
 			).toHaveLength(1);
 			expect(session.metricsSnapshot().streamsAbandoned).toBe(2);
+			reader.releaseLock();
 		} finally {
 			client.close();
 			await server.close();

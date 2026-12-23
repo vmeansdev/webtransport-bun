@@ -260,10 +260,23 @@ async function facadeErrorShapes(engine: Engine, strict: boolean) {
 			}
 		});
 
-		// The stopped uni stream gave its slot back: two more fill the cap.
-		await client.createUnidirectionalStream();
-		await client.createUnidirectionalStream();
+		// Native GC may release abandoned streams. Keep both cap holders live
+		// through the third open and prove each is still writable afterwards.
+		const first = await client.createUnidirectionalStream();
+		const second = await client.createUnidirectionalStream();
 		out.uniOverOwnCap = await shape(() => client.createUnidirectionalStream());
+		for (const holder of [first, second]) {
+			const writer = holder.getWriter();
+			try {
+				await withTimeout(
+					writer.write(Uint8Array.of(1)),
+					WAIT_MS,
+					"cap holder",
+				);
+			} finally {
+				writer.releaseLock();
+			}
+		}
 
 		const open = await client.createBidirectionalStream();
 		const openWriter = open.writable.getWriter();

@@ -12,11 +12,6 @@
 import { afterAll, beforeAll, describe, expect, it } from "bun:test";
 import type { Duplex } from "node:stream";
 import {
-	normalizeWasmEndpointOptions,
-	WasmStream,
-	type WasmTransportManager,
-} from "../../src/wasm/api.js";
-import {
 	connect,
 	createServer,
 	E_INVALID_ARGUMENT,
@@ -26,6 +21,11 @@ import {
 	WT_RESET,
 	WT_STOP_SENDING,
 } from "../../src/index.js";
+import {
+	normalizeWasmEndpointOptions,
+	WasmStream,
+	type WasmTransportManager,
+} from "../../src/wasm/api.js";
 import { type GeneratedCert, generateCertForNames } from "../helpers/certs.js";
 import { readWithTimeout } from "../helpers/harness.js";
 import { openWTWithRetry } from "../helpers/network.js";

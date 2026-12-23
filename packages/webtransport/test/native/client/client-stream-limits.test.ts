@@ -3,7 +3,7 @@
  * client enforces them the way the server does. Local opens over the cap
  * reject with E_LIMIT_EXCEEDED; peer streams over the cap are refused (reset /
  * STOP_SENDING) rather than surfaced. The admission logic itself is unit-tested
- * in crates/native/src/client.rs.
+ * in crates/core/src/client.rs.
  */
 
 import { describe, expect, it } from "bun:test";
@@ -15,7 +15,10 @@ import {
 	type ServerSession,
 	WebTransportError,
 } from "../../../src/index.js";
-import { nextWithTimeout } from "../../helpers/harness.js";
+import {
+	nextWithTimeout,
+	withTimeout as within,
+} from "../../helpers/harness.js";
 import { connectWithRetry } from "../../helpers/network.js";
 
 const TLS = { insecureSkipVerify: true, serverName: "stream-limits.test" };
@@ -29,23 +32,18 @@ function idleServer(onSession?: (s: ServerSession) => void) {
 	});
 }
 
-async function codeOf(p: Promise<unknown>): Promise<string | undefined> {
-	try {
-		const value = (await p) as { destroy?: () => void };
-		value.destroy?.();
-		return undefined;
-	} catch (err) {
-		return err instanceof WebTransportError ? err.code : String(err);
-	}
-}
-
-function within<T>(p: Promise<T>, ms: number, what: string): Promise<T> {
-	return Promise.race([
-		p,
-		Bun.sleep(ms).then(() => {
-			throw new Error(`timeout: ${what}`);
-		}),
-	]);
+async function codeOf(p: Promise<unknown>) {
+	const err = await within(p, 3000, "local stream refusal").then(
+		() => {
+			throw new Error("local stream over the cap must reject");
+		},
+		(error: unknown) => error,
+	);
+	expect(
+		err,
+		"local stream refusal must be a WebTransportError",
+	).toBeInstanceOf(WebTransportError);
+	return (err as WebTransportError).code;
 }
 
 describe("client per-session stream caps", () => {
@@ -72,7 +70,16 @@ describe("client per-session stream caps", () => {
 			const waiting = client.createBidirectionalStream({
 				waitUntilAvailable: true,
 			});
-			await Bun.sleep(50);
+			const early = await Promise.race([
+				waiting.then(
+					() => "opened",
+					() => "rejected",
+				),
+				Bun.sleep(50).then(() => "pending"),
+			]);
+			expect(early, "bidi waiter stays pending while first owner is held").toBe(
+				"pending",
+			);
 			bidi.destroy();
 			(await within(waiting, 3000, "bidi slot reuse")).destroy();
 			uni.destroy();
@@ -124,14 +131,12 @@ describe("client per-session stream caps", () => {
 				5000,
 				"second open",
 			);
+			const refusedWriter = second;
 			const refused = new Promise<Error>((resolve) => {
-				second!.once("error", resolve);
+				refusedWriter.once("error", resolve);
 			});
-			const delivered = nextWithTimeout(
-				incoming,
-				8000,
-				"second peer stream",
-			).then(() => {
+			const delivered = nextWithTimeout(incoming, 8000, "second peer stream");
+			const unexpected = delivered.then(() => {
 				throw new Error("second peer stream delivered or iterator ended");
 			});
 			const send = () => {
@@ -140,7 +145,7 @@ describe("client per-session stream caps", () => {
 			tick = setInterval(send, 50);
 			send();
 			const error = await within(
-				Promise.race([refused, delivered]),
+				Promise.race([refused, unexpected]),
 				5000,
 				"peer refusal",
 			);
@@ -148,6 +153,12 @@ describe("client per-session stream caps", () => {
 			expect((error as WebTransportError).code).toBe(E_STOP_SENDING);
 			expect(writer.destroyed).toBe(false);
 			firstStream.destroy();
+			clearInterval(tick);
+			client.close();
+			expect(
+				(await delivered).done,
+				"refused peer stream must never reach the iterator",
+			).toBe(true);
 		} finally {
 			clearInterval(tick);
 			second?.destroy();

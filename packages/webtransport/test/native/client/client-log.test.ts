@@ -113,19 +113,49 @@ describe("native client log events", () => {
 	}, 15_000);
 
 	it("with debug, the handshake failure names the server and keeps the error", async () => {
-		const { events, log } = collector();
-		await expect(
-			connect(`${url(server)}path?token=secret`, { log, debug: true }),
-		).rejects.toMatchObject({ code: E_TLS });
+		const events: LogEvent[] = [];
+		const log = (event: LogEvent) => {
+			events.push(event);
+		};
+		const rejected = await connect(
+			`${url(server)}privatePath37?token=hiddenValue51`,
+			{ log, debug: true },
+		).then(
+			(session) => {
+				session.close();
+				throw Error("unexpected TLS success");
+			},
+			(error: unknown) => error,
+		);
+		expect(rejected).toMatchObject({ code: E_TLS });
+		if (!(rejected instanceof Error)) throw Error("expected TLS rejection");
 		await waitForEvent(
 			events,
 			(e) => e.msg.startsWith("connect failed to "),
 			"debug E_TLS event",
 		);
-		const failure = events.find((e) => e.msg.startsWith("connect failed to "));
-		expect(failure?.msg).toContain(`127.0.0.1:${server.address.port}: E_TLS:`);
-		expect(failure?.msg).not.toContain("token=secret");
-		expect(failure?.msg).not.toContain("/path");
+		expect(events, "one TLS failure event").toHaveLength(1);
+		const failure = events[0]!;
+		expect(failure.msg, "query value redacted").not.toContain("hiddenValue51");
+		expect(failure.msg, "path value redacted").not.toContain("privatePath37");
+		expect(failure.msg, "debug retains complete failure").toBe(
+			`connect failed to 127.0.0.1:${server.address.port}: ${rejected.message}`,
+		);
+		expect(failure.level).toBe("warn");
+		const allowed = new Set<PropertyKey>([
+			"level",
+			"msg",
+			"sessionId",
+			"peerIp",
+			"peerPort",
+		]);
+		expect(
+			Reflect.ownKeys(failure).filter((k) => !allowed.has(k)),
+			"failure event field allowlist",
+		).toEqual([]);
+		expect(failure.peerIp).toBeUndefined();
+		expect(failure.peerPort).toBeUndefined();
+		expect(failure.sessionId).toBeUndefined();
 	}, 15_000);
 
 	it("logs a connect refused at the server's maxSessions with E_LIMIT_EXCEEDED", async () => {

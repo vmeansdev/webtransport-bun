@@ -28,7 +28,7 @@ jobs:
         env:
           ROLLBACK_TARGET: ${{ inputs.rollback_target }}
         run: |
-          if ! printf '%s' "$ROLLBACK_TARGET" | grep -Eq '^v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z][0-9A-Za-z.-]*)?$'; then
+          if [[ "$ROLLBACK_TARGET" == *$'\n'* ]] || ! printf '%s' "$ROLLBACK_TARGET" | grep -Eq '^v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z][0-9A-Za-z.-]*)?$'; then
             echo "::error::rollback_target must be a release tag like v0.3.0 or v1.0.0-rc.1"
             exit 1
           fi

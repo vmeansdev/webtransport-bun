@@ -5,12 +5,15 @@ import {
 } from "../../src/native/facade/web-streams-node.js";
 import { WebTransport } from "../../src/native/facade/webtransport-facade.js";
 import { NativeClientSession } from "../../src/native/session/client-session.js";
+import { ServerSessionStreams } from "../../src/native/session/server-session-streams.js";
+import { SessionIdleStreams } from "../../src/native/session/session-idle.js";
 import { BidiStream } from "../../src/native/streams/stream-bidi.js";
 import { WasmEndpoint } from "../../src/wasm/endpoint/endpoint.js";
 import { openStreamWithWait } from "../../src/wasm/facade/wt-open.js";
 import { mapStreamWriteError } from "../../src/wasm/manager/manager-ops.js";
 import { sessionKey } from "../../src/wasm/manager/reservations.js";
 import { readWithTimeout, withTimeout } from "../helpers/harness.js";
+import { nativeFailure } from "../helpers/native-failure.js";
 
 test("raw session open pumps once after allocation and returns the actual stream ID or null", () => {
 	for (const id of [0n, 0x100000004n, null]) {
@@ -108,7 +111,7 @@ test("direct bidi reset throwing during teardown preserves the write error and r
 		handleId: 7,
 		nativeHandle: {
 			read: async () => null,
-			write: async () => "E_STREAM_RESET",
+			write: async () => nativeFailure("E_STREAM_RESET"),
 			reset: (code: number) => {
 				attempts.push(code);
 				throw new Error("already closed");

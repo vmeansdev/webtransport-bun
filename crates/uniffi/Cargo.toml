@@ -1,0 +1,27 @@
+[package]
+name = "webtransport-uniffi"
+version = "0.3.0"
+edition = "2024"
+publish = false
+
+[lib]
+name = "webtransport_uniffi"
+crate-type = ["cdylib", "staticlib", "lib"]
+
+[[bin]]
+name = "uniffi-bindgen"
+path = "src/bindgen.rs"
+required-features = ["bindgen"]
+
+[features]
+default = []
+bindgen = ["uniffi/cli"]
+
+[dependencies]
+webtransport-core = { path = "../core" }
+parking_lot = "0.12"
+tokio = { workspace = true, features = ["rt", "rt-multi-thread", "sync", "time", "macros"] }
+uniffi = "=0.33.0"
+
+[lints]
+workspace = true

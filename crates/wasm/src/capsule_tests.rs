@@ -132,7 +132,7 @@ fn fragmented_capsule_reassembles() {
     let mut asm = CapsuleAssembler::new();
     for (i, b) in full.iter().enumerate() {
         asm.push(&[*b]);
-        let got = asm.next().unwrap();
+        let got = asm.next_capsule().unwrap();
         if i + 1 < full.len() {
             assert_eq!(got, None, "capsule completed early at byte {i}");
         } else {
@@ -157,15 +157,15 @@ fn assembler_pops_multiple_and_skips_unknown() {
     let mut asm = CapsuleAssembler::new();
     asm.push(&stream[..3]);
     asm.push(&stream[3..]);
-    assert_eq!(asm.next().unwrap(), Some(Capsule::Drain));
+    assert_eq!(asm.next_capsule().unwrap(), Some(Capsule::Drain));
     assert_eq!(
-        asm.next().unwrap(),
+        asm.next_capsule().unwrap(),
         Some(Capsule::Close {
             code: 9,
             reason: "end".to_string()
         })
     );
-    assert_eq!(asm.next().unwrap(), None);
+    assert_eq!(asm.next_capsule().unwrap(), None);
 }
 
 #[test]
@@ -179,7 +179,7 @@ fn many_tiny_capsules_in_one_feed_move_a_bounded_number_of_bytes() {
     let mut asm = CapsuleAssembler::new();
     for _ in 0..512 {
         asm.push(&feed);
-        assert_eq!(asm.next().unwrap(), None);
+        assert_eq!(asm.next_capsule().unwrap(), None);
         assert_eq!(asm.buffered(), 0);
     }
     assert_eq!(asm.bytes_moved, 0);
@@ -194,11 +194,11 @@ fn partial_capsule_is_compacted_once_per_feed_not_once_per_capsule() {
     payload.extend_from_slice(&close[..3]);
     let mut asm = CapsuleAssembler::new();
     asm.push(&payload);
-    assert_eq!(asm.next().unwrap(), None);
+    assert_eq!(asm.next_capsule().unwrap(), None);
     assert_eq!(asm.buffered(), 3);
     asm.push(&close[3..]);
     assert_eq!(
-        asm.next().unwrap(),
+        asm.next_capsule().unwrap(),
         Some(Capsule::Close {
             code: 7,
             reason: "split".to_string()
@@ -218,20 +218,26 @@ fn capsule_count_per_push_is_capped_and_resets_on_the_next_push() {
     let mut feed = unknown.repeat(1023);
     feed.extend_from_slice(&close);
     asm.push(&feed);
-    assert!(matches!(asm.next(), Ok(Some(Capsule::Close { .. }))));
+    assert!(matches!(
+        asm.next_capsule(),
+        Ok(Some(Capsule::Close { .. }))
+    ));
 
     let mut asm = CapsuleAssembler::new();
     let mut feed = unknown.repeat(1024);
     feed.extend_from_slice(&close);
     asm.push(&feed);
-    assert_eq!(asm.next(), Err(CapsuleError::TooMany));
+    assert_eq!(asm.next_capsule(), Err(CapsuleError::TooMany));
 
     // A fresh push starts a fresh budget.
     let mut asm = CapsuleAssembler::new();
     asm.push(&unknown.repeat(1024));
-    assert_eq!(asm.next().unwrap(), None);
+    assert_eq!(asm.next_capsule().unwrap(), None);
     asm.push(&close);
-    assert!(matches!(asm.next(), Ok(Some(Capsule::Close { .. }))));
+    assert!(matches!(
+        asm.next_capsule(),
+        Ok(Some(Capsule::Close { .. }))
+    ));
 }
 
 #[test]
@@ -297,10 +303,10 @@ fn parser_never_panics_on_arbitrary_bytes() {
             (rng() as usize) % (len + 1)
         };
         asm.push(&buf[..mid]);
-        let _ = asm.next();
+        let _ = asm.next_capsule();
         asm.push(&buf[mid..]);
         loop {
-            match asm.next() {
+            match asm.next_capsule() {
                 Ok(Some(_)) => continue,
                 Ok(None) => {
                     // Two QUIC varints of at most eight bytes and a 1028-byte
@@ -431,14 +437,14 @@ fn flow_capsule_split_across_pushes_is_returned_once_complete() {
     let (a, b) = bytes.split_at(bytes.len() / 2);
     let mut asm = CapsuleAssembler::new();
     asm.push(a);
-    assert_eq!(asm.next(), Ok(None));
+    assert_eq!(asm.next_capsule(), Ok(None));
     asm.push(b);
     assert_eq!(
-        asm.next(),
+        asm.next_capsule(),
         Ok(Some(Capsule::Flow {
             kind: FlowCapsule::MaxStreamsUni,
             value: Some(1 << 40)
         }))
     );
-    assert_eq!(asm.next(), Ok(None));
+    assert_eq!(asm.next_capsule(), Ok(None));
 }

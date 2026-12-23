@@ -1,3 +1,4 @@
+import { E_BACKPRESSURE_TIMEOUT } from "../../shared/errors.js";
 import {
 	IdleStreamWarning,
 	isStreamCapRefusal,
@@ -112,15 +113,18 @@ export class SessionIdleStreams {
 	}
 
 	/**
-	 * `open`, reporting a refusal for want of a stream before it propagates;
-	 * under `waitUntilAvailable` every refused attempt reports.
+	 * `opening`, warning if it fails for want of a stream: refused, or timed
+	 * out waiting for one.
 	 */
-	reportRefusals<T>(open: () => Promise<T>): () => Promise<T> {
-		return () =>
-			open().catch((err: unknown) => {
-				if (isStreamCapRefusal(err)) this.#warning?.capReached();
-				throw err;
-			});
+	async reportRefusals<T>(opening: Promise<T>): Promise<T> {
+		try {
+			return await opening;
+		} catch (err) {
+			const { code } = err as { code?: unknown };
+			if (isStreamCapRefusal(err) || code === E_BACKPRESSURE_TIMEOUT)
+				this.#warning?.capReached();
+			throw err;
+		}
 	}
 
 	/** Active streams the application has not used for the threshold. */

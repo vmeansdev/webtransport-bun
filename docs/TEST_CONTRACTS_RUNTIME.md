@@ -127,8 +127,8 @@ reconnect Initial count and nullable sever barrier.
 
 ## WASM endpoint state
 
-Server construction without a server crypto configuration must return
-`E_INTERNAL: server config required`. Early data is opt-in. A missing
+A server endpoint is built from a role that carries its server crypto
+configuration, so construction cannot lack one. Early data is opt-in. A missing
 connection neither offers nor accepts it. The generated default certificate
 uses a base64-encoded SHA-256 pin equal to its TLS snapshot fingerprint.
 Start all active session and closed session counters at zero. Clamp the raw
@@ -163,7 +163,8 @@ Accept a valid Initial into pending state when capacity allows. On timeout,
 protocol failure or peer termination issue one connection close. Oversized
 control frames use H3_EXCESSIVE_LOAD. During closing repeat the original
 close for subsequent peer traffic. Preserve code and reason until QUIC
-drains after three probe timeouts. Forward pending endpoint events before
+drains after three probe timeouts, or at most 1 s once an established peer
+has closed too. Forward pending endpoint events before
 retiring the connection and release its ID and slot exactly once.
 Bound closing connections by session plus in-flight handshake limits.
 Evict the oldest first. Unknown closing handles are inert.
@@ -205,6 +206,12 @@ data. Once opened, including a locally opened bidi, reserve only one.
 Read one byte at a time until the type and WT session ID are known.
 Use 64 KiB reads for protocol data. A missing owner or missing application
 handle has zero payload allowance. Otherwise use remaining byte credit.
+
+On the WASM endpoint, each buffered QPACK instruction stream accepts
+exactly 1 MiB of valid instructions and rejects a larger buffer with the
+corresponding encoder or decoder stream error. During one read pass, process
+queued WebTransport data before CONNECT capsules. Poll each idle CONNECT
+stream once even if a stale bidirectional index also lists it.
 
 ## Runtime probes
 

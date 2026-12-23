@@ -2,6 +2,7 @@ use std::net::SocketAddr;
 use std::time::Duration;
 
 use quinn::{Connection, Endpoint};
+use tokio::task::JoinHandle;
 use tokio::time::timeout;
 
 use crate::client_config;
@@ -14,27 +15,41 @@ const H3_FRAME_SETTINGS: u64 = 0x04;
 
 /// Opens `count` connections as fast as possible, then drops them. Exercises the
 /// handshake rate limiter / per-prefix burst caps with non-library traffic.
+/// Returns how many flood tasks panicked.
 pub(crate) async fn connection_flood(
     endpoint: &Endpoint,
     addr: SocketAddr,
     name: &str,
     count: usize,
-) {
+) -> usize {
     let mut tasks = Vec::with_capacity(count);
     for _ in 0..count {
         let ep = endpoint.clone();
         let name = name.to_string();
         tasks.push(tokio::spawn(async move {
-            if let Ok(connecting) = ep.connect_with(client_config(), addr, &name) {
-                if let Ok(Ok(conn)) = timeout(Duration::from_secs(3), connecting).await {
-                    conn.close(0u32.into(), b"flood");
-                }
+            if let Ok(config) = client_config()
+                && let Ok(connecting) = ep.connect_with(config, addr, &name)
+                && let Ok(Ok(conn)) = timeout(Duration::from_secs(3), connecting).await
+            {
+                conn.close(0u32.into(), b"flood");
             }
         }));
     }
-    for t in tasks {
-        let _ = t.await;
+    count_panicked(tasks).await
+}
+
+/// Wait for every task; a task that panicked is counted, not swallowed. A
+/// cancelled task (none is ever aborted here) is not a panic.
+pub(crate) async fn count_panicked(tasks: Vec<JoinHandle<()>>) -> usize {
+    let mut panicked = 0;
+    for task in tasks {
+        if let Err(e) = task.await
+            && e.is_panic()
+        {
+            panicked += 1;
+        }
     }
+    panicked
 }
 
 /// Malformed HTTP/3 unidirectional (control) streams.
@@ -174,7 +189,9 @@ pub(crate) async fn half_open_storm(
     count: usize,
 ) {
     for _ in 0..count {
-        if let Ok(connecting) = endpoint.connect_with(client_config(), addr, name) {
+        if let Ok(config) = client_config()
+            && let Ok(connecting) = endpoint.connect_with(config, addr, name)
+        {
             // Drop the Connecting future right away — abandons the handshake.
             drop(connecting);
         }
@@ -219,4 +236,19 @@ fn garbage(len: usize, seed: u64) -> Vec<u8> {
         out.push((state & 0xff) as u8);
     }
     out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::count_panicked;
+
+    #[tokio::test]
+    async fn a_panicking_flood_task_is_counted() {
+        let tasks = vec![
+            tokio::spawn(async {}),
+            tokio::spawn(async { panic!("injected flood task panic") }),
+            tokio::spawn(async {}),
+        ];
+        assert_eq!(count_panicked(tasks).await, 1, "panicked flood tasks");
+    }
 }

@@ -51,14 +51,14 @@ impl Governor {
         };
         let per_session = map.get(&(conn, session_id)).copied().unwrap_or(0);
         if per_session >= per_session_limit {
-            let name = match kind {
-                StreamKind::Bidi => "maxStreamsPerSessionBidi",
-                StreamKind::Uni => "maxStreamsPerSessionUni",
-            };
             if count_refusal {
                 inner.count_limit_exceeded();
             }
-            return Err(format!("E_LIMIT_EXCEEDED: {name} reached").into());
+            return Err(match kind {
+                StreamKind::Bidi => "E_LIMIT_EXCEEDED: maxStreamsPerSessionBidi reached",
+                StreamKind::Uni => "E_LIMIT_EXCEEDED: maxStreamsPerSessionUni reached",
+            }
+            .into());
         }
         map.insert((conn, session_id), per_session + 1);
         inner.streams_active_global += 1;

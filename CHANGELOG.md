@@ -919,6 +919,17 @@ branch, relative to `v1.0.0-rc.5`.
 
 ### Added
 
+- **C library.** `libwebtransport` puts the whole native engine behind a C
+  interface, for C, C++ and any language that can call C: clients, servers that
+  see a request before they accept or reject it, datagrams, streams, limits,
+  0-RTT, QUIC-LB, statistics. Everything is asynchronous over completion
+  queues, without callbacks from foreign threads. Each release has archives for
+  macOS, Linux and Windows with CMake and pkg-config files. Experimental
+  features have a header of their own. See `docs/C_API.md`.
+- **Swift and Python packages, `0.x`.** `bindings/swift` (iOS 16, macOS 13) and
+  `bindings/python` (asyncio, Python 3.11) are thin layers over the same
+  engine, with their own versions and no promise of compatibility yet.
+
 - **Stream write counters: `streamWriteWaitCount` and
   `streamWriteTimeoutCount`.** Both engines, on the server `MetricsSnapshot`,
   every server and client `SessionMetricsSnapshot` and the `/portable` session
@@ -1112,6 +1123,12 @@ branch, relative to `v1.0.0-rc.5`.
 - The wasm backend rejects streams that never associate with a session using
   `WT_BUFFERED_STREAM_REJECTED`.
 
+- **The number of native server threads is a supported setting.**
+  `WEBTRANSPORT_NATIVE_SERVER_WORKERS` (1 to 1024, default 2) keeps its meaning across
+  1.x. Raise it when many busy Workers saturate the two threads all servers of
+  a process share. See `docs/OPERATIONS.md`, "Native server threads". In C, Python
+  and Swift each engine is made with its own count.
+
 ### Experimental
 
 - **Wasm engine internals on `/wasm`.** `/wasm` is under semver for its
@@ -1157,6 +1174,19 @@ branch, relative to `v1.0.0-rc.5`.
   stream. Terminal events are never merged and byte accounting is unchanged.
 
 ### Changed
+
+- **The native engine is a library of its own.** Sessions, streams, limits and
+  shutdown moved from the addon into `crates/core`, which knows no JavaScript,
+  and rules that TypeScript kept moved there too: connect and open deadlines,
+  how a stream ends, and the close of a session that came too late. The public
+  API is the same. What can be noticed:
+  - A connect that ran out of time always says
+    `E_HANDSHAKE_TIMEOUT: connect timed out after <n>ms`.
+  - A native runtime that cannot start is `E_INTERNAL`; it aborted the process.
+  - `updateTls` reports an unknown `unknownSniPolicy` before bad certificate
+    material.
+  - `server.close()` waits about 10 ms longer, for the operating system to let
+    go of the port.
 
 - **Native stream writes share send capacity in order, a step at a time.**
   While a stream write of a session waits for send bytes, later writes on
@@ -1284,7 +1314,8 @@ unstable `__TESTING__.serverInternals(server)` accessor (`docs/SPEC.md`,
 - **Campaign metrics:** `udpSendBatch*` (8), `datagramPumpsSpawned`,
   `datagramPumpsLive`, `quicSessions` and the six `quic*` loss-attribution
   sums. The public `metricsSnapshot()` strips them at runtime.
-- **Unsupported tuning knobs** (`WEBTRANSPORT_NATIVE_*`, `WTRANSPORT_DATAGRAM_PUMP`,
+- **Unsupported tuning knobs** (`WEBTRANSPORT_NATIVE_*` except the supported
+  `WEBTRANSPORT_NATIVE_SERVER_WORKERS`, `WTRANSPORT_DATAGRAM_PUMP`,
   `WEBTRANSPORT_DATAGRAM_BATCH_DIAGNOSTICS`, `WEBTRANSPORT_PACER_NICE` /
   `_SCHED`, `WEBTRANSPORT_PACER_PPS` / `_CLUMP` / `_QUEUE_MS`) are listed
   in `docs/OPERATIONS.md` as unsupported or fallback-only. A malformed or
@@ -1301,6 +1332,43 @@ unstable `__TESTING__.serverInternals(server)` accessor (`docs/SPEC.md`,
   (no `rlib`, no bins) and no longer depends on `ed25519-dalek` or `rand_core`.
 
 ### Fixed
+
+- A native server's UDP socket no longer outlives `server.close()` by as long
+  as its slowest peer takes to finish closing (52.7 and 62.9 s were measured
+  under stress). The server now ends its QUIC endpoint at most 5 s after it is
+  idle, or after a close that had to abort sessions, unless something inside
+  the server still holds a connection. `close()` itself still waits about 1 s
+  at most, so on a slow or lossy path the port can stay bound for a few seconds
+  after it resolves. See `docs/OPERATIONS.md`.
+
+- Memory of closed sessions is freed sooner on slow or overloaded paths: once
+  the peer has closed as well, an established connection is dropped after at
+  most 1 s instead of three probe timeouts. A late packet from such a peer may
+  draw a QUIC stateless reset (`docs/SPEC.md`, "Session end at the
+  QUIC level").
+
+- A client whose very first packet already closes the connection no longer
+  leaves that connection on the server until the idle timeout (60 s by
+  default); it ends after QUIC's closing period like any other.
+
+- A native client refuses an invalid URL or `serverName` before it reads the
+  system trust store. The first read can be slow, and a short
+  `handshakeTimeoutMs` could expire first and hide the real error. When both
+  the name and the trust store are bad, the name is now the error reported.
+
+- Closing a WASM stream sink now wakes a blocked producer and waits for
+  its active reservation release before reporting exit. Concurrent close
+  calls wait for the same cleanup, including after a reset or session end.
+
+- A WASM stream sink now reports the committed wire position even when a
+  reset, session end or local close follows a write in the same turn.
+  Deliberately dropped records advance the offset once. Blocked writes
+  and unprocessed queued data do not advance it.
+
+- A full native client receive channel used to stall the reader and let
+  traffic accumulate in QUIC. The client now keeps pulling, drops the newest
+  arrival and increments `datagramsDroppedIncoming`. Send backpressure and
+  server admission limits are unchanged.
 
 - Native sessions release tracking records when the garbage collector reclaims
   their streams. A native `/portable` server now releases a stream handle at
@@ -1412,6 +1480,46 @@ unstable `__TESTING__.serverInternals(server)` accessor (`docs/SPEC.md`,
   session (set `WEBTRANSPORT_LOG_EXPECTED_CHANNEL_CLOSES=1` to see it); any
   other delivery failure is still printed.
 
+- A worker terminated while it still held native client sessions, or a native
+  server it never closed, no longer leaves them open on Deno, which does not
+  finalize the handles at a worker's teardown: the session kept its
+  connection, and the server kept accepting, until the process exited. The
+  worker's environment teardown now closes the sessions with code 0 and the
+  server as `server.close()` would. A worker terminated while a
+  `server.close()` it started was still draining no longer aborts a Node
+  process: the close's promise settled into the torn-down worker. On Bun, which
+  finalizes the server handle at teardown, the close in flight now ends as
+  promptly as one that was awaited (it used to take about a second).
+
+- A worker (Node `worker_threads`, a Bun or Deno `Worker`) that writes to a
+  native stream no longer crashes the process. Each written chunk held a
+  reference into the worker that the addon released from the main thread
+  (V8 `Check failed: node->IsInUse()`, a segmentation fault, or a Bun trap);
+  the chunk is now copied when the write is made, as it was copied before
+  sending anyway.
+
+- A worker terminated, or a worker that calls `process.exit()`, while one of
+  its native promises is still pending no longer aborts a Node process or
+  crashes Bun. This covers session datagram sends and reads, stream opens and
+  accepts, drain and capacity waits, stream reads, writes and finishes, read
+  group reads and the server's TLS rotations. Each of these promises settled
+  through a napi-rs function that the worker's teardown had already freed,
+  or its operation read a native handle that the teardown had finalized
+  (Node `uv_mutex_lock` abort, a Bun segmentation fault). They now settle
+  through the same guarded path as `server.close()`. Resolve values and
+  rejection errors are unchanged, with one exception: an operation that
+  panics inside the addon now rejects with `E_INTERNAL: … ended unsettled`
+  instead of the napi-rs panic message.
+
+- Datagram sends parked on a full session queue, and the datagram receive
+  loops of sessions whose application is not reading, no longer slow every
+  other stream on the server. Each of them used to wake on every stream
+  receive release of the whole server, so 1024 parked sends made a stream
+  round trip twelve times slower and cut upload throughput from 41 to under
+  1 MiB/s, and a peer could cause the same by filling its own receive queue.
+  A waiter now wakes only for what can free it: its own session's releases,
+  or the server-wide budget while that budget is what holds it.
+
 - A W3C stream a `/portable` native server session opens and the application
   drops is collected and finished, as the SPEC says of every dropped native
   stream: the peer reads the written bytes and a clean end, and the slot comes
@@ -1513,6 +1621,16 @@ unstable `__TESTING__.serverInternals(server)` accessor (`docs/SPEC.md`,
   (`true` without 0-RTT); it read `false`, because the addon looked the
   session up in a registry it had already left. The addon session handle now
   keeps its 0-RTT state, so the JavaScript latch is gone.
+
+- Raw wasm streams (`WasmStream`) no longer deliver or buffer data after
+  `stop()`. An event the engine had queued before the call still reached
+  `onData`, or stayed charged to the session's budget until it closed. A
+  throwing `onIncomingStream` callback no longer strands the queued streams
+  behind it, or hands the same stream out twice on a second subscribe: every
+  queued stream is delivered once and the error (an `AggregateError` when
+  several calls threw) is rethrown. A FIN dropped unread at session end now
+  raises the stream's internal session-ended signal
+  (`test/wasm/endpoint/wasm-stream-raw-delivery.test.ts`).
 
 - The wasm engine opens a peer stream paused: its bytes stay in the QUIC
   receive window, charged to no budget, until the application takes the

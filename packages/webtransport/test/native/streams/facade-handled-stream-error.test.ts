@@ -10,6 +10,7 @@ import {
 	createServer,
 	type ServerSession,
 	WebTransport,
+	WebTransportError,
 } from "../../../src/index.js";
 import { generateCertForNames } from "../../helpers/certs.js";
 import { childResult, runChild } from "../../helpers/child.js";
@@ -103,16 +104,23 @@ describe("handled facade stream errors", () => {
 			const warn = spyOn(console, "warn");
 			try {
 				const { failure, writable } = await stopsSending(kind);
+				expect(
+					failure,
+					"application must receive WebTransportError",
+				).toBeInstanceOf(WebTransportError);
 				expect(failure).toMatchObject({
 					code: "E_STOP_SENDING",
 					source: "stream",
 					streamErrorCode: 41,
 				});
-				expect(writable).toBeDefined();
+				expect(
+					writable?.locked,
+					"retained writable must still own its writer",
+				).toBe(true);
 				const unhandled = warn.mock.calls.filter((args) =>
-					String(args[0]).includes("unhandled"),
+					args.some((arg) => String(arg).includes("unhandled")),
 				);
-				expect(unhandled).toEqual([]);
+				expect(unhandled, "no handled write may warn").toEqual([]);
 			} finally {
 				warn.mockRestore();
 			}
@@ -122,7 +130,8 @@ describe("handled facade stream errors", () => {
 
 const strictBody = `
 const childWait = await import(${JSON.stringify(new URL("../../helpers/harness.ts", import.meta.url).href)});
-const { createServer, WebTransport } = await import(PUBLIC_MODULE);
+const { createServer, WebTransport, WebTransportError } = await import(PUBLIC_MODULE);
+const { DEFAULT_STRICT_STREAM_ERRORS } = await import(${JSON.stringify(new URL("../../../src/native/streams/stream-common.ts", import.meta.url).href)});
 const { generateCertForNames } = await import(${JSON.stringify(new URL("../../helpers/certs.ts", import.meta.url).href)});
 const cert = generateCertForNames(["localhost", "127.0.0.1"]);
 const uncaught = [];
@@ -140,22 +149,35 @@ const { value } = await childWait.readWithTimeout(sessions[0].incomingBidirectio
 await value.readable.cancel(41);
 let failure;
 for (let i = 0; i < 200 && failure === undefined; i++) {
-	failure = await writer.write(new Uint8Array(1024)).then(() => undefined, (e) => ({ code: e?.code, source: e?.source, streamErrorCode: e?.streamErrorCode }));
+	failure = await writer.write(new Uint8Array(1024)).then(() => undefined, (e) => ({typed:e instanceof WebTransportError,code:e?.code,source:e?.source,streamErrorCode:e?.streamErrorCode}));
 	if (failure === undefined) await Bun.sleep(5);
 }
 await Bun.sleep(200);
 wt.close();
 await server.close();
 cert.cleanup();
-report({ failure, uncaught, held: writable !== undefined });
+report({ failure, uncaught, held:writable.locked, strict:DEFAULT_STRICT_STREAM_ERRORS });
 `;
 
 describe("handled facade stream errors under strict stream errors", () => {
 	it("do not become uncaught exceptions", async () => {
-		const result = childResult(
-			await runChild(strictBody, { WEBTRANSPORT_STRICT_STREAM_ERRORS: "1" }),
+		const run = await runChild(
+			strictBody,
+			{
+				WEBTRANSPORT_STRICT_STREAM_ERRORS: "1",
+				WEBTRANSPORT_SUPPRESS_UNHANDLED_STREAM_ERROR_LOGS: "0",
+			},
+			25000,
+		);
+		const result = childResult(run);
+		expect(result.strict, "strict mode must be enabled in the child").toBe(
+			true,
+		);
+		expect(run.stderr, "strict handled errors must not warn").not.toContain(
+			"unhandled",
 		);
 		expect(result.failure).toEqual({
+			typed: true,
 			code: "E_STOP_SENDING",
 			source: "stream",
 			streamErrorCode: 41,

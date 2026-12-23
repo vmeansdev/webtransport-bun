@@ -235,6 +235,7 @@ const healthServer = Bun.serve({
 			return new Response(
 				JSON.stringify({
 					hashBase64: certHashBase64,
+					instance: process.env.WT_INSTALLED_BROWSER_INSTANCE,
 					executionIdentity: "wasm-under-bun",
 				}),
 				{
@@ -253,8 +254,15 @@ console.log(`wasm-server: Health on http://127.0.0.1:${HEALTH_PORT}`);
 console.log(`wasm-server: WebTransport on https://127.0.0.1:${QUIC_PORT}`);
 console.log(`wasm-server: certHashBase64=${certHashBase64}`);
 
-process.on("SIGINT", () => {
+function stopServer() {
 	healthServer.stop();
 	manager.close();
 	process.exit(0);
-});
+}
+process.on("SIGINT", stopServer);
+if (process.env.WT_INSTALLED_BROWSER_INSTANCE) {
+	process.on("message", (message) => {
+		if (message === "stop-installed-wasm") stopServer();
+	});
+	process.once("disconnect", stopServer);
+}

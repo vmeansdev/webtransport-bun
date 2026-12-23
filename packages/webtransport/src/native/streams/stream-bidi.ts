@@ -1,5 +1,6 @@
 import { Duplex, type DuplexOptions } from "node:stream";
 import { checkStreamErrorCode, sendResetCode } from "../../shared/errors.js";
+import { endSessionWriters } from "../../shared/session-writable.js";
 import { StreamActivity } from "../../shared/stream-idle.js";
 import type { StreamSinkHandle, StreamSinkOptions } from "../../sink/sink.js";
 import type { NativeReadableOwner } from "../recv/native-readable.js";
@@ -206,20 +207,18 @@ export class BidiStream
 		this.#drain.finish();
 		if (!this.#destroyed) {
 			this.#destroyed = true;
-			// Abort both halves unless both completed cleanly; once the session
-			// ended, it disposes the handle after the close.
-			if (!this.#sessionEnded)
-				teardownNativeBidiHandle(
-					this.#nativeHandle,
-					!this.#nativeTerminationRequested &&
-						Boolean(error || !this.#readableEnded || !this.#writableFinished),
-					this.#sendError,
-				);
+			// Abort both halves unless both completed cleanly or the session's
+			// end took them.
+			teardownNativeBidiHandle(
+				this.#nativeHandle,
+				!this.#nativeTerminationRequested &&
+					Boolean(error || !this.#readableEnded || !this.#writableFinished),
+				this.#sendError,
+			);
 			this.#nativeHandle = null;
 		}
 		callback(error);
 	}
-
 	[WT_WRITE_ERROR](): Error | null {
 		if (this.#sessionEnded) return sessionClosedError();
 		return this.#sendError ?? this.#readError;
@@ -236,6 +235,7 @@ export class BidiStream
 		if (this.#sessionEnded) return this.#drain.pending;
 		if (this.#readableEnded && this.#writableFinished) return undefined;
 		this.#sessionEnded = true;
+		endSessionWriters(this);
 		this.#nativeTerminationRequested = true;
 		if (this.#direct)
 			return this.#direct.released?.() ? this.#drain.start() : undefined;
@@ -246,7 +246,6 @@ export class BidiStream
 		if (!drained && this.readableLength > 0) discardUnread(this);
 		return drained;
 	}
-
 	[WT_ENDED_WITH_SESSION](): boolean {
 		return this.#sessionEnded;
 	}

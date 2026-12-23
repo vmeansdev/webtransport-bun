@@ -2,6 +2,7 @@
 
 import { existsSync, readFileSync, realpathSync } from "node:fs";
 import { isAbsolute, relative, resolve } from "node:path";
+import { bindReleaseToolchain } from "./rust-toolchain-bind.ts";
 
 type ReleaseToolchainPolicy = { rust?: unknown };
 
@@ -24,21 +25,16 @@ if (
 }
 
 const rustToolchain = policy.rust[0];
-const rustupProbe = Bun.spawnSync(
-	["rustup", "run", rustToolchain, "cargo", "--version"],
-	{
-		cwd: root,
-		stdout: "pipe",
-		stderr: "pipe",
-	},
-);
-
-if (!rustupProbe.success) {
-	const stderr = rustupProbe.stderr.toString().trim();
-	throw new Error(
-		`Rust ${rustToolchain} is required by ${policyPath}. Install it with rustup.${stderr ? ` ${stderr}` : ""}`,
-	);
-}
+// A Homebrew rustc ahead of rustup on PATH selected the wrong rustc/sysroot
+// even via `rustup run VERSION cargo`. Bind the pinned toolchain before any
+// cargo work below: absolute rustup-resolved tools, exact version checks, the
+// selected bin dir prepended to PATH plus explicit RUSTC/RUSTDOC; wrappers
+// such as sccache are kept and verified to receive the selected compiler.
+const bind = bindReleaseToolchain({
+	version: rustToolchain,
+	env: process.env,
+	cwd: root,
+});
 
 const napiCliDir = resolve(root, "node_modules", "@napi-rs", "cli");
 const napiCliPackage = JSON.parse(
@@ -58,10 +54,10 @@ if (typeof napiCliBin !== "string") {
 // as fresh and would get that checkout's addon. Recompile the addon crate
 // then; its dependencies stay cached. A target dir inside the checkout is
 // this checkout's alone and keeps cargo's incremental build.
-const cargo = ["rustup", "run", rustToolchain, "cargo"];
+const cargo = [bind.cargo];
 const metadata = Bun.spawnSync(
 	[...cargo, "metadata", "--format-version", "1", "--no-deps"],
-	{ cwd: root, stdout: "pipe", stderr: "inherit" },
+	{ cwd: root, env: bind.env, stdout: "pipe", stderr: "inherit" },
 );
 if (!metadata.success) process.exit(metadata.exitCode ?? 1);
 const { target_directory: targetDir } = JSON.parse(
@@ -71,13 +67,9 @@ const { target_directory: targetDir } = JSON.parse(
 const target =
 	process.env.CARGO_BUILD_TARGET ??
 	(() => {
-		const probe = Bun.spawnSync([
-			"rustup",
-			"run",
-			rustToolchain,
-			"rustc",
-			"-vV",
-		]);
+		const probe = Bun.spawnSync([bind.rustc, "-vV"], {
+			env: bind.env,
+		});
 		if (!probe.success)
 			throw new Error("Unable to determine the Rust build target");
 		return /^host: (.+)$/m.exec(probe.stdout.toString())?.[1]?.trim();
@@ -88,8 +80,17 @@ const real = (path: string) => (existsSync(path) ? realpathSync(path) : path);
 const fromRoot = relative(real(root), real(targetDir));
 if (fromRoot.startsWith("..") || isAbsolute(fromRoot)) {
 	const clean = Bun.spawnSync(
-		[...cargo, "clean", "--profile", profile, "-p", "native"],
-		{ cwd: root, stdout: "inherit", stderr: "inherit" },
+		[
+			...cargo,
+			"clean",
+			"--profile",
+			profile,
+			"-p",
+			"native",
+			"-p",
+			"webtransport-core",
+		],
+		{ cwd: root, env: bind.env, stdout: "inherit", stderr: "inherit" },
 	);
 	if (!clean.success) process.exit(clean.exitCode ?? 1);
 }
@@ -110,6 +111,7 @@ const child = Bun.spawn(
 	],
 	{
 		cwd: root,
+		env: bind.env,
 		stdin: "inherit",
 		stdout: "inherit",
 		stderr: "inherit",

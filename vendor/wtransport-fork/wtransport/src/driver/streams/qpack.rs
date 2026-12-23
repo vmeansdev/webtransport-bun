@@ -150,11 +150,11 @@ impl RemoteQPackDecStream {
 /// though nothing is written until the peer's settings say it offers a table.
 pub struct LocalQPackEncStream {
     stream: Option<StreamUniLocalH3>,
-    instructions: mpsc::UnboundedReceiver<Vec<u8>>,
+    instructions: mpsc::UnboundedReceiver<Box<[u8]>>,
 }
 
 impl LocalQPackEncStream {
-    pub fn empty(instructions: mpsc::UnboundedReceiver<Vec<u8>>) -> Self {
+    pub fn empty(instructions: mpsc::UnboundedReceiver<Box<[u8]>>) -> Self {
         Self {
             stream: None,
             instructions,
@@ -197,11 +197,11 @@ impl LocalQPackEncStream {
 /// insert arrived, so with nothing written here its table fills up and stays full.
 pub struct LocalQPackDecStream {
     stream: Option<StreamUniLocalH3>,
-    instructions: mpsc::UnboundedReceiver<Vec<u8>>,
+    instructions: mpsc::UnboundedReceiver<Box<[u8]>>,
 }
 
 impl LocalQPackDecStream {
-    pub fn empty(instructions: mpsc::UnboundedReceiver<Vec<u8>>) -> Self {
+    pub fn empty(instructions: mpsc::UnboundedReceiver<Box<[u8]>>) -> Self {
         Self {
             stream: None,
             instructions,

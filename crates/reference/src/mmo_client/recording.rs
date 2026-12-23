@@ -1,8 +1,11 @@
 use super::*;
-use crate::latency_probe::{read_stamp, CLASS_ACK, CLASS_RAID};
+use crate::latency_probe::{CLASS_ACK, CLASS_RAID, read_stamp};
 use std::sync::atomic::Ordering;
 
-#[allow(clippy::too_many_arguments)]
+#[expect(
+    clippy::too_many_arguments,
+    reason = "records against the same window state sync_send_window takes, passed through unchanged"
+)]
 pub(super) fn record_reconnect_failure(
     shared: &Shared,
     shard: Option<&ShardStats>,
@@ -117,8 +120,8 @@ pub(super) fn record_arrival(
         return;
     }
     let rtt = now_ns as i64 - stamp.echo_actual_ns as i64;
-    if stamp.hold_ns > 0 {
-        windows().for_each(|w| w.server_hold.record(stamp.hold_ns));
-    }
+    // Equal receive and send readings are valid. The echoed timestamp
+    // above distinguishes reflected ACKs from missing timing samples.
+    windows().for_each(|w| w.server_hold.record(stamp.hold_ns));
     windows().for_each(|w| w.rtt.record_signed(rtt));
 }

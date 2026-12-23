@@ -9,6 +9,7 @@ import { describe, expect, test } from "bun:test";
 import {
 	connect,
 	createServer as createNativeServer,
+	WebTransportError,
 } from "../../src/index.js";
 import { connectWasm } from "../../src/wasm/api.js";
 import { createServer as createWasmServer } from "../../src/wasm/server/wasm-create-server.js";
@@ -144,7 +145,9 @@ async function connectError(
 		await openSession(engine, port, cleanups);
 		return "connected";
 	} catch (error) {
-		return String((error as { code?: unknown }).code ?? error);
+		if (!(error instanceof WebTransportError))
+			throw new Error("expected typed IP admission refusal", { cause: error });
+		return error.code;
 	}
 }
 

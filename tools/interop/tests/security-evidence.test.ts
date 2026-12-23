@@ -1,8 +1,9 @@
 import { describe, expect, it } from "bun:test";
-import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import ts from "typescript";
+import { checkBrowserInventory } from "../browser-inventory.ts";
 import {
 	findPrivacyViolations,
 	REDACTED_VALUE,
@@ -15,6 +16,7 @@ import {
 	isInteropReport,
 	verifyDocumentPrivacy,
 	verifyEvidenceDocument,
+	verifyEvidenceFile,
 	verifyH7PlaywrightReport,
 	verifyInteropSchema,
 } from "../verify-evidence.ts";
@@ -674,4 +676,111 @@ describe("evidence sanitization at the generation boundary", () => {
 		);
 		expect(rewritten.config.projects[0].outputDir).toBe(REDACTED_VALUE);
 	});
+});
+
+describe("Playwright discovery against release inventories", () => {
+	const file = "fault-matrix-report.json";
+	const fixture = () => {
+		const id = "chromium-seeded-udp-faults";
+		const entry = {
+			projectId: id,
+			projectName: id,
+			expectedStatus: "passed",
+			results: [],
+		};
+		const spec = {
+			file: "fault-matrix.spec.ts",
+			title:
+				"seeded UDP fault matrix recovers without privileged network mutation",
+			ok: true,
+			tests: [entry],
+		};
+		const specs = [spec];
+		const report = {
+			config: { projects: [{ id, name: id }] },
+			errors: [],
+			suites: [{ specs: [], suites: [{ specs }] }],
+		};
+		return { report, specs, spec, entry };
+	};
+	it("R5E11 release report names select the independent Playwright configurations", () => {
+		const observed: string[] = [];
+		for (const path of [
+			"interop-evidence.json",
+			"interop-evidence-wasm.json",
+			"fault-matrix-report.json",
+		]) {
+			expect(() =>
+				checkBrowserInventory(path, (config) => {
+					observed.push(config);
+					throw new Error("discovery fixture");
+				}),
+			).toThrow("discovery fixture");
+		}
+		expect(observed, "release inventories must use their own configs").toEqual([
+			"playwright.config.ts",
+			"playwright.wasm.config.ts",
+			"playwright.fault.config.ts",
+		]);
+	});
+	it("R5E11 discovery matches complete nested case membership", () => {
+		const { report, specs, spec } = fixture();
+		const check = () => checkBrowserInventory(file, () => report);
+		expect(check).not.toThrow();
+		specs.pop();
+		expect(check, "discovery must reject missing cases").toThrow(
+			"Missing discovered Playwright case",
+		);
+		specs.push(spec, spec);
+		expect(check, "discovery must reject duplicate cases").toThrow(
+			"Unexpected or duplicate discovered Playwright case",
+		);
+		specs[1] = { ...spec, title: "additional case" };
+		expect(check).toThrow("Unexpected or duplicate discovered Playwright case");
+		specs.shift();
+		expect(check).toThrow("Unexpected or duplicate discovered Playwright case");
+	});
+	it("R5E11 discovery pins case project and expected outcome", () => {
+		const { report, entry } = fixture();
+		const check = () => checkBrowserInventory(file, () => report);
+		entry.projectId = "firefox";
+		expect(check, "discovery project must match execution").toThrow(
+			"Unexpected Playwright discovery status or project",
+		);
+		entry.projectId = entry.projectName;
+		entry.expectedStatus = "skipped";
+		expect(check, "statically skipped cases cannot satisfy discovery").toThrow(
+			"Unexpected Playwright discovery status or project",
+		);
+		entry.expectedStatus = "passed";
+		report.config.projects = [{ id: "firefox", name: "firefox" }];
+		expect(check).toThrow("Unexpected Playwright discovery project");
+	});
+});
+
+it("R5E11 explicit interop verification rejects a stale manifest without affecting privacy scans", () => {
+	const dir = mkdtempSync(join(tmpdir(), "browser-membership-"));
+	try {
+		const path = join(dir, "interop-evidence-wasm.json");
+		writeFileSync(path, JSON.stringify({ config: { webServer: { env: {} } } }));
+		const list = () => ({
+			errors: [],
+			config: {
+				projects: [
+					{
+						id: "chromium-webtransport-wasm",
+						name: "chromium-webtransport-wasm",
+					},
+				],
+			},
+			suites: [],
+		});
+		expect(() => verifyEvidenceFile(path, "privacy-only", list)).not.toThrow();
+		expect(
+			() => verifyEvidenceFile(path, "interop", list),
+			"interop verification must run discovery",
+		).toThrow("Missing discovered Playwright case");
+	} finally {
+		rmSync(dir, { recursive: true, force: true });
+	}
 });

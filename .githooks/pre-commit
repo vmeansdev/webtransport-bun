@@ -54,7 +54,7 @@ if [ "${#rust_files[@]}" -gt 0 ]; then
   "${cargo_cmd[@]}" fmt --all -- "${rust_files[@]}"
   git add -- "${rust_files[@]}"
   echo "pre-commit: running clippy"
-  "${cargo_cmd[@]}" clippy --workspace -- -D clippy::all
+  "${cargo_cmd[@]}" clippy --workspace --locked --all-targets -- -D clippy::all -D warnings
 fi
 
 if [ "${#tsjs_files[@]}" -gt 0 ]; then

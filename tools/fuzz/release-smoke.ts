@@ -386,7 +386,7 @@ async function main() {
 		const crashDirectory = resolve(EVIDENCE_ROOT, "crashes", target.name);
 		mkdirSync(crashDirectory, { recursive: true });
 		// Match CI compile-check: this crate IS the fuzz package (`tools/fuzz`),
-		// so cargo-fuzz needs `--fuzz-dir .`. Stable 1.95.0 cannot build with
+		// so cargo-fuzz needs `--fuzz-dir .`. Stable 1.100.1 cannot build with
 		// AddressSanitizer (`-Zsanitizer`), so release smoke uses `--sanitizer none`.
 		const command = toolchainCommand(
 			toolchain,

@@ -43,6 +43,7 @@ describe("client promise-free datagram send", () => {
 		expect(cert).not.toBeNull();
 
 		const COUNT = 64;
+		expect(COUNT, "must exercise 64 datagrams").toBe(64);
 		const received = new Set<number>();
 		let invalid = 0;
 		let resolveDone: () => void;
@@ -90,7 +91,9 @@ describe("client promise-free datagram send", () => {
 });
 
 it("takes the sync path on success and parks once on would-block", async () => {
+	const tested: unknown[] = [];
 	for (const status of [undefined, "E_WOULD_BLOCK"]) {
+		tested.push(status);
 		const calls: string[] = [];
 		await sendNativeDatagram(
 			{
@@ -113,4 +116,8 @@ it("takes the sync path on success and parks once on would-block", async () => {
 					: ["try 2a"],
 		);
 	}
+	expect(tested, "both sync outcomes required").toEqual([
+		undefined,
+		"E_WOULD_BLOCK",
+	]);
 });

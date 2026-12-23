@@ -30,7 +30,8 @@ const DROPPED = 3;
 const PENDING_MS = 1000;
 
 const byteAt = (i: number) => i % 251;
-const payload = () => Uint8Array.from({ length: SIZE }, (_, i) => byteAt(i));
+const payload = (index: number) =>
+	Uint8Array.from({ length: SIZE }, (_, i) => byteAt(i + index));
 
 const collector = new FinalizationRegistry<() => void>((notify) => notify());
 
@@ -78,9 +79,9 @@ async function openWriteAndDrop(
  * after <n>", or "pending after <n>" when nothing arrives for PENDING_MS (a
  * stream the collector kept).
  */
-async function readToEnd(reader: Loose): Promise<string> {
+async function readToEnd(reader: Loose, index: number): Promise<string> {
 	let n = 0;
-	for (;;) {
+	while (n <= 256 * 1024) {
 		let next: Loose;
 		try {
 			next = await readWithTimeout(reader, PENDING_MS, "peer read");
@@ -94,9 +95,14 @@ async function readToEnd(reader: Loose): Promise<string> {
 		if (next.done) return `end ${n}`;
 		const chunk = next.value as Uint8Array;
 		for (let i = 0; i < chunk.length; i++)
-			if (chunk[i] !== byteAt(n + i)) return `byte ${n + i} differs`;
+			if (chunk[i] !== (n + i + index) % 251)
+				throw new Error(
+					`expected intact abandoned stream ${index}, byte ${n + i} differs`,
+				);
+		if (!chunk.length) throw new Error("empty nonterminal read");
 		n += chunk.length;
 	}
+	throw new Error("abandoned stream exceeded payload bound");
 }
 
 async function acceptFirst(owner: Loose, kind: "uni" | "bidi") {
@@ -161,11 +167,11 @@ describe.skipIf(!wasmAvailable)("a native send half dropped unfinished", () => {
 					cleanups,
 					false,
 				);
-				await withTimeout(
-					(async () => {
-						while (rig.sessions.length < 1) await Bun.sleep(5);
-					})(),
+				await waitFor(
+					() => rig.sessions.length,
+					(n) => n === 1,
 					WAIT_MS,
+					5,
 					"server session",
 				);
 				const session = rig.sessions[0];
@@ -189,18 +195,34 @@ describe.skipIf(!wasmAvailable)("a native send half dropped unfinished", () => {
 				// Wait for one of this case's wrappers before reading. The outer
 				// bidi pair can be collected before its native send handle, so keep
 				// collecting while the peer drains, including on /portable.
-				const bytes = written ? payload() : new Uint8Array(0);
+				const expectedSize = written ? 256 * 1024 : 0;
 				const readers: Loose[] = [];
 				const collected = Promise.withResolvers<void>();
 				for (let i = 0; i < DROPPED; i++) {
-					await openWriteAndDrop(owner, kind, bytes, collected.resolve);
+					const bytes = written ? payload(i) : new Uint8Array(0);
+					expect(
+						bytes.byteLength,
+						written
+							? "exercise full abandonment payload"
+							: "unwritten bidi must stay empty",
+					).toBe(expectedSize);
+					await withTimeout(
+						openWriteAndDrop(owner, kind, bytes, collected.resolve),
+						WAIT_MS,
+						"open and write abandoned stream",
+					);
 					readers.push((await acceptFirst(other, kind)).getReader());
 				}
+				expect(
+					new Set(readers).size,
+					"three independent abandoned readers required",
+				).toBe(3);
 				const gc = setInterval(() => Bun.gc(true), 25);
 				cleanups.push(() => clearInterval(gc));
 				Bun.gc(true);
 				await withTimeout(collected.promise, WAIT_MS, "collector release");
 				const ends = await Promise.all(readers.map(readToEnd));
+				expect(ends, "check every abandoned stream").toHaveLength(3);
 				if (metrics)
 					await waitFor(
 						() => metrics().streamsAbandoned,
@@ -209,16 +231,23 @@ describe.skipIf(!wasmAvailable)("a native send half dropped unfinished", () => {
 						25,
 						"streamsAbandoned counts the release",
 					);
-				const complete = `end ${bytes.length}`;
-				expect(ends).toContain(complete);
+				const complete = `end ${expectedSize}`;
+				expect(ends, "at least one dropped stream must finish").toContain(
+					complete,
+				);
 				for (const end of ends)
-					expect([complete, `pending after ${bytes.length}`]).toContain(end);
+					expect([complete, `pending after ${expectedSize}`]).toContain(end);
 			} finally {
+				const failures: unknown[] = [];
 				for (const fn of cleanups.reverse()) {
 					try {
 						await withTimeout(Promise.resolve(fn()), WAIT_MS, "cleanup");
-					} catch {}
+					} catch (error) {
+						failures.push(error);
+					}
 				}
+				if (failures.length)
+					throw new AggregateError(failures, "cleanup failed");
 			}
 		}, 30_000);
 	}

@@ -1,8 +1,10 @@
 import { Writable, type WritableOptions } from "node:stream";
 import { checkStreamErrorCode, sendResetCode } from "../../shared/errors.js";
+import { endSessionWriters } from "../../shared/session-writable.js";
 import { StreamActivity } from "../../shared/stream-idle.js";
 import {
 	DEFAULT_STRICT_STREAM_ERRORS,
+	disposeHandle,
 	endsWithSession,
 	type Resettable,
 	type SessionEndable,
@@ -111,15 +113,7 @@ export class SendStream
 					);
 				}
 			}
-			// Once the session ended, its streams dispose the handle after the
-			// connection closed (see BidiStream's _destroy).
-			if (!withSession) {
-				try {
-					nativeHandle?.dispose?.();
-				} catch {
-					// Resource disposal is best-effort during stream teardown.
-				}
-			}
+			disposeHandle(nativeHandle);
 			this.#nativeHandle = null;
 		}
 		callback(error);
@@ -133,6 +127,7 @@ export class SendStream
 	[WT_SESSION_END](): void {
 		if (this.#sessionEnded || this.writableFinished) return;
 		this.#sessionEnded = true;
+		endSessionWriters(this);
 	}
 
 	[WT_ENDED_WITH_SESSION](): boolean {

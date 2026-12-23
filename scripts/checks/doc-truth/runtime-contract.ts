@@ -13,21 +13,21 @@ import { readText, report } from "./report.ts";
 // top of the delivery-path fix; the client is unmeasured and stays at one. See
 // the threading-model section of docs/ARCHITECTURE.md.
 //
-// The server count is no longer a literal in the constructor: a measurement
-// campaign needs to A/B another value, so it resolves through
-// `server_worker_threads()`. Nothing is loosened by that — the pin moved to
+// The server count is no longer a literal in the constructor: operators may
+// set another value, for one engine or for the process, so without the
+// former it resolves through `server_worker_threads()`. Nothing is loosened by that — the pin moved to
 // the resolver, which must still name 2 as the default, must still refuse to
 // derive the count from the host, and must still bound the override. The
 // client remains a hardcoded literal.
 export const RUNTIME_CONTRACTS = [
 	{
-		name: "RUNTIME",
+		name: "server",
 		threadName: "wt-server",
 		workers: 2,
-		workerExpr: "server_worker_threads()",
+		workerExpr: "threads.unwrap_or_else(server_worker_threads)",
 	},
 	{
-		name: "CLIENT_RUNTIME",
+		name: "client",
 		threadName: "wt-client",
 		workers: 1,
 		workerExpr: "1",
@@ -44,8 +44,8 @@ export const SERVER_WORKERS_RESOLVER_FNS = [
 ] as const;
 export const SERVER_WORKERS_REQUIRED_SOURCE = [
 	"pub(crate) const DEFAULT_SERVER_WORKER_THREADS: usize = 2;",
-	`std::env::var("${SERVER_WORKERS_ENV}")`,
-	"(1..=8).contains(&n)",
+	`process::knob("${SERVER_WORKERS_ENV}")`,
+	"(1..=1024).contains(&n)",
 	// An invalid override warns once and falls back to the default; it never
 	// clamps and never aborts the process.
 	"warn_invalid_knob(",
@@ -53,16 +53,6 @@ export const SERVER_WORKERS_REQUIRED_SOURCE = [
 
 export function exactConstructor(workers: number): string {
 	return `Builder::new_multi_thread().worker_threads(${workers})`;
-}
-
-export function runtimeBlock(
-	source: string,
-	name: "RUNTIME" | "CLIENT_RUNTIME",
-): string {
-	const start = source.indexOf(`static ${name}:`);
-	if (start < 0) return "";
-	const end = source.indexOf("\n});", start);
-	return source.slice(start, end < 0 ? source.length : end + 4);
 }
 
 /**
@@ -98,12 +88,15 @@ export function checkRuntimeContract(): void {
 		if (!architecture.includes(runtimeConstructor)) {
 			report(
 				relative(ROOT, ARCHITECTURE_PATH),
-				`must state the exact runtime constructor ${runtimeConstructor} for ${name}`,
+				`must state the exact runtime constructor ${runtimeConstructor} for the ${name} runtime`,
 			);
 		}
-		const block = runtimeBlock(source, name);
+		const block = fnBody(source, `fn build_${name}_runtime`);
 		if (!block) {
-			report(relative(ROOT, RUNTIME_SOURCE_PATH), `missing ${name} runtime`);
+			report(
+				relative(ROOT, RUNTIME_SOURCE_PATH),
+				`missing build_${name}_runtime()`,
+			);
 			continue;
 		}
 		const escapedExpr = workerExpr.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
@@ -116,7 +109,7 @@ export function checkRuntimeContract(): void {
 		) {
 			report(
 				relative(ROOT, RUNTIME_SOURCE_PATH),
-				`${name} must build its runtime as Builder::new_multi_thread().worker_threads(${workerExpr})`,
+				`the ${name} runtime must build its runtime as Builder::new_multi_thread().worker_threads(${workerExpr})`,
 			);
 		}
 		// Every measured alternative to the documented count was worse, so no
@@ -124,18 +117,18 @@ export function checkRuntimeContract(): void {
 		if (/available_parallelism/.test(block)) {
 			report(
 				relative(ROOT, RUNTIME_SOURCE_PATH),
-				`${name} must not derive its worker count from the host`,
+				`the ${name} runtime must not derive its worker count from the host`,
 			);
 		}
 		if (!block.includes(`.thread_name("${threadName}")`)) {
 			report(
 				relative(ROOT, RUNTIME_SOURCE_PATH),
-				`${name} must retain dedicated thread name ${threadName}`,
+				`the ${name} runtime must retain dedicated thread name ${threadName}`,
 			);
 		}
 	}
 	// The server's literal moved into the resolver, so the resolver carries the
-	// contract now: default 2, bounded 1..=8, fail closed on anything else.
+	// contract now: default 2, bounded 1..=1024, fail closed on anything else.
 	for (const required of SERVER_WORKERS_REQUIRED_SOURCE) {
 		if (!source.includes(required)) {
 			report(
@@ -181,7 +174,7 @@ export function checkRuntimeContract(): void {
 	if (/with no environment override/i.test(architecture)) {
 		report(
 			relative(ROOT, ARCHITECTURE_PATH),
-			`contradicts ${SERVER_WORKERS_ENV} by claiming "with no environment override". Describe the default (2) and the unsupported internal ${SERVER_WORKERS_ENV} knob consistently.`,
+			`contradicts ${SERVER_WORKERS_ENV} by claiming "with no environment override". Describe the default (2) and the supported ${SERVER_WORKERS_ENV} override consistently.`,
 		);
 	}
 }
@@ -208,7 +201,7 @@ function directBody(
 		report(file, `missing ${name} entry point with N-API Env`);
 		return "";
 	}
-	if (/RUNTIME\.spawn|\.spawn\(|::spawn\(|\.spawn_on_runtime\(/.test(body)) {
+	if (/\.spawn\(|::spawn\(|\.spawn_on_runtime\(/.test(body)) {
 		report(
 			file,
 			`${name} must not hop onto the ${path === SESSION_NAPI_SOURCE_PATH ? "server" : "client"} runtime: keep datagram work on the N-API executor`,
@@ -229,16 +222,18 @@ export function checkDatagramDeliveryPath(): void {
 	const source = datagramSource(SESSION_NAPI_SOURCE_PATH);
 	const handle = datagramSource(CLIENT_SESSION_HANDLE_PATH);
 	const ops = datagramSource(CLIENT_SESSION_OPS_PATH);
-	if (!/must\s+not be wrapped in `RUNTIME\.spawn`/.test(architecture)) {
+	if (
+		!/must\s+not be wrapped in `server_runtime\(\)\.spawn`/.test(architecture)
+	) {
 		report(
 			relative(ROOT, ARCHITECTURE_PATH),
-			"must document that readDatagram, readDatagramBatch, sendDatagram, and discardDatagram run on the N-API runtime and must not be wrapped in `RUNTIME.spawn`",
+			"must document that readDatagram, readDatagramBatch, sendDatagram, and discardDatagram run on the N-API runtime and must not be wrapped in `server_runtime().spawn`",
 		);
 	}
-	if (!/without\s+`CLIENT_RUNTIME\.spawn`/.test(architecture)) {
+	if (!/without\s+`client_runtime\(\)\.spawn`/.test(architecture)) {
 		report(
 			relative(ROOT, ARCHITECTURE_PATH),
-			"must document client datagram delivery without `CLIENT_RUNTIME.spawn`",
+			"must document client datagram delivery without `client_runtime().spawn`",
 		);
 	}
 	for (const [name, label] of [
@@ -256,7 +251,7 @@ export function checkDatagramDeliveryPath(): void {
 		const body = directBody(source, SESSION_NAPI_SOURCE_PATH, "pub", name);
 		if (
 			body &&
-			!/env\.spawn_future\(|self\.spawn_counted\(env,AsyncOpKind::Datagram,/.test(
+			!/env\.spawn_settled\(UNSETTLED,|self\.spawn_counted\(env,AsyncOpKind::Datagram,/.test(
 				body,
 			)
 		) {
@@ -282,11 +277,11 @@ export function checkDatagramDeliveryPath(): void {
 			delegate,
 		);
 		if (!body) continue;
-		const dispatch = "env.spawn_future(asyncmove{";
+		const dispatch = "env.spawn_settled(UNSETTLED,asyncmove{";
 		if (!body.includes(dispatch) || !body.endsWith("})}")) {
 			report(
 				relative(ROOT, CLIENT_SESSION_OPS_PATH),
-				`${delegate} must return env.spawn_future directly`,
+				`${delegate} must return env.spawn_settled directly`,
 			);
 		}
 		if (read && !body.includes(`${dispatch}Ok(${read}`)) {

@@ -1,0 +1,26 @@
+[package]
+name = "webtransport-ffi"
+version = "0.3.0"
+edition = "2024"
+publish = false
+
+[lib]
+name = "webtransport"
+crate-type = ["cdylib", "staticlib"]
+
+[features]
+default = []
+# Runs the completion queue under shuttle's scheduler. For its tests only.
+model = ["dep:shuttle"]
+
+[dependencies]
+webtransport-core = { path = "../core" }
+parking_lot = "0.12"
+shuttle = { version = "0.9.12", optional = true }
+tokio = { workspace = true, features = ["rt", "rt-multi-thread", "sync", "time"] }
+
+[dev-dependencies]
+syn = { version = "2", features = ["full", "extra-traits"] }
+
+[lints]
+workspace = true

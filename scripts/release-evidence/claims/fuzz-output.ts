@@ -95,7 +95,7 @@ export function passedBunProperties(
 			`${BUN_HARNESS} ignores arbitrary and malformed payloads without throwing`,
 		) &&
 		names.has(
-			`${BUN_HARNESS} preserves host-token release on dropped malformed events`,
+			`${BUN_HARNESS} preserves host-token release on unhandled datagrams and null events`,
 		) &&
 		cases.every((name) => name.startsWith(BUN_HARNESS)) &&
 		names.size === cases.length &&

@@ -156,31 +156,6 @@ export function sendResetCode(err: unknown): number {
 	return err instanceof WebTransportError ? (err.streamErrorCode ?? 0) : 0;
 }
 
-const PEER_STREAM_ERROR_RE =
-	/\b(?:E_STREAM_RESET: stream reset|E_STOP_SENDING: stream stopped) by peer \(code (\d+)\)/;
-
-/**
- * The application error code a peer's RESET_STREAM or STOP_SENDING carried,
- * read back from the failure message. Both engines render it the same way
- * (`E_STREAM_RESET: stream reset by peer (code N)`, `E_STOP_SENDING: stream
- * stopped by peer (code N)`), keeping the `E_CODE:` prefix every code parser
- * keys on. Null for any other failure, including local resets.
- */
-export function peerStreamErrorCode(message: string): number | null {
-	const match = PEER_STREAM_ERROR_RE.exec(message);
-	return match ? Number(match[1]) : null;
-}
-
-/**
- * Whether a failed read is the peer's RESET_STREAM, which ends only the
- * receive half of a bidirectional stream: the writable stays usable (W3C).
- */
-export function isPeerStreamReset(err: unknown): boolean {
-	const message =
-		err instanceof Error ? err.message : typeof err === "string" ? err : "";
-	return /\bE_STREAM_RESET: stream reset by peer \(code \d+\)/.test(message);
-}
-
 function codeToSource(code: ErrorCode): WebTransportErrorSource {
 	switch (code) {
 		case E_STREAM_RESET:
@@ -194,25 +169,3 @@ function codeToSource(code: ErrorCode): WebTransportErrorSource {
 // ---------------------------------------------------------------------------
 // Never-reject native sentinels
 // ---------------------------------------------------------------------------
-
-/**
- * Hot async napi methods resolve their error-code string instead of
- * rejecting: a rejected async napi call leaks a strong self-reference on
- * its handle under Bun (verified 1.3.14 and 1.4.0-canary), permanently
- * pinning the wrapper and its native state. ANY string result from those
- * methods is an error — there is deliberately no allowlist, so an unknown
- * code still throws instead of being delivered as payload.
- *
- * The thrown Error carries the full native reason as its message, exactly
- * like the rejections it replaces, so every downstream catch/mapping path
- * (toWebTransportError, extractMessageErrorCode) behaves unchanged.
- */
-export function unwrapNativeValue<T>(result: T | string): T {
-	if (typeof result === "string") throw new Error(result);
-	return result;
-}
-
-/** Void-method variant of {@link unwrapNativeValue}: null/undefined = ok. */
-export function unwrapNativeVoid(result: string | null | undefined): void {
-	if (typeof result === "string") throw new Error(result);
-}

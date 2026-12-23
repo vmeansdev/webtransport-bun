@@ -149,7 +149,7 @@ describe("drain guarantees (P1.1)", () => {
 					// listening server holds ZERO session tasks once sessions drain.
 					m.sessionTasksActive === 0 &&
 					m.streamTasksActive === 0 &&
-					m.queuedBytesGlobal <= 4 * 1024
+					m.queuedBytesGlobal === 0
 				);
 			}, 7000);
 			expect(drained).toBe(true);
@@ -201,7 +201,7 @@ describe("drain guarantees (P1.1)", () => {
 					// listening server holds ZERO session tasks once sessions drain.
 					m.sessionTasksActive === 0 &&
 					m.streamTasksActive === 0 &&
-					m.queuedBytesGlobal <= 4 * 1024
+					m.queuedBytesGlobal === 0
 				);
 			}, 7000);
 			expect(drained).toBe(true);

@@ -21,7 +21,7 @@ import {
 	type WasmSinkStream,
 } from "../../src/sink/wasm-sink.js";
 import { SinkReader, type SinkRecord } from "../../src/sink-reader.js";
-import { nextWithTimeout } from "../helpers/harness.js";
+import { nextWithTimeout, waitFor, withTimeout } from "../helpers/harness.js";
 
 /** Byte-exact dump pinned by stream_sink.rs golden_vector_layout_v1. */
 const GOLDEN_HEX =
@@ -178,6 +178,30 @@ describe("wasm sink producer (RFC_STREAM_SINK §7)", () => {
 		expect(expectSeq).toBe(500);
 	});
 
+	it("rejects unsafe frame lengths without rounding the wire value", () => {
+		for (const endianness of ["le", "be"] as const) {
+			for (const split of [0, 5]) {
+				const cutter = new FrameCutter({
+					headerBytes: 8,
+					lengthOffset: 0,
+					lengthWidth: 8,
+					endianness,
+					maxFrameBytes: 2 ** 53,
+				});
+				const header = new Uint8Array(8);
+				new DataView(header.buffer).setBigUint64(
+					0,
+					9007199254740993n,
+					endianness === "le",
+				);
+				cutter.push(header.subarray(0, split));
+				expect(() => cutter.push(header.subarray(split))).toThrow(
+					"E_SINK_FRAME_FAULT: frame of 9007199254740993 bytes",
+				);
+			}
+		}
+	});
+
 	it("FrameCutter matches the Rust deframer at every split point", () => {
 		const framing = {
 			headerBytes: 8,
@@ -234,8 +258,12 @@ describe("wasm sink producer (RFC_STREAM_SINK §7)", () => {
 		]);
 		const data = records.filter((r) => r.type === "data");
 		expect(data.length).toBe(2);
-		expect(Buffer.from(data[0]!.payload)).toEqual(Buffer.from(payloads[0]!));
-		expect(Buffer.from(data[1]!.payload)).toEqual(Buffer.from(payloads[1]!));
+		expect(Buffer.from(data[0]!.payload)).toEqual(
+			Buffer.from(patterned(1, 40)),
+		);
+		expect(Buffer.from(data[1]!.payload)).toEqual(
+			Buffer.from(patterned(2, 2000)),
+		);
 		expect(data[1]!.streamOffset).toBe(40n);
 		const stats = handle.stats();
 		expect(stats.state).toBe("eof");
@@ -253,6 +281,7 @@ describe("wasm sink producer (RFC_STREAM_SINK §7)", () => {
 		const terminal = records.at(-1);
 		expect(terminal?.type).toBe("reset");
 		expect(terminal?.code).toBe(42);
+		expect(terminal?.streamOffset, "reset includes committed bytes").toBe(10n);
 		expect(handle.stats().state).toBe("reset");
 	});
 
@@ -265,6 +294,9 @@ describe("wasm sink producer (RFC_STREAM_SINK §7)", () => {
 		const terminal = records.at(-1);
 		expect(terminal?.type).toBe("error");
 		expect(terminal?.code).toBe("E_SESSION_CLOSED");
+		expect(terminal?.streamOffset, "session includes committed bytes").toBe(
+			10n,
+		);
 		expect(handle.stats().state).toBe("error");
 	});
 
@@ -277,6 +309,7 @@ describe("wasm sink producer (RFC_STREAM_SINK §7)", () => {
 		const terminal = records.at(-1);
 		expect(terminal?.type).toBe("error");
 		expect(terminal?.code).toBe("E_SINK_CLOSED");
+		expect(terminal?.streamOffset, "close includes committed bytes").toBe(25n);
 		expect(stream.stopped).toBe(0);
 		await handle.close(); // idempotent
 	});
@@ -298,12 +331,14 @@ describe("wasm sink producer (RFC_STREAM_SINK §7)", () => {
 		new DataView(frame.buffer).setUint16(0, payload.length, true);
 		frame.set(payload, 4);
 		// Split mid-frame across two deliveries.
+		const expected = frame.slice();
 		stream.deliver(frame.subarray(0, 30));
 		stream.deliver(frame.subarray(30), true);
 		const records = await drainUntilEnded(readerFor(handle));
 		const messages = records.filter((r) => r.type === "message");
+		expect(records.map((r) => r.type)).toEqual(["message", "eof"]);
 		expect(messages.length).toBe(1);
-		expect(Buffer.from(messages[0]!.payload)).toEqual(Buffer.from(frame));
+		expect(Buffer.from(messages[0]!.payload)).toEqual(Buffer.from(expected));
 		expect(records.at(-1)?.type).toBe("eof");
 	});
 });
@@ -315,8 +350,8 @@ describe("wasm sink terminal ownership", () => {
 			const handle = openWasmReadSink(stream, {
 				ringBytes: 65536,
 				overflow,
-				backpressureTimeoutMs: 30,
-				idleTimeoutMs: 30,
+				backpressureTimeoutMs: overflow === "block" ? 30 : 30000,
+				idleTimeoutMs: overflow === "block" ? 0 : 30,
 			});
 			const releases: string[] = [];
 			const reserve = (name: string) => ({
@@ -356,6 +391,33 @@ describe("wasm sink terminal ownership", () => {
 			}
 		});
 	}
+	it("discards completed frames only in the chunk with a framing fault", async () => {
+		const stream = new MockWasmStream();
+		const handle = openWasmReadSink(stream, {
+			ringBytes: 65536,
+			framing: {
+				headerBytes: 1,
+				lengthOffset: 0,
+				lengthWidth: 1,
+				maxFrameBytes: 64,
+			},
+		});
+		try {
+			stream.deliver(Uint8Array.of(2, 11));
+			stream.deliver(Uint8Array.of(2, 22, 255), true);
+			const records = await drainUntilEnded(readerFor(handle));
+			expect(records).toEqual([
+				expect.objectContaining({
+					type: "message",
+					payload: Uint8Array.of(2, 11),
+				}),
+				expect.objectContaining({ type: "error", code: "E_SINK_FRAME_FAULT" }),
+			]);
+		} finally {
+			await handle.close();
+		}
+	});
+
 	it("preserves the framing error when stopping an already closed wire throws", async () => {
 		const stream = new MockWasmStream();
 		stream.stop = (code) => {
@@ -384,4 +446,338 @@ describe("wasm sink terminal ownership", () => {
 			await handle.close();
 		}
 	});
+});
+
+for (const immediate of [true, false]) {
+	it(
+		"framed wire offset is current at close, immediate=" + immediate,
+		async () => {
+			const stream = new MockWasmStream();
+			const handle = openWasmReadSink(stream, {
+				ringBytes: 65536,
+				framing: {
+					headerBytes: 1,
+					lengthWidth: 1,
+					lengthOffset: 0,
+					maxFrameBytes: 4,
+				},
+			});
+			stream.deliver(Uint8Array.of(3, 8, 7));
+			if (!immediate)
+				await waitFor(
+					() => stream.resumed,
+					(n) => n > 0,
+				);
+			await handle.close();
+			const records = await drainUntilEnded(readerFor(handle));
+			expect(records.map((record) => record.type)).toEqual([
+				"message",
+				"error",
+			]);
+			expect(records[0]?.payload).toEqual(Uint8Array.of(3, 8, 7));
+			expect(
+				records[1]?.streamOffset,
+				"framed terminal offset includes header",
+			).toBe(3n);
+		},
+	);
+}
+it("wire offsets include dropped bytes and exclude blocked writes", async () => {
+	for (const overflow of ["block", "drop-newest"] as const) {
+		const stream = new MockWasmStream();
+		const handle = openWasmReadSink(stream, { ringBytes: 65536, overflow });
+		try {
+			// Four 16352-byte records cost 65536, so the fourth hits the reserve.
+			stream.deliver(new Uint8Array(4 * 16352));
+			await waitFor(
+				() => handle.stats(),
+				(s) =>
+					s.records === 3 && (overflow === "block" || s.droppedRecords === 1),
+			);
+			await Promise.resolve();
+			await handle.close();
+			const records = await drainUntilEnded(readerFor(handle));
+			expect(records.filter((r) => r.type === "data")).toHaveLength(3);
+			expect(
+				records.at(-1)?.streamOffset,
+				"only drops advance past committed data",
+			).toBe(overflow === "block" ? 49056n : 65408n);
+		} finally {
+			await handle.close();
+		}
+	}
+});
+
+for (const framed of [false, true])
+	for (const end of ["close", "reset", "session"])
+		for (const immediate of [false, true]) {
+			it(`terminal excludes unprocessed tails framed=${framed} end=${end} immediate=${immediate}`, async () => {
+				const stream = new MockWasmStream();
+				const handle = openWasmReadSink(stream, {
+					ringBytes: 65536,
+					...(framed
+						? {
+								framing: {
+									headerBytes: 1,
+									lengthWidth: 1 as const,
+									lengthOffset: 0,
+									maxFrameBytes: 4,
+								},
+							}
+						: {}),
+				});
+				const releases: [number, number] = [0, 0];
+				const first = framed
+					? Uint8Array.of(3, 8, 7, 3, 6, 5)
+					: patterned(7, 16355);
+				const boundary = framed ? 3 : 16352;
+				try {
+					stream.dataCb!(first.slice(), false, {
+						release() {
+							releases[0]++;
+						},
+					});
+					stream.dataCb!(Uint8Array.of(2, 1), false, {
+						release() {
+							releases[1]++;
+						},
+					});
+					if (!immediate)
+						await waitFor(
+							() => stream.resumed,
+							(n) => n > 0,
+						);
+					if (end === "close") await handle.close();
+					else if (end === "reset") stream.resetCb!(17);
+					else stream.sessionEndedCb!();
+					await waitFor(
+						() => releases.slice(),
+						(r) => r.every((n) => n > 0),
+					);
+					expect(releases).toEqual([1, 1]);
+					const records = await drainUntilEnded(readerFor(handle));
+					const terminal = records.pop();
+					expect(
+						terminal?.streamOffset,
+						"only processed bytes before terminal",
+					).toBe(BigInt(immediate ? boundary : first.length + 2));
+					expect(terminal).toMatchObject(
+						end === "reset"
+							? { type: "reset", code: 17 }
+							: {
+									type: "error",
+									code: end === "close" ? "E_SINK_CLOSED" : "E_SESSION_CLOSED",
+								},
+					);
+					const expected = immediate
+						? [first.slice(0, boundary)]
+						: [
+								first.slice(0, boundary),
+								first.slice(boundary),
+								Uint8Array.of(2, 1),
+							];
+					expect(records.map((r) => r.type)).toEqual(
+						expected.map(() => (framed ? "message" : "data")),
+					);
+					expect(records.map((r) => r.payload)).toEqual(expected);
+					expect(records.map((r) => r.streamOffset)).toEqual(
+						immediate ? [0n] : [0n, BigInt(boundary), BigInt(first.length)],
+					);
+				} finally {
+					await handle.close();
+				}
+			});
+		}
+
+for (const overflow of ["block", "drop-newest"] as const) {
+	it(`resume after pressure advances wire position once in ${overflow}`, async () => {
+		const stream = new MockWasmStream();
+		const handle = openWasmReadSink(stream, {
+			ringBytes: 65536,
+			overflow,
+			idleTimeoutMs: 0,
+			backpressureTimeoutMs: 3000,
+		});
+		const reader = readerFor(handle);
+		let released = 0;
+		try {
+			const bytes = patterned(23, 65408);
+			stream.dataCb!(bytes.slice(), false, {
+				release() {
+					released++;
+				},
+			});
+			await waitFor(
+				() => handle.stats(),
+				(s) => s.records === 3 && (overflow === "block" || released > 0),
+			);
+			await Promise.resolve();
+			expect(released).toBe(overflow === "block" ? 0 : 1);
+			const records: SinkRecord[] = [];
+			const iter = reader[Symbol.asyncIterator]();
+			try {
+				// The second read returns the first record's space to the producer.
+				for (let i = 0; i < 2; i++) {
+					const next = await nextWithTimeout(iter, 1000, "free sink capacity");
+					if (next.done) throw new Error("sink ended before pressure relief");
+					records.push(next.value);
+				}
+			} finally {
+				await iter.return?.();
+			}
+			await waitFor(
+				() => stream.resumed,
+				(n) => n > 0,
+			);
+			expect(released).toBe(1);
+			stream.deliver(Uint8Array.of(7, 9), true);
+			records.push(...(await drainUntilEnded(reader)));
+			const blocked = overflow === "block";
+			expect(records.map((r) => r.type)).toEqual([
+				"data",
+				"data",
+				"data",
+				blocked ? "data" : "drops",
+				"data",
+				"eof",
+			]);
+			expect(
+				records.map((r) => r.streamOffset),
+				"exactly one advance on retry",
+			).toEqual([0n, 16352n, 32704n, 49056n, 65408n, 65410n]);
+			for (let i = 0; i < (blocked ? 4 : 3); i++)
+				expect(records[i]!.payload).toEqual(
+					bytes.slice(i * 16352, (i + 1) * 16352),
+				);
+			if (!blocked) expect(records[3]?.count).toBe(1);
+			expect(records[4]?.payload).toEqual(Uint8Array.of(7, 9));
+			expect(handle.stats()).toMatchObject({
+				records: blocked ? 5 : 4,
+				droppedRecords: blocked ? 0 : 1,
+				droppedBytes: blocked ? 0 : 16352,
+				bytesIn: 65410,
+			});
+		} finally {
+			await handle.close();
+		}
+	});
+}
+
+for (const end of ["close", "reset", "session", "release fault"]) {
+	it(`awaited close joins a blocked producer even after ${end}`, async () => {
+		const stream = new MockWasmStream();
+		const h = openWasmReadSink(stream, {
+			ringBytes: 65536,
+			backpressureTimeoutMs: 3000,
+		});
+		const state = () => Atomics.load(new Int32Array(h.buffer), 68 / 4);
+		const closes: Promise<void>[] = [];
+		let released = 0,
+			stops = 0,
+			blocked = false,
+			wakes = 0;
+		const original = Atomics.waitAsync;
+		const notify = Atomics.notify;
+		let unblock!: () => void;
+		const gate = new Promise<"ok">((resolve) => {
+			unblock = () => resolve("ok");
+		});
+		try {
+			stream.deliver(Uint8Array.of(9));
+			await waitFor(
+				() => stream.resumed,
+				(n) => n > 0,
+			);
+			expect(readerFor(h).next(0)?.payload).toEqual(Uint8Array.of(9));
+			stream.stop = () => {
+				stops++;
+				closes.push(h.close());
+			};
+			Atomics.waitAsync = ((
+				words: Int32Array,
+				index: number,
+				value: number,
+				ms: number,
+			) => {
+				if (words.buffer !== h.buffer) return original(words, index, value, ms);
+				blocked = true;
+				return { async: true, value: gate };
+			}) as typeof Atomics.waitAsync;
+			Atomics.notify = ((words: Int32Array, index: number, count?: number) => {
+				if (words.buffer === h.buffer && index === 32) wakes++;
+				return notify(words, index, count);
+			}) as typeof Atomics.notify;
+			stream.dataCb!(new Uint8Array(65408), false, {
+				release() {
+					released++;
+					closes.push(h.close());
+					if (end === "release fault") throw new Error("release failed");
+				},
+			});
+			await waitFor(() => blocked, Boolean);
+			expect(h.stats().records).toBe(4);
+			if (end === "reset") stream.resetCb!(42);
+			if (end === "session") stream.sessionEndedCb!();
+			let settled = 0;
+			closes.push(h.close(), h.close());
+			for (const promise of closes)
+				void promise.then(
+					() => {
+						settled++;
+					},
+					() => {
+						settled++;
+					},
+				);
+			await Promise.resolve();
+			await Promise.resolve();
+			expect(settled, "close must await active release").toBe(0);
+			expect(state(), "terminal committed before producer exit").toBe(1);
+			expect(wakes, "wake blocked HEAD on terminal").toBe(1);
+			expect(released).toBe(0);
+			unblock();
+			await withTimeout(Promise.all(closes), 1000, "concurrent close");
+			expect(released, "close joined release attempt").toBe(1);
+			expect(stops).toBe(end === "reset" || end === "session" ? 0 : 1);
+			expect(closes.length).toBe(3 + stops);
+			await withTimeout(Promise.all(closes), 1000, "reentrant closes");
+			expect(state(), "producer cleanup reported").toBe(2);
+			expect(h.stats().state).toBe(
+				end === "reset" ? "reset" : end === "session" ? "error" : "closed",
+			);
+			const records = await drainUntilEnded(readerFor(h));
+			expect(records.at(-1)).toMatchObject({
+				streamOffset: 49057n,
+				type: end === "reset" ? "reset" : "error",
+				code:
+					end === "reset"
+						? 42
+						: end === "session"
+							? "E_SESSION_CLOSED"
+							: "E_SINK_CLOSED",
+			});
+		} finally {
+			Atomics.waitAsync = original;
+			Atomics.notify = notify;
+			unblock();
+			await withTimeout(h.close(), 1000, "cleanup");
+		}
+	});
+}
+it("terminal publication failure rejects every close and stops the wire", async () => {
+	const stream = new MockWasmStream();
+	const h = openWasmReadSink(stream, { ringBytes: 65536 });
+	const publish = RingWriter.prototype.pushTerminal;
+	try {
+		RingWriter.prototype.pushTerminal = () => {
+			throw new Error("writer failure");
+		};
+		for (let i = 0; i < 2; i++)
+			await expect(
+				withTimeout(h.close(), 1000, "faulted close"),
+			).rejects.toThrow("E_SINK_INTERNAL: terminal publication failed");
+		expect(stream.stopped).toBe(0);
+	} finally {
+		RingWriter.prototype.pushTerminal = publish;
+	}
 });

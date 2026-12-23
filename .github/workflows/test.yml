@@ -6,6 +6,15 @@ on:
     tags: ["**"]
   pull_request:
   workflow_dispatch:
+    inputs:
+      qualification:
+        description: Run teardown, interpreter and candidate evidence checks
+        type: boolean
+        default: false
+      socket_study:
+        description: Compare socket fixtures with historical revisions
+        type: boolean
+        default: false
 
 permissions: {}
 
@@ -14,6 +23,252 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  parked-sends:
+    if: github.event_name == 'workflow_dispatch' && inputs.qualification
+    permissions:
+      contents: read
+    runs-on: macos-latest
+    timeout-minutes: ${{ github.event_name == 'pull_request' && 10 || 45 }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@4cda84d5c5c54efe2404f9d843567869ab1699d4
+        with:
+          toolchain: 1.100.1
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6
+        with:
+          bun-version: "1.5.0"
+      - run: bun install --frozen-lockfile
+      - run: bun run build:native
+      - run: python3 tools/bench/qualification/parked.py
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always()
+        with:
+          name: parked-sends
+          path: .release-evidence/parked/
+          if-no-files-found: error
+
+  candidate-measurement:
+    if: github.event_name == 'workflow_dispatch' && inputs.qualification
+    permissions:
+      contents: read
+    runs-on: ubuntu-24.04
+    timeout-minutes: ${{ github.event_name == 'pull_request' && 10 || 45 }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@4cda84d5c5c54efe2404f9d843567869ab1699d4
+        with:
+          toolchain: 1.100.1
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6
+        with:
+          bun-version: "1.5.0"
+      - run: bun install --frozen-lockfile
+      - run: bun run build:native
+      - run: bun tools/bench/qualification/pair.ts
+        env:
+          WEBTRANSPORT_SUPPRESS_INSECURE_SKIP_VERIFY_WARN: "1"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: paired-capture
+          path: .release-evidence/paired/
+          if-no-files-found: error
+      - name: Exercise all application error codes
+        run: |
+          set -euo pipefail
+          cargo test --locked --manifest-path crates/wasm/Cargo.toml --lib -- --ignored --exact wt_error::tests::exhaustive_property_holds | tee "$RUNNER_TEMP/exhaustive.log"
+          grep -F 'test result: ok. 1 passed; 0 failed; 0 ignored' "$RUNNER_TEMP/exhaustive.log"
+        shell: bash
+      - name: Lint the complete vendored server example and library
+        working-directory: vendor/wtransport-fork
+        run: cargo clippy --locked -p wtransport --features dangerous-configuration,self-signed,quinn --all-targets -- -D warnings
+
+  lifecycle-controls:
+    if: github.event_name == 'workflow_dispatch' && inputs.qualification
+    permissions:
+      contents: read
+    runs-on: ubuntu-24.04
+    timeout-minutes: ${{ github.event_name == 'pull_request' && 10 || 45 }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+      - uses: dtolnay/rust-toolchain@4cda84d5c5c54efe2404f9d843567869ab1699d4
+        with:
+          toolchain: 1.100.1
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: "24.17.0"
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6
+        with:
+          bun-version: "1.5.0"
+      - run: bun install --frozen-lockfile
+      - run: cargo test --locked -p native --lib failed_close_
+      - run: bun run build:native
+      - run: bun test packages/webtransport/test/native/internals/handle-promise-worker-teardown.test.ts
+      - name: Run isolated lifecycle controls in a disposable source copy
+        run: |
+          set -euo pipefail
+          mkdir "$RUNNER_TEMP/lifecycle-src"
+          git archive HEAD | tar -x -C "$RUNNER_TEMP/lifecycle-src"
+          cd "$RUNNER_TEMP/lifecycle-src"
+          bun install --frozen-lockfile
+          python3 scripts/lifecycle-controls/instrument.py --apply
+          bun run build:native
+          python3 scripts/lifecycle-controls/verify.py
+
+  teardown-qualification:
+    if: github.event_name == 'workflow_dispatch' && inputs.qualification
+    permissions:
+      contents: read
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: ${{ github.event_name == 'pull_request' && 10 || 60 }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, macos-latest, windows-latest]
+        lane: [node22, node24, tsfn]
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+      - uses: dtolnay/rust-toolchain@4cda84d5c5c54efe2404f9d843567869ab1699d4
+        with:
+          toolchain: 1.100.1
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6
+        with:
+          bun-version: "1.5.0"
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        if: matrix.lane == 'node22'
+        with:
+          node-version: "22.23.1"
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        if: matrix.lane != 'node22'
+        with:
+          node-version: "24.17.0"
+      - uses: denoland/setup-deno@e95548e56dfa95d4e1a28d6f422fafe75c4c26fb
+        with:
+          deno-version: "2.9.3"
+      - run: bun install --frozen-lockfile
+      - name: Instrument only the disposable TSFN diagnostic checkout
+        if: matrix.lane == 'tsfn'
+        run: node scripts/teardown-survey/instrument.mjs
+      - run: bun run build:native
+      - run: bun run --cwd packages/webtransport build
+      - name: Check Bun and Deno wtSettle creation and finalization
+        if: matrix.lane == 'tsfn'
+        run: node scripts/teardown-survey/count.mjs
+      - name: Exercise all session and handle teardown assertions
+        if: matrix.lane != 'tsfn'
+        run: node scripts/teardown-survey/suites.mjs
+      - name: Survey Node worker termination and both exit controls
+        if: matrix.lane != 'tsfn' && runner.os != 'macOS'
+        run: node scripts/teardown-survey/survey.mjs
+
+
+  miri-qualification:
+    if: github.event_name == 'workflow_dispatch' && inputs.qualification
+    permissions:
+      contents: read
+    env:
+      RUSTUP_TOOLCHAIN: nightly-2026-12-20
+    runs-on: ubuntu-24.04
+    timeout-minutes: ${{ github.event_name == 'pull_request' && 10 || 175 }}
+    strategy:
+      fail-fast: false
+      matrix:
+        lane: [focused, deadlines-0, deadlines-1, deadlines-2]
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@4cda84d5c5c54efe2404f9d843567869ab1699d4
+        with:
+          toolchain: 1.100.1
+      - run: rustup toolchain install nightly-2026-12-20 --profile minimal --component miri,rust-src --no-self-update
+      - run: cargo miri setup
+        timeout-minutes: 15
+      - run: python3 scripts/miri-qualification.py "${{ matrix.lane }}"
+        timeout-minutes: 150
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always()
+        with:
+          name: miri-${{ matrix.lane }}
+          path: .release-evidence/miri/
+          if-no-files-found: error
+
+  socket-study:
+    if: github.event_name == 'workflow_dispatch' && inputs.socket_study
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { os: macos-latest, scenario: bind }
+          - { os: macos-latest, scenario: connect }
+          - { os: windows-latest, scenario: windows }
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@4cda84d5c5c54efe2404f9d843567869ab1699d4
+        with:
+          toolchain: 1.100.1
+      - name: Compare original and fixed fixtures
+        shell: bash
+        run: python3 -B scripts/socket-study.py "${{ matrix.scenario }}"
+
+  repeat-lifecycle:
+    name: Repeat lifecycle regressions (${{ matrix.os }})
+    if: github.event_name == 'workflow_dispatch'
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, macos-latest, windows-latest]
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+      - uses: dtolnay/rust-toolchain@4cda84d5c5c54efe2404f9d843567869ab1699d4
+        with:
+          toolchain: 1.100.1
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6
+        with:
+          bun-version: "1.5.0"
+      - name: Require 30 consecutive native passes with concurrent tests
+        run: |
+          set -euo pipefail
+          for round in {1..30}; do
+            echo "Native round $round"
+            cargo test --locked -p webtransport-core --lib -- --exact --test-threads=6 \
+              spawn_tracked::tests::a_panicking_connection_ends_alone_at_every_stage \
+              client::open_reply_tests::refused_opens_keep_their_messages \
+              client::open_reply_tests::reported_close_rejects_even_with_a_live_unserviced_queue \
+              client_stream::client_stream_tests::an_unfinished_send_stream_dropped_is_counted_as_abandoned \
+              udp_send_batch::tests::the_runtime_wrapper_records_its_socket_and_sees_it_closed \
+              udp_send_batch::tests::a_batched_socket_reads_released_only_once_every_descriptor_is_closed \
+              | tee "$RUNNER_TEMP/lifecycle.log"
+            grep -F 'test result: ok. 6 passed; 0 failed; 0 ignored' "$RUNNER_TEMP/lifecycle.log"
+          done
+      - name: Repeat both reset modes and TLS validation three times
+        env:
+          WEBTRANSPORT_SUPPRESS_INSECURE_SKIP_VERIFY_WARN: "1"
+        run: |
+          set -euo pipefail
+          bun install --frozen-lockfile
+          bun run build:native
+          for round in {1..3}; do
+            echo "Bun round $round"
+            bun test packages/webtransport/test/native/recv/stream-chunk-batch-reset.test.ts packages/webtransport/test/native/client/client-tls-option-types.test.ts
+          done
+
   g6-dispatch:
     name: G6 Linux reuseport dispatch
     if: github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository
@@ -28,8 +283,7 @@ jobs:
           persist-credentials: false
       - name: Install Linux filter toolchain
         run: |
-          sudo apt-get update -qq
-          sudo apt-get install -y --no-install-recommends clang libbpf-dev
+          bash scripts/install-wasm-ubuntu.sh g6
       - name: Verify G6 placement on loopback sockets
         shell: bash
         run: |
@@ -47,7 +301,7 @@ jobs:
   parity:
     name: Parity (W3C facade)
     runs-on: ubuntu-24.04
-    timeout-minutes: ${{ github.event_name == 'pull_request' && 10 || 15 }}
+    timeout-minutes: 10
     permissions:
       contents: read
     env:
@@ -59,7 +313,7 @@ jobs:
           fetch-depth: 0
       - uses: dtolnay/rust-toolchain@4cda84d5c5c54efe2404f9d843567869ab1699d4 # stable action resolved 2026-07-21
         with:
-          toolchain: 1.95.0
+          toolchain: 1.100.1
       - name: Cache cargo downloads and build output
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
@@ -73,16 +327,16 @@ jobs:
             cargo-native-${{ runner.os }}-
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
         with:
-          bun-version: "1.4.5"
+          bun-version: "1.5.0"
       - name: Install deps
         run: bun install --frozen-lockfile
       - name: Build native addon
         run: bun run build:native
       - name: Parity tests
         run: bun run test:parity
-  soak:
+  soak-build:
     runs-on: ubuntu-24.04
-    timeout-minutes: ${{ github.event_name == 'pull_request' && 10 || 18 }}
+    timeout-minutes: 10
     permissions:
       contents: read
     env:
@@ -94,7 +348,7 @@ jobs:
           fetch-depth: 0
       - uses: dtolnay/rust-toolchain@4cda84d5c5c54efe2404f9d843567869ab1699d4 # stable action resolved 2026-07-21
         with:
-          toolchain: 1.95.0
+          toolchain: 1.100.1
       - name: Cache cargo downloads and build output
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
@@ -108,9 +362,47 @@ jobs:
             cargo-native-${{ runner.os }}-
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
         with:
-          bun-version: "1.4.5"
+          bun-version: "1.5.0"
       - run: bun install --frozen-lockfile
       - run: bun run build:native
+      - run: |
+          cargo build --locked -p reference --bin load-client --release
+          sha256sum target/release/load-client crates/native/webtransport-native.linux-x64-gnu.node > SOAK-SHA256SUMS
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: soak-build-${{ github.sha }}
+          if-no-files-found: error
+          path: |
+            target/release/load-client
+            crates/native/webtransport-native.linux-x64-gnu.node
+            SOAK-SHA256SUMS
+  soak:
+    needs: soak-build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    env:
+      WEBTRANSPORT_SUPPRESS_INSECURE_SKIP_VERIFY_WARN: "1"
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          fetch-depth: 0
+      - uses: dtolnay/rust-toolchain@4cda84d5c5c54efe2404f9d843567869ab1699d4
+        with:
+          toolchain: 1.100.1
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6
+        with:
+          bun-version: "1.5.0"
+      - run: bun install --frozen-lockfile
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          name: soak-build-${{ github.sha }}
+      - run: |
+          sha256sum --check SOAK-SHA256SUMS
+          rm SOAK-SHA256SUMS
+          chmod +x target/release/load-client
+          echo "SOAK_CLIENT_SHA256=$(sha256sum target/release/load-client | cut -d' ' -f1)" >> "$GITHUB_ENV"
       # The "2 min" is the main-load duration; the campaign's overload/idle/
       # reconnect/rotation phases and their recovery windows run around it,
       # for ~7 minutes wall (measured in container and on CI — the run that
@@ -127,15 +419,29 @@ jobs:
         # starts at 60 s and all five phases + recovery windows execute cleanly.
         run: |
           if [ "${{ github.event_name }}" = "workflow_dispatch" ] || { [ "${{ github.event_name }}" = "push" ] && { [ "${{ github.ref }}" = "refs/heads/development" ] || [ "${{ github.ref }}" = "refs/heads/main" ]; }; }; then
-            SOAK_DURATION=120 SOAK_SESSIONS=150 SOAK_DATAGRAMS_PER_SEC=150 SOAK_STREAMS_PER_SEC=2 bun tools/load/soak-addon.ts
+            SOAK_DURATION=120 SOAK_SESSIONS=150 SOAK_DATAGRAMS_PER_SEC=150 SOAK_STREAMS_PER_SEC=2 timeout --signal=TERM --kill-after=5s 515s bun tools/load/soak-addon.ts
           else
-            SOAK_DURATION=45 SOAK_PHASE_SLOT_MS=20000 SOAK_SESSIONS=150 SOAK_DATAGRAMS_PER_SEC=150 SOAK_STREAMS_PER_SEC=2 bun tools/load/soak-addon.ts
+            SOAK_DURATION=45 SOAK_PHASE_SLOT_MS=20000 SOAK_SESSIONS=150 SOAK_DATAGRAMS_PER_SEC=150 SOAK_STREAMS_PER_SEC=2 timeout --signal=TERM --kill-after=5s 515s bun tools/load/soak-addon.ts
           fi
-        timeout-minutes: 12
+        timeout-minutes: 9
+      - name: Require a complete short soak timeline on success
+        shell: bash
+        run: |
+          test -s tools/load/soak-artifacts-seg-01.json || { echo "Missing or empty tools/load/soak-artifacts-seg-01.json" >&2; exit 1; }
+          test -s tools/load/soak-artifacts-seg-01.samples.jsonl || { echo "Missing or empty tools/load/soak-artifacts-seg-01.samples.jsonl" >&2; exit 1; }
+      - name: Save soak samples and final or interrupted segment
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: soak-timeline-${{ github.run_attempt }}
+          if-no-files-found: error
+          path: |
+            tools/load/soak-artifacts-seg-01.json
+            tools/load/soak-artifacts-seg-01.samples.jsonl
   wasm:
     name: WASM backend + Chromium interop
     runs-on: ubuntu-24.04
-    timeout-minutes: ${{ github.event_name == 'pull_request' && 10 || 35 }}
+    timeout-minutes: 10
     permissions:
       contents: read
     env:
@@ -151,7 +457,7 @@ jobs:
           fetch-depth: 0
       - uses: dtolnay/rust-toolchain@4cda84d5c5c54efe2404f9d843567869ab1699d4 # stable action resolved 2026-07-21
         with:
-          toolchain: 1.95.0
+          toolchain: 1.100.1
           targets: wasm32-unknown-unknown
       - name: Cache cargo downloads, installed tools and build output
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
@@ -170,14 +476,18 @@ jobs:
             cargo-wasm-${{ runner.os }}-
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
         with:
-          bun-version: "1.4.5"
+          bun-version: "1.5.0"
       - name: Install wasm C toolchain
-        run: sudo apt-get update && sudo apt-get install -y clang lld llvm
-      - name: Install wasm-bindgen-cli (pinned to crate version)
         run: |
-          if ! wasm-bindgen --version 2>/dev/null | grep -q '0\.2\.121'; then
+          bash scripts/install-wasm-ubuntu.test.sh
+          bash scripts/install-wasm-ubuntu.sh
+      - name: Install wasm-bindgen-cli (pinned to crate version)
+        shell: bash
+        run: |
+          if ! wasm-bindgen --version 2>/dev/null | tr -d '\r' | grep -Eq '(^| )0\.2\.121$'; then
             cargo install wasm-bindgen-cli --version 0.2.121 --locked
           fi
+          wasm-bindgen --version | tr -d '\r' | grep -Eq '(^| )0\.2\.121$'
       - name: Install deps
         run: bun install --frozen-lockfile
       - name: Build native (for wasm-native-interop)
@@ -210,26 +520,35 @@ jobs:
           path: ${{ runner.temp }}/release-evidence/
           if-no-files-found: error
           retention-days: 90
-      - name: Hole test — delete pkg and expect wasm suite red
-        run: |
-          rm -rf crates/wasm/pkg
-          if bun run test:wasm:hole; then
-            echo "expected wasm suite to fail without pkg" >&2
-            exit 1
-          fi
-          echo "hole test OK (suite failed without pkg)"
+      - name: Verify missing pkg and wasm-dist failures
+        shell: bash
         env:
-          WEBTRANSPORT_REQUIRE_WASM: "1"
-      - name: Hole test — delete wasm-dist and expect dist behavioral red
+          NO_COLOR: "1"
         run: |
-          rm -rf packages/webtransport/wasm-dist
-          if bun run test:wasm:dist-hole; then
-            echo "expected dist behavioral suite to fail without wasm-dist" >&2
-            exit 1
-          fi
-          echo "dist hole test OK"
-        env:
-          WEBTRANSPORT_REQUIRE_WASM_DIST: "1"
+          set -euo pipefail
+          check_hole() {
+            local script=$1 directory=$2 message=$3 result status=0
+            result=$(mktemp)
+            # The same suite must execute both cases with the artifact present.
+            bun run "$script" 2>&1 | tee "$result"
+            grep -Fxq ' 2 pass' "$result"
+            grep -Fxq ' 0 fail' "$result"
+
+            rm -rf -- "$directory"
+            bun run "$script" >"$result" 2>&1 || status=$?
+            cat "$result"
+            if [[ $status != 1 ]] || ! grep -Fxq "error: $message" "$result" ||
+               ! grep -Fxq ' 0 pass' "$result" || ! grep -Fxq ' 1 fail' "$result" ||
+               ! grep -Fxq ' 1 error' "$result"; then
+              echo "Expected only the missing-artifact error for $script, got exit $status" >&2
+              exit 1
+            fi
+            rm "$result"
+          }
+          check_hole test:wasm:hole crates/wasm/pkg \
+            "WEBTRANSPORT_REQUIRE_WASM=1 but wasm pkg is missing at $PWD/crates/wasm/pkg/webtransport_wasm.js. Run \`bun run build:wasm\` before the wasm suite."
+          check_hole test:wasm:dist-hole packages/webtransport/wasm-dist \
+            "WEBTRANSPORT_REQUIRE_WASM_DIST=1 but wasm-dist is missing at $PWD/packages/webtransport/wasm-dist/node/webtransport_wasm.js. Run \`bun run build:wasm:dist\` before the dist behavioral suite."
       - name: Rebuild wasm after hole test
         run: bun run build:wasm && bun run build:wasm:dist
       - name: Upload the wasm package for the WebKit job
@@ -265,20 +584,27 @@ jobs:
         # chromium-wasm-interop claim stays bound to the Chromium run above.
         run: |
           cd tools/interop
-          bun run playwright install --with-deps firefox
+          bash ../../scripts/verify-firefox-ubuntu.test.sh
+          bash ../../scripts/verify-firefox-ubuntu.sh
+          bun run playwright install-deps --dry-run firefox
+          bun run playwright install firefox
           WASM_INTEROP_BROWSER=firefox bun run playwright test -c playwright.wasm.config.ts
         timeout-minutes: 8
       - name: Build adversarial protocol test fixture
         run: cargo build -p adversary
       # Reuse the native addon and both WASM builds from this checkout. Keep
       # release command records above on the pinned primary Bun version.
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4 resolved 2026-07-22
+        with:
+          node-version: "24.17.0"
       - name: Set up the minimum supported Bun
         uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
         with:
-          bun-version: "1.3.14"
+          bun-version: "1.5.0"
       - name: Full package suite on the minimum supported Bun
         timeout-minutes: 10
         env:
+          WEBTRANSPORT_FIXTURE_LIFECYCLE: "1"
           WEBTRANSPORT_REQUIRE_WASM: "1"
           WEBTRANSPORT_REQUIRE_WASM_DIST: "1"
         run: |
@@ -291,7 +617,7 @@ jobs:
     name: WASM backend + WebKit interop (macOS)
     needs: [wasm]
     runs-on: macos-latest
-    timeout-minutes: ${{ github.event_name == 'pull_request' && 10 || 15 }}
+    timeout-minutes: 10
     permissions:
       contents: read
     env:
@@ -302,7 +628,7 @@ jobs:
           persist-credentials: false
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
         with:
-          bun-version: "1.4.5"
+          bun-version: "1.5.0"
       - name: Install deps
         run: bun install --frozen-lockfile
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
@@ -339,7 +665,7 @@ jobs:
           persist-credentials: false
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
         with:
-          bun-version: "1.4.5"
+          bun-version: "1.5.0"
       - name: Install deps
         run: bun install --frozen-lockfile
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
@@ -367,7 +693,7 @@ jobs:
     # its whole unit suite on a 32-bit target (debug profile: overflow checks on).
     name: WASM crate tests (32-bit i686)
     runs-on: ubuntu-24.04
-    timeout-minutes: ${{ github.event_name == 'pull_request' && 10 || 20 }}
+    timeout-minutes: 10
     permissions:
       contents: read
     steps:
@@ -376,15 +702,298 @@ jobs:
           persist-credentials: false
       - uses: dtolnay/rust-toolchain@4cda84d5c5c54efe2404f9d843567869ab1699d4 # stable action resolved 2026-07-21
         with:
-          toolchain: 1.95.0
+          toolchain: 1.100.1
           targets: i686-unknown-linux-gnu
       - name: Install 32-bit C toolchain
         # gcc-multilib comes from Ubuntu. Keep unrelated third-party feeds
         # on the runner out of this install while retaining signature checks.
+        # The runner pins APT to mirror+file:/etc/apt/apt-mirrors.txt, which
+        # rotates Azure-hosted mirrors; a sed on stanza URIs never sees those
+        # hosts, so the update still went out over Azure HTTP. Parse the
+        # Deb822 config, allow-list exact known Ubuntu URIs (no arbitrary
+        # mirror expansion), split mixed-suite stanzas per suite (security
+        # suites to the security archive, everything else to the HTTPS
+        # archive) and hand apt only a temporary copy; the system config is
+        # never edited. The parser must pass its self-test controls before
+        # apt runs at all.
         run: |
-          ubuntu=(-o Dir::Etc::sourcelist=/etc/apt/sources.list.d/ubuntu.sources -o Dir::Etc::sourceparts=-)
-          sudo apt-get "${ubuntu[@]}" update
-          sudo apt-get "${ubuntu[@]}" install -y gcc-multilib
+          set -euo pipefail
+          sources="$RUNNER_TEMP/ubuntu.sources"
+          parser="$RUNNER_TEMP/ubuntu-sources-allowlist.py"
+          cat > "$parser" <<'PY'
+          import re
+          import sys
+
+          ALLOWED_URIS = {
+              "mirror+file:/etc/apt/apt-mirrors.txt",
+              "http://archive.ubuntu.com/ubuntu",
+              "https://archive.ubuntu.com/ubuntu",
+              "http://security.ubuntu.com/ubuntu",
+              "https://security.ubuntu.com/ubuntu",
+              "http://azure.archive.ubuntu.com/ubuntu",
+              "https://azure.archive.ubuntu.com/ubuntu",
+          }
+          ARCHIVE_URI = "https://archive.ubuntu.com/ubuntu"
+          SECURITY_URI = "https://security.ubuntu.com/ubuntu"
+          REQUIRED_FIELDS = ("Types", "URIs", "Suites", "Components")
+          FIELD = re.compile(r"^([A-Za-z][A-Za-z0-9-]*):([ \t].*)?$")
+
+
+          class SourcesError(Exception):
+              pass
+
+
+          def parse(text):
+              stanzas = []
+              current = []
+              for line in text.splitlines():
+                  if not line.strip():
+                      if current:
+                          stanzas.append(current)
+                          current = []
+                      continue
+                  if line[:1] in (" ", "\t"):
+                      if not current:
+                          raise SourcesError("continuation line outside a stanza")
+                      current.append(line)
+                      continue
+                  if line.startswith("#"):
+                      current.append(line)
+                      continue
+                  if not FIELD.match(line):
+                      raise SourcesError("malformed line: %r" % line)
+                  current.append(line)
+              if current:
+                  stanzas.append(current)
+              if not stanzas:
+                  raise SourcesError("no stanzas found")
+              return stanzas
+
+
+          def split_fields(lines):
+              entries = []
+              names = []
+              for line in lines:
+                  if line.startswith("#"):
+                      entries.append(("comment", None, [line]))
+                      continue
+                  if line[:1] in (" ", "\t"):
+                      if not entries or entries[-1][0] != "field":
+                          raise SourcesError("continuation line without a field")
+                      entries[-1][2].append(line)
+                      continue
+                  match = FIELD.match(line)
+                  if not match:
+                      raise SourcesError("malformed line: %r" % line)
+                  entries.append(("field", match.group(1), [line]))
+                  names.append(match.group(1))
+              folded = [name.lower() for name in names]
+              for name in folded:
+                  if folded.count(name) > 1:
+                      raise SourcesError("duplicate field %s" % name)
+              for required in REQUIRED_FIELDS:
+                  if required.lower() not in folded:
+                      raise SourcesError("missing field %s" % required)
+              return entries
+
+
+          def field_value(entries, name):
+              for kind, key, lines in entries:
+                  if kind == "field" and key.lower() == name.lower():
+                      value = lines[0].split(":", 1)[1].strip()
+                      for extra in lines[1:]:
+                          value = (value + " " + extra.strip()).strip()
+                      return value
+              return None
+
+
+          def rewrite(text):
+              stanzas = []
+              log = []
+              for lines in parse(text):
+                  if all(line.startswith("#") for line in lines):
+                      stanzas.append("\n".join(lines))
+                      continue
+                  entries = split_fields(lines)
+                  types = (field_value(entries, "Types") or "").split()
+                  uris = (field_value(entries, "URIs") or "").split()
+                  suites = (field_value(entries, "Suites") or "").split()
+                  components = (field_value(entries, "Components") or "").split()
+                  if not types:
+                      raise SourcesError("empty Types")
+                  if not uris:
+                      raise SourcesError("empty URIs")
+                  if not suites:
+                      raise SourcesError("empty Suites")
+                  if not components:
+                      raise SourcesError("empty Components")
+                  for uri in uris:
+                      if uri not in ALLOWED_URIS:
+                          raise SourcesError("unknown URI %s" % uri)
+                  groups = {}
+                  order = []
+                  for suite in suites:
+                      if suite == "security" or suite.endswith("-security"):
+                          target = SECURITY_URI
+                      else:
+                          target = ARCHIVE_URI
+                      if target not in groups:
+                          groups[target] = []
+                          order.append(target)
+                      groups[target].append(suite)
+                  for target in order:
+                      out = [
+                          line
+                          for kind, _, lines2 in entries
+                          if kind == "comment"
+                          for line in lines2
+                      ]
+                      for kind, key, lines2 in entries:
+                          if kind != "field":
+                              continue
+                          if key.lower() == "uris":
+                              out.append("URIs: %s" % target)
+                          elif key.lower() == "suites":
+                              out.append("Suites: %s" % " ".join(groups[target]))
+                          else:
+                              out.extend(lines2)
+                      stanzas.append("\n".join(out))
+                      for suite in groups[target]:
+                          log.append("%s -> %s" % (suite, target))
+              return "\n\n".join(stanzas) + "\n", log
+
+
+          def self_test():
+              direct = (
+                  "Types: deb\n"
+                  "URIs: https://archive.ubuntu.com/ubuntu\n"
+                  "Suites: noble noble-updates\n"
+                  "Components: main\n"
+                  "Signed-By: builtin-trusted\n"
+              )
+              text, log = rewrite(direct)
+              assert text.count("URIs: https://archive.ubuntu.com/ubuntu") == 1, text
+              assert "Suites: noble noble-updates" in text, text
+              assert text.count("Signed-By: builtin-trusted") == 1, text
+              assert log == [
+                  "noble -> https://archive.ubuntu.com/ubuntu",
+                  "noble-updates -> https://archive.ubuntu.com/ubuntu",
+              ], log
+              mirror = (
+                  "# See: https://aka.ms/AbandonedUbuntuApt\n"
+                  "Types: deb\n"
+                  "# http://archive.ubuntu.com/ubuntu\n"
+                  "URIs: mirror+file:/etc/apt/apt-mirrors.txt\n"
+                  "Suites: noble-updates noble-backports\n"
+                  "Components: main restricted universe multiverse\n"
+                  "Architectures: amd64\n"
+                  "Signed-By:\n"
+                  " /etc/apt/trusted.gpg.d/cdrom.gpg\n"
+              )
+              text, log = rewrite(mirror)
+              assert text.count("URIs: https://archive.ubuntu.com/ubuntu") == 1, text
+              assert "URIs: mirror+file:/etc/apt/apt-mirrors.txt" not in text, text
+              assert text.count("# See: https://aka.ms/AbandonedUbuntuApt") == 1, text
+              assert text.count(" /etc/apt/trusted.gpg.d/cdrom.gpg") == 1, text
+              assert text.count("Architectures: amd64") == 1, text
+              assert "Components: main restricted universe multiverse" in text, text
+              mixed = (
+                  "Types: deb\n"
+                  "URIs: mirror+file:/etc/apt/apt-mirrors.txt\n"
+                  "Suites: noble noble-security\n"
+                  "Components: main\n"
+                  "Signed-By: builtin-trusted\n"
+              )
+              text, log = rewrite(mixed)
+              assert "Suites: noble\n" in text and "Suites: noble-security" in text, text
+              assert text.count("URIs: https://archive.ubuntu.com/ubuntu") == 1, text
+              assert text.count("URIs: https://security.ubuntu.com/ubuntu") == 1, text
+              assert text.count("Signed-By: builtin-trusted") == 2, text
+              assert log == [
+                  "noble -> https://archive.ubuntu.com/ubuntu",
+                  "noble-security -> https://security.ubuntu.com/ubuntu",
+              ], log
+              comments_only = (
+                  "# Managed by the image; stanza follows.\n"
+                  "# Keep this paragraph intact.\n\n"
+                  "Types: deb\n"
+                  "URIs: http://archive.ubuntu.com/ubuntu\n"
+                  "Suites: noble\n"
+                  "Components: main\n"
+              )
+              text, log = rewrite(comments_only)
+              assert text.count("# Managed by the image; stanza follows.") == 1, text
+              assert text.count("# Keep this paragraph intact.") == 1, text
+              assert text.count("URIs: https://archive.ubuntu.com/ubuntu") == 1, text
+              lower = (
+                  "types: deb\n"
+                  "uris: mirror+file:/etc/apt/apt-mirrors.txt\n"
+                  "suites: noble\n"
+                  "components: main universe\n"
+              )
+              text, log = rewrite(lower)
+              assert text.count("URIs: https://archive.ubuntu.com/ubuntu") == 1, text
+              assert "uris:" not in text, text
+              assert log == ["noble -> https://archive.ubuntu.com/ubuntu"], log
+              negatives = [
+                  ("missing Components", "Types: deb\nURIs: https://archive.ubuntu.com/ubuntu\nSuites: noble\n"),
+                  ("duplicate URIs", "Types: deb\nURIs: https://archive.ubuntu.com/ubuntu\nURIs: mirror+file:/etc/apt/apt-mirrors.txt\nSuites: noble\nComponents: main\n"),
+                  ("malformed line", "Types: deb\nnot-a-field-line\nURIs: https://archive.ubuntu.com/ubuntu\nSuites: noble\nComponents: main\n"),
+                  ("substring suffix URI", "Types: deb\nURIs: https://archive.ubuntu.com/ubuntu.evil/ubuntu\nSuites: noble\nComponents: main\n"),
+                  ("substring prefix URI", "Types: deb\nURIs: https://evil-archive.ubuntu.com/ubuntu\nSuites: noble\nComponents: main\n"),
+                  ("unknown mirror file", "Types: deb\nURIs: mirror+file:/etc/apt/other-mirrors.txt\nSuites: noble\nComponents: main\n"),
+                  ("continuation outside stanza", " /etc/apt/trusted.gpg.d/cdrom.gpg\n"),
+                  ("empty Suites value", "Types: deb\nURIs: https://archive.ubuntu.com/ubuntu\nSuites:\nComponents: main\n"),
+                  ("mixed-case duplicate uris", "Types: deb\nURIs: https://archive.ubuntu.com/ubuntu\nuris: https://apt.evil.example/ubuntu\nSuites: noble\nComponents: main\n"),
+                  ("mixed-case duplicate Types", "Types: deb\ntypes: deb\nURIs: https://archive.ubuntu.com/ubuntu\nSuites: noble\nComponents: main\n"),
+                  ("missing Types", "URIs: https://archive.ubuntu.com/ubuntu\nSuites: noble\nComponents: main\n"),
+                  ("empty Types value", "Types:\nURIs: https://archive.ubuntu.com/ubuntu\nSuites: noble\nComponents: main\n"),
+                  ("empty Components value", "Types: deb\nURIs: https://archive.ubuntu.com/ubuntu\nSuites: noble\nComponents:\n"),
+              ]
+              for label, bad in negatives:
+                  try:
+                      rewrite(bad)
+                  except SourcesError:
+                      continue
+                  raise AssertionError("negative control %s was accepted" % label)
+              print(
+                  "ubuntu-sources parser self-test ok: 5 positive, %d negative controls"
+                  % len(negatives)
+              )
+
+
+          def main(argv):
+              usage = "usage: ubuntu-sources-allowlist.py self-test | rewrite SRC DST"
+              if len(argv) == 2 and argv[1] == "self-test":
+                  self_test()
+                  return 0
+              if len(argv) == 4 and argv[1] == "rewrite":
+                  with open(argv[2], "r", encoding="utf-8") as handle:
+                      text = handle.read()
+                  out, log = rewrite(text)
+                  with open(argv[3], "w", encoding="utf-8") as handle:
+                      handle.write(out)
+                  for line in log:
+                      print("ubuntu-sources: %s" % line)
+                  chosen = sorted({line.split(" -> ")[1] for line in log})
+                  print("ubuntu-sources: chosen URIs: %s" % " ".join(chosen))
+                  return 0
+              raise SourcesError(usage)
+
+
+          if __name__ == "__main__":
+              try:
+                  sys.exit(main(sys.argv))
+              except SourcesError as error:
+                  print("ubuntu-sources: error: %s" % error, file=sys.stderr)
+                  sys.exit(1)
+          PY
+          python3 "$parser" self-test
+          python3 "$parser" rewrite /etc/apt/sources.list.d/ubuntu.sources "$sources"
+          grep -E '^URIs: ' "$sources"
+          ubuntu=(-o "Dir::Etc::sourcelist=$sources" -o Dir::Etc::sourceparts=- -o Acquire::Retries=2 -o Acquire::https::Timeout=15)
+          sudo timeout 90 apt-get "${ubuntu[@]}" update --error-on=any
+          sudo timeout 210 apt-get "${ubuntu[@]}" install -y gcc-multilib
       - name: Test WASM crate on i686
         run: cargo test --manifest-path crates/wasm/Cargo.toml --target i686-unknown-linux-gnu
   fault-matrix:
@@ -394,7 +1003,7 @@ jobs:
     # matrix's own evidence record.
     name: Seeded UDP fault matrix (Chromium)
     runs-on: ubuntu-24.04
-    timeout-minutes: ${{ github.event_name == 'pull_request' && 10 || 30 }}
+    timeout-minutes: 10
     permissions:
       contents: read
     env:
@@ -405,7 +1014,7 @@ jobs:
           persist-credentials: false
       - uses: dtolnay/rust-toolchain@4cda84d5c5c54efe2404f9d843567869ab1699d4 # stable action resolved 2026-07-21
         with:
-          toolchain: 1.95.0
+          toolchain: 1.100.1
       - name: Cache cargo downloads and build output
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
@@ -419,7 +1028,7 @@ jobs:
             cargo-native-${{ runner.os }}-
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
         with:
-          bun-version: "1.4.5"
+          bun-version: "1.5.0"
       - name: Install deps
         run: bun install --frozen-lockfile
       - name: Build native addon
@@ -456,7 +1065,7 @@ jobs:
 
   windows-forks:
     runs-on: windows-latest
-    timeout-minutes: ${{ github.event_name == 'pull_request' && 10 || 40 }}
+    timeout-minutes: 10
     permissions:
       contents: read
     defaults:
@@ -466,7 +1075,7 @@ jobs:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
       - uses: dtolnay/rust-toolchain@4cda84d5c5c54efe2404f9d843567869ab1699d4 # stable action resolved 2026-07-21
         with:
-          toolchain: 1.95.0
+          toolchain: 1.100.1
       - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: |
@@ -483,9 +1092,346 @@ jobs:
         # Run the fork's flow-control and stream scheduling tests on each OS.
         run: cargo test --locked --manifest-path vendor/quinn-proto-fork/Cargo.toml
 
+  c-api:
+    name: C interface
+    # Drives every function of the C library from C, under the address, leak
+    # and undefined-behaviour sanitizers, and checks the completion queue
+    # against every order a scheduler model picks.
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@4cda84d5c5c54efe2404f9d843567869ab1699d4 # stable action resolved 2026-07-21
+        with:
+          toolchain: 1.100.1
+      - name: Cache cargo downloads
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ~/.cargo/git/db
+          key: cargo-c-api-v1-${{ hashFiles('**/Cargo.lock', 'rust-toolchain.toml', '.github/release-toolchain.json') }}
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version: "1.5.0"
+      - name: ABI promise
+        run: bun scripts/check-c-abi.ts
+      - name: Safe C over the headers and the example
+        run: bun scripts/check-safe-c.ts
+      - name: C program against the library
+        # This and the next are recorded as release evidence (c-api).
+        env:
+          ASAN_OPTIONS: detect_leaks=1
+        run: bun scripts/record-command.ts --out "$RUNNER_TEMP/release-evidence" --name c-api-memory -- bun scripts/test-c-api.ts --sanitize=address,undefined
+      - name: Completion queue model
+        run: bun scripts/record-command.ts --out "$RUNNER_TEMP/release-evidence" --name c-api-queue-model -- cargo test --locked -p webtransport-ffi --lib --features model model_tests
+      - name: Upload release evidence command records
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4 resolved 2026-07-22
+        with:
+          name: release-evidence-c-api
+          path: ${{ runner.temp }}/release-evidence/
+          if-no-files-found: warn
+          retention-days: 90
+
+  c-api-threads:
+    name: C interface under the thread sanitizer
+    # The same C program, with the library and Rust's own instrumented too.
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@4cda84d5c5c54efe2404f9d843567869ab1699d4 # stable action resolved 2026-07-21
+        with:
+          toolchain: 1.100.1
+      - name: Cache cargo downloads
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ~/.cargo/git/db
+          key: cargo-c-api-v1-${{ hashFiles('**/Cargo.lock', 'rust-toolchain.toml', '.github/release-toolchain.json') }}
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version: "1.5.0"
+      - name: C program under the thread sanitizer
+        # This and the next are recorded as release evidence (c-api-threads).
+        run: |
+          rustup component add rust-src
+          bun scripts/record-command.ts --out "$RUNNER_TEMP/release-evidence" --name c-api-threads -- bun scripts/test-c-api.ts --sanitize=thread
+      - name: C and the Bun package against each other
+        run: |
+          bun install --frozen-lockfile
+          bun run build:native
+          bun scripts/record-command.ts --out "$RUNNER_TEMP/release-evidence" --name c-api-interop -- bun scripts/test-c-api.ts --interop
+      - name: Upload release evidence command records
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4 resolved 2026-07-22
+        with:
+          name: release-evidence-c-api-threads
+          path: ${{ runner.temp }}/release-evidence/
+          if-no-files-found: warn
+          retention-days: 90
+
+  linux-rust-checks:
+    name: Linux Rust fmt/clippy/test gates
+    # The Linux leg of the test job timed out at 600s on cold shared-runner
+    # starts. The OS-independent Rust gates — WASM crate fmt/clippy/tests, the
+    # vendored fork suites including wtransport-proto async, and the fuzz
+    # target check — run here unconditionally with a downloads-only cache so
+    # they never queue behind the OS matrix paying dependency compiles.
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@4cda84d5c5c54efe2404f9d843567869ab1699d4 # stable action resolved 2026-07-21
+        with:
+          toolchain: 1.100.1
+          components: rustfmt, clippy
+          targets: wasm32-unknown-unknown
+      - name: Cache cargo downloads
+        # Keyed exactly on the lockfiles and the pinned compiler with no
+        # restore prefix; build output is always rebuilt from this checkout.
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ~/.cargo/git/db
+          key: cargo-rust-checks-v1-${{ hashFiles('**/Cargo.lock', 'rust-toolchain.toml', '.github/release-toolchain.json') }}
+      - name: cargo fmt --check (wasm crate)
+        # crates/wasm is not a workspace member, so the workspace steps skip it.
+        run: cargo fmt --manifest-path crates/wasm/Cargo.toml --check
+      - name: cargo clippy (wasm crate)
+        # Lints come from the crate's [lints] table, which
+        # scripts/check-rust-lints.ts keeps at parity with the workspace.
+        run: cargo clippy --locked --manifest-path crates/wasm/Cargo.toml --all-targets -- -D warnings
+      - name: cargo clippy (wasm crate, all features)
+        # dev-insecure compiles the accept-any client and its tests.
+        run: cargo clippy --locked --manifest-path crates/wasm/Cargo.toml --all-targets --all-features -- -D warnings
+      - name: cargo test (wasm crate)
+        run: cargo test --manifest-path crates/wasm/Cargo.toml
+      - name: cargo test (vendored wtransport fork)
+        # The fork is a separate workspace and its socket driver is OS-specific.
+        run: cargo test --manifest-path vendor/wtransport-fork/Cargo.toml -p wtransport --features dangerous-configuration,self-signed,quinn
+      - name: cargo test (vendored quinn-proto fork)
+        # Run the fork's flow-control and stream scheduling tests on each OS.
+        run: cargo test --locked --manifest-path vendor/quinn-proto-fork/Cargo.toml
+      - name: cargo test (vendored wtransport-proto with product async support)
+        run: cargo test --manifest-path vendor/wtransport-fork/Cargo.toml -p wtransport-proto --features async
+      - name: cargo check (fuzz targets)
+        # tools/fuzz is its own workspace and fuzz.yml runs only on a schedule,
+        # so without this a change that breaks a fuzz target lands unnoticed.
+        run: cargo check --locked --manifest-path tools/fuzz/Cargo.toml --bins
+      - name: cargo clippy (fuzz targets)
+        run: cargo clippy --locked --manifest-path tools/fuzz/Cargo.toml --all-targets -- -D warnings
+      - name: cargo clippy (wasm32 library)
+        run: cargo clippy --locked --manifest-path crates/wasm/Cargo.toml --lib --target wasm32-unknown-unknown -- -D warnings
+      - name: cargo clippy (bench fanout)
+        run: cargo clippy --locked --manifest-path tools/bench/mirror-send/fanout/Cargo.toml --all-targets -- -D warnings
+
+  macos-rust-checks:
+    name: macOS Rust clippy/test gates
+    # The macOS Rust gates (clippy, both vendored fork suites and the recorded
+    # workspace tests) run in this dedicated job instead of the matrix lane so
+    # the cargo-test-macOS release record has exactly one producer and no step
+    # can be skipped or forgiven. Commands, toolchain, Bun and suppression env
+    # must stay identical to the matrix lane they replace.
+    runs-on: macos-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    defaults:
+      run:
+        shell: bash
+    env:
+      WEBTRANSPORT_SUPPRESS_INSECURE_SKIP_VERIFY_WARN: "1"
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@4cda84d5c5c54efe2404f9d843567869ab1699d4
+        with:
+          toolchain: 1.100.1
+          components: rustfmt, clippy
+      - name: Cache cargo downloads
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ~/.cargo/git/db
+            target
+            vendor/wtransport-fork/target
+            vendor/quinn-proto-fork/target
+          key: cargo-macos-rust-checks-v1-${{ hashFiles('**/Cargo.lock', 'rust-toolchain.toml', '.github/release-toolchain.json') }}
+      - name: Setup Bun
+        uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version: "1.5.0"
+      - name: Install dependencies
+        run: bun install --frozen-lockfile
+      - name: cargo clippy
+        run: cargo clippy --workspace --locked --all-targets -- -D warnings
+      - name: cargo test (vendored wtransport fork)
+        run: cargo test --manifest-path vendor/wtransport-fork/Cargo.toml -p wtransport --features dangerous-configuration,self-signed,quinn
+      - name: cargo test (vendored quinn-proto fork)
+        run: cargo test --locked --manifest-path vendor/quinn-proto-fork/Cargo.toml
+      - name: cargo test
+        # Recorded as release evidence (native-local-gates, cross-platform-matrix).
+        run: bun scripts/record-command.ts --out "$RUNNER_TEMP/release-evidence" --name "cargo-test-${{ runner.os }}" -- cargo test --workspace
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4 resolved 2026-07-22
+        if: always()
+        with:
+          name: release-evidence-native-gates-macos-rust
+          path: ${{ runner.temp }}/release-evidence/
+          if-no-files-found: error
+          retention-days: 90
+
+  # Cold MSVC builds take most of a Windows job's deadline. Precompile only:
+  # the matrix and windows-rust-checks still run every command and own all
+  # release evidence.
+  windows-build-cache:
+    runs-on: windows-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          # Ancestry checks for bench-regress need first-parent history beyond the tip.
+          fetch-depth: 0
+      - uses: dtolnay/rust-toolchain@4cda84d5c5c54efe2404f9d843567869ab1699d4 # stable action resolved 2026-07-21
+        with:
+          toolchain: 1.100.1
+          components: rustfmt, clippy
+      - id: cargo-cache
+        name: Cache cargo downloads, installed tools and build output
+        # Dependencies are most of every cargo step here. The key is the
+        # lockfiles and the toolchain, so a dependency or compiler change
+        # starts clean; workspace and vendored crates are always rebuilt
+        # from this checkout.
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ~/.cargo/git/db
+            ~/.cargo/bin
+            ~/.cargo/.crates.toml
+            ~/.cargo/.crates2.json
+            target
+            crates/wasm/target
+            ${{ runner.os != 'Windows' && 'vendor/wtransport-fork/target' || '' }}
+            ${{ runner.os != 'Windows' && 'vendor/quinn-proto-fork/target' || '' }}
+            tools/fuzz/target
+          key: cargo-test-v2-${{ runner.os }}-${{ hashFiles('**/Cargo.lock', 'rust-toolchain.toml', '.github/release-toolchain.json') }}
+          restore-keys: |
+            cargo-test-v2-${{ runner.os }}-
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version: "1.5.0"
+      - name: Compile Windows targets on cache miss
+        if: steps.cargo-cache.outputs.cache-hit != 'true'
+        run: |
+          bun install --frozen-lockfile
+          cargo clippy --workspace --locked --all-targets -- -D clippy::all -D warnings
+          cargo test --workspace --no-run
+          cargo build -p adversary
+          bun run build:native
+
+  windows-rust-checks:
+    name: Windows Rust clippy/test gates
+    # With them the Windows matrix lane does not fit its ten minutes. The
+    # cargo-test-Windows release record has exactly one producer, this job.
+    needs: windows-build-cache
+    runs-on: windows-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    defaults:
+      run:
+        shell: bash
+    env:
+      WEBTRANSPORT_SUPPRESS_INSECURE_SKIP_VERIFY_WARN: "1"
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@4cda84d5c5c54efe2404f9d843567869ab1699d4 # stable action resolved 2026-07-21
+        with:
+          toolchain: 1.100.1
+          components: rustfmt, clippy
+      - name: Cache cargo downloads, installed tools and build output
+        # What windows-build-cache saved: the same key and paths, or it misses.
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ~/.cargo/git/db
+            ~/.cargo/bin
+            ~/.cargo/.crates.toml
+            ~/.cargo/.crates2.json
+            target
+            crates/wasm/target
+            ${{ runner.os != 'Windows' && 'vendor/wtransport-fork/target' || '' }}
+            ${{ runner.os != 'Windows' && 'vendor/quinn-proto-fork/target' || '' }}
+            tools/fuzz/target
+          key: cargo-test-v2-${{ runner.os }}-${{ hashFiles('**/Cargo.lock', 'rust-toolchain.toml', '.github/release-toolchain.json') }}
+          restore-keys: |
+            cargo-test-v2-${{ runner.os }}-
+      - name: Setup Bun
+        uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version: "1.5.0"
+      - name: Install dependencies
+        run: bun install --frozen-lockfile
+      - name: cargo clippy
+        run: cargo clippy --workspace --locked --all-targets -- -D clippy::all -D warnings
+      - name: cargo test
+        # Recorded as release evidence (cross-platform-matrix).
+        run: bun scripts/record-command.ts --out "$RUNNER_TEMP/release-evidence" --name "cargo-test-${{ runner.os }}" -- cargo test --workspace
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4 resolved 2026-07-22
+        if: always()
+        with:
+          name: release-evidence-native-gates-windows-rust
+          path: ${{ runner.temp }}/release-evidence/
+          if-no-files-found: error
+          retention-days: 90
+
   test:
+    needs: windows-build-cache
     runs-on: ${{ matrix.os }}
-    timeout-minutes: ${{ github.event_name == 'pull_request' && 10 || 40 }}
+    timeout-minutes: 10
     permissions:
       contents: read
     defaults:
@@ -497,7 +1443,7 @@ jobs:
       fail-fast: false
       matrix:
         os: [ubuntu-24.04, macos-latest, windows-latest]
-        bun: ["1.4.5"]
+        bun: ["1.5.0"]
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
@@ -505,7 +1451,7 @@ jobs:
           fetch-depth: 0
       - uses: dtolnay/rust-toolchain@4cda84d5c5c54efe2404f9d843567869ab1699d4 # stable action resolved 2026-07-21
         with:
-          toolchain: 1.95.0
+          toolchain: 1.100.1
           components: rustfmt, clippy
       - name: Cache cargo downloads, installed tools and build output
         # Dependencies are most of every cargo step here. The key is the
@@ -542,39 +1488,34 @@ jobs:
         # runner; one audit per run is enough.
         if: runner.os == 'Linux'
         run: |
-          if ! cargo audit --version 2>/dev/null | grep -q '0\.22\.2'; then
+          if ! cargo audit --version 2>/dev/null | tr -d '\r' | grep -Eq '(^| )0\.22\.2$'; then
             cargo install cargo-audit --locked --version 0.22.2
           fi
+          cargo audit --version | tr -d '\r' | grep -Eq '(^| )0\.22\.2$'
           cargo audit
           cargo audit --file crates/wasm/Cargo.lock
+      - name: Rust lint policy (lint tables, attributes, ignored tests, test-only features)
+        # Fails a weakened or unsnapshotted lint table, #[allow], a reasonless
+        # #[expect], an unreviewed #[ignore] or dev-insecure in a production
+        # build. Changing the policy means changing docs/rust-lints/policy.json
+        # in the same reviewed diff.
+        run: bun scripts/check-rust-lints.ts
+      - name: Core links no language binding
+        # It resolves every target, so one runner is enough.
+        if: runner.os == 'Linux'
+        run: bun scripts/check-core-deps.ts
       - name: cargo clippy
-        run: cargo clippy --workspace -- -D clippy::all
-      - name: cargo fmt --check (wasm crate)
-        # crates/wasm is not a workspace member, so the workspace steps skip it.
-        # Format, clippy and unit tests for wasm are OS-independent; run once on Linux.
+        # Tests and binaries are linted too, and rustc warnings fail the step.
         if: runner.os == 'Linux'
-        run: cargo fmt --manifest-path crates/wasm/Cargo.toml --check
-      - name: cargo clippy (wasm crate)
-        if: runner.os == 'Linux'
-        run: cargo clippy --manifest-path crates/wasm/Cargo.toml -- -D clippy::all
-      - name: cargo test (wasm crate)
-        if: runner.os == 'Linux'
-        run: cargo test --manifest-path crates/wasm/Cargo.toml
-      - name: cargo test (vendored wtransport fork)
-        # The fork is a separate workspace and its socket driver is OS-specific.
-        if: runner.os != 'Windows'
-        run: cargo test --manifest-path vendor/wtransport-fork/Cargo.toml -p wtransport --features dangerous-configuration,self-signed,quinn
-      - name: cargo test (vendored quinn-proto fork)
-        # Run the fork's flow-control and stream scheduling tests on each OS.
-        if: runner.os != 'Windows'
-        run: cargo test --locked --manifest-path vendor/quinn-proto-fork/Cargo.toml
-      - name: cargo check (fuzz targets)
-        # tools/fuzz is its own workspace and fuzz.yml runs only on a schedule,
-        # so without this a change that breaks a fuzz target lands unnoticed.
-        if: runner.os == 'Linux'
-        run: cargo check --locked --manifest-path tools/fuzz/Cargo.toml --bins
+        run: cargo clippy --locked --workspace --all-targets -- -D warnings
+      # The vendored fork suites no longer run in the matrix: macOS moved to
+      # macos-rust-checks, Linux runs them in linux-rust-checks and Windows in
+      # windows-forks.
       - name: cargo test
         # Recorded as release evidence (native-local-gates, cross-platform-matrix).
+        # macOS and Windows record in macos-rust-checks and windows-rust-checks,
+        # so each cargo-test record has a single producer.
+        if: runner.os == 'Linux'
         run: bun scripts/record-command.ts --out "$RUNNER_TEMP/release-evidence" --name "cargo-test-${{ runner.os }}" -- cargo test --workspace
       - name: Build test-fixture binaries
         # The adversarial-protocol suite spawns crates/adversary. Build it in a
@@ -583,6 +1524,32 @@ jobs:
         run: cargo build -p adversary
       - name: Install deps
         run: bun install --frozen-lockfile
+      - name: Verify production defaults and review records
+        if: runner.os == 'Linux'
+        env:
+          PR_BASE: ${{ github.event.pull_request.base.sha }}
+          PUSH_BASE: ${{ github.event.before }}
+        run: |
+          set -euo pipefail
+          case "$GITHUB_EVENT_NAME" in
+            pull_request) base="${PR_BASE:?missing PR base}" ;;
+            push)
+              base="${PUSH_BASE:?missing push base}"
+              if [[ "$GITHUB_REF" == refs/tags/* || "$base" == 0000000000000000000000000000000000000000 ]]; then
+                base=$(git rev-parse HEAD^)
+              fi ;;
+            workflow_dispatch) base=$(git rev-parse HEAD^) ;;
+            *) exit 1 ;;
+          esac
+          python3 scripts/check-defaults.py --base "$base"
+          python3 scripts/check-defaults.test.py
+      - name: Retain the checked defaults register
+        if: runner.os == 'Linux'
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: production-defaults-${{ github.sha }}
+          path: docs/defaults/
+          if-no-files-found: error
       - name: Verify documentation against production sources
         run: bun scripts/check-doc-truth.ts
       - name: Bounded-wait policy (AGENTS.md rule 8)
@@ -595,8 +1562,13 @@ jobs:
         run: bun run build:native
       - name: Typecheck
         run: bun run typecheck
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4 resolved 2026-07-22
+        with:
+          node-version: "24.17.0"
       - name: Unit tests
         timeout-minutes: 10
+        env:
+          WEBTRANSPORT_FIXTURE_LIFECYCLE: "1"
         # Wasm Bun suites are ubuntu-only (wasm job). Exclude them here so
         # existsSync(pkg) skipIf cannot false-green the OS/bun matrix.
         # Recorded as release evidence (native-local-gates, cross-platform-matrix).
@@ -610,19 +1582,36 @@ jobs:
         env:
           WEBTRANSPORT_PACER_PPS: '30000'
           WEBTRANSPORT_PACER_CLUMP: '32'
-        run: bun test ./packages/webtransport/test/native/datagrams/native-datagram-mirror-paced.test.ts -t 'on the schedule'
+          NO_COLOR: "1"
+        run: |
+          set -euo pipefail
+          report=$(mktemp)
+          bun test ./packages/webtransport/test/native/datagrams/native-datagram-mirror-paced.test.ts -t 'on the schedule' 2>&1 | tee "$report"
+          if ! grep -Fxq ' 7 pass' "$report" || grep -Eq '^ [1-9][0-9]* (skip|todo|fail)$' "$report"; then
+            echo "Expected seven scheduled datagram mirror passes without skips" >&2
+            exit 1
+          fi
         timeout-minutes: 4
-      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4 resolved 2026-07-22
-        if: runner.os == 'Linux'
-        with:
-          node-version: "24.17.0"
       - name: Node 24 stream progress controls
         if: runner.os == 'Linux'
         run: node scripts/verify-stream-progress.mjs
         timeout-minutes: 1
+      - name: Check test contracts and execution targets
+        if: runner.os == 'Linux'
+        run: bun scripts/check-test-contracts.ts
+      - name: Example stream collection
+        if: runner.os == 'Linux'
+        run: bun test examples/stream-limit.test.ts
       - name: Tooling and release gate unit tests
         if: runner.os == 'Linux'
         run: bun test scripts/ tools/load/ tools/bench/ tools/fuzz/ tools/interop/tests/*.test.ts
+      - name: Darwin live descriptor tooling gate
+        if: runner.os == 'macOS'
+        timeout-minutes: 2
+        run: >-
+          bun scripts/record-command.ts --out "$RUNNER_TEMP/release-evidence"
+          --name "darwin-live-descriptors" --
+          bun scripts/darwin-tooling-gate.ts
       - name: Flake guard (critical suite P3-10 x3)
         run: |
           for i in 1 2 3; do
@@ -640,6 +1629,10 @@ jobs:
       - name: Interop (Chromium)
         run: cd tools/interop && bun install --frozen-lockfile && bun run install:browsers && bun run prepare:interop && bun run playwright test
         timeout-minutes: 5
+      - name: Chromium with advertised dynamic QPACK capacity
+        if: runner.os == 'Linux'
+        run: cd tools/interop && bun run playwright test -c playwright.qpack.config.ts
+        timeout-minutes: 3
       - name: Smoke test (bun add from package)
         run: |
           bun run --cwd packages/webtransport build
@@ -668,7 +1661,7 @@ jobs:
   load:
     name: Load and stress campaigns
     runs-on: ubuntu-24.04
-    timeout-minutes: ${{ github.event_name == 'pull_request' && 10 || 30 }}
+    timeout-minutes: 10
     permissions:
       contents: read
     defaults:
@@ -687,7 +1680,7 @@ jobs:
           fetch-depth: 0
       - uses: dtolnay/rust-toolchain@4cda84d5c5c54efe2404f9d843567869ab1699d4 # stable action resolved 2026-07-21
         with:
-          toolchain: 1.95.0
+          toolchain: 1.100.1
       - name: Cache cargo downloads and build output
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
@@ -701,7 +1694,7 @@ jobs:
             cargo-native-${{ runner.os }}-
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
         with:
-          bun-version: "1.4.5"
+          bun-version: "1.5.0"
       - name: Install deps
         run: bun install --frozen-lockfile
       - name: Build native addon
@@ -721,6 +1714,9 @@ jobs:
       - name: Benchmark (handshake)
         run: bun run bench:handshake
         timeout-minutes: 3
+      - name: Reference admission and recovery
+        run: bun run test:overload
+        timeout-minutes: 2
       - name: Overload-addon test
         run: bun run test:overload-addon
         timeout-minutes: 3
@@ -731,7 +1727,7 @@ jobs:
   package-consumers:
     name: Exact package consumers (${{ matrix.os }} / Node ${{ matrix.node-version }})
     runs-on: ${{ matrix.os }}
-    timeout-minutes: ${{ github.event_name == 'pull_request' && 10 || 45 }}
+    timeout-minutes: 10
     permissions:
       contents: read
     defaults:
@@ -768,7 +1764,7 @@ jobs:
           fetch-depth: 0
       - uses: dtolnay/rust-toolchain@4cda84d5c5c54efe2404f9d843567869ab1699d4 # stable action resolved 2026-07-21
         with:
-          toolchain: 1.95.0
+          toolchain: 1.100.1
           targets: wasm32-unknown-unknown
       - name: Cache cargo downloads, installed tools and build output
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
@@ -787,7 +1783,7 @@ jobs:
             cargo-wasm-${{ runner.os }}-
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
         with:
-          bun-version: "1.4.5"
+          bun-version: "1.5.0"
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4 resolved 2026-07-22
         with:
           node-version: ${{ matrix.node-version }}
@@ -799,10 +1795,7 @@ jobs:
       # toolchain per OS and export the exact CC/AR into the environment.
       - name: Install wasm C toolchain (Linux)
         if: runner.os == 'Linux'
-        run: |
-          sudo apt-get update && sudo apt-get install -y clang lld llvm
-          echo "CC_wasm32_unknown_unknown=clang" >> "$GITHUB_ENV"
-          echo "AR_wasm32_unknown_unknown=llvm-ar" >> "$GITHUB_ENV"
+        run: bash scripts/install-wasm-ubuntu.sh
       - name: Install wasm C toolchain (macOS)
         if: runner.os == 'macOS'
         run: |
@@ -829,9 +1822,10 @@ jobs:
           else
             npm install --global npm@10.9.4
           fi
-          if ! wasm-bindgen --version 2>/dev/null | grep -q '0\.2\.121'; then
+          if ! wasm-bindgen --version 2>/dev/null | tr -d '\r' | grep -Eq '(^| )0\.2\.121$'; then
             cargo install wasm-bindgen-cli --locked --version 0.2.121
           fi
+          wasm-bindgen --version | tr -d '\r' | grep -Eq '(^| )0\.2\.121$'
       - name: Install dependencies
         run: bun install --frozen-lockfile
       - name: Build and smoke the exact tarball in every supported runtime
@@ -884,7 +1878,7 @@ jobs:
           path: prebuilds
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
         with:
-          bun-version: "1.4.5"
+          bun-version: "1.5.0"
       - name: Load the addon on glibc 2.36
         run: |
           set -euo pipefail
@@ -904,7 +1898,7 @@ jobs:
     # Joins the per-lane command records into the two artifacts the
     # cross-platform-matrix and runtime-consumers claims are fetched from
     # (`bun scripts/release-evidence.ts fetch --run <this run> --artifact ...`).
-    needs: [test, windows-forks, wasm, wasm-i686, linux-old-distro-smoke, package-consumers]
+    needs: [test, macos-rust-checks, windows-rust-checks, c-api, c-api-threads, linux-rust-checks, windows-forks, wasm, wasm-i686, linux-old-distro-smoke, package-consumers]
     # A skipped required check counts as passing on a pull request.
     if: always()
     runs-on: ubuntu-24.04
@@ -919,8 +1913,66 @@ jobs:
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         with:
           pattern: release-evidence-native-gates-*
-          path: cross-platform
-          merge-multiple: true
+          path: cross-platform-parts
+      - name: Validate native gate evidence sources
+        # Each native-gates artifact lands in its own subdirectory so every
+        # record path is attributed to a named source before any merge. All
+        # five expected sources must be present, no unexpected source may
+        # appear, and the cargo-test-macOS and cargo-test-Windows records must
+        # each exist exactly once and come from macos-rust-checks and
+        # windows-rust-checks. A record path shared by two sources
+        # aborts before anything is copied. Only then are the verified
+        # contents of each source flattened into cross-platform/ so the
+        # joined artifact keeps commands/<record>.json at its root (the
+        # download no longer uses merge-multiple, which overwrites silently).
+        run: |
+          set -euo pipefail
+          parts=cross-platform-parts
+          expected="release-evidence-native-gates-ubuntu-24.04 release-evidence-native-gates-macos-latest release-evidence-native-gates-windows-latest release-evidence-native-gates-macos-rust release-evidence-native-gates-windows-rust"
+          for src in $expected; do
+            if [ ! -d "$parts/$src" ]; then
+              echo "missing native gate evidence source: $src" >&2
+              exit 1
+            fi
+          done
+          while IFS= read -r entry; do
+            name=${entry#"$parts/"}
+            case " $expected " in
+              *" $name "*) ;;
+              *)
+                echo "unexpected native gate evidence source: $name" >&2
+                exit 1
+                ;;
+            esac
+          done < <(find "$parts" -mindepth 1 -maxdepth 1 -type d | sort)
+          for lane in macOS:macos-rust Windows:windows-rust; do
+            record="cargo-test-${lane%%:*}"
+            job=${lane#*:}
+            found=$(find "$parts" -type f -path "*/commands/$record.json" | wc -l)
+            if [ "$found" -ne 1 ]; then
+              echo "expected exactly one $record record, found $found" >&2
+              exit 1
+            fi
+            if [ ! -f "$parts/release-evidence-native-gates-$job/commands/$record.json" ]; then
+              echo "$record must be produced by $job-checks" >&2
+              exit 1
+            fi
+          done
+          seen="$RUNNER_TEMP/native-gate-record-paths"
+          : > "$seen"
+          while IFS= read -r -d '' f; do
+            rel=${f#"$parts/"}
+            rel=${rel#*/}
+            if grep -Fxq -- "$rel" "$seen"; then
+              echo "duplicate native gate record path across sources: $rel" >&2
+              exit 1
+            fi
+            printf '%s\n' "$rel" >> "$seen"
+          done < <(find "$parts" -type f -print0 | sort -z)
+          mkdir -p cross-platform
+          for src in $expected; do
+            cp -R "$parts/$src/." cross-platform/
+          done
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         with:
           pattern: release-evidence-runtime-consumers-*

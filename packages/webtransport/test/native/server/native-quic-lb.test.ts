@@ -7,7 +7,7 @@
  * draft-ietf-quic-load-balancers-21 §5.2, and a live server built with the
  * option that a client can still connect to. What the generator actually writes
  * into a connection ID is covered by the Rust unit tests in
- * `crates/native/src/quic_lb.rs`; a JS test cannot see a connection ID, because
+ * `crates/core/src/quic_lb.rs`; a JS test cannot see a connection ID, because
  * nothing on this API surface exposes one.
  */
 

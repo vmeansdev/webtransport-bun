@@ -4,11 +4,32 @@
 //! It owns a dedicated Tokio runtime thread and communicates
 //! with JS via bounded channels + ThreadsafeFunction.
 
-// Use glibc's heap on Linux arm64 to avoid retaining a separate native arena
-// alongside the runtime's heap. Other targets use mimalloc for page reclamation.
-#[cfg(not(all(target_os = "linux", target_arch = "aarch64", target_env = "gnu")))]
+// Use glibc plus separately mapped UDP receive batches on Linux arm64 and x64
+// and mimalloc on other targets.
+#[cfg(not(any(
+    miri,
+    all(
+        target_os = "linux",
+        any(target_arch = "aarch64", target_arch = "x86_64"),
+        target_env = "gnu"
+    )
+)))]
 use mimalloc::MiMalloc as NativeAllocator;
-#[cfg(all(target_os = "linux", target_arch = "aarch64", target_env = "gnu"))]
+#[cfg(all(
+    target_os = "linux",
+    target_env = "gnu",
+    any(target_arch = "aarch64", target_arch = "x86_64")
+))]
+mod arm64_allocator;
+#[cfg(all(
+    not(miri),
+    target_os = "linux",
+    any(target_arch = "aarch64", target_arch = "x86_64"),
+    target_env = "gnu"
+))]
+use arm64_allocator::NativeAllocator;
+// Miri cannot call into C allocators.
+#[cfg(miri)]
 use std::alloc::System as NativeAllocator;
 
 #[cfg(not(test))]
@@ -29,17 +50,25 @@ pub(crate) mod alloc_counter {
         static COUNT: Cell<u64> = const { Cell::new(0) };
     }
 
-    pub struct CountingAllocator;
+    pub(crate) struct CountingAllocator;
 
+    #[expect(
+        unsafe_code,
+        reason = "a counting GlobalAlloc must be an unsafe impl; each method forwards to NativeAllocator in one documented block"
+    )]
+    // SAFETY: every method forwards its arguments unchanged to NativeAllocator.
+    // The counters are const thread-locals, which never allocate.
     unsafe impl GlobalAlloc for CountingAllocator {
         unsafe fn alloc(&self, layout: Layout) -> *mut u8 {
             if ARMED.with(Cell::get) {
                 COUNT.with(|c| c.set(c.get() + 1));
             }
+            // SAFETY: the caller's contract, forwarded.
             unsafe { super::NativeAllocator.alloc(layout) }
         }
 
         unsafe fn dealloc(&self, ptr: *mut u8, layout: Layout) {
+            // SAFETY: the caller's contract, forwarded.
             unsafe { super::NativeAllocator.dealloc(ptr, layout) }
         }
 
@@ -47,6 +76,7 @@ pub(crate) mod alloc_counter {
             if ARMED.with(Cell::get) {
                 COUNT.with(|c| c.set(c.get() + 1));
             }
+            // SAFETY: the caller's contract, forwarded.
             unsafe { super::NativeAllocator.alloc_zeroed(layout) }
         }
 
@@ -54,13 +84,14 @@ pub(crate) mod alloc_counter {
             if ARMED.with(Cell::get) {
                 COUNT.with(|c| c.set(c.get() + 1));
             }
+            // SAFETY: the caller's contract, forwarded.
             unsafe { super::NativeAllocator.realloc(ptr, layout, new_size) }
         }
     }
 
     /// Run `f` with this thread's allocations counted. Only same-thread
     /// allocations are observed — drive measured work on the current thread.
-    pub fn measure<R>(f: impl FnOnce() -> R) -> (R, u64) {
+    pub(crate) fn measure<R>(f: impl FnOnce() -> R) -> (R, u64) {
         COUNT.with(|c| c.set(0));
         ARMED.with(|a| a.set(true));
         let result = f();
@@ -69,162 +100,39 @@ pub(crate) mod alloc_counter {
     }
 }
 
-use once_cell::sync::Lazy;
-use tokio::runtime::Runtime;
-
-pub mod ack_cadence;
-pub mod async_ops;
 pub mod client;
-pub(crate) mod client_log;
-pub mod client_pool;
 pub mod client_stream;
-mod close_info;
-pub mod datagram_batch;
-mod datagram_driver;
-pub mod datagram_mirror;
-pub mod datagram_reflector;
-pub mod egress_pacer;
-pub mod error;
-mod event_batcher;
-pub mod histogram;
-pub mod limits;
-pub mod metrics;
+pub mod datagram_batch_napi;
+pub mod datagram_mirror_napi;
+pub mod datagram_reflector_napi;
+mod env_teardown;
+mod event_sink_napi;
+mod host;
+mod metrics_napi;
 mod napi_diagnostics;
+mod napi_error;
 pub mod native_memory;
-pub mod panic_guard;
+pub(crate) mod options_json;
 pub mod payload_buffer;
-pub mod quic_lb;
-pub mod quic_runtime;
-pub mod rate_limit;
+pub mod prometheus_napi;
+mod promise_napi;
 pub mod read_group;
-pub(crate) mod read_ownership;
-pub mod reuseport_steering;
-mod runtime_events;
-mod send_path_diagnostics;
-pub mod server;
-mod server_accept;
-pub mod server_metrics;
 pub mod server_napi;
-pub mod server_spawn;
-pub mod server_tls;
-pub mod session;
 pub mod session_napi;
-pub mod session_registry;
-pub mod spawn_tracked;
-pub(crate) mod stream_fault;
-pub mod stream_sink;
-pub mod transport_memory;
-pub mod udp_send_batch;
-pub mod zero_rtt;
+mod tsfn_slot;
+mod tsfn_status;
+pub mod zero_rtt_napi;
+
+// The core's modules, by the names they have there.
+use webtransport_core::{
+    ack_cadence, async_ops, client_log, close_info, datagram_batch, datagram_driver,
+    datagram_mirror, datagram_reflector, egress_pacer, engine, error, event_batcher, limits,
+    metrics, panic_guard, process, quic_lb, quic_runtime, rate_limit, reuseport_steering,
+    runtime_events, send_path_diagnostics, server, server_config, server_spawn, server_tls,
+    session, session_registry, stream_sink, transport_memory, udp_send_batch, zero_rtt,
+};
 
 #[cfg(test)]
-mod lib_tests;
+use webtransport_core::{server_metrics, test_support};
 
-pub(crate) use close_info::{resolve_close_info, IDLE_TIMEOUT_CLOSE_CODE};
-pub use close_info::{
-    LogEvent, SessionAccepted, SessionEvent, SERVER_CLOSING_CLOSE_CODE, SERVER_CLOSING_CLOSE_REASON,
-};
-pub(crate) use event_batcher::{
-    deliver_to_tsfn, live_event_batchers, log_callback_bridge, spawn_event_batcher,
-};
 pub use napi_diagnostics::*;
-pub(crate) use runtime_events::{
-    emit_log, report_channel_closed, report_channel_failure, report_tsfn_status,
-    server_udp_send_buffer_bytes,
-};
-pub(crate) use server_accept::spawn_wtransport_server;
-
-#[cfg(test)]
-use runtime_events::{
-    parse_server_udp_send_buffer_bytes, parse_stderr_warnings, send_startup_result,
-    tsfn_status_message, CHANNEL_DELIVERY_FAILURE_COUNT, TSFN_DELIVERY_FAILURE_COUNT,
-};
-#[cfg(test)]
-use server_accept::{run_bounded_discard, SessionCounters, DISCARD_DRAIN_CONCURRENCY};
-
-// ---------------------------------------------------------------------------
-// Global Tokio runtime singleton
-// ---------------------------------------------------------------------------
-
-/// Default server worker count. Every measured alternative was worse (macOS:
-/// 89k/s at two, 82k/s at four, 48k/s at ten), so two remains the default and
-/// nothing derives it from `available_parallelism()`.
-pub(crate) const DEFAULT_SERVER_WORKER_THREADS: usize = 2;
-
-/// Report an invalid value of an unsupported internal tuning knob.
-pub(crate) fn warn_invalid_knob(message: &str, default: &str) {
-    eprintln!(
-        "webtransport-native: warning: {message}; ignoring it and using the default ({default})"
-    );
-}
-
-/// Parse `WEBTRANSPORT_NATIVE_SERVER_WORKERS`. Unset is the measured default;
-/// a plain decimal integer in 1..=8 is honoured; everything else is an error
-/// the caller reports once and replaces with the default.
-fn parse_server_worker_threads(raw: Option<&str>) -> Result<usize, ()> {
-    let Some(raw) = raw else {
-        return Ok(DEFAULT_SERVER_WORKER_THREADS);
-    };
-    if raw.is_empty() || !raw.bytes().all(|b| b.is_ascii_digit()) {
-        return Err(());
-    }
-    match raw.parse::<usize>() {
-        Ok(n) if (1..=8).contains(&n) => Ok(n),
-        _ => Err(()),
-    }
-}
-
-/// Effective server worker count, resolved once per process.
-pub(crate) fn server_worker_threads() -> usize {
-    static RESOLVED: std::sync::OnceLock<usize> = std::sync::OnceLock::new();
-    *RESOLVED.get_or_init(|| {
-        let raw = std::env::var("WEBTRANSPORT_NATIVE_SERVER_WORKERS").ok();
-        match parse_server_worker_threads(raw.as_deref()) {
-            Ok(n) => n,
-            Err(()) => {
-                warn_invalid_knob(
-                    &format!(
-                        "WEBTRANSPORT_NATIVE_SERVER_WORKERS must be an integer 1..=8, got '{}'",
-                        raw.unwrap_or_default()
-                    ),
-                    "2",
-                );
-                DEFAULT_SERVER_WORKER_THREADS
-            }
-        }
-    })
-}
-
-/// Server runtime: drives the WebTransport server and all server-side stream bridges.
-/// `scripts/check-doc-truth.ts` pins the default and the resolver.
-pub(crate) static RUNTIME: Lazy<Runtime> = Lazy::new(|| {
-    tokio::runtime::Builder::new_multi_thread()
-        .worker_threads(server_worker_threads())
-        .enable_all()
-        .thread_name("wt-server")
-        .build()
-        .unwrap_or_else(|e| {
-            eprintln!(
-                "webtransport-native: FATAL E_INTERNAL: failed to create server Tokio runtime: {}",
-                e
-            );
-            std::process::abort();
-        })
-});
-
-/// Client runtime: drives client connections and client-side stream bridges.
-/// Isolated from server to avoid same-process deadlock when client+server share a process.
-pub(crate) static CLIENT_RUNTIME: Lazy<Runtime> = Lazy::new(|| {
-    tokio::runtime::Builder::new_multi_thread()
-        .worker_threads(1)
-        .enable_all()
-        .thread_name("wt-client")
-        .build()
-        .unwrap_or_else(|e| {
-            eprintln!(
-                "webtransport-native: FATAL E_INTERNAL: failed to create client Tokio runtime: {}",
-                e
-            );
-            std::process::abort();
-        })
-});

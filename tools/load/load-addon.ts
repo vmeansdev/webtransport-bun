@@ -25,7 +25,7 @@ import {
  * defect. Failures are swallowed: this is a memory/leak gate, and the client
  * side is what asserts protocol correctness.
  */
-function attachProbeEcho(session: ServerSession): void {
+export function attachProbeEcho(session: ServerSession): void {
 	void (async () => {
 		for await (const datagram of session.incomingDatagrams()) {
 			await session.sendDatagram(datagram).catch(() => {});
@@ -303,7 +303,8 @@ async function main() {
 	);
 }
 
-main().catch((err) => {
-	console.error(err);
-	process.exit(1);
-});
+if (import.meta.main)
+	main().catch((err) => {
+		console.error(err);
+		process.exit(1);
+	});

@@ -142,9 +142,6 @@ Each reviewed result is bound to its rule, numerical severity, path, source rang
 | Alert | Reviewed expression and justification |
 |---|---|
 | 49, 64–69 | The seven named `#[napi]` handle declarations use the pinned napi-rs implementation to recover their wrapped native object. The reported null value initializes an out-parameter. The generated wrapper checks the status of `napi_unwrap` before using the pointer returned for the heap-backed object. Each declaration has its own entry. |
-| 63 | The native diagnostic stderr hook includes a generated session correlation ID when `WEBTRANSPORT_NATIVE_STDERR_WARNINGS=1`. Its default is off. This review covers the recorded flow from that identifier. |
-| 70, 71 | The two Quinn debug assertions interpolate a minimum MTU and the numeric packet length required for a header protection sample. Both assertions format integers. |
-| 72 | The local test runner applies a developer-supplied `--ignore` glob with `Bun.Glob.match` to an enumerated test filename. The reported call implements the advertised CLI file selection. |
 
 Any suppression needs a justification, exact scope and a revisit date. Track temporarily accepted risk in an issue with an owner and target fix release. Broad rule or directory exclusions are prohibited.
 
@@ -156,6 +153,15 @@ Any suppression needs a justification, exact scope and a revisit date. Track tem
 - `WEBTRANSPORT_SUPPRESS_INSECURE_SKIP_VERIFY_WARN=1`: suppresses the warning log emitted when `insecureSkipVerify` is used. Should only be set in CI/test environments.
 - `WEBTRANSPORT_SUPPRESS_LOG_CALLBACK_WARN=1`: suppresses the `log callback failed` warning printed when your `log` callback throws. Does not affect security enforcement.
 These variables control diagnostic verbosity only; they do not bypass rate limits, TLS verification, or resource caps.
+
+## The C library
+`libwebtransport` (docs/C_API.md) has the same engine and the same limits and rate limits, on by default. What differs:
+
+- It reads no environment variable, so none of the variables above applies.
+- A server without a certificate is an error. `self_signed` asks for a development certificate in so many words.
+- `WT_TRUST_INSECURE` is its `insecureSkipVerify`, and pinned certificates follow the same rules as `serverCertificateHashes`.
+- An early request says that it may be a replay (`wt_request_details.early_data`), and is shown before the handshake ends only with `WT_EARLY_DATA_IMMEDIATE`.
+- A panic in the library becomes `WT_E_INTERNAL` and does not unwind into C. Memory safety across the boundary is the caller's part: the header says who owns what, Safe C can check it, and CI runs the C program under the address, leak, undefined-behaviour and thread sanitizers.
 
 ## Native 0-RTT / early data (anti-replay)
 

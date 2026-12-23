@@ -382,26 +382,28 @@ mod test {
         let mut x = Assembler::new();
         assert_matches!(next(&mut x, 32), None);
         x.insert(0, Bytes::from_static(b"123"), 3).unwrap();
-        assert_matches!(next(&mut x, 1), Some(ref y) if &y[..] == b"1");
-        assert_matches!(next(&mut x, 3), Some(ref y) if &y[..] == b"23");
+        assert_matches!(next(&mut x, 1), Some(ref y) if y.offset == 0 && &y.bytes[..] == b"1");
+        assert_matches!(next(&mut x, 3), Some(ref y) if y.offset == 1 && &y.bytes[..] == b"23");
         x.insert(3, Bytes::from_static(b"456"), 3).unwrap();
-        assert_matches!(next(&mut x, 32), Some(ref y) if &y[..] == b"456");
+        assert_matches!(next(&mut x, 32), Some(ref y) if y.offset == 3 && &y.bytes[..] == b"456");
         x.insert(6, Bytes::from_static(b"789"), 3).unwrap();
         x.insert(9, Bytes::from_static(b"10"), 2).unwrap();
-        assert_matches!(next(&mut x, 32), Some(ref y) if &y[..] == b"789");
-        assert_matches!(next(&mut x, 32), Some(ref y) if &y[..] == b"10");
+        assert_matches!(next(&mut x, 32), Some(ref y) if y.offset == 6 && &y.bytes[..] == b"789");
+        assert_matches!(next(&mut x, 32), Some(ref y) if y.offset == 9 && &y.bytes[..] == b"10");
         assert_matches!(next(&mut x, 32), None);
     }
 
     #[test]
     fn assemble_unordered() {
+        // Frames arrive out of order. Ordered reads wait for the missing prefix.
+        // The separate unordered_dedup case requests actual unordered delivery.
         let mut x = Assembler::new();
-        x.ensure_ordering(false).unwrap();
+        x.ensure_ordering(true).unwrap();
         x.insert(3, Bytes::from_static(b"456"), 3).unwrap();
         assert_matches!(next(&mut x, 32), None);
         x.insert(0, Bytes::from_static(b"123"), 3).unwrap();
-        assert_matches!(next(&mut x, 32), Some(ref y) if &y[..] == b"123");
-        assert_matches!(next(&mut x, 32), Some(ref y) if &y[..] == b"456");
+        assert_matches!(next(&mut x, 32), Some(ref y) if y.offset == 0 && &y.bytes[..] == b"123");
+        assert_matches!(next(&mut x, 32), Some(ref y) if y.offset == 3 && &y.bytes[..] == b"456");
         assert_matches!(next(&mut x, 32), None);
     }
 
@@ -410,7 +412,7 @@ mod test {
         let mut x = Assembler::new();
         x.insert(0, Bytes::from_static(b"123"), 3).unwrap();
         x.insert(0, Bytes::from_static(b"123"), 3).unwrap();
-        assert_matches!(next(&mut x, 32), Some(ref y) if &y[..] == b"123");
+        assert_matches!(next(&mut x, 32), Some(ref y) if y.offset == 0 && &y.bytes[..] == b"123");
         assert_matches!(next(&mut x, 32), None);
     }
 
@@ -420,7 +422,7 @@ mod test {
         x.insert(0, Bytes::from_static(b"123"), 3).unwrap();
         x.insert(0, Bytes::from_static(b"123"), 3).unwrap();
         x.defragment();
-        assert_matches!(next(&mut x, 32), Some(ref y) if &y[..] == b"123");
+        assert_matches!(next(&mut x, 32), Some(ref y) if y.offset == 0 && &y.bytes[..] == b"123");
         assert_matches!(next(&mut x, 32), None);
     }
 
@@ -429,7 +431,7 @@ mod test {
         let mut x = Assembler::new();
         x.insert(0, Bytes::from_static(b"12345"), 5).unwrap();
         x.insert(1, Bytes::from_static(b"234"), 3).unwrap();
-        assert_matches!(next(&mut x, 32), Some(ref y) if &y[..] == b"12345");
+        assert_matches!(next(&mut x, 32), Some(ref y) if y.offset == 0 && &y.bytes[..] == b"12345");
         assert_matches!(next(&mut x, 32), None);
     }
 
@@ -439,7 +441,7 @@ mod test {
         x.insert(0, Bytes::from_static(b"12345"), 5).unwrap();
         x.insert(1, Bytes::from_static(b"234"), 3).unwrap();
         x.defragment();
-        assert_matches!(next(&mut x, 32), Some(ref y) if &y[..] == b"12345");
+        assert_matches!(next(&mut x, 32), Some(ref y) if y.offset == 0 && &y.bytes[..] == b"12345");
         assert_matches!(next(&mut x, 32), None);
     }
 
@@ -448,7 +450,7 @@ mod test {
         let mut x = Assembler::new();
         x.insert(1, Bytes::from_static(b"234"), 3).unwrap();
         x.insert(0, Bytes::from_static(b"12345"), 5).unwrap();
-        assert_matches!(next(&mut x, 32), Some(ref y) if &y[..] == b"12345");
+        assert_matches!(next(&mut x, 32), Some(ref y) if y.offset == 0 && &y.bytes[..] == b"12345");
         assert_matches!(next(&mut x, 32), None);
     }
 
@@ -458,7 +460,7 @@ mod test {
         x.insert(1, Bytes::from_static(b"234"), 3).unwrap();
         x.insert(0, Bytes::from_static(b"12345"), 5).unwrap();
         x.defragment();
-        assert_matches!(next(&mut x, 32), Some(ref y) if &y[..] == b"12345");
+        assert_matches!(next(&mut x, 32), Some(ref y) if y.offset == 0 && &y.bytes[..] == b"12345");
         assert_matches!(next(&mut x, 32), None);
     }
 
@@ -467,8 +469,8 @@ mod test {
         let mut x = Assembler::new();
         x.insert(0, Bytes::from_static(b"123"), 3).unwrap();
         x.insert(1, Bytes::from_static(b"234"), 3).unwrap();
-        assert_matches!(next(&mut x, 32), Some(ref y) if &y[..] == b"123");
-        assert_matches!(next(&mut x, 32), Some(ref y) if &y[..] == b"4");
+        assert_matches!(next(&mut x, 32), Some(ref y) if y.offset == 0 && &y.bytes[..] == b"123");
+        assert_matches!(next(&mut x, 32), Some(ref y) if y.offset == 3 && &y.bytes[..] == b"4");
         assert_matches!(next(&mut x, 32), None);
     }
 
@@ -478,7 +480,7 @@ mod test {
         x.insert(0, Bytes::from_static(b"123"), 4).unwrap();
         x.insert(1, Bytes::from_static(b"234"), 4).unwrap();
         x.defragment();
-        assert_matches!(next(&mut x, 32), Some(ref y) if &y[..] == b"1234");
+        assert_matches!(next(&mut x, 32), Some(ref y) if y.offset == 0 && &y.bytes[..] == b"1234");
         assert_matches!(next(&mut x, 32), None);
     }
 
@@ -489,7 +491,7 @@ mod test {
         x.insert(2, Bytes::from_static(b"3"), 1).unwrap();
         x.insert(4, Bytes::from_static(b"5"), 1).unwrap();
         x.insert(0, Bytes::from_static(b"123456"), 6).unwrap();
-        assert_matches!(next(&mut x, 32), Some(ref y) if &y[..] == b"123456");
+        assert_matches!(next(&mut x, 32), Some(ref y) if y.offset == 0 && &y.bytes[..] == b"123456");
         assert_matches!(next(&mut x, 32), None);
     }
 
@@ -501,7 +503,7 @@ mod test {
         x.insert(4, Bytes::from_static(b"5"), 1).unwrap();
         x.insert(0, Bytes::from_static(b"123456"), 6).unwrap();
         x.defragment();
-        assert_matches!(next(&mut x, 32), Some(ref y) if &y[..] == b"123456");
+        assert_matches!(next(&mut x, 32), Some(ref y) if y.offset == 0 && &y.bytes[..] == b"123456");
         assert_matches!(next(&mut x, 32), None);
     }
 
@@ -509,7 +511,7 @@ mod test {
     fn assemble_old() {
         let mut x = Assembler::new();
         x.insert(0, Bytes::from_static(b"1234"), 4).unwrap();
-        assert_matches!(next(&mut x, 32), Some(ref y) if &y[..] == b"1234");
+        assert_matches!(next(&mut x, 32), Some(ref y) if y.offset == 0 && &y.bytes[..] == b"1234");
         x.insert(0, Bytes::from_static(b"1234"), 4).unwrap();
         assert_matches!(next(&mut x, 32), None);
     }
@@ -523,6 +525,11 @@ mod test {
         x.insert(12, Bytes::from_static(b"mno"), 4).unwrap();
         x.defragment();
         assert_eq!(
+            x.data.len(),
+            2,
+            "two distinct contiguous runs before switching modes"
+        );
+        assert_eq!(
             next_unordered(&mut x),
             Chunk::new(0, Bytes::from_static(b"abcdef"))
         );
@@ -530,6 +537,7 @@ mod test {
             next_unordered(&mut x),
             Chunk::new(9, Bytes::from_static(b"jklmno"))
         );
+        assert!(x.read(usize::MAX, false).is_none());
     }
 
     #[test]
@@ -537,6 +545,11 @@ mod test {
         let mut x = Assembler::new();
         x.insert(3, Bytes::from_static(b"def"), 3).unwrap();
         x.defragment();
+        assert_eq!(x.data.len(), 1);
+        assert!(
+            x.read(usize::MAX, true).is_none(),
+            "missing prefix blocks ordered delivery"
+        );
         assert_eq!(
             next_unordered(&mut x),
             Chunk::new(3, Bytes::from_static(b"def"))
@@ -551,13 +564,17 @@ mod test {
         x.insert(7, Bytes::from_static(b"hij"), 4).unwrap();
         x.insert(11, Bytes::from_static(b"lmn"), 4).unwrap();
         x.defragment();
-        assert_matches!(x.read(usize::MAX, true), Some(ref y) if &y.bytes[..] == b"abcdef");
+        assert_matches!(x.read(usize::MAX, true), Some(ref y) if y.offset == 0 && &y.bytes[..] == b"abcdef");
+        assert!(
+            x.read(usize::MAX, true).is_none(),
+            "missing g still blocks delivery"
+        );
         x.insert(5, Bytes::from_static(b"fghijklmn"), 9).unwrap();
-        assert_matches!(x.read(usize::MAX, true), Some(ref y) if &y.bytes[..] == b"ghijklmn");
+        assert_matches!(x.read(usize::MAX, true), Some(ref y) if y.offset == 6 && &y.bytes[..] == b"ghijklmn");
         x.insert(13, Bytes::from_static(b"nopq"), 4).unwrap();
-        assert_matches!(x.read(usize::MAX, true), Some(ref y) if &y.bytes[..] == b"opq");
+        assert_matches!(x.read(usize::MAX, true), Some(ref y) if y.offset == 14 && &y.bytes[..] == b"opq");
         x.insert(15, Bytes::from_static(b"pqrs"), 4).unwrap();
-        assert_matches!(x.read(usize::MAX, true), Some(ref y) if &y.bytes[..] == b"rs");
+        assert_matches!(x.read(usize::MAX, true), Some(ref y) if y.offset == 17 && &y.bytes[..] == b"rs");
         assert_matches!(x.read(usize::MAX, true), None);
     }
 
@@ -666,9 +683,21 @@ mod test {
         x.insert(0, Bytes::from_static(b"ab"), 2).unwrap();
         assert_eq!(x.data.len(), 0);
         x.insert(2, Bytes::from_static(b"cd"), 2).unwrap();
+        // Buffer equality only considers offset and length.
+        let tail = x.data.peek().unwrap();
+        assert_eq!(tail.offset, 3);
+        assert_eq!(&tail.bytes[..], b"d", "retain the unread suffix");
         assert_eq!(
-            x.data.peek(),
-            Some(&Buffer::new(3, Bytes::from_static(b"d"), 2))
+            tail.allocation_size, 2,
+            "retain the original allocation charge"
+        );
+        assert_eq!(x.buffered, 1, "charge one unread byte");
+        assert_eq!(x.allocated, 2, "charge the whole backing allocation");
+        assert_eq!(x.read(1, true).unwrap().offset, 3);
+        assert_eq!(
+            (x.buffered, x.allocated),
+            (0, 0),
+            "drain releases both charges"
         );
     }
 
@@ -683,6 +712,35 @@ mod test {
             Some(Chunk::new(0, Bytes::from_static(b"abc")))
         );
         assert_eq!(x.read(3, false), None);
+        x.insert(1, Bytes::from_static(b"bcd"), 3).unwrap();
+        assert_eq!(
+            x.read(3, false),
+            Some(Chunk::new(3, Bytes::from_static(b"d"))),
+            "mode change preserves received ranges"
+        );
+        assert_eq!(x.read(3, false), None);
+        assert!(
+            matches!(x.ensure_ordering(true), Err(IllegalOrderedRead)),
+            "ordered mode cannot resume"
+        );
+    }
+
+    #[test]
+    fn unordered_switch_remembers_consumed_prefix() {
+        let mut x = Assembler::new();
+        x.insert(0, Bytes::from_static(b"abc"), 3).unwrap();
+        assert_eq!(
+            x.read(3, true),
+            Some(Chunk::new(0, Bytes::from_static(b"abc")))
+        );
+        x.ensure_ordering(false).unwrap();
+        x.insert(1, Bytes::from_static(b"bcd"), 3).unwrap();
+        assert_eq!(
+            x.read(3, false),
+            Some(Chunk::new(3, Bytes::from_static(b"d"))),
+            "mode change preserves consumed prefix"
+        );
+        assert!(x.read(3, false).is_none());
     }
 
     #[test]
@@ -690,13 +748,34 @@ mod test {
         const FRAME_LEN: usize = 32;
 
         let mut x = Assembler::new();
-        let data = Bytes::from(vec![0; FRAME_LEN]);
-        let mut offset = 0u64;
-        while offset < (2 * COMPACT_THRESHOLD * FRAME_LEN) as u64 {
-            x.insert(offset, data.clone(), FRAME_LEN)
+        let mut expected = Vec::new();
+        for n in 0..2 * COMPACT_THRESHOLD {
+            let frame = Bytes::from(vec![(n % 251) as u8; FRAME_LEN]);
+            x.insert(expected.len() as u64, frame.clone(), FRAME_LEN)
                 .expect("contiguous lossless data must not be rejected");
-            offset += FRAME_LEN as u64;
+            expected.extend_from_slice(&frame);
         }
+        check_ordered_bytes(&mut x, &expected);
+    }
+
+    fn check_ordered_bytes(x: &mut Assembler, expected: &[u8]) {
+        let mut cursor = 0;
+        for _ in 0..=expected.len() {
+            let Some(chunk) = x.read(usize::MAX, true) else {
+                break;
+            };
+            assert_eq!(chunk.offset, cursor as u64, "assembled chunk offset");
+            assert!(!chunk.bytes.is_empty());
+            let end = cursor + chunk.bytes.len();
+            assert_eq!(
+                expected.get(cursor..end),
+                Some(&chunk.bytes[..]),
+                "contiguous payload must survive compaction"
+            );
+            cursor = end;
+        }
+        assert_eq!(cursor, expected.len(), "compaction dropped stream bytes");
+        assert_eq!((x.buffered, x.allocated), (0, 0));
     }
 
     #[test]
@@ -714,6 +793,9 @@ mod test {
         x.insert(offset, Bytes::from_static(b"x"), 1).unwrap();
         x.defragment();
         assert!(x.data.len() <= MAX_CHUNKS);
+        let mut expected = vec![0; MAX_CHUNKS * MIN_RETAINED_CHUNK_SIZE];
+        expected.push(b'x');
+        check_ordered_bytes(&mut x, &expected);
     }
 
     #[test]
@@ -732,6 +814,11 @@ mod test {
             offset += 3 + 1; // 3 data bytes, 1 byte gap
         }
         assert_matches!(result, Err(TooManyChunks));
+        assert_eq!(
+            offset,
+            1 + 4 * COMPACT_THRESHOLD as u64,
+            "first rejected gapped frame"
+        );
         assert!(
             x.data.len() <= COMPACT_THRESHOLD + 1,
             "chunk count {} exceeded the bound",
@@ -749,13 +836,37 @@ mod test {
         let top = 1_000_000u64;
         x.insert(top, Bytes::from_static(b"ab"), 2).unwrap();
         for k in 0..(4 * MAX_CHUNKS as u64) {
-            x.insert(top - k - 1, Bytes::from_static(b"ab"), 2).unwrap();
+            let frame: &'static [u8] = if k % 2 == 0 { b"ba" } else { b"ab" };
+            x.insert(top - k - 1, Bytes::from_static(frame), 2).unwrap();
+            assert_eq!(
+                x.buffered,
+                k as usize + 3,
+                "one fresh head byte per overlap"
+            );
             assert!(
-                x.data.len() <= COMPACT_THRESHOLD + 1,
+                x.data.len() <= COMPACT_THRESHOLD,
                 "chunk count {} exceeded the bound at k={k}",
                 x.data.len()
             );
         }
+        let start = top - 4 * MAX_CHUNKS as u64;
+        let mut cursor = start;
+        for _ in 0..COMPACT_THRESHOLD {
+            let Some(chunk) = x.read(usize::MAX, false) else {
+                break;
+            };
+            assert_eq!(chunk.offset, cursor);
+            for &byte in &chunk.bytes {
+                assert_eq!(
+                    byte,
+                    if cursor % 2 == 0 { b'a' } else { b'b' },
+                    "overlap payload mismatch"
+                );
+                cursor += 1;
+            }
+        }
+        assert_eq!(cursor, top + 2, "incomplete overlap delivery");
+        assert!(x.read(usize::MAX, false).is_none());
     }
 
     #[test]
@@ -768,12 +879,26 @@ mod test {
             x.insert(1 + i * 4, Bytes::from_static(b"abc"), 3).unwrap();
         }
         let mut max_len = x.data.len();
-        for _ in 0..(3 * MAX_CHUNKS) {
+        for n in 1..=3 * MAX_CHUNKS {
             x.insert(1, Bytes::from_static(b"abc"), 3)
                 .expect("duplicate flood must not be rejected");
             max_len = max_len.max(x.data.len());
+            if n == COMPACT_THRESHOLD - MAX_CHUNKS {
+                assert_eq!(
+                    x.data.len(),
+                    COMPACT_THRESHOLD,
+                    "do not compact duplicates early"
+                );
+            }
+            if n == COMPACT_THRESHOLD - MAX_CHUNKS + 1 {
+                assert_eq!(
+                    x.data.len(),
+                    MAX_CHUNKS,
+                    "compact at the first excess duplicate"
+                );
+            }
             assert!(
-                x.data.len() <= COMPACT_THRESHOLD + 1,
+                x.data.len() <= COMPACT_THRESHOLD,
                 "chunk count {} exceeded the bound",
                 x.data.len()
             );
@@ -783,13 +908,21 @@ mod test {
             max_len > MAX_CHUNKS,
             "buffer compacted on every frame (max observed len {max_len})"
         );
+        x.ensure_ordering(false).unwrap();
+        for i in 0..MAX_CHUNKS as u64 {
+            let chunk = next_unordered(&mut x);
+            assert_eq!(chunk.offset, 1 + i * 4, "preserve all distinct spans");
+            assert_eq!(&chunk.bytes[..], b"abc");
+        }
+        assert!(x.read(usize::MAX, false).is_none());
     }
 
     fn next_unordered(x: &mut Assembler) -> Chunk {
+        x.ensure_ordering(false).unwrap();
         x.read(usize::MAX, false).unwrap()
     }
 
-    fn next(x: &mut Assembler, size: usize) -> Option<Bytes> {
-        x.read(size, true).map(|chunk| chunk.bytes)
+    fn next(x: &mut Assembler, size: usize) -> Option<Chunk> {
+        x.read(size, true)
     }
 }

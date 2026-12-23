@@ -78,7 +78,6 @@ export class NativeServerSession implements ServerSession {
 			streamOpenWaitTimeoutMs,
 			() => this.#closed,
 			this.#idle,
-			this.#closedPromise,
 		);
 		this.#closedPromise.then(() => this.#endStreams());
 		this.#streams.registerWebOpens(this);
@@ -176,6 +175,15 @@ export class NativeServerSession implements ServerSession {
 		return this.#incomingDatagramsCache;
 	}
 
+	/** @internal Read the whole probe batch before switching to native discard. */
+	async __readDatagramProbeBatch(): Promise<Uint8Array[] | null> {
+		if (this.#closed) return null;
+		if (datagramBatchSize > 0)
+			return this.#nativeHandle.readDatagramBatch(datagramBatchSize);
+		const item = await this.#nativeHandle.readDatagram();
+		return item ? [item] : null;
+	}
+
 	/** @internal */
 	discardIncomingDatagram(timeoutMs?: number) {
 		const h = this.#nativeHandle;
@@ -241,7 +249,6 @@ export class NativeServerSession implements ServerSession {
 				this.#nativeHandle,
 				() => this.#closed,
 				this.#ended,
-				this.#closedPromise,
 				this.#idle,
 			);
 		}
@@ -267,7 +274,6 @@ export class NativeServerSession implements ServerSession {
 				this.#nativeHandle,
 				() => this.#closed,
 				this.#ended,
-				this.#closedPromise,
 				this.#idle,
 			);
 		}

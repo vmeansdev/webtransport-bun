@@ -11,7 +11,6 @@ import { RecvStream } from "../../../src/native/streams/stream-recv.js";
 import {
 	nextWithTimeout,
 	readWithTimeout,
-	waitFor,
 	withTimeout,
 } from "../../helpers/harness.js";
 
@@ -32,7 +31,6 @@ function pendingAccept() {
 	const started = Promise.withResolvers<void>();
 	const accepted = Promise.withResolvers<typeof stream>();
 	const closed = Promise.withResolvers<CloseInfo>();
-	const connectionClosed = Promise.withResolvers<void>();
 	let count = 0;
 	const accept = () => {
 		if (++count > 1) return Promise.resolve(null);
@@ -42,7 +40,6 @@ function pendingAccept() {
 	const handle = {
 		acceptBidiStream: accept,
 		acceptUniStream: accept,
-		connectionClosed: () => connectionClosed.promise,
 		close() {},
 	} as unknown as NativeSessionHandle;
 	return {
@@ -52,7 +49,6 @@ function pendingAccept() {
 		started,
 		accepted,
 		closed,
-		connectionClosed,
 		count: () => count,
 	};
 }
@@ -104,20 +100,9 @@ for (const kind of ["bidi", "uni"] as const) {
 				expect((await pending).done).toBe(true);
 				expect((await next()).done).toBe(true);
 				expect(f.count()).toBe(1);
-				expect(f.calls).toEqual([]);
+				expect(f.calls).toEqual(["dispose"]);
 				f.closed.resolve({ code: 0, reason: "" });
-				if (role === "client") {
-					await withTimeout(session.closed, WAIT, "session close");
-					expect(f.calls).toEqual([]);
-					f.connectionClosed.resolve();
-				}
-				await waitFor(
-					() => f.calls.length,
-					(n) => n > 0,
-					WAIT,
-					5,
-					"late handle disposed",
-				);
+				await withTimeout(session.closed, WAIT, "session close");
 				expect(f.calls).toEqual(["dispose"]);
 			});
 
@@ -129,7 +114,6 @@ for (const kind of ["bidi", "uni"] as const) {
 				expect((await next()).done).toBe(true);
 				expect(f.count()).toBe(0);
 				f.closed.resolve({ code: 0, reason: "" });
-				f.connectionClosed.resolve();
 			});
 		}
 
@@ -161,16 +145,8 @@ for (const kind of ["bidi", "uni"] as const) {
 							: ["stop 0", "dispose"],
 					);
 				} else {
-					expect(f.calls).toEqual([]);
-					f.closed.resolve({ code: 0, reason: "" });
-					await waitFor(
-						() => f.calls.length,
-						(n) => n > 0,
-						WAIT,
-						5,
-						"late handle disposed",
-					);
 					expect(f.calls).toEqual(["dispose"]);
+					f.closed.resolve({ code: 0, reason: "" });
 				}
 			});
 		}
@@ -197,7 +173,6 @@ for (const kind of ["bidi", "uni"] as const) {
 				code: "E_SESSION_IDLE_TIMEOUT",
 				name: "InvalidStateError",
 			});
-			f.connectionClosed.resolve();
 		});
 	});
 }
@@ -228,7 +203,6 @@ test("late subscribers see immediate end and closed sessions stop forwarding dra
 		}
 	} finally {
 		f.closed.resolve({ code: 0, reason: "" });
-		f.connectionClosed.resolve();
 	}
 });
 for (const how of ["end", "cancel"] as const) {
@@ -291,6 +265,5 @@ test("late subscribers cannot keep a delivered receive half live after local clo
 		).rejects.toMatchObject({ code: "E_SESSION_CLOSED" });
 	} finally {
 		f.closed.resolve({ code: 0, reason: "" });
-		f.connectionClosed.resolve();
 	}
 });

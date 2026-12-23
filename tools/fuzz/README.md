@@ -23,7 +23,7 @@ no separate job:
 ## Deep fuzzing (cargo-fuzz, pinned release toolchain)
 
 Release fuzzing now runs through `tools/fuzz/release-smoke.ts` using
-`rustup run 1.95.0 ...` as declared in `.github/release-toolchain.json`. The
+`rustup run 1.100.1 ...` as declared in `.github/release-toolchain.json`. The
 runner requires `cargo-fuzz` plus `llvm-symbolizer` (pinned toolchain
 `llvm-tools-preview` when present, otherwise PATH / Homebrew LLVM) so crash
 artifacts stay symbolized and actionable. Invocations use `--fuzz-dir .` and
@@ -63,3 +63,10 @@ gate:
   scan the public report before uploading it.
 
 Artifacts default to `.release-evidence/fuzz/release-smoke.json`.
+
+## The C interface
+
+`bun scripts/fuzz-c-api.ts` builds `crates/ffi/fuzz/calls.c` with libFuzzer against an
+instrumented static library. It needs a clang with libFuzzer: Apple's has none, so on a Mac pass
+`CC=$(brew --prefix llvm)/bin/clang`. A failing input is kept in `.scratch/c-fuzz`; pass its path
+to run it alone.

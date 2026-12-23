@@ -191,7 +191,7 @@ fn encode_capsule(kind: u64, value: &[u8]) -> Vec<u8> {
 
 mod parser;
 
-pub use parser::{parse_capsule, CapsuleAssembler, CapsuleParse};
+pub use parser::{CapsuleAssembler, CapsuleParse, parse_capsule};
 
 #[cfg(test)]
 #[path = "capsule_tests.rs"]

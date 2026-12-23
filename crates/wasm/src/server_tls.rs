@@ -1,14 +1,14 @@
 //! Live TLS resolver for wasm server endpoints (default + SNI map).
 
 use std::collections::HashMap;
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
-use idna::uts46::{DnsLength, Hyphens, Uts46};
 use idna::AsciiDenyList;
+use idna::uts46::{DnsLength, Hyphens, Uts46};
+use rustls::ServerConfig;
 use rustls::pki_types::{CertificateDer, PrivateKeyDer};
 use rustls::server::{ClientHello, ResolvesServerCert};
 use rustls::sign::CertifiedKey;
-use rustls::ServerConfig;
 
 /// Upper bound on live SNI entries. Each entry pins a parsed certificate chain
 /// and signing key in wasm linear memory, and incremental upserts otherwise let
@@ -42,7 +42,7 @@ impl UnknownSniPolicy {
 
 struct ResolverState {
     default: Option<Arc<CertifiedKey>>,
-    sni: HashMap<String, Arc<CertifiedKey>>,
+    sni: HashMap<SniName, Arc<CertifiedKey>>,
     unknown_sni_policy: UnknownSniPolicy,
     sni_selections: u64,
     default_selections: u64,
@@ -74,9 +74,16 @@ impl LiveServerCertResolver {
         }
     }
 
+    /// The resolver state, recovered if a holder panicked. Every mutation is
+    /// one assignment, insert or remove, and the counters are saturating
+    /// adds, so a state left behind by a panic is still consistent.
+    fn state(&self) -> MutexGuard<'_, ResolverState> {
+        self.inner.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
     pub fn snapshot_json(&self) -> String {
-        let guard = self.inner.lock().expect("resolver lock");
-        let mut sni_names: Vec<&str> = guard.sni.keys().map(String::as_str).collect();
+        let guard = self.state();
+        let mut sni_names: Vec<&str> = guard.sni.keys().map(SniName::as_str).collect();
         sni_names.sort_unstable();
         serde_json::json!({
             "unknownSniPolicy": guard.unknown_sni_policy.as_str(),
@@ -94,69 +101,59 @@ impl LiveServerCertResolver {
     /// `serverCertificateHashes` value pin clients must be told about after a
     /// rotation changes the default certificate.
     pub fn default_cert_hash_base64(&self) -> Option<String> {
-        let guard = self.inner.lock().expect("resolver lock");
+        let guard = self.state();
         default_cert_hash(guard.default.as_deref())
     }
 
     pub fn replace_default(&self, key: Arc<CertifiedKey>) {
-        let mut guard = self.inner.lock().expect("resolver lock");
+        let mut guard = self.state();
         guard.default = Some(key);
     }
 
-    /// Replace the whole SNI map. Names must already be normalized, as
-    /// `SniNameBatch::admit` returns them.
-    pub fn set_sni(&self, entries: Vec<(String, Arc<CertifiedKey>)>) {
-        let mut guard = self.inner.lock().expect("resolver lock");
+    /// Replace the whole SNI map.
+    pub fn set_sni(&self, entries: Vec<(SniName, Arc<CertifiedKey>)>) {
+        let mut guard = self.state();
         guard.sni = entries.into_iter().collect();
     }
 
     /// Insert or replace one SNI entry, leaving the rest of the map alone.
-    /// The name is normalized first; returns the stored form.
-    pub fn upsert_sni(&self, server_name: &str, key: Arc<CertifiedKey>) -> Result<String, String> {
-        let normalized = normalize_sni_name(server_name)?;
-        let mut guard = self.inner.lock().expect("resolver lock");
-        guard.sni.insert(normalized.clone(), key);
-        Ok(normalized)
+    pub fn upsert_sni(&self, server_name: SniName, key: Arc<CertifiedKey>) {
+        let mut guard = self.state();
+        guard.sni.insert(server_name, key);
     }
 
-    /// Drop one SNI entry, matching on the normalized name. Returns whether a
-    /// matching entry was present.
-    pub fn remove_sni(&self, server_name: &str) -> Result<bool, String> {
-        let normalized = normalize_sni_name(server_name)?;
-        let mut guard = self.inner.lock().expect("resolver lock");
-        Ok(guard.sni.remove(&normalized).is_some())
+    /// Drop one SNI entry. Returns whether it was present.
+    pub fn remove_sni(&self, server_name: &SniName) -> bool {
+        // The guard ends with this statement, so the removed key is freed
+        // after the lock is released.
+        let removed = self.state().sni.remove(server_name);
+        removed.is_some()
     }
 
     /// Configured SNI names, sorted — lets a caller simulate the result of a
     /// batch of edits before applying it.
-    pub fn sni_names(&self) -> Vec<String> {
-        let mut names: Vec<String> = self
-            .inner
-            .lock()
-            .expect("resolver lock")
-            .sni
-            .keys()
-            .cloned()
-            .collect();
+    pub fn sni_names(&self) -> Vec<SniName> {
+        let mut names: Vec<SniName> = self.state().sni.keys().cloned().collect();
         names.sort_unstable();
         names
     }
 
     pub fn set_unknown_policy(&self, policy: UnknownSniPolicy) {
-        let mut guard = self.inner.lock().expect("resolver lock");
+        let mut guard = self.state();
         guard.unknown_sni_policy = policy;
     }
 }
 
 impl ResolvesServerCert for LiveServerCertResolver {
     fn resolve(&self, client_hello: ClientHello<'_>) -> Option<Arc<CertifiedKey>> {
-        let mut guard = self.inner.lock().ok()?;
+        let mut guard = self.state();
         if let Some(name) = client_hello.server_name() {
             // A name that does not normalize can match no entry, so it is an
             // unknown name and follows the unknown-SNI policy, as on native.
             if let Ok(key) = normalize_sni_name(name) {
-                let found = guard.sni.get(&key).map(Arc::clone).or_else(|| {
-                    wildcard_lookup_key(&key).and_then(|wild| guard.sni.get(&wild).map(Arc::clone))
+                let found = guard.sni.get(key.as_str()).map(Arc::clone).or_else(|| {
+                    wildcard_lookup_key(&key)
+                        .and_then(|wild| guard.sni.get(wild.as_str()).map(Arc::clone))
                 });
                 if let Some(key) = found {
                     guard.sni_selections = guard.sni_selections.saturating_add(1);
@@ -182,8 +179,8 @@ impl ResolvesServerCert for LiveServerCertResolver {
 mod sni_config;
 
 pub use sni_config::{
-    certified_key_from_der, certified_key_from_pem, install_resolver, normalize_sni_name,
-    server_config_with_live_resolver, server_config_with_live_resolver_key, SniNameBatch,
+    SniName, SniNameBatch, certified_key_from_der, certified_key_from_pem, install_resolver,
+    normalize_sni_name, server_config_with_live_resolver, server_config_with_live_resolver_key,
 };
 use sni_config::{default_cert_hash, wildcard_lookup_key};
 

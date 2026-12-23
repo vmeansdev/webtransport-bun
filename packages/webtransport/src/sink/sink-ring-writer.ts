@@ -1,6 +1,6 @@
 /**
  * TS producer for the stream sink ring — the wasm backend's twin of the Rust
- * `SinkRing` writer (crates/native/src/stream_sink.rs, LAYOUT_VERSION 1).
+ * `SinkRing` writer (crates/core/src/stream_sink.rs, LAYOUT_VERSION 1).
  * Byte-compatible by construction and pinned by the shared golden vector.
  *
  * The wasm producer runs on the JS main thread, so unlike the native writer

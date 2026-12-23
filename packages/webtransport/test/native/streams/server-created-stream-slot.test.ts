@@ -4,6 +4,7 @@ import {
 	createServer,
 	type ServerSession,
 	type WebTransport,
+	WebTransportError,
 } from "../../../src/index.js";
 import {
 	type GeneratedCert,
@@ -135,10 +136,26 @@ async function heldStreamsRelease(ending: Ending, kind: Kind, use: Use) {
 		}
 		expect(session.metricsSnapshot().streamsActive).toBe(CAP - 1);
 
-		if (ending === "client-close") client.close();
-		else if (ending === "session-close") session.close();
+		if (ending === "client-close")
+			client.close({ closeCode: 4001, reason: "client" });
+		else if (ending === "session-close")
+			session.close({ code: 4002, reason: "server" });
 		else if (ending === "server-close") await within(server.close(), "close");
-		await within(session.closed, "session.closed");
+		const info = await within(session.closed, "session.closed");
+		if (ending === "idle-timeout")
+			expect(
+				info,
+				"idle timeout resolves to the idle close pair",
+			).toMatchObject({ code: 3990, reason: "E_SESSION_IDLE_TIMEOUT" });
+		if (ending === "client-close" || ending === "session-close")
+			expect(
+				info,
+				"session close details match the triggering endpoint",
+			).toMatchObject(
+				ending === "client-close"
+					? { code: 4001, reason: "client" }
+					: { code: 4002, reason: "server" },
+			);
 
 		const released = { server: 0, session: 0 };
 		const gauges = () => ({
@@ -180,11 +197,29 @@ async function heldStreamsRelease(ending: Ending, kind: Kind, use: Use) {
 		for (let i = 0; i < CAP; i++)
 			reopened.push(await open(fresh.session, kind));
 		expect(server.metricsSnapshot().streamsActive).toBe(CAP);
+		// The other direction still has all its per-session slots.
+		const refusal = await within(
+			open(fresh.session, kind === "bidi" ? "uni" : "bidi"),
+			"global cap",
+		).then(
+			(stream) => {
+				stream.destroy();
+				return null;
+			},
+			(e) => e,
+		);
+		expect(refusal, "fifth stream refused solely by global cap").toBeInstanceOf(
+			WebTransportError,
+		);
+		expect(refusal.code).toBe("E_LIMIT_EXCEEDED");
 		for (const stream of reopened) stream.destroy();
 		expect(held.every((stream) => stream.destroyed)).toBe(true);
 	} finally {
 		for (const client of clients) client.close();
-		await within(server.close(), "server close").catch(() => {});
+		await expect(
+			within(server.close(), "server close"),
+			"server cleanup must complete",
+		).resolves.toBeUndefined();
 	}
 }
 

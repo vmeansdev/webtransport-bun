@@ -24,7 +24,12 @@ import {
 	type GeneratedCert,
 	generateCertForNames,
 } from "../../helpers/certs.js";
-import { readWithTimeout, sleep, withTimeout } from "../../helpers/harness.js";
+import {
+	readWithTimeout,
+	sleep,
+	waitFor,
+	withTimeout,
+} from "../../helpers/harness.js";
 
 const KiB = 1024;
 const WAIT_MS = 5000;
@@ -71,14 +76,21 @@ function nodeWrite(stream: Writable, bytes: Uint8Array) {
  * bytes/s; records any read that fails. */
 function pacedReader(client: WebTransport, rate: number) {
 	const errors: (string | null)[] = [];
+	const finished: number[] = [];
+	const tasks: Promise<void>[] = [];
 	let free = 0;
 	let open = true;
 	const readOne = async (readable: ReadableStream<Uint8Array>) => {
 		const reader = readable.getReader();
+		let received = 0;
 		try {
 			while (open) {
 				const chunk = await readWithTimeout(reader, SETTLE_MS, "paced read");
-				if (chunk.done) return;
+				if (chunk.done) {
+					finished.push(received);
+					return;
+				}
+				received += chunk.value.byteLength;
 				const now = performance.now();
 				free = Math.max(free, now) + (chunk.value.length / rate) * 1000;
 				if (free - now >= 1) await sleep(free - now);
@@ -94,15 +106,19 @@ function pacedReader(client: WebTransport, rate: number) {
 				() => ({ done: true as const, value: undefined }),
 			);
 			if (next.done) return;
-			void readOne(next.value);
+			tasks.push(readOne(next.value));
 		}
 	})();
 	return {
 		errors,
+		finished,
+		async join() {
+			await withTimeout(Promise.all(tasks), WAIT_MS, "drain receive tasks");
+		},
 		async stop() {
 			open = false;
 			await incoming.cancel().catch(() => {});
-			await withTimeout(accepting, WAIT_MS, "accept loop").catch(() => {});
+			await withTimeout(accepting, WAIT_MS, "accept loop");
 		},
 	};
 }
@@ -118,6 +134,7 @@ async function startServer(roles: Role[], cert: GeneratedCert) {
 	});
 	const clients: WebTransport[] = [];
 	const readers: ReturnType<typeof pacedReader>[] = [];
+	const fast: ReturnType<typeof pacedReader>[] = [];
 	for (const role of roles) {
 		const before = sessions.length;
 		const root = await withTimeout(
@@ -134,14 +151,18 @@ async function startServer(roles: Role[], cert: GeneratedCert) {
 		for (let i = 0; i < 500 && sessions.length === before; i++) await sleep(10);
 		if (sessions.length === before) throw new Error("no server session");
 		if (role !== "stalled") {
-			readers.push(
-				pacedReader(client, role === "supply" ? SUPPLY_RATE : PARKED_RATE),
+			const reader = pacedReader(
+				client,
+				role === "supply" ? SUPPLY_RATE : PARKED_RATE,
 			);
+			readers.push(reader);
+			if (role === "parked") fast.push(reader);
 		}
 	}
 	return {
 		server,
 		sessions,
+		fast,
 		readErrors: () => readers.flatMap((r) => r.errors),
 		async close() {
 			for (const r of readers) await r.stop();
@@ -151,6 +172,7 @@ async function startServer(roles: Role[], cert: GeneratedCert) {
 				} catch {}
 			}
 			await withTimeout(server.close(), WAIT_MS, "server close");
+			await Promise.all(readers.map((r) => r.join()));
 		},
 	};
 }
@@ -182,22 +204,31 @@ async function pin(
 		}
 		await sleep(100);
 	}
-	return streams.slice(8);
+	return streams;
 }
 
 async function run(roles: Role[], cert: GeneratedCert) {
 	const rig = await startServer(roles, cert);
 	const queued = () => rig.server.metricsSnapshot().queuedBytesGlobal;
 	const failed: (string | null)[] = [];
+	const suppliers: number[] = [];
+	const parked: number[] = [];
+	const stalledResults: (string | null)[] = [];
 	let afterClose = -1;
 	try {
 		const stalledAt = roles.indexOf("stalled");
-		const spares =
+		const pinned =
 			stalledAt < 0
 				? []
 				: await pin(rig.sessions[stalledAt] as ServerSession, queued, 3);
 		const start = performance.now();
-		const writes = async (stream: Writable, sizes: () => number | null) => {
+		const writes = async (
+			stream: Writable,
+			sizes: () => number | null,
+			completed: number[],
+		) => {
+			const index = completed.length;
+			completed.push(0);
 			stream.on("error", () => {});
 			for (let size = sizes(); size !== null; size = sizes()) {
 				const code = await nodeWrite(stream, new Uint8Array(size));
@@ -205,6 +236,7 @@ async function run(roles: Role[], cert: GeneratedCert) {
 					failed.push(code);
 					return;
 				}
+				completed[index] = (completed[index] ?? 0) + size;
 			}
 			stream.end();
 		};
@@ -216,7 +248,7 @@ async function run(roles: Role[], cert: GeneratedCert) {
 		for (const [at, role] of roles.entries()) {
 			if (role === "supply") {
 				for (let s = 0; s < 8; s++) {
-					work.push(open(at).then((w) => writes(w, supply)));
+					work.push(open(at).then((w) => writes(w, supply, suppliers)));
 				}
 			}
 			if (role === "stalled") {
@@ -224,9 +256,11 @@ async function run(roles: Role[], cert: GeneratedCert) {
 					(async () => {
 						// Each waits on the stalled session's own full half until it
 						// times out with nothing admitted, so no reset frees the pin.
-						for (const spare of spares) {
+						for (const spare of pinned.slice(8)) {
 							if (performance.now() - start >= SUPPLY_MS) return;
-							await nodeWrite(spare, new Uint8Array(16 * KiB));
+							stalledResults.push(
+								await nodeWrite(spare, new Uint8Array(16 * KiB)),
+							);
 						}
 					})(),
 				);
@@ -236,9 +270,38 @@ async function run(roles: Role[], cert: GeneratedCert) {
 		for (const [at, role] of roles.entries()) {
 			if (role !== "parked") continue;
 			const sizes = [64 * KiB, 64 * KiB];
-			work.push(open(at).then((w) => writes(w, () => sizes.shift() ?? null)));
+			work.push(
+				open(at).then((w) => writes(w, () => sizes.shift() ?? null, parked)),
+			);
 		}
 		await withTimeout(Promise.all(work), SETTLE_MS * 2, "writes");
+		expect(parked, "all parked sessions must complete two writes").toEqual([
+			131072, 131072, 131072,
+		]);
+		expect(suppliers, "eight suppliers per session required").toHaveLength(
+			stalledAt < 0 ? 16 : 8,
+		);
+		expect(suppliers.every((bytes) => bytes > 0 && bytes % 16384 === 0)).toBe(
+			true,
+		);
+		if (stalledAt >= 0)
+			expect(
+				stalledResults,
+				"at least one stalled writer must time out",
+			).toContain("E_BACKPRESSURE_TIMEOUT");
+		if (stalledAt >= 0)
+			expect(pinned.slice(0, 8).every((s) => !s.destroyed)).toBe(true);
+		expect(rig.server.metricsSnapshot().streamWriteWaitCount).toBeGreaterThan(
+			0,
+		);
+		const completed = await waitFor(
+			() => rig.fast.map((r) => r.finished),
+			(rows) => rows.every((count) => count.length === 1),
+			WAIT_MS,
+			5,
+			"all parked FINs",
+		);
+		expect(completed).toEqual([[131072], [131072], [131072]]);
 	} finally {
 		const readErrors = rig.readErrors();
 		await rig.close();

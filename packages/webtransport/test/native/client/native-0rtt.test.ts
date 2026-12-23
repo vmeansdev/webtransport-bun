@@ -26,6 +26,7 @@ import {
 	importTicketVault,
 	type ServerSession,
 } from "../../../src/index.js";
+import { childResult, runChild } from "../../helpers/child.js";
 import { withTimeout } from "../../helpers/harness.js";
 
 // Real 0-RTT handshake + resumption round trips; the 5s default is too tight
@@ -329,7 +330,9 @@ describe("native 0-RTT", () => {
 						);
 						expect(second.accepted0Rtt).toBe(true);
 						expect(replies.length).toBeGreaterThan(0);
-						expect(early).toBe(allowEarlySession);
+						expect(early, "resumed dispatch before peer confirmation").toBe(
+							allowEarlySession,
+						);
 						expect(
 							await waitUntil(() => confirmations.length === 2, 3000),
 						).toBe(true);
@@ -366,12 +369,31 @@ describe("native 0-RTT", () => {
 				expect(token).toBeString();
 				// Draining twice yields nothing.
 				expect(exportTicketVault(identity, name)).toBeNull();
-				// Import restores the tickets; the token is consumed.
-				expect(importTicketVault(token!, identity)).toBe(true);
-				expect(importTicketVault(token!, identity)).toBe(false);
-				// Unknown tokens are refused.
-				expect(importTicketVault("wt0rtt-vault-bogus", identity)).toBe(false);
 
+				// An empty process cannot use this handle. A distinct TLS trust
+				// store can hold the tickets, but only the original verifier should
+				// be asked to resume. Move them back before the handshake.
+				const other: ClientOptions = { tls: { serverName: name } };
+				expect(exportTicketVault(other, name)).toBeNull();
+				const child = await runChild(
+					`
+const { importTicketVault } = await import(PUBLIC_MODULE);
+report(importTicketVault(process.env.VAULT_TOKEN,{tls:{insecureSkipVerify:true,serverName:"vault.test"}}));
+`,
+					{ VAULT_TOKEN: token! },
+					5000,
+				);
+				expect(childResult(child), "foreign process cannot import").toBe(false);
+				expect(importTicketVault(token!, other)).toBe(true);
+				expect(importTicketVault(token!, identity)).toBe(false);
+				expect(importTicketVault("wt0rtt-vault-bogus", identity)).toBe(false);
+				const moved = exportTicketVault(other, name);
+				expect(moved, "tickets moved to distinct trust store").toBeString();
+				expect(moved).not.toBe(token);
+				expect(exportTicketVault(other, name)).toBeNull();
+				expect(exportTicketVault(identity, name)).toBeNull();
+				expect(importTicketVault(moved!, identity)).toBe(true);
+				expect(importTicketVault(moved!, identity)).toBe(false);
 				// The re-imported tickets still resume.
 				const resumed = await connect(
 					`https://127.0.0.1:${port}`,

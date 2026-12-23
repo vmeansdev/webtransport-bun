@@ -876,3 +876,83 @@ for (const body of [
 		expect(result.status).toBe(1);
 		expect(result.stderr).toContain("alias.test.ts:1:");
 	});
+
+it("tracks raw wait expressions and scoped promise uses", () => {
+	const root = makeTempRoot();
+	const cases = [
+		["indexedNext", "await iter['next']()", "next"],
+		["indexedRead", "await reader['read']()", "read"],
+		["groupedRead", "await (reader.read)()", "read"],
+		["castRead", "await (reader['read'] as () => unknown)()", "read"],
+		["assertedRead", "await reader.read!()", "read"],
+		["checkedRead", "await (reader.read satisfies Function)()", "read"],
+		["aliased", "const f = reader['read']; await f()", "read"],
+		["stored", "const p=iter.next(50);await p", "next"],
+		["assigned", "let p; p=iter.next(50);await p", "next"],
+		["copied", "const p=iter.next(50); const q=p; await q", "next"],
+		["captured", "const p=iter.next(50); return async () => await p", "next"],
+		["conditional", "await (flag?iter.next(50):null)", "next"],
+		["alternative", "await (flag?null:iter.next(50))", "next"],
+		["fallback", "await (other ?? iter.next(50))", "next"],
+		["guarded", "await (flag && iter.next(50))", "next"],
+		["choice", "await (iter.next(50) || other)", "next"],
+		["sequence", "await (safe(), iter.next(50))", "next"],
+		["chain", "const p=iter.next(50); p['then'](consume)", "next"],
+		["race", "const p=iter.next(50); await Promise.resolve(p)", "next"],
+		["returned", "const p=iter.next(50); return p", "next"],
+		[
+			"closedOver",
+			"const f=async()=>await p;const p=iter.next(50); await f()",
+			"next",
+		],
+		["indexedResolve", "Promise['resolve'](iter.next(50))", "next"],
+		["typeAssert", "await (<Function>reader.read)()", "read"],
+		["indexedBind", "reader.read['bind'](reader)", "read.bind"],
+	] as const;
+	const safe = [
+		"const p = (reader['next'])(50); consume(p)",
+		"const p = reader.next(50); { const p = safe(); await p }",
+		"const p = reader.next(50); return async (p) => await p",
+		"const f = reader.read; { const f = safe; await f() }",
+		"const f = reader.read; return async (f) => await f()",
+		"await (reader.next(50) ? safe() : other)",
+		"await (reader.next(50), safe())",
+		"await (reader.next(50) && safe())",
+		"const p = flag ? reader.next(50) : null; consume(p)",
+		"const p = reader.next(50); await obj.p",
+	];
+	writeFixture(
+		root,
+		"packages/webtransport/test/raw.test.ts",
+		[
+			...cases.map(([name, body]) => `async function ${name}(){${body}}`),
+			...safe.map((body, index) => `async function safe${index}(){${body}}`),
+		].join("\n"),
+	);
+	const result = runScanner(root);
+	expect(result.status).toBe(1);
+	const observed = result.stderr
+		.trim()
+		.split("\n")
+		.slice(1)
+		.map((line) =>
+			line.replace(
+				/^.*raw\.test\.ts:(\d+):\d+ (?:alias for )?(next|read(?:\.bind)?)\(\) outside canonical bounded helper.*$/,
+				"$1 $2",
+			),
+		);
+	for (const [index, [name, , method]] of cases.entries()) {
+		expect(observed, `missing wait ${name}`).toContain(
+			`${index + 1} ${method}`,
+		);
+	}
+	for (const [i] of safe.entries()) {
+		expect(
+			observed.some((hit) => hit.startsWith(`${cases.length + i + 1} `)),
+			`unexpected wait safe${i}`,
+		).toBe(false);
+	}
+	expect(observed).toEqual(
+		cases.map(([, , method], index) => `${index + 1} ${method}`),
+	);
+});

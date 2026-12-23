@@ -28,7 +28,7 @@ fn details(events: &[WtEvent], conn: u32) -> (Vec<String>, Vec<String>) {
 #[test]
 fn a_clean_close_on_one_connection_is_not_blamed_for_a_stale_error_from_another() {
     let saddr: SocketAddr = SADDR.parse().unwrap();
-    let mut server = WtEndpoint::new(true, saddr, "127.0.0.1:1".parse().unwrap()).unwrap();
+    let mut server = WtEndpoint::new(Side::Server, saddr, "127.0.0.1:1".parse().unwrap()).unwrap();
     server.set_wt_max_sessions(2);
     let addr_a: SocketAddr = "10.2.0.1:5000".parse().unwrap();
     let addr_b: SocketAddr = "10.2.0.2:5000".parse().unwrap();
@@ -42,11 +42,12 @@ fn a_clean_close_on_one_connection_is_not_blamed_for_a_stale_error_from_another(
     // A hits a non-fatal error: its stream write blocks on a full window.
     let session_a = u64::from(
         server.sessions[&server.id_to_handle[&conn_a]]
-            .connect_stream
+            .primary
+            .stream()
             .unwrap(),
     );
     let chunk = vec![0xabu8; 64 * 1024];
-    let stream = server.open_stream(conn_a, session_a, false);
+    let stream = server.open_stream(conn_a, session_a, StreamKind::Uni);
     assert!(stream > 0);
     // No packets leave A. Bound setup even if a regression removes flow control.
     let blocked = (0..1024).any(|_| {
@@ -89,7 +90,7 @@ fn a_clean_close_on_one_connection_is_not_blamed_for_a_stale_error_from_another(
 fn a_protocol_error_close_names_its_cause_in_the_detail() {
     let caddr: SocketAddr = CADDR.parse().unwrap();
     let saddr: SocketAddr = SADDR.parse().unwrap();
-    let mut endpoint = WtEndpoint::new(true, saddr, caddr).unwrap();
+    let mut endpoint = WtEndpoint::new(Side::Server, saddr, caddr).unwrap();
     let h = ConnectionHandle(0);
     endpoint.handle_to_id.insert(h, 9);
     endpoint.id_to_handle.insert(9, h);
@@ -102,7 +103,7 @@ fn a_protocol_error_close_names_its_cause_in_the_detail() {
 fn a_connect_deadline_failure_carries_the_handshake_timeout_text() {
     let caddr: SocketAddr = CADDR.parse().unwrap();
     let saddr: SocketAddr = SADDR.parse().unwrap();
-    let mut client = WtEndpoint::new(false, caddr, saddr).unwrap();
+    let mut client = WtEndpoint::new(Side::Client, caddr, saddr).unwrap();
     let h = ConnectionHandle(0);
     client.handle_to_id.insert(h, 4);
     client.id_to_handle.insert(4, h);
@@ -110,7 +111,7 @@ fn a_connect_deadline_failure_carries_the_handshake_timeout_text() {
     client.sessions.insert(
         h,
         Session {
-            connect_self_opened: true,
+            primary: Primary::pending_opened(StreamId::new(Side::Client, Dir::Bi, 0)),
             connect_deadline: Some(t0),
             ..Session::default()
         },
@@ -136,7 +137,7 @@ fn a_rejected_secondary_connect_carries_its_status_in_the_detail() {
         .insert(
             pending_sid,
             PendingClientConnect {
-                rx: h3::encode_status_response("404"),
+                rx: h3::encode_status_response("404").into(),
                 deadline: None,
             },
         );

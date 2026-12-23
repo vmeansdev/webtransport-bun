@@ -1,11 +1,11 @@
 """Finite state observations for idle send, reset and pacer retirement."""
 
 TARGETS = {
-    82: ("crates/native/src/client_stream/bidi_lifecycle.rs", None,
-         "matches!(opened, napi::bindgen_prelude::Either::A(_))"),
-    91: ("crates/native/src/client_stream/bidi_write.rs", None,
+    82: ("crates/core/src/client_stream/bidi_lifecycle.rs", None,
+         "opened.is_ok()"),
+    91: ("crates/core/src/client_stream/bidi_write.rs", None,
          "self.ensure_write_tx().is_ok()"),
-    231: ("crates/native/src/egress_pacer/worker.rs", None,
+    231: ("crates/core/src/egress_pacer/worker.rs", None,
           "timeout && queue.jobs.is_empty()"),
 }
 

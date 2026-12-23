@@ -1,7 +1,7 @@
 import { expect, test } from "bun:test";
 import {
-	WebTransportSendGroup,
 	type WebTransportDatagramHost,
+	WebTransportSendGroup,
 } from "../../src/native/facade/w3c-datagrams.js";
 import {
 	buildTransportConnectionStats,
@@ -47,27 +47,33 @@ test("getStats rejects failed state and connection rejection even with fallback 
 			state === "failed"
 				? Promise.resolve({} as ClientSession)
 				: Promise.reject(new Error("dial failed"));
-		const error = await buildTransportConnectionStats(
-			state,
-			session,
-			counters,
-		).catch((err: unknown) => err);
-		expect(error).toBeInstanceOf(DOMException);
-		expect(error).toMatchObject({ name: "InvalidStateError" });
+		const request = buildTransportConnectionStats(state, session, counters);
+		await expect(request, "failed stats must reject").rejects.toBeInstanceOf(
+			DOMException,
+		);
+		await expect(request).rejects.toMatchObject({ name: "InvalidStateError" });
 	}
 });
 
 test("draining observation settles when the session signal rejects before closed", async () => {
 	const pending = new Promise<never>(() => {});
+	const drain = Promise.withResolvers<void>();
+	let observed = false;
 	const signal = new Promise<void>((resolve) => {
 		wireDrainingSignals(
 			pending,
 			Promise.resolve({
-				draining: Promise.reject(new Error("session ended")),
+				draining: drain.promise,
 			} as ClientSession),
-			resolve,
+			() => {
+				observed = true;
+				resolve();
+			},
 		);
 	});
+	await Promise.resolve();
+	expect(observed, "hold until drain signal").toBe(false);
+	drain.reject(new Error("session ended"));
 	await expect(withTimeout(signal, 500, "draining")).resolves.toBeUndefined();
 });
 

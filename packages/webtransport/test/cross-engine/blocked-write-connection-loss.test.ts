@@ -9,9 +9,14 @@ import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { connect, createServer, WebTransport } from "../../src/index.js";
+import {
+	connect,
+	createServer,
+	WebTransport,
+	WebTransportError,
+} from "../../src/index.js";
 import { generateCertForNames } from "../helpers/certs.js";
-import { sleep, withTimeout } from "../helpers/harness.js";
+import { waitFor, withTimeout } from "../helpers/harness.js";
 import {
 	blockAll,
 	type Loose,
@@ -43,6 +48,17 @@ afterAll(() => {
 	rmSync(dir, { recursive: true, force: true });
 });
 
+type Peer = Pick<Bun.Subprocess, "exitCode" | "signalCode" | "exited" | "kill">;
+
+function alive(peer: Peer) {
+	return peer.exitCode === null && peer.signalCode === null;
+}
+
+async function stopPeer(peer: Peer) {
+	if (alive(peer)) peer.kill(9);
+	await withTimeout(peer.exited, WAIT_MS, "reap connection loss peer");
+}
+
 /** Run `body` in a child Bun process; resolves once it prints `ready`. */
 async function startPeer(name: string, body: string) {
 	const script = join(dir, `${name}.ts`);
@@ -50,7 +66,7 @@ async function startPeer(name: string, body: string) {
 	writeFileSync(
 		script,
 		`import * as wt from ${JSON.stringify(LIBRARY)};\n` +
-			`const limits = ${JSON.stringify(limits)};\n${body}\n`,
+			`setTimeout(() => process.exit(91), 40_000).unref();\nconst limits = ${JSON.stringify(limits)};\n${body}\n`,
 	);
 	writeFileSync(log, "");
 	const proc = Bun.spawn([process.execPath, script], {
@@ -58,20 +74,29 @@ async function startPeer(name: string, body: string) {
 		stdout: Bun.file(log),
 		stderr: "inherit",
 	});
-	const deadline = Date.now() + 10_000;
-	let out = readFileSync(log, "utf8");
-	while (!out.includes("ready")) {
-		if (Date.now() > deadline || proc.exitCode !== null) {
-			proc.kill(9);
-			throw new Error(`${name} did not start: ${out}`);
-		}
-		await sleep(20);
-		out = readFileSync(log, "utf8");
+	try {
+		const out = await waitFor(
+			() => {
+				if (!alive(proc)) throw new Error(`${name} exited during startup`);
+				return readFileSync(log, "utf8");
+			},
+			(text) =>
+				(name === "server" ? /^ready [1-9]\d*$/m : /^ready$/m).test(text),
+			10000,
+			20,
+			`${name} did not start`,
+		);
+		return { proc, out };
+	} catch (error) {
+		await stopPeer(proc);
+		throw error;
 	}
-	return { proc, out };
 }
 
 function expectSessionClosed(what: string, err: Loose) {
+	expect(err, `${what} must reject with WebTransportError`).toBeInstanceOf(
+		WebTransportError,
+	);
 	const seen = {
 		what,
 		settled: err?.resolved ? "resolved" : err?.pending ? "pending" : "rejected",
@@ -90,10 +115,16 @@ function expectSessionClosed(what: string, err: Loose) {
 	expect(err?.message).not.toContain(SESSION_GONE);
 }
 
-async function expectWritersFailClosed(writers: Writer[], kill: () => void) {
+async function expectWritersFailClosed(writers: Writer[], peer: Peer) {
 	const blocked = await blockAll(writers);
-	kill();
-	const outcomes = await Promise.all(blocked.map((p) => settle(p, 10_000)));
+	expect(alive(peer), "peer must remain alive until the writers block").toBe(
+		true,
+	);
+	// Start the existing 10 s settlement budget at kill, not after reaping.
+	const [outcomes] = await Promise.all([
+		Promise.all(blocked.map((p) => settle(p, 10_000))),
+		stopPeer(peer),
+	]);
 	for (const [i, w] of writers.entries()) {
 		expectSessionClosed(`${w.name}: blocked write`, outcomes[i]);
 		const later = w.write(Uint8Array.of(9));
@@ -117,16 +148,18 @@ const server = wt.createServer({
 globalThis.keep = { server, sessions };
 console.log("ready " + server.address.port);`,
 		);
-		const port = Number(/ready (\d+)/.exec(out)?.[1]);
-		const url = `https://127.0.0.1:${port}`;
-		const tls = { insecureSkipVerify: true };
-		const node = await withTimeout(
-			connect(url, { tls, limits }),
-			WAIT_MS,
-			"node connect",
-		);
-		const w3c = new WebTransport(url, { tls, limits } as Loose);
+		let node: Awaited<ReturnType<typeof connect>> | undefined;
+		let w3c: WebTransport | undefined;
 		try {
+			const port = Number(/ready (\d+)/.exec(out)?.[1]);
+			const url = `https://127.0.0.1:${port}`;
+			const tls = { insecureSkipVerify: true };
+			node = await withTimeout(
+				connect(url, { tls, limits }),
+				WAIT_MS,
+				"node connect",
+			);
+			w3c = new WebTransport(url, { tls, limits } as Loose);
 			await withTimeout(w3c.ready, WAIT_MS, "w3c ready");
 			const streams = {
 				nodeBidi: await node.createBidirectionalStream(),
@@ -136,12 +169,15 @@ console.log("ready " + server.address.port);`,
 			};
 			await expectWritersFailClosed(
 				Object.entries(streams).map(([name, s]) => writerOf(name, s)),
-				() => proc.kill(9),
+				proc,
 			);
 		} finally {
-			proc.kill(9);
-			node.close();
-			w3c.close();
+			try {
+				node?.close();
+				w3c?.close();
+			} finally {
+				await stopPeer(proc);
+			}
 		}
 	}, 40_000);
 
@@ -154,22 +190,23 @@ console.log("ready " + server.address.port);`,
 			limits,
 			onSession: (s) => void sessions.push(s),
 		});
-		const { proc } = await startPeer(
-			"client",
-			`const session = await wt.connect("https://127.0.0.1:${server.address.port}", {
+		let proc: Peer | undefined;
+		try {
+			({ proc } = await startPeer(
+				"client",
+				`const session = await wt.connect("https://127.0.0.1:${server.address.port}", {
 	tls: { insecureSkipVerify: true },
 	limits,
 });
 globalThis.keep = session;
 setInterval(() => {}, 1000);
 console.log("ready");`,
-		);
-		try {
-			await withTimeout(
-				(async () => {
-					while (sessions.length < 1) await sleep(5);
-				})(),
+			));
+			await waitFor(
+				() => sessions.length,
+				(length) => length >= 1,
 				WAIT_MS,
+				5,
 				"server session",
 			);
 			const session = sessions[0];
@@ -179,11 +216,14 @@ console.log("ready");`,
 			};
 			await expectWritersFailClosed(
 				Object.entries(streams).map(([name, s]) => writerOf(name, s)),
-				() => proc.kill(9),
+				proc,
 			);
 		} finally {
-			proc.kill(9);
-			await withTimeout(server.close(), WAIT_MS, "server close");
+			try {
+				if (proc) await stopPeer(proc);
+			} finally {
+				await withTimeout(server.close(), WAIT_MS, "server close");
+			}
 		}
 	}, 40_000);
 });

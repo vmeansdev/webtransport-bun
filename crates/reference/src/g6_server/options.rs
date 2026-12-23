@@ -151,7 +151,7 @@ impl Options {
                 "--ready-path" => {
                     ready_path = Some(PathBuf::from(parse_string_arg(&mut args, "--ready-path")?));
                 }
-                _ => {}
+                other => return Err(format!("g6-server: unknown flag {other}")),
             }
         }
         let sessions = sessions.ok_or("g6-server: --sessions is required")?;

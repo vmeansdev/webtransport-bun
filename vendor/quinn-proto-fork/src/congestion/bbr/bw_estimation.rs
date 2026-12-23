@@ -62,7 +62,11 @@ impl BandwidthEstimation {
         };
 
         let bandwidth = send_rate.min(ack_rate);
-        if !app_limited && self.max_filter.get() < bandwidth {
+        // draft-cardwell-iccrg-bbr-congestion-control-00 §4.1.1.5.
+        // Lower non-app-limited samples must age out stale peaks. A valid
+        // app-limited sample can establish or refresh a peak, never lower it.
+        // A missing interval produces no rate sample.
+        if bandwidth > 0 && (!app_limited || bandwidth >= self.max_filter.get()) {
             self.max_filter.update_max(round, bandwidth);
         }
     }
@@ -97,5 +101,34 @@ impl Display for BandwidthEstimation {
             "{:.3} MB/s",
             self.get_estimate() as f32 / (1024 * 1024) as f32
         )
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn simultaneous_ack_has_no_interval_to_sample() {
+        let start = Instant::now();
+        let delta = Duration::from_millis(10);
+        let mut estimate = BandwidthEstimation::default();
+        for n in 0..=12 {
+            let time = start + delta * n;
+            let bytes = if n > 1 { 600 } else { 1200 };
+            estimate.on_sent(time, bytes);
+            estimate.on_ack(time + delta, time, bytes, n.into(), n > 1);
+        }
+        assert_eq!(estimate.get_estimate(), 120_000);
+        // Keep the last ACK time unchanged, even though its packet and
+        // round differ. A zero interval is missing evidence, not 0 B/s.
+        let sent = start + delta * 12 + Duration::from_millis(5);
+        estimate.on_sent(sent, 1200);
+        estimate.on_ack(start + delta * 13, sent, 1200, 13, false);
+        assert_eq!(
+            estimate.get_estimate(),
+            120_000,
+            "invalid sample erased the peak"
+        );
     }
 }

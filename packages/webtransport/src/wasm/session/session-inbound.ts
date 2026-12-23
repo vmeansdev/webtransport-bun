@@ -78,8 +78,23 @@ export class SessionInboundQueues {
 	onIncomingStream(cb: (stream: WasmStream) => void, wrapped: boolean): void {
 		this.incomingCb = cb;
 		this.incomingWrapped = wrapped;
-		for (const s of this.incomingQueue) this.deliverIncoming(s);
-		this.incomingQueue = [];
+		// Each stream leaves the queue before its delivery: a throwing callback
+		// must neither strand the streams behind it nor see one twice.
+		const errors: unknown[] = [];
+		for (
+			let stream = this.incomingQueue.shift();
+			stream;
+			stream = this.incomingQueue.shift()
+		) {
+			try {
+				this.deliverIncoming(stream);
+			} catch (error) {
+				errors.push(error);
+			}
+		}
+		if (errors.length === 1) throw errors[0];
+		if (errors.length > 1)
+			throw new AggregateError(errors, "onIncomingStream callback threw");
 	}
 
 	pushIncomingStream(stream: WasmStream): void {

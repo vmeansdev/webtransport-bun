@@ -99,18 +99,25 @@ export async function copyAndVerifyPrebuilds(
 	await assertChecksums(prebuildDir, packagedBinaries);
 }
 
+export const releaseTargets = [
+	"darwin-arm64",
+	"darwin-x64",
+	"linux-x64-gnu",
+	"win32-x64-msvc",
+];
+
+export function checkReleaseTargets(binaries: string[]): void {
+	const expected = releaseTargets.map(
+		(target) => `webtransport-native.${target}.node`,
+	);
+	const missing = expected.filter((binary) => !binaries.includes(binary));
+	if (missing.length || binaries.length !== expected.length)
+		throw new Error(
+			"release prebuild set is missing or contains unexpected binaries: " +
+				JSON.stringify({ missing, binaries }),
+		);
+}
+
 export async function assertReleasePrebuildTargets(): Promise<void> {
-	const binaries = await filesWithSuffix(prebuildDir, ".node");
-	const required: Array<[string, RegExp]> = [
-		["macOS arm64", /^webtransport-native\.darwin-arm64\.node$/],
-		["macOS x64", /^webtransport-native\.darwin-x64\.node$/],
-		["Linux x64", /^webtransport-native\.linux-x64(?:-(?:gnu|musl))?\.node$/],
-		["Windows x64", /^webtransport-native\.win32-x64(?:-msvc)?\.node$/],
-	];
-	const missing = required
-		.filter(([, pattern]) => !binaries.some((binary) => pattern.test(binary)))
-		.map(([target]) => target);
-	if (missing.length > 0) {
-		throw new Error(`release prebuild set is missing: ${missing.join(", ")}`);
-	}
+	checkReleaseTargets(await filesWithSuffix(prebuildDir, ".node"));
 }

@@ -12,15 +12,6 @@
 
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import {
-	connectWasm,
-	createUnifiedClient,
-	createWasmServer,
-	normalizeWasmEndpointOptions,
-	serveOverUdp,
-	type WasmClientArgs,
-} from "../../src/wasm/api.js";
-import type { WasmModule } from "../../src/wasm/endpoint/endpoint.js";
-import {
 	connect,
 	createServer,
 	E_INVALID_ARGUMENT,
@@ -29,8 +20,6 @@ import {
 	WebTransportError,
 	type WebTransportServer,
 } from "../../src/index.js";
-import { optionKeys } from "../../src/shared/options/options.js";
-import { SERVER_CERTIFICATE_HASH_KEYS } from "../../src/shared/options/server-certificate-hashes.js";
 import {
 	CERT_UPDATE_KEYS,
 	CLIENT_OPTION_KEYS,
@@ -45,12 +34,26 @@ import {
 	SNI_ENTRY_KEYS,
 } from "../../src/native/options/option-keys.js";
 import type { QuicLbOptions } from "../../src/native/options/quic-lb.js";
+import type { PortableCreateServerOptions } from "../../src/portable/portable-types.js";
+import { createServer as createPortableServer } from "../../src/portable.js";
+import { optionKeys } from "../../src/shared/options/options.js";
+import { SERVER_CERTIFICATE_HASH_KEYS } from "../../src/shared/options/server-certificate-hashes.js";
+import {
+	connectWasm,
+	connectWasmUnified,
+	createUnifiedClient,
+	createWasmServer,
+	normalizeWasmEndpointOptions,
+	serveOverUdp,
+	type WasmClientArgs,
+} from "../../src/wasm/api.js";
+import { WASM_CONNECT_OPTION_KEYS } from "../../src/wasm/client/connect-options.js";
+import type { WasmModule } from "../../src/wasm/endpoint/endpoint.js";
 import {
 	WASM_ENDPOINT_OPTION_KEYS,
 	WASM_LIMITS_OPTION_KEYS,
 	WASM_RATE_LIMIT_OPTION_KEYS,
 } from "../../src/wasm/options-defaults.js";
-import { WASM_CONNECT_OPTION_KEYS } from "../../src/wasm/client/connect-options.js";
 import {
 	SERVER_ONLY_REFUSED_KEYS,
 	WASM_CERT_UPDATE_KEYS,
@@ -59,9 +62,10 @@ import {
 	WASM_SNI_ENTRY_KEYS,
 	WASM_TLS_UPDATE_KEYS,
 } from "../../src/wasm/server/create-server-options.js";
-import { createServer as createPortableServer } from "../../src/portable.js";
-import type { PortableCreateServerOptions } from "../../src/portable/portable-types.js";
-import { createServer as createWasmPlugServer } from "../../src/wasm/server/wasm-create-server.js";
+import {
+	createIwaServer,
+	createServer as createWasmPlugServer,
+} from "../../src/wasm/server/wasm-create-server.js";
 import { InMemoryRelay } from "../../src/wasm/transport/wasm-relay.js";
 import { generateLocalhostCert } from "../helpers/certs.js";
 import { withTimeout } from "../helpers/harness.js";
@@ -102,6 +106,7 @@ function setAt(base: unknown, path: Array<string | number>, value: unknown) {
 /** One entry point: how to call it, and the containers it takes keys in. */
 type Sweep = {
 	name: string;
+	synchronous?: boolean;
 	call: (opts: Options) => unknown;
 	/** `[container path ("" for the top level), its keys, the base options]`. */
 	containers: Array<[string, readonly string[], Options]>;
@@ -113,20 +118,38 @@ async function closeIfServer(result: unknown): Promise<void> {
 	const close = (result as { close?: () => unknown } | null)?.close;
 	if (typeof close === "function") {
 		await withTimeout(
-			Promise.resolve(close.call(result)).catch(() => {}),
+			Promise.resolve(close.call(result)),
 			5000,
 			"close an accepted server",
 		);
 	}
 }
 
-async function refusal(call: () => unknown): Promise<unknown> {
+async function refusal(
+	call: () => unknown,
+	synchronous = false,
+): Promise<unknown> {
+	let result: unknown;
 	try {
-		await closeIfServer(await call());
-		return "accepted";
-	} catch (error) {
-		return error;
+		result = call();
+	} catch (e) {
+		if (!synchronous)
+			throw new Error("expected asynchronous rejection", { cause: e });
+		return e;
 	}
+	if (result instanceof Promise) {
+		try {
+			result = await withTimeout(result, 5000, "option rejection");
+		} catch (e) {
+			if (synchronous)
+				throw new Error("native construction must throw synchronously", {
+					cause: e,
+				});
+			return e;
+		}
+	}
+	await closeIfServer(result);
+	throw new Error("accepted null option");
 }
 
 function register(sweep: Sweep): void {
@@ -137,12 +160,18 @@ function register(sweep: Sweep): void {
 				if (sweep.skip?.[path] !== undefined) continue;
 				test(`refuses ${path}: null`, async () => {
 					const opts = setAt(base, segments(path), null) as Options;
-					const error = await refusal(() => sweep.call(opts));
+					const error = await refusal(
+						() => sweep.call(opts),
+						sweep.synchronous,
+					);
 					expect(error).toBeInstanceOf(WebTransportError);
 					const { code, message } = error as WebTransportError;
-					expect({ code, message }).toEqual({
+					expect(
+						{ code, message },
+						"null option must name exactly the offending key",
+					).toEqual({
 						code: E_INVALID_ARGUMENT,
-						message: expect.stringContaining(`${path} must not be null`),
+						message: `E_INVALID_ARGUMENT: ${path} must not be null`,
 					});
 				});
 			}
@@ -165,6 +194,7 @@ const quicLb = { serverId: [7], nonceLen: 8 };
 
 register({
 	name: "native createServer",
+	synchronous: true,
 	call: (opts) => createServer(opts as never),
 	containers: [
 		["", SERVER_OPTION_KEYS, nativeServerBase],
@@ -215,11 +245,13 @@ register({
 });
 register({
 	name: "native exportTicketVault",
+	synchronous: true,
 	call: (opts) => exportTicketVault(opts as never),
 	containers: nativeClientContainers,
 });
 register({
 	name: "native importTicketVault",
+	synchronous: true,
 	call: (opts) => importTicketVault("token", opts as never),
 	containers: nativeClientContainers,
 });
@@ -286,6 +318,9 @@ function registerTlsUpdates(
 		for (const [path, call] of cases) {
 			test(`refuses ${call.toString().replace(/\s+/g, " ")}`, async () => {
 				const error = await refusal(() => call(server()));
+				expect(error, "TLS null rejection must be typed").toBeInstanceOf(
+					WebTransportError,
+				);
 				const { code, message } = error as WebTransportError;
 				expect({ code, message }).toEqual({
 					code: E_INVALID_ARGUMENT,
@@ -338,6 +373,7 @@ const wasmEndpointContainers = (base: Options): Sweep["containers"] => [
 
 register({
 	name: "normalizeWasmEndpointOptions",
+	synchronous: true,
 	call: (opts) => normalizeWasmEndpointOptions(opts as never),
 	containers: [
 		["", WASM_ENDPOINT_OPTION_KEYS, {}],
@@ -346,6 +382,7 @@ register({
 });
 register({
 	name: "createWasmServer",
+	synchronous: true,
 	call: (opts) =>
 		createWasmServer(
 			noWasm,
@@ -388,43 +425,57 @@ const wasmServerBase: Options = {
 	bind: async () => relay.a,
 	onSession: () => {},
 };
-register({
-	name: "wasm createServer",
-	call: (opts) => createWasmPlugServer(opts as never),
-	containers: [
-		["", WASM_CREATE_SERVER_OPTION_KEYS, wasmServerBase],
-		[
-			"tls",
-			[...WASM_CREATE_SERVER_TLS_KEYS, ...SERVER_ONLY_REFUSED_KEYS],
-			wasmServerBase,
+for (const [name, create] of [
+	["wasm createServer", createWasmPlugServer],
+	["createIwaServer", createIwaServer],
+] as const)
+	register({
+		name,
+		call: (opts) => create(opts as never),
+		containers: [
+			["", WASM_CREATE_SERVER_OPTION_KEYS, wasmServerBase],
+			[
+				"tls",
+				[...WASM_CREATE_SERVER_TLS_KEYS, ...SERVER_ONLY_REFUSED_KEYS],
+				wasmServerBase,
+			],
+			[
+				"tls.sni[0]",
+				WASM_SNI_ENTRY_KEYS,
+				{ ...wasmServerBase, tls: { ...tls, sni: [sniEntry] } },
+			],
+			...wasmEndpointContainers(wasmServerBase),
 		],
-		[
-			"tls.sni[0]",
-			WASM_SNI_ENTRY_KEYS,
-			{ ...wasmServerBase, tls: { ...tls, sni: [sniEntry] } },
+	});
+
+for (const [name, connectClient] of [
+	["connectWasm", connectWasm],
+	["connectWasmUnified", connectWasmUnified],
+] as const)
+	register({
+		name,
+		call: (opts) =>
+			connectClient(
+				noWasm,
+				relay.a,
+				"localhost",
+				undefined,
+				undefined,
+				opts as never,
+			),
+		containers: [
+			["", WASM_CONNECT_OPTION_KEYS, {}],
+			["limits", WASM_LIMITS_OPTION_KEYS, {}],
+			["serverCertificateHashes[0]", SERVER_CERTIFICATE_HASH_KEYS, pinned],
 		],
-		...wasmEndpointContainers(wasmServerBase),
-	],
-});
+	});
 
-register({
-	name: "connectWasm",
-	call: (opts) =>
-		connectWasm(
-			noWasm,
-			relay.a,
-			"localhost",
-			undefined,
-			undefined,
-			opts as never,
-		),
-	containers: [
-		["", WASM_CONNECT_OPTION_KEYS, {}],
-		["limits", WASM_LIMITS_OPTION_KEYS, {}],
-		["serverCertificateHashes[0]", SERVER_CERTIFICATE_HASH_KEYS, pinned],
-	],
-});
-
+const unified = {
+	kind: "wasm",
+	wasm: noWasm,
+	udp: relay.a,
+	authority: "localhost",
+};
 const UNIFIED_WASM_KEYS = optionKeys<WasmClientArgs>()([
 	"kind",
 	"wasm",
@@ -438,14 +489,32 @@ register({
 	name: "createUnifiedClient",
 	call: (opts) => createUnifiedClient(opts as never),
 	containers: [
+		["", UNIFIED_WASM_KEYS, unified],
+		["limits", WASM_LIMITS_OPTION_KEYS, unified],
 		[
-			"",
-			UNIFIED_WASM_KEYS,
-			{ kind: "wasm", wasm: noWasm, udp: relay.a, authority: "localhost" },
+			"serverCertificateHashes[0]",
+			SERVER_CERTIFICATE_HASH_KEYS,
+			{ ...unified, ...pinned },
 		],
 	],
 });
 
+register({
+	name: "createUnifiedClient native",
+	call: (opts) => createUnifiedClient(opts as never),
+	containers: [
+		[
+			"",
+			["kind", "create"],
+			{
+				kind: "native",
+				create: () => {
+					throw new Error("unexpected create");
+				},
+			},
+		],
+	],
+});
 const PORTABLE_KEYS = optionKeys<PortableCreateServerOptions>()([
 	"backend",
 	"host",

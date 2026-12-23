@@ -15,6 +15,7 @@ import {
 	WebTransport,
 	WebTransportError,
 } from "../../../src/index.js";
+import { validateClientOptions } from "../../../src/native/options/validate-client.js";
 import { withTimeout } from "../../helpers/harness.js";
 
 const URL = "https://127.0.0.1:1";
@@ -48,6 +49,19 @@ async function refusal(open: () => Promise<unknown>): Promise<unknown> {
 const invalid = (message: string) => ({
 	code: E_INVALID_ARGUMENT,
 	message: `E_INVALID_ARGUMENT: ${message}`,
+});
+
+test("checks ASCII SNI length before starting a handshake", () => {
+	const label = "a".repeat(63);
+	const maximum = [label, label, label, "a".repeat(61)].join(".");
+	for (const serverName of [label, maximum, `${maximum}.`]) {
+		expect(() => validateClientOptions({ tls: { serverName } })).not.toThrow();
+	}
+	for (const serverName of [`${label}a`, `${maximum}a`]) {
+		expect(() => validateClientOptions({ tls: { serverName } })).toThrow(
+			`E_INVALID_ARGUMENT: invalid serverName for SNI: ${serverName}`,
+		);
+	}
 });
 
 for (const [name, open] of openers) {

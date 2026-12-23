@@ -5,27 +5,55 @@
 mod session_server;
 
 use anyhow::Result;
-use session_server::connected;
-use session_server::connected_with;
+use session_server::SessionServer;
+use std::future::Future;
+use std::task::{Context, Waker};
 use std::time::Duration;
 use wtransport::Connection;
 
 async fn echo_once(client: &Connection, peer: &Connection, message: &[u8]) -> Result<Vec<u8>> {
-    let (mut send, mut recv) = client.open_bi().await?.await?;
-    send.write_all(message).await?;
-    send.finish().await?;
+    tokio::time::timeout(Duration::from_secs(5), async {
+        let (mut send, mut recv) = client.open_bi().await?.await?;
+        send.write_all(message).await?;
+        send.finish().await?;
 
-    let (mut peer_send, mut peer_recv) = peer.accept_bi().await?;
-    let mut buffer = vec![0; 64];
-    let read = peer_recv.read(&mut buffer).await?.unwrap_or(0);
-    peer_send.write_all(&buffer[..read]).await?;
-    peer_send.finish().await?;
+        let (mut peer_send, mut peer_recv) = peer.accept_bi().await?;
+        let mut buffer = vec![0; message.len()];
+        peer_recv.read_exact(&mut buffer).await?;
+        assert_eq!(buffer, message, "request bytes after advisory");
+        assert_eq!(
+            peer_recv.read(&mut [0]).await?,
+            None,
+            "request FIN after advisory"
+        );
+        peer_send.write_all(&buffer).await?;
+        peer_send.finish().await?;
 
-    let mut echoed = vec![0; 64];
-    let read = recv.read(&mut echoed).await?.unwrap_or(0);
-    echoed.truncate(read);
+        let mut echoed = vec![0; message.len()];
+        recv.read_exact(&mut echoed).await?;
+        assert_eq!(
+            recv.read(&mut [0]).await?,
+            None,
+            "response FIN after advisory"
+        );
+        Ok(echoed)
+    })
+    .await?
+}
 
-    Ok(echoed)
+async fn connected_with<F>(on_accept: F) -> Result<(SessionServer, Connection, Connection)>
+where
+    F: Fn(&Connection) + Send + Sync + 'static,
+{
+    tokio::time::timeout(
+        Duration::from_secs(5),
+        session_server::connected_with(on_accept),
+    )
+    .await?
+}
+
+async fn connected() -> Result<(SessionServer, Connection, Connection)> {
+    connected_with(|_| {}).await
 }
 
 /// Draining is a warning, not an ending: the peer learns the session is winding down
@@ -39,6 +67,11 @@ async fn draining_notifies_the_peer_without_closing_the_session() -> Result<()> 
     tokio::time::timeout(Duration::from_secs(5), client.draining())
         .await
         .expect("the drain must reach the peer");
+    assert_eq!(
+        client.peer_goaway_id(),
+        None,
+        "a session drain is not GOAWAY"
+    );
 
     assert_eq!(
         echo_once(&client, &session, b"still here").await?,
@@ -59,6 +92,11 @@ async fn goaway_notifies_the_peer_without_closing_the_session() -> Result<()> {
     tokio::time::timeout(Duration::from_secs(5), client.draining())
         .await
         .expect("the GOAWAY must reach the peer");
+    assert_eq!(
+        client.peer_goaway_id().map(|id| id.into_inner()),
+        Some(session.session_id().into_varint().into_inner() + 4),
+        "GOAWAY must identify the next request"
+    );
 
     assert_eq!(
         echo_once(&client, &session, b"still here").await?,
@@ -171,6 +209,13 @@ async fn draining_resolves_immediately_once_notified() -> Result<()> {
         .await
         .expect("the drain must reach the peer");
 
+    assert!(
+        Box::pin(client.draining())
+            .as_mut()
+            .poll(&mut Context::from_waker(Waker::noop()))
+            .is_ready(),
+        "a sticky drain must be ready on the first poll"
+    );
     tokio::time::timeout(Duration::from_millis(100), client.draining())
         .await
         .expect("a session already draining must not wait again");

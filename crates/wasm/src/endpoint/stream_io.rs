@@ -12,23 +12,23 @@ impl WtEndpoint {
         }
     }
 
-    /// Open a WebTransport stream on `session_id`. `bidi` selects bidirectional
-    /// vs unidirectional. Returns the stream handle, or -1 on failure.
-    pub fn open_stream(&mut self, conn_id: u32, session_id: u64, bidi: bool) -> i32 {
-        self.open_stream_counting(conn_id, session_id, bidi, true)
+    /// Open a WebTransport stream of `kind` on `session_id`. Returns the
+    /// stream handle, or -1 on failure.
+    pub fn open_stream(&mut self, conn_id: u32, session_id: u64, kind: StreamKind) -> i32 {
+        self.open_stream_counting(conn_id, session_id, kind, true)
     }
 
     /// [`open_stream`](Self::open_stream) retried by an open that waits for a
     /// slot (`waitUntilAvailable`); its refusal was counted on the first try.
-    pub fn retry_open_stream(&mut self, conn_id: u32, session_id: u64, bidi: bool) -> i32 {
-        self.open_stream_counting(conn_id, session_id, bidi, false)
+    pub fn retry_open_stream(&mut self, conn_id: u32, session_id: u64, kind: StreamKind) -> i32 {
+        self.open_stream_counting(conn_id, session_id, kind, false)
     }
 
     fn open_stream_counting(
         &mut self,
         conn_id: u32,
         session_id: u64,
-        bidi: bool,
+        kind: StreamKind,
         count_refusal: bool,
     ) -> i32 {
         let Some(&h) = self.id_to_handle.get(&conn_id) else {
@@ -47,17 +47,16 @@ impl WtEndpoint {
             .sessions
             .get(&h)
             .and_then(|s| s.flow.get(&session_sid))
-            .is_some_and(|flow| !flow.may_open(bidi));
+            .is_some_and(|flow| !flow.may_open(kind));
         if blocked_by_peer {
             self.set_last_error("E_LIMIT_EXCEEDED: WebTransport stream limit reached");
             return -1;
         }
-        let stream_kind = if bidi {
-            StreamKind::Bidi
-        } else {
-            StreamKind::Uni
+        let (dir, signal, halves) = match kind {
+            StreamKind::Bidi => (Dir::Bi, h3::frame::WT_BIDI, 0),
+            // Self-opened uni has no recv half on our side.
+            StreamKind::Uni => (Dir::Uni, h3::stream_type::WT_UNI, HALF_RECV),
         };
-        let dir = if bidi { Dir::Bi } else { Dir::Uni };
         let handle = self.next_stream;
         let Ok(signed_handle) = i32::try_from(handle) else {
             self.set_last_error("E_LIMIT_EXCEEDED: stream handle space exhausted");
@@ -67,11 +66,10 @@ impl WtEndpoint {
         // stream. A rejected limit+1 open must not leave an untracked QUIC
         // stream (and its already-written WT header) alive behind the facade.
         let reserved = if count_refusal {
-            self.governor
-                .reserve_stream(conn_id, session_id, stream_kind)
+            self.governor.reserve_stream(conn_id, session_id, kind)
         } else {
             self.governor
-                .retry_reserve_stream(conn_id, session_id, stream_kind)
+                .retry_reserve_stream(conn_id, session_id, kind)
         };
         let reservation = match reserved {
             Ok(reservation) => reservation,
@@ -93,15 +91,10 @@ impl WtEndpoint {
             .get_mut(&h)
             .and_then(|s| s.flow.get_mut(&session_sid))
         {
-            flow.note_opened(bidi);
+            flow.note_opened(kind);
         }
         // WT stream header: signal type + session id.
         let mut header = Vec::new();
-        let signal = if bidi {
-            h3::frame::WT_BIDI
-        } else {
-            h3::stream_type::WT_UNI
-        };
         crate::varint::encode(signal, &mut header);
         crate::varint::encode(session_id, &mut header);
         // Queued, not dropped, when the send window is closed: the header goes
@@ -110,13 +103,11 @@ impl WtEndpoint {
 
         self.next_stream += 1;
         self.index_insert(handle, h, sid, session_id);
-        // Self-opened uni has no recv half on our side.
-        self.half_done
-            .insert(handle, if bidi { 0 } else { HALF_RECV });
-        if bidi {
-            if let Some(s) = self.sessions.get_mut(&h) {
-                s.self_bidi.insert(sid, handle);
-            }
+        self.half_done.insert(handle, halves);
+        if kind == StreamKind::Bidi
+            && let Some(s) = self.sessions.get_mut(&h)
+        {
+            s.self_bidi.insert(sid, handle);
         }
         self.stream_reservations.insert(handle, reservation);
         signed_handle
@@ -242,7 +233,7 @@ impl WtEndpoint {
             if let Some(s) = self.sessions.get_mut(&h) {
                 if s.in_streams
                     .get(&sid)
-                    .is_some_and(|st| st.handle == Some(stream))
+                    .is_some_and(|st| st.handle() == Some(stream))
                 {
                     s.in_streams.remove(&sid);
                 }

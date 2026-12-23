@@ -88,7 +88,6 @@ export function createServerIncomingBidiStreams(
 	nativeHandle: any,
 	isClosed: () => boolean,
 	ended?: SessionEndSignal,
-	wireAfter?: Promise<unknown>,
 	idle?: StreamRegistry,
 ): ReadableStream<WebTransportBidirectionalStream> {
 	// Pull-based: streams are accepted from native only as fast as the
@@ -104,7 +103,6 @@ export function createServerIncomingBidiStreams(
 		wrap: createServerBidiWebStreams,
 		isClosed,
 		ended,
-		wireAfter,
 		idle,
 	});
 }

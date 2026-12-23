@@ -108,12 +108,13 @@ describe("handshakeLatency", () => {
 	// client's own connect() span and includes at least a TLS handshake.
 	it("measures the handshake, not just the CONNECT response", async () => {
 		const cert = generateCertForNames(["localhost", "127.0.0.1"]);
+		const accepted = Promise.withResolvers<void>();
 		const server = createServer({
 			port: 0,
 			host: "127.0.0.1",
 			tls: { certPem: cert.certPem, keyPem: cert.keyPem },
 			rateLimits: OPEN_RATE_LIMITS,
-			onSession: () => {},
+			onSession: () => accepted.resolve(),
 		});
 		const port = server.address.port;
 		let peer = 0;
@@ -146,17 +147,25 @@ describe("handshakeLatency", () => {
 			while (!replies.length && performance.now() - started < 2000)
 				await Bun.sleep(5);
 			expect(replies.length).toBeGreaterThan(0);
-			expect(server.metricsSnapshot().handshakeLatency?.count ?? 0).toBe(0);
+			expect(server.metricsSnapshot().handshakeLatency?.count).toBe(0);
 			await Bun.sleep(120);
 			hold = false;
 			for (const reply of replies) relay.send(reply, peer, "127.0.0.1");
-			const session = await Promise.race([
-				pending,
+			// CONNECT can reach the client before the server task records its
+			// histogram. onSession follows that write. Keep the client's own
+			// completion time as the upper bound, excluding the callback wait.
+			const [{ session, clientMs }] = await Promise.race([
+				Promise.all([
+					pending.then((session) => ({
+						session,
+						clientMs: performance.now() - started,
+					})),
+					accepted.promise,
+				]),
 				Bun.sleep(5000).then(() => {
 					throw new Error("connect hung");
 				}),
 			]);
-			const clientMs = performance.now() - started;
 			session.close();
 
 			const h = server.metricsSnapshot().handshakeLatency;

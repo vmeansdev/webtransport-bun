@@ -5,27 +5,27 @@
 //   ./portable  the common async server/session subset both backends implement
 //
 // Two kinds of assertion live here. The `type _Assert*` aliases are checked by
-// `tsc --noEmit` and nothing else; the `test(...)` blocks check the same
+// `tsc --noEmit` and the focused compiler probe; the `test(...)` blocks check the same
 // contract at runtime, on a real session from each backend, because a
 // structural type says nothing about what the object actually does.
 
 import { describe, expect, test } from "bun:test";
 import { readdirSync, readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
-import type { WasmLimitsOptions } from "../../src/wasm/api.js";
-import { connectWasm } from "../../src/wasm/api.js";
 import * as rootSurface from "../../src/index.js";
+import { INTERNAL_METRIC_KEYS } from "../../src/native/server/server-internals.js";
 import type {
 	PortableLimits,
 	PortableServer,
 	PortableServerSession,
 } from "../../src/portable.js";
 import * as portableSurface from "../../src/portable.js";
-import { INTERNAL_METRIC_KEYS } from "../../src/native/server/server-internals.js";
 import * as sinkReaderSurface from "../../src/sink-reader.js";
-import * as wasmSurface from "../../src/wasm.js";
-import { InMemoryRelay } from "../../src/wasm/transport/wasm-relay.js";
+import type { WasmLimitsOptions } from "../../src/wasm/api.js";
+import { connectWasm } from "../../src/wasm/api.js";
 import type { WasmServerSession } from "../../src/wasm/server/wasm-server-session.js";
+import { InMemoryRelay } from "../../src/wasm/transport/wasm-relay.js";
+import * as wasmSurface from "../../src/wasm.js";
 import { generateLocalhostCert } from "../helpers/certs.js";
 import { nextWithTimeout, withTimeout } from "../helpers/harness.js";
 import { openWTWithRetry } from "../helpers/network.js";
@@ -66,7 +66,7 @@ type _AssertPortableServer = Assert<
 // is native-only on purpose: the wasm h3 module has no control-stream GOAWAY
 // handling, so promising it here would be a lie the type system would enforce.
 type _AssertNoGoAwayOnPortable = Assert<
-	Not<Extends<PortableServerSession, { goAway(): void }>>
+	Not<HasKey<PortableServerSession, "goAway">>
 >;
 // `/portable` takes the module the documented `/wasm` loaders return, while
 // its own option type keeps the raw wasm-bindgen ABI off the stable surface.
@@ -86,17 +86,12 @@ type _AssertPortableModuleIsOpaque = Assert<
 	Not<HasKey<portableSurface.PortableWasmModule, "wt_new_endpoint">>
 >;
 type _AssertNoUnwrapOnPortable = Assert<
-	Not<Extends<PortableServerSession, { unwrap(): unknown }>>
+	Not<HasKey<PortableServerSession, "unwrap">>
 >;
 // `sendDatagramBatch()` is native-only for the same reason batched *receiving*
 // is: it exists to amortize the N-API crossing, and wasm has none.
 type _AssertNoSendDatagramBatchOnPortable = Assert<
-	Not<
-		Extends<
-			PortableServerSession,
-			{ sendDatagramBatch(datagrams: readonly Uint8Array[]): unknown }
-		>
-	>
+	Not<HasKey<PortableServerSession, "sendDatagramBatch">>
 >;
 // ...and it is genuinely on the native session, so the assertion above is a
 // statement about the portable surface rather than about a method nobody has.
@@ -107,7 +102,7 @@ type _AssertSendDatagramBatchOnNative = Assert<
 	>
 >;
 type _AssertNoGetStatsOnPortable = Assert<
-	Not<Extends<PortableServerSession, { getStats(): unknown }>>
+	Not<HasKey<PortableServerSession, "getStats">>
 >;
 
 // Raw attribution stages are available only through the explicitly internal
@@ -133,24 +128,14 @@ type _AssertRawStagesOffPublicGetStats = Assert<
 // The portable server exposes no native-only lifecycle knobs (cert rotation,
 // SNI, congestion control all live on the root `WebTransportServer`).
 type _AssertNoUpdateCertOnPortable = Assert<
-	Not<Extends<PortableServer, { updateCert(tls: unknown): Promise<void> }>>
+	Not<HasKey<PortableServer, "updateCert">>
 >;
 
 // `sendDatagramMirror()` is native-only for the same reason batched sending is:
 // its entire content is amortizing a Node-API crossing wasm does not have, and
 // wasm has no session registry to fan out through. See PARITY_MATRIX.md §3.
 type _AssertNoSendDatagramMirrorOnPortable = Assert<
-	Not<
-		Extends<
-			PortableServer,
-			{
-				sendDatagramMirror(
-					targets: readonly string[],
-					payload: Uint8Array,
-				): unknown;
-			}
-		>
-	>
+	Not<HasKey<PortableServer, "sendDatagramMirror">>
 >;
 // ...and it is genuinely on the native root server, so the assertion above is a
 // statement about the portable surface rather than about a method nobody has.
@@ -173,20 +158,10 @@ type _AssertSendDatagramMirrorOnNative = Assert<
 // keeps its own assertions, because the paced API exists precisely so that one
 // does not change.
 type _AssertNoPacedMirrorOnPortable = Assert<
-	Not<
-		Extends<
-			PortableServer,
-			{
-				sendDatagramMirrorPaced(
-					targets: readonly string[],
-					payload: Uint8Array,
-				): unknown;
-			}
-		>
-	>
+	Not<HasKey<PortableServer, "sendDatagramMirrorPaced">>
 >;
 type _AssertNoReadMirrorReportsOnPortable = Assert<
-	Not<Extends<PortableServer, { readMirrorReports(max?: number): unknown }>>
+	Not<HasKey<PortableServer, "readMirrorReports">>
 >;
 type _AssertPacedMirrorOnNative = Assert<
 	Extends<
@@ -201,19 +176,14 @@ type _AssertPacedMirrorOnNative = Assert<
 	>
 >;
 type _AssertNoReflectorOnPortable = Assert<
-	Not<Extends<PortableServer, { setDatagramReflector(rule: unknown): unknown }>>
+	Not<HasKey<PortableServer, "setDatagramReflector">>
 >;
 // The datagram reflector is excluded from the 1.0 surface altogether: it is a
 // capacity-campaign instrument, reachable only through the unstable
 // `__TESTING__.serverInternals(server)` accessor. Off the native root server
 // too, not just off the portable one.
 type _AssertNoReflectorOnNative = Assert<
-	Not<
-		Extends<
-			rootSurface.WebTransportServer,
-			{ setDatagramReflector(rule: unknown): void }
-		>
-	>
+	Not<HasKey<rootSurface.WebTransportServer, "setDatagramReflector">>
 >;
 
 // Explicit QUIC flow-control windows are native-only (PARITY_MATRIX.md §3):
@@ -225,10 +195,10 @@ type _AssertQuicWindowsOnNativeLimits = Assert<
 	HasKey<rootSurface.LimitsOptions, QuicWindowKeys>
 >;
 type _AssertNoQuicWindowsOnWasmLimits = Assert<
-	Not<HasKey<WasmLimitsOptions, "streamReceiveWindow">>
+	Not<HasKey<WasmLimitsOptions, QuicWindowKeys>>
 >;
 type _AssertNoQuicWindowsOnPortableLimits = Assert<
-	Not<HasKey<PortableLimits, "streamReceiveWindow">>
+	Not<HasKey<PortableLimits, QuicWindowKeys>>
 >;
 type _AssertQuicWindowsOptional = Assert<
 	Extends<
@@ -678,6 +648,7 @@ describe("experimental sink error codes", () => {
 		// be added to the union (and this list) before it can ship.
 		const roots = [
 			new URL("../../src/", import.meta.url),
+			new URL("../../../../crates/core/src/", import.meta.url),
 			new URL("../../../../crates/native/src/", import.meta.url),
 		];
 		const found = new Set<string>();
@@ -900,6 +871,27 @@ describe("/portable runtime contract", () => {
 	});
 });
 
+type _AssertPrivateNativeSendGroup = Assert<
+	Not<
+		Extends<
+			typeof rootSurface.WebTransportSendGroup,
+			abstract new (
+				...args: never[]
+			) => unknown
+		>
+	>
+>;
+type _AssertPrivateWasmSendGroup = Assert<
+	Not<
+		Extends<
+			typeof wasmSurface.WasmWebTransportSendGroup,
+			abstract new (
+				...args: never[]
+			) => unknown
+		>
+	>
+>;
+
 // Compile-time only, never called: WebTransportSendGroup and
 // WasmWebTransportSendGroup have no public constructor (W3C); instances come
 // from createSendGroup().
@@ -909,3 +901,35 @@ export function assertSendGroupNotConstructible(): void {
 	// @ts-expect-error private constructor
 	new wasmSurface.WasmWebTransportSendGroup();
 }
+
+// Compile this contract under the project options so the normal mutation
+// runner can exercise type-only regressions. A failure identifies its alias.
+test("public declaration guards compile under the project options", async () => {
+	const ts = await import("typescript");
+	const path = fileURLToPath(
+		new URL("../../../../tsconfig.json", import.meta.url),
+	);
+	const config = ts.readConfigFile(path, ts.sys.readFile);
+	if (config.error)
+		throw new Error(
+			ts.flattenDiagnosticMessageText(config.error.messageText, " "),
+		);
+	const options = ts.convertCompilerOptionsFromJson(
+		config.config.compilerOptions,
+		fileURLToPath(
+			new URL(".", new URL("../../../../tsconfig.json", import.meta.url)),
+		),
+	);
+	if (options.errors.length) throw new Error("could not load compiler options");
+	const program = ts.createProgram([import.meta.path], options.options);
+	const source = program.getSourceFile(import.meta.path);
+	if (!source) throw new Error("public declaration source missing");
+	const failures = program.getSemanticDiagnostics(source).map((diagnostic) => {
+		const offset = diagnostic.start ?? 0;
+		const name = source.statements.find(
+			(statement) => statement.pos <= offset && statement.end > offset,
+		);
+		return `${name && ts.isTypeAliasDeclaration(name) ? name.name.text : source.getLineAndCharacterOfPosition(offset).line + 1} TS${diagnostic.code}: ${ts.flattenDiagnosticMessageText(diagnostic.messageText, " ")}`;
+	});
+	expect(failures, "public declaration errors").toEqual([]);
+}, 15000);

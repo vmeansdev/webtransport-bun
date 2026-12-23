@@ -25,7 +25,7 @@ impl CloseDeadline {
 #[derive(Debug)]
 pub(super) enum SessionCommand {
     /// Terminate the session, telling the peer why.
-    Close(CloseWebTransportSession),
+    Close(Box<CloseWebTransportSession>),
 
     /// Tell the peer the session is going away soon, without ending it.
     Drain,
@@ -101,8 +101,8 @@ impl SessionCommands {
         let mut state = CommandState::lock(&self.state);
         if let Some(first_close) = state.first_close.take() {
             let _ = first_close.send(Instant::now() + CLOSE_FLUSH_TIMEOUT);
-            self.enqueue(SessionCommand::Close(CloseWebTransportSession::new(
-                error_code, reason,
+            self.enqueue(SessionCommand::Close(Box::new(
+                CloseWebTransportSession::new(error_code, reason),
             )));
         }
     }
@@ -144,8 +144,15 @@ mod tests {
 
         let (commands, mut receiver, mut deadline) = SessionCommands::channel();
         let prefix = "a".repeat(MAX_REASON_LEN - 1);
+        let before = Instant::now();
         commands.close(7, &format!("{prefix}€"));
-        assert!(deadline.0.try_recv().is_ok());
+        let after = Instant::now();
+        let armed = deadline.0.try_recv().expect("synchronous close must arm");
+        let budget = Duration::from_secs(3);
+        assert!(
+            (before + budget..=after + budget).contains(&armed),
+            "three-second close budget"
+        );
         let Ok(SessionCommand::Close(close)) = receiver.receiver.try_recv() else {
             panic!("expected close");
         };
@@ -158,27 +165,31 @@ mod tests {
             SessionCommands::drain as fn(&SessionCommands),
             SessionCommands::goaway,
         ];
-        for request in advisories {
+        for (index, request) in advisories.into_iter().enumerate() {
             let (commands, mut receiver, deadline) = SessionCommands::channel();
             request(&commands);
             let (entered, writing) = oneshot::channel();
             let (write, mut cancelled) = oneshot::channel::<()>();
             let task = tokio::spawn(deadline.run(async move {
-                assert!(matches!(
-                    receiver.recv().await,
-                    Some(SessionCommand::Drain | SessionCommand::GoAway)
-                ));
-                entered.send(()).unwrap();
+                entered.send(receive(&mut receiver).await).unwrap();
                 let _write = write;
                 std::future::pending::<()>().await;
             }));
-            timeout(Duration::from_secs(1), writing)
+            let observed = timeout(Duration::from_secs(1), writing)
                 .await
                 .unwrap()
                 .unwrap();
+            assert!(
+                matches!(
+                    (index, observed),
+                    (0, Some(SessionCommand::Drain)) | (1, Some(SessionCommand::GoAway))
+                ),
+                "requested advisory must be delivered unchanged"
+            );
 
             // An advisory can outlive the close budget while the session is open.
             tokio::time::advance(CLOSE_FLUSH_TIMEOUT * 2).await;
+            tokio::task::yield_now().await;
             assert!(!task.is_finished());
             let start = Instant::now();
             commands.close(7, "first");
@@ -200,6 +211,11 @@ mod tests {
 
     #[tokio::test(start_paused = true)]
     async fn queued_close_capsule_writes_and_fin_share_the_first_deadline() {
+        assert_eq!(
+            CLOSE_FLUSH_TIMEOUT,
+            Duration::from_secs(3),
+            "queue and flush budget"
+        );
         for write_completes in [false, true] {
             let (commands, mut receiver, deadline) = SessionCommands::channel();
             let start = Instant::now();

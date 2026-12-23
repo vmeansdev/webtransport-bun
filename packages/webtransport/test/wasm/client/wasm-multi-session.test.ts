@@ -1,5 +1,9 @@
 import { describe, expect, test } from "bun:test";
-import { E_BACKPRESSURE_TIMEOUT } from "../../../src/shared/errors.js";
+import {
+	E_BACKPRESSURE_TIMEOUT,
+	E_LIMIT_EXCEEDED,
+	WebTransportError,
+} from "../../../src/shared/errors.js";
 import {
 	connectWasm,
 	createWasmServer,
@@ -25,12 +29,16 @@ describe("wasm multi-session product surface", () => {
 			const clientAddr = { address: "127.0.0.1", port: 5544 };
 			const serverSessions: WasmSession[] = [];
 
+			const ingress = new Map<bigint, number[][]>();
 			const server = createWasmServer(
 				wasm,
 				relay.endpoint(serverAddr),
 				(session) => {
 					serverSessions.push(session);
+					const packets: number[][] = [];
+					ingress.set(session.sessionId, packets);
 					session.onDatagram((d) => {
+						packets.push([...d]);
 						void session.sendDatagram(d);
 					});
 				},
@@ -57,18 +65,22 @@ describe("wasm multi-session product surface", () => {
 				expect(primary.sessionId).not.toBe(secondary.sessionId);
 				expect(serverSessions.length).toBe(2);
 
-				const messages: string[][] = [[], []];
+				expect(secondary.conn).toBe(primary.conn);
+				expect([...ingress.keys()].sort()).toEqual(
+					[primary.sessionId, secondary.sessionId].sort(),
+				);
+				const bytes = (text: string) => [...new TextEncoder().encode(text)];
+				const messages: number[][][] = [[], []];
 				const first = Promise.withResolvers<void>();
 				const second = Promise.withResolvers<void>();
 				const surviving = Promise.withResolvers<void>();
 				primary.onDatagram((d) => {
-					const value = new TextDecoder().decode(d);
-					messages[0]?.push(value);
-					if (value === "still-alive") surviving.resolve();
+					messages[0]?.push([...d]);
+					if (messages[0]?.length === 2) surviving.resolve();
 					else first.resolve();
 				});
 				secondary.onDatagram((d) => {
-					messages[1]?.push(new TextDecoder().decode(d));
+					messages[1]?.push([...d]);
 					second.resolve();
 				});
 				await primary.sendDatagram(new TextEncoder().encode("from-primary"));
@@ -80,18 +92,37 @@ describe("wasm multi-session product surface", () => {
 					3000,
 					"both isolated echoes",
 				);
-				expect(messages).toEqual([["from-primary"], ["from-secondary"]]);
+				expect(ingress.get(primary.sessionId)).toEqual([bytes("from-primary")]);
+				expect(ingress.get(secondary.sessionId)).toEqual([
+					bytes("from-secondary"),
+				]);
+				expect(messages, "client receives exact echoes").toEqual([
+					[bytes("from-primary")],
+					[bytes("from-secondary")],
+				]);
+				const remote = serverSessions.find(
+					(session) => session.sessionId === secondary.sessionId,
+				);
+				if (!remote) throw new Error("missing second server session");
 				secondary.close();
 				await withTimeout(secondary.closed, 3000, "secondary closed");
+				await withTimeout(remote.closed, 3000, "server secondary closed");
 				await primary.sendDatagram(new TextEncoder().encode("still-alive"));
 				await withTimeout(
 					surviving.promise,
 					3000,
 					"primary echo after secondary close",
 				);
+				expect(
+					ingress.get(primary.sessionId),
+					"server receives post-close bytes",
+				).toEqual([bytes("from-primary"), bytes("still-alive")]);
+				expect(ingress.get(secondary.sessionId)).toEqual([
+					bytes("from-secondary"),
+				]);
 				expect(messages).toEqual([
-					["from-primary", "still-alive"],
-					["from-secondary"],
+					[bytes("from-primary"), bytes("still-alive")],
+					[bytes("from-secondary")],
 				]);
 			} finally {
 				primary.close();
@@ -120,12 +151,24 @@ describe("wasm multi-session product surface", () => {
 				"127.0.0.1:5544",
 				"127.0.0.1:4433",
 			);
-			await withTimeout(primary.ready, 3000, "primary ready");
-			await expect(clientMgr.openSession(primary.conn)).rejects.toThrow(
-				/E_LIMIT_EXCEEDED/,
-			);
-			clientMgr.close();
-			server.close();
+			try {
+				await withTimeout(primary.ready, 3000, "primary ready");
+				const refusal = withTimeout(
+					clientMgr.openSession(primary.conn),
+					3000,
+					"second refused",
+				);
+				await expect(
+					refusal,
+					"session refusal preserves class",
+				).rejects.toBeInstanceOf(WebTransportError);
+				await expect(refusal).rejects.toMatchObject({
+					code: E_LIMIT_EXCEEDED,
+					message: expect.stringContaining(E_LIMIT_EXCEEDED),
+				});
+			} finally {
+				await Promise.all([clientMgr.close(), server.close()]);
+			}
 		},
 	);
 
@@ -160,7 +203,11 @@ describe("wasm multi-session product surface", () => {
 			);
 			try {
 				await withTimeout(primary.ready, 3000, "primary ready");
-				const secondary = await clientMgr.openSession(primary.conn);
+				const secondary = await withTimeout(
+					clientMgr.openSession(primary.conn),
+					3000,
+					"open second session",
+				);
 				await withTimeout(secondary.ready, 3000, "secondary ready");
 				const deadline = Date.now() + 3000;
 				while (serverSessions.length < 2 && Date.now() < deadline) {
@@ -187,14 +234,25 @@ describe("wasm multi-session product surface", () => {
 				expect(full.metricsSnapshot().queuedBytes).toBe(perSession);
 
 				// The sibling still receives, and its charge is its own.
-				const received: number[] = [];
-				sibling.onDatagram((d) => received.push(d.byteLength));
-				await clientSibling.sendDatagram(new Uint8Array(300));
+				const received: number[][] = [];
+				const payload = Uint8Array.from({ length: 300 }, (_, i) => i);
+				await clientSibling.sendDatagram(payload.slice());
 				const recvDeadline = Date.now() + 3000;
-				while (received.length === 0 && Date.now() < recvDeadline) {
+				while (
+					sibling.metricsSnapshot().queuedBytes !== 300 &&
+					Date.now() < recvDeadline
+				) {
 					await Bun.sleep(5);
 				}
-				expect(received).toEqual([300]);
+				expect(sibling.metricsSnapshot().queuedBytes).toBe(300);
+				expect(
+					server.metricsSnapshot().queuedBytesGlobal,
+					"global includes both owners",
+				).toBe(perSession + 300);
+				sibling.onDatagram((d) => received.push([...d]));
+				expect(received, "sibling receives exact bytes").toEqual([
+					[...payload],
+				]);
 				expect(sibling.metricsSnapshot().queuedBytes).toBe(0);
 				expect(full.metricsSnapshot().queuedBytes).toBe(perSession);
 
@@ -211,8 +269,7 @@ describe("wasm multi-session product surface", () => {
 				expect(server.metricsSnapshot().queuedBytesGlobal).toBe(0);
 				await sibling.sendDatagram(new Uint8Array(100));
 			} finally {
-				clientMgr.close();
-				server.close();
+				await Promise.all([clientMgr.close(), server.close()]);
 			}
 		},
 	);
@@ -239,7 +296,11 @@ describe("wasm multi-session product surface", () => {
 			);
 			try {
 				await withTimeout(primary.ready, 3000, "primary ready");
-				const secondary = await clientMgr.openSession(primary.conn);
+				const secondary = await withTimeout(
+					clientMgr.openSession(primary.conn),
+					3000,
+					"open second session",
+				);
 				await withTimeout(secondary.ready, 3000, "secondary ready");
 				const deadline = Date.now() + 3000;
 				while (serverSessions.length < 2 && Date.now() < deadline) {
@@ -282,12 +343,21 @@ describe("wasm multi-session product surface", () => {
 				}
 
 				// The first session's own second stream is over its cap.
-				expect(() => primary.createBidirectionalStream()).toThrow(
-					/E_LIMIT_EXCEEDED/,
+				let refusal: unknown;
+				try {
+					primary.createBidirectionalStream();
+				} catch (e) {
+					refusal = e;
+				}
+				expect(refusal, "bidi refusal preserves class").toBeInstanceOf(
+					WebTransportError,
 				);
+				expect(refusal).toMatchObject({
+					code: E_LIMIT_EXCEEDED,
+					message: expect.stringContaining(E_LIMIT_EXCEEDED),
+				});
 			} finally {
-				clientMgr.close();
-				server.close();
+				await Promise.all([clientMgr.close(), server.close()]);
 			}
 		},
 	);

@@ -7,7 +7,7 @@ commit-bound passing evidence.
 
 ## Runtime targets
 
-- **Bun**: the package minimum is 1.3.14. CI exercises the full package suite at that minimum on Linux and uses 1.4.5 in the three-OS matrix. Candidate evidence is pending.
+- **Bun**: only stable 1.5.x releases are targeted. CI exercises 1.5.0 in the full Linux suite and the three-OS matrix. Candidate evidence is pending.
 - **Node**: `>= 18` (`engines.node` in the package). The CI package-consumer
   job runs on Node 18.20.4, 20.19.0 and 22.23.1 (evidence pending)
 - **Deno**: npm + Node-API addon support target. The same job runs on Deno
@@ -31,6 +31,9 @@ the build if the addon needs any `GLIBC_` symbol version above
 2.36). Examples that meet the floor: Debian 10 and newer (including the
 Debian 12 base of the official `oven/bun` images), Ubuntu 20.04 and newer,
 RHEL / Rocky / AlmaLinux 8 and newer, Amazon Linux 2023.
+
+The C library ships for the same targets, as `webtransport-c-<target>.tar.gz` with
+`linux-x64` and the same floor ([C_API.md](C_API.md)).
 
 Not shipped in 1.0: musl (Alpine) and linux-arm64. Distributions older than
 glibc 2.28 (CentOS 7, Ubuntu 18.04) are unsupported.
@@ -111,9 +114,9 @@ skip-green. The ubuntu `wasm` job runs every `wasm-*.test.ts` and
 `webtransport-like.test.ts` (the `packages/webtransport/test/wasm/`
 directory in `bun run test:wasm`, with a count guard of at least 22);
 `wasm-native-interop.test.ts` also runs on its own through
-`bun run test:wasm:interop`. The same Linux job exercises the full suite with Bun 1.3.14.
+`bun run test:wasm:interop`. The same Linux job exercises the full suite with Bun 1.5.0.
 The coverage workflow builds both WASM artifacts before running the package
-suite with Bun 1.4.5 and collecting LCOV. See
+suite with Bun 1.5.0 and collecting LCOV. See
 `docs/release-status.json` → `support.scopeLimits`.
 
 | Scenario | Environment | Status |
@@ -132,7 +135,12 @@ Constraints that apply regardless of environment:
   Certificate rotation (and hash redistribution to clients) is the consumer's
   responsibility. You can use the `WasmCertRotator` helper class to automatically 
   generate new certificates ahead of expiry so your server can update its endpoints
-  without downtime.
+  without downtime. The helper backdates the certificate's start by one hour
+  for clock skew and measures its deadline from the certificate's expiry.
+  The renewal margin is one quarter of the effective lifetime, capped at
+  two days. For a 14-day certificate the first rotation is therefore about
+  287 hours after issuance, with 48 hours remaining. For a one-day
+  certificate it is about 17 hours after issuance, with six hours remaining.
 - **Host glue**: the consumer supplies packet I/O; the wasm transport manager
   drives timers. Shipped adapters cover Direct Sockets
   (`DirectSocketsUdpTransport`) and in-memory testing (`InMemoryRelay`); there

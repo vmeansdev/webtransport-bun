@@ -10,6 +10,15 @@
 
 import { afterAll, describe, expect, test } from "bun:test";
 import {
+	connect,
+	createServer,
+	E_INVALID_ARGUMENT,
+	exportTicketVault,
+	importTicketVault,
+	WebTransportError,
+} from "../../src/index.js";
+import { createServer as createPortableServer } from "../../src/portable.js";
+import {
 	connectWasm,
 	connectWasmUnified,
 	createUnifiedClient,
@@ -18,17 +27,10 @@ import {
 	serveOverUdp,
 } from "../../src/wasm/api.js";
 import type { WasmModule } from "../../src/wasm/endpoint/endpoint.js";
-import {
-	connect,
-	createServer,
-	E_INVALID_ARGUMENT,
-	WebTransportError,
-} from "../../src/index.js";
-import { createServer as createPortableServer } from "../../src/portable.js";
 import { createServer as createWasmPlugServer } from "../../src/wasm/server/wasm-create-server.js";
 import { InMemoryRelay } from "../../src/wasm/transport/wasm-relay.js";
 import { generateLocalhostCert } from "../helpers/certs.js";
-import { wasmAvailable } from "../helpers/wasm-availability.js";
+import { withTimeout } from "../helpers/harness.js";
 
 const cert = generateLocalhostCert();
 if (!cert) throw new Error("failed to generate the test certificate");
@@ -45,6 +47,7 @@ const BAD_SHAPES: [string, unknown][] = [
 	["a number", 1],
 	["a Map", new Map()],
 	["a function", () => ({})],
+	["a class instance", new (class {})()],
 ];
 
 type Call = (container: string, value: unknown) => unknown;
@@ -62,36 +65,74 @@ const ENTRY_POINTS: {
 	{
 		engine: "native",
 		name: "createServer",
-		containers: ["tls", "limits", "rateLimits"],
+		containers: [
+			"options",
+			"tls",
+			"limits",
+			"rateLimits",
+			"egressPacer",
+			"quicLb",
+			"reusePortSteering",
+		],
 		call: (container, value) =>
-			createServer({
-				port: 0,
-				host: "127.0.0.1",
-				tls,
-				onSession: () => {},
-				[container]: value,
-			} as never),
+			createServer(
+				(container === "options"
+					? value
+					: {
+							port: 0,
+							host: "127.0.0.1",
+							tls,
+							onSession: () => {},
+							[container]: value,
+						}) as never,
+			),
+	},
+	{
+		engine: "native",
+		name: "exportTicketVault",
+		containers: ["options", "tls", "limits"],
+		call: (container, value) =>
+			exportTicketVault(
+				(container === "options" ? value : { [container]: value }) as never,
+			),
+	},
+	{
+		engine: "native",
+		name: "importTicketVault",
+		containers: ["options", "tls", "limits"],
+		call: (container, value) =>
+			importTicketVault(
+				"token",
+				(container === "options" ? value : { [container]: value }) as never,
+			),
 	},
 	{
 		engine: "native",
 		name: "connect",
-		containers: ["tls", "limits"],
+		containers: ["options", "tls", "limits"],
 		call: (container, value) =>
-			connect("https://127.0.0.1:4999", { [container]: value } as never),
+			connect(
+				"https://127.0.0.1:4999",
+				(container === "options" ? value : { [container]: value }) as never,
+			),
 	},
 	{
 		engine: "wasm",
 		name: "createServer",
-		containers: ["tls", "limits", "rateLimits"],
+		containers: ["options", "tls", "limits", "rateLimits"],
 		call: (container, value) =>
-			createWasmPlugServer({
-				port: 4433,
-				tls: { allowSelfSigned: true },
-				wasm: noWasm,
-				bind: async () => relay.a,
-				onSession: () => {},
-				[container]: value,
-			} as never),
+			createWasmPlugServer(
+				(container === "options"
+					? value
+					: {
+							port: 4433,
+							tls: { allowSelfSigned: true },
+							wasm: noWasm,
+							bind: async () => relay.a,
+							onSession: () => {},
+							[container]: value,
+						}) as never,
+			),
 	},
 	{
 		engine: "wasm",
@@ -147,77 +188,141 @@ const ENTRY_POINTS: {
 	{
 		engine: "wasm",
 		name: "createUnifiedClient",
-		containers: ["limits"],
+		containers: ["options", "limits"],
 		call: (container, value) =>
-			createUnifiedClient({
-				kind: "wasm",
-				wasm: noWasm,
-				udp: relay.a,
-				authority: "localhost",
-				[container]: value,
-			} as never),
+			createUnifiedClient(
+				(container === "options"
+					? value
+					: {
+							kind: "wasm",
+							wasm: noWasm,
+							udp: relay.a,
+							authority: "localhost",
+							[container]: value,
+						}) as never,
+			),
 	},
 	{
 		engine: "wasm",
 		name: "serveOverUdp",
-		containers: ["limits", "rateLimits"],
+		containers: ["options", "limits", "rateLimits"],
 		call: (container, value) =>
-			serveOverUdp(noWasm, async () => relay.a, {
-				localPort: 4433,
-				onSession: () => {},
-				[container]: value,
-			} as never),
+			serveOverUdp(
+				noWasm,
+				async () => relay.a,
+				(container === "options"
+					? value
+					: {
+							localPort: 4433,
+							onSession: () => {},
+							[container]: value,
+						}) as never,
+			),
 	},
 	...(["native", "wasm"] as const).map((backend) => ({
 		engine: "portable" as const,
 		name: `/portable createServer (${backend})`,
-		containers: ["tls", "limits", "wasmOptions"],
+		containers: ["options", "tls", "limits", "wasmOptions"],
 		call: (container: string, value: unknown) =>
-			createPortableServer({
-				backend,
-				host: "127.0.0.1",
-				port: 0,
-				tls: backend === "native" ? tls : { allowSelfSigned: true },
-				wasmModule: noWasm,
-				wasmBind: async () => relay.a,
-				onSession: () => {},
-				[container]: value,
-			} as never),
+			createPortableServer(
+				(container === "options"
+					? value
+					: {
+							backend,
+							host: "127.0.0.1",
+							port: 0,
+							tls: backend === "native" ? tls : { allowSelfSigned: true },
+							wasmModule: noWasm,
+							wasmBind: async () => relay.a,
+							onSession: () => {},
+							[container]: value,
+						}) as never,
+			),
 	})),
 ];
 
-async function refusal(call: () => unknown): Promise<string> {
+async function refusal(
+	call: () => unknown,
+	synchronous: boolean,
+): Promise<WebTransportError> {
+	let result: unknown;
+	let failure: unknown;
+	let rejected = false;
 	try {
-		const result = await call();
-		const closable = result as { close?: () => unknown } | undefined;
-		await closable?.close?.();
-		return "accepted";
+		result = call();
 	} catch (error) {
-		if (!(error instanceof WebTransportError)) {
-			return `threw ${(error as Error)?.name}: ${(error as Error)?.message}`;
-		}
-		return `${error.code}: ${error.message}`;
+		failure = error;
+		rejected = true;
+		if (!synchronous)
+			throw new Error("expected a rejected Promise", { cause: error });
 	}
-}
-
-for (const entry of ENTRY_POINTS) {
-	describe.skipIf(entry.engine !== "native" && !wasmAvailable)(
-		`${entry.engine} ${entry.name}`,
-		() => {
-			for (const container of entry.containers) {
-				test(`refuses every non-object ${container}`, async () => {
-					const results: Record<string, string> = {};
-					const want: Record<string, string> = {};
-					for (const [label, value] of BAD_SHAPES) {
-						results[label] = await refusal(() => entry.call(container, value));
-						want[label] =
-							`${E_INVALID_ARGUMENT}: ${E_INVALID_ARGUMENT}: ${container} must ${value === null ? "not be null" : "be an object"}`;
-					}
-					expect(results).toStrictEqual(want);
+	if (result instanceof Promise) {
+		try {
+			result = await withTimeout(result, 5000, "container refusal");
+		} catch (error) {
+			failure = error;
+			rejected = true;
+			if (synchronous)
+				throw new Error("root container failures must be synchronous", {
+					cause: error,
 				});
-			}
-		},
-	);
+		}
+	}
+	if (!rejected) {
+		const closable = result as { close?: () => unknown } | undefined;
+		try {
+			await withTimeout(
+				Promise.resolve(closable?.close?.()),
+				5000,
+				"close unexpected server",
+			);
+		} finally {
+			expect(
+				rejected,
+				"acceptance must not be classified as rejection by cleanup",
+			).toBe(true);
+		}
+	}
+	expect(
+		failure,
+		"required options must throw WebTransportError",
+	).toBeInstanceOf(WebTransportError);
+	return failure as WebTransportError;
+}
+for (const entry of ENTRY_POINTS) {
+	describe(`${entry.engine} ${entry.name}`, () => {
+		for (const container of entry.containers) {
+			test(`refuses every non-object ${container}`, async () => {
+				const results: string[] = [];
+				const synchronous =
+					(entry.engine === "native" && entry.name !== "connect") ||
+					entry.name === "normalizeWasmEndpointOptions" ||
+					entry.name === "createWasmServer";
+				for (const [label, value] of BAD_SHAPES) {
+					const error = await refusal(
+						() => entry.call(container, value),
+						synchronous,
+					);
+					expect(error.code).toBe(E_INVALID_ARGUMENT);
+					expect(error.message).toBe(
+						`E_INVALID_ARGUMENT: ${container} must ${value === null ? "not be null" : "be an object"}`,
+					);
+					results.push(label);
+				}
+				expect(results, "all invalid option shapes must execute").toStrictEqual(
+					[
+						"null",
+						"an array",
+						"a string",
+						"a number",
+						"a Map",
+						"a function",
+						"a class instance",
+					],
+				);
+			});
+		}
+	});
 }
 
 // The options object and a server's `tls` are required: leaving either out
@@ -230,22 +335,19 @@ describe("required server containers", () => {
 	];
 	for (const [name, create] of servers) {
 		test(`${name} with no options or no tls is E_INVALID_ARGUMENT`, async () => {
-			const refusal = async (opts: unknown) => {
-				try {
-					await create(opts);
-					return "accepted";
-				} catch (error) {
-					const e = error as WebTransportError;
-					return e instanceof WebTransportError
-						? `${e.code}: ${e.message}`
-						: `${(error as Error).name}: ${(error as Error).message}`;
-				}
+			const rejectOptions = async (opts: unknown) => {
+				const error = await refusal(
+					() => create(opts),
+					name === "root createServer",
+				);
+				expect(error.code).toBe(E_INVALID_ARGUMENT);
+				return error.message;
 			};
-			expect(await refusal(undefined)).toBe(
-				`${E_INVALID_ARGUMENT}: E_INVALID_ARGUMENT: options must be an object`,
+			expect(await rejectOptions(undefined)).toBe(
+				"E_INVALID_ARGUMENT: options must be an object",
 			);
-			expect(await refusal({ port: 0, onSession: () => {} })).toBe(
-				`${E_INVALID_ARGUMENT}: E_INVALID_ARGUMENT: tls must be an object`,
+			expect(await rejectOptions({ port: 0, onSession: () => {} })).toBe(
+				"E_INVALID_ARGUMENT: tls must be an object",
 			);
 		});
 	}

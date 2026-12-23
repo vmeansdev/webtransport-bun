@@ -16,8 +16,24 @@ The G6 realm shape, per player, which is also what the
 | Direction | Rate | Payload | API |
 |---|---|---|---|
 | Input, client → server | 4 Hz, phases spread across the period | 64 B in G6; 32 B in the example | `session.sendDatagram()` |
-| Action (every 8th input) → ack, server → client | 0.5 Hz, ack sent on receipt | 64 B | `session.sendDatagram()` |
+| Action (every 8th input) → ack, server → client | 0.5 Hz, ack sent on receipt | 64 B registered and in the example, 48 B in the Rust reference server | `session.sendDatagram()` |
 | World snapshot, server → client | 5 Hz × 3 datagrams, spread over 10 slices of 20 ms | 1,150 B each | `session.sendDatagramBatch()` |
+
+The G6 registration at `0f8caa0d` (§1.4 of
+`docs/research/preregistrations/gate-g6-mmo.md`) specifies a 64-byte
+acknowledgement with a result code. The archived JavaScript responder
+(`tools/load/g6-server-core.ts`, lines 377–385) sends just the 48-byte
+version 3 stamp, as does the Rust reference server. Record the responder,
+revision and observed payload size when comparing runs. The archive alone
+cannot establish which binary ran in a particular campaign.
+
+Under §6.3, server dwell measures time from application receipt to the
+start of acknowledgement submission on the server’s monotonic clock.
+The client computes round-trip time from its own echoed timestamp. Earlier
+Rust reference runs using the subtraction introduced in `490c7692` mixed
+client send and server receipt times. Discard those dwell readings and
+repeat affected measurements. Check the actual responder before applying
+this limitation to JavaScript or native-reflector results.
 
 The other two gates measured narrower shapes:
 
@@ -25,6 +41,16 @@ The other two gates measured narrower shapes:
 |---|---|
 | G1 session scale | 10,000 concurrent sessions sending small periodic upstream datagrams, phases staggered |
 | G2 tail latency | 100 sessions × 150 datagrams/s × 1,150 B echoed back (15,000/s each way) |
+
+## Reading the G1 memory figure
+
+The August 19 registration uses staggered 100-byte payloads every five seconds,
+64 loopback sources, a 120-second steady period and a 30-second idle tail.
+Its conductor calculates the slope of median idle `RssAnon + VmSwap` between
+session counts, in KiB per added session. The table retains the historical
+unit label. The later bare-metal stamp is still needed to verify that exact
+measurement. Neither the slope nor the 1 Hz application screen establishes
+compliance with the mixed stress gate’s 1,024 MiB total peak RSS limit.
 
 ## What was measured
 
@@ -62,9 +88,11 @@ sessions: at 100,000 players it lost 23 sessions and did not crash.
   hotspot and storm arms used one closed campaign profile, built from a
   diagnostic branch (`e43c667f` on `probe/g6-sharded-diagnostic-01`) and
   recorded as a diagnostic result, not a release. Each of the 24 processes
-  ran two pieces outside the supported library:
-  - **3 server worker threads.** The shipped addon fixes 2; 3 is reachable
-    only through the unsupported `WEBTRANSPORT_NATIVE_SERVER_WORKERS` knob.
+  differed from a default install in two pieces, the second outside the
+  supported library:
+  - **3 server worker threads.** The default is 2; the supported
+    `WEBTRANSPORT_NATIVE_SERVER_WORKERS` changes it
+    ([Native server threads](../OPERATIONS.md#native-server-threads)).
   - **An internal native datagram reflector answering the acks.** It is not
     public API. With acks answered in each shard's JavaScript loop, that loop
     set the tail: at 30,000 players on a 48-vCPU pair the ack p99 was 83 ms.
@@ -235,7 +263,7 @@ characterization, not graded), with a better tail when the same load was
 split over 4 processes. To go further, shard players across processes as
 described in [deployment.md](deployment.md). The sketch below is the sharded G6 layout
 expressed in public options only. It approximates the campaign's per-process
-setup; the campaign's processes also ran the unsupported pieces listed under
+setup; the campaign's processes also ran the non-default pieces listed under
 Not proven, so this configuration is not the one that held 40,000 players:
 
 ```ts

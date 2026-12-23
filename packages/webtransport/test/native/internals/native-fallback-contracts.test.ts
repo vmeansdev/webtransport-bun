@@ -3,6 +3,7 @@ import { fileURLToPath } from "node:url";
 import { unsupportedPlatformMessage } from "../../../src/native/native-loader.js";
 import { createServerCloseContract } from "../../../src/native/server/server-close.js";
 import { streamError } from "../../../src/native/streams/stream-common.js";
+import { nativeFailure } from "../../helpers/native-failure.js";
 
 test("unsupported platform diagnostics include the detected libc only when known", () => {
 	expect(
@@ -13,10 +14,12 @@ test("unsupported platform diagnostics include the detected libc only when known
 	);
 });
 
-test("stream errors retain an Error cause but never install an arbitrary string as the cause", () => {
-	const error = new Error("E_STREAM_RESET: reset");
+test("stream errors retain a native failure as the cause but never install an arbitrary string as the cause", () => {
+	const error = nativeFailure("E_STREAM_RESET: reset");
 	expect(streamError(error).cause).toBe(error);
-	expect(streamError(error.message).cause).toEqual({ code: "E_STREAM_RESET" });
+	expect(streamError("E_STREAM_RESET").cause).toEqual({
+		code: "E_STREAM_RESET",
+	});
 });
 
 test("a completed callback drain cancels its own outstanding deadline", async () => {

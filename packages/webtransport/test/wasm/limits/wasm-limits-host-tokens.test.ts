@@ -72,10 +72,10 @@ describe("wasm resource governor (Task 6 RED)", () => {
 		}
 	});
 
-	test("failed host adoption drops datagram and stream payloads instead of delivering unaccounted bytes", () => {
+	test("failed host adoption drops datagram and stream payloads instead of delivering unaccounted bytes", async () => {
 		const options = normalizeWasmEndpointOptions({
 			limits: {
-				maxQueuedBytesGlobal: 4,
+				maxQueuedBytesGlobal: 8,
 				maxQueuedBytesPerSession: 4,
 				maxQueuedBytesPerStream: 4,
 			},
@@ -98,9 +98,9 @@ describe("wasm resource governor (Task 6 RED)", () => {
 			datagramManager._adoptHostReservation(1, undefined, 1, 4, false, 0n),
 			"datagram filler reservation",
 		);
-		let datagramsDelivered = 0;
-		datagramSession.onDatagram(() => {
-			datagramsDelivered += 1;
+		const datagramsDelivered: number[][] = [];
+		datagramSession.onDatagram((data) => {
+			datagramsDelivered.push([...data]);
 		});
 		// Establish then DATAGRAM: tag|conn|sid|len|payload|token
 		datagramEvents.push(
@@ -108,15 +108,25 @@ describe("wasm resource governor (Task 6 RED)", () => {
 			new Uint8Array([3, 1, 0, 1, 7, 2]),
 		);
 		datagramManager.endpoint.pump();
-		expect(datagramsDelivered).toBe(0);
-		expect(datagramTokens.has(2)).toBe(false);
+		expect(datagramsDelivered).toEqual([]);
+		expect(datagramTokens).toEqual(new Set([1]));
 		datagramFiller.release();
-		datagramManager.close();
+		datagramTokens.add(3);
+		datagramEvents.push(Uint8Array.of(3, 1, 0, 1, 8, 3));
+		datagramManager.endpoint.pump();
+		expect(
+			datagramsDelivered,
+			"datagram delivery recovers after release",
+		).toEqual([[8]]);
+		await datagramManager.close();
+		expect(datagramTokens.size).toBe(0);
 
-		const streamTokens = new Set([1, 2]);
+		const streamTokens = new Set([1, 2, 3]);
 		const streamEvents: Uint8Array[] = [];
+		const streamModule = fakeModuleWithHostTokens(streamTokens, streamEvents);
+		streamModule.wt_open_stream = () => 17;
 		const streamManager = WasmTransportManager.create(
-			fakeModuleWithHostTokens(streamTokens, streamEvents),
+			streamModule,
 			new InMemoryRelay().a,
 			false,
 			"127.0.0.1:5544",
@@ -125,7 +135,16 @@ describe("wasm resource governor (Task 6 RED)", () => {
 			options,
 		);
 		const streamSession = streamManager.connectClient("localhost");
+		streamEvents.push(Uint8Array.of(2, 1, 0));
+		streamManager.endpoint.pump();
 		const stream = streamSession.createBidirectionalStream();
+		const delivered: number[][] = [];
+		stream.onData((data) => delivered.push([...data]));
+		streamEvents.push(Uint8Array.of(6, 1, 17, 0, 1, 8, 3));
+		streamManager.endpoint.pump();
+		expect(delivered, "live stream accepts pre-pressure payload").toEqual([
+			[8],
+		]);
 		const streamFiller = requireValue(
 			streamManager._adoptHostReservation(
 				1,
@@ -137,32 +156,32 @@ describe("wasm resource governor (Task 6 RED)", () => {
 			),
 			"stream filler reservation",
 		);
-		let streamBytesDelivered = 0;
-		stream.onData((data) => {
-			streamBytesDelivered += data.length;
-		});
-		streamEvents.push(
-			Uint8Array.of(2, 1, 0),
-			new Uint8Array([6, 1, 0, 0, 1, 9, 2]),
-		);
+		streamEvents.push(Uint8Array.of(6, 1, 17, 0, 1, 9, 2));
 		streamManager.endpoint.pump();
-		expect(streamBytesDelivered).toBe(0);
-		expect(streamTokens.has(2)).toBe(false);
+		expect(delivered, "stream pressure excludes refused bytes").toEqual([[8]]);
+		expect(streamTokens).toEqual(new Set([1]));
 		streamFiller.release();
-		streamManager.close();
+		await streamManager.close();
+		expect(streamTokens.size).toBe(0);
 	});
 
-	test("failed stream host adoption fails the stream closed and releases the token exactly once", () => {
+	test("failed stream host adoption fails the stream closed and releases the token exactly once", async () => {
 		const tokens = new Set([1, 2]);
 		const releases: number[] = [];
-		const originalDelete = tokens.delete.bind(tokens);
-		tokens.delete = (token: number) => {
-			releases.push(token);
-			return originalDelete(token);
-		};
 		const events: Uint8Array[] = [];
+		const module = fakeModuleWithHostTokens(tokens, events);
+		module.wt_open_stream = () => 23;
+		module.wt_release_host_reservation = (_, token) => {
+			releases.push(token);
+			return tokens.delete(token);
+		};
+		const operations: [string, number, number][] = [];
+		module.wt_stream_stop = (_, handle, code) =>
+			operations.push(["stop", handle, code]);
+		module.wt_stream_reset = (_, handle, code) =>
+			operations.push(["reset", handle, code]);
 		const manager = WasmTransportManager.create(
-			fakeModuleWithHostTokens(tokens, events),
+			module,
 			new InMemoryRelay().a,
 			false,
 			"127.0.0.1:5544",
@@ -170,13 +189,15 @@ describe("wasm resource governor (Task 6 RED)", () => {
 			null,
 			normalizeWasmEndpointOptions({
 				limits: {
-					maxQueuedBytesGlobal: 4,
+					maxQueuedBytesGlobal: 8,
 					maxQueuedBytesPerSession: 4,
 					maxQueuedBytesPerStream: 4,
 				},
 			}),
 		);
 		const session = manager.connectClient("localhost");
+		events.push(Uint8Array.of(2, 1, 0));
+		manager.endpoint.pump();
 		const stream = session.createBidirectionalStream();
 		const filler = requireValue(
 			manager._adoptHostReservation(
@@ -191,15 +212,18 @@ describe("wasm resource governor (Task 6 RED)", () => {
 		);
 		const resets: number[] = [];
 		stream.onReset((code) => resets.push(code));
-		// stream-data for handle 0 carrying token 2; adoption fails against the
-		// exhausted budget. The recv half must fail CLOSED (stop + reset) rather
-		// than silently dropping the bytes and leaving the stream readable.
-		events.push(new Uint8Array([6, 1, 0, 0, 1, 9, 2]));
+		// The receive half stops the peer and reports a local reset. The
+		// independent send half must not send RESET_STREAM.
+		events.push(Uint8Array.of(6, 1, 23, 0, 1, 9, 2));
 		manager.endpoint.pump();
+		expect(operations, "inbound pressure stops only the receive half").toEqual([
+			["stop", 23, 0],
+		]);
 		expect(resets).toEqual([0]);
-		expect(releases.filter((token) => token === 2)).toEqual([2]);
+		expect(releases, "adoption returns only refused token").toEqual([2]);
 		filler.release();
-		manager.close();
+		await manager.close();
+		expect(releases, "close does not return tokens twice").toEqual([2, 1]);
 	});
 
 	test("throwing consumer on a fin payload still releases the stream handle", () => {
@@ -245,7 +269,7 @@ describe("wasm resource governor (Task 6 RED)", () => {
 		manager.close();
 	});
 
-	test("a second close() keeps the first close's resource snapshot", () => {
+	test("a second close() keeps the first close's resource snapshot", async () => {
 		const tokens = new Set([7]);
 		const manager = WasmTransportManager.create(
 			fakeModuleWithHostTokens(tokens),
@@ -257,11 +281,21 @@ describe("wasm resource governor (Task 6 RED)", () => {
 			normalizeWasmEndpointOptions(),
 		);
 		manager.connectClient("localhost");
-		manager.close();
-		const first = manager.resourceSnapshot();
+		await manager.close();
+		const first = { ...manager.resourceSnapshot() };
 		expect(first.rustHostTokensActive).toBe(1);
-		manager.close();
-		expect(manager.resourceSnapshot()).toEqual(first);
+		// Any recapture would now see a different engine state.
+		let reads = 0;
+		manager.endpoint.governorSnapshot = () => {
+			reads += 1;
+			return JSON.stringify({ queuedBytesGlobal: 0, hostTokensActive: 0 });
+		};
+		await manager.close();
+		expect(
+			manager.resourceSnapshot(),
+			"second close preserves captured balances",
+		).toEqual(first);
+		expect(reads, "closed manager never recaptures engine gauges").toBe(0);
 	});
 
 	test("a throwing transport close is reported and rejects the shared promise", async () => {

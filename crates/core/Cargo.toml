@@ -1,0 +1,57 @@
+[package]
+name = "webtransport-core"
+version = "0.3.0"
+edition = "2024"
+publish = false
+
+[features]
+default = []
+# Helpers the tests of another crate need: a loopback server, a detached
+# session, a poisoned lock. Only dev-dependencies may enable it.
+test-seams = []
+
+[dependencies]
+bytes = "1"
+dashmap = { version = "6", features = ["raw-api"] }
+tokio = { workspace = true, features = ["rt", "rt-multi-thread", "sync", "macros", "time", "io-util"] }
+wtransport = { workspace = true }
+once_cell = "1"
+# Every config names ring explicitly (builder_with_provider, and wtransport's
+# "ring" feature). rustls' defaults would also compile aws-lc-rs, which no
+# code path selects, and its cmake/C build.
+rustls = { workspace = true, features = ["ring", "logging", "std", "tls12"] }
+rustls-native-certs = "0.8"
+serde = { version = "1", features = ["derive"] }
+serde_json = { workspace = true }
+url = "2"
+sha2 = "0.10"
+base64 = "0.22"
+# SO_REUSEPORT on the server bind socket (the `reusePort` option). The "all"
+# feature gates set_reuse_port; the version matches what wtransport already
+# locks so there is one socket2 in the tree.
+socket2 = { workspace = true, features = ["all"] }
+# QUIC-LB connection IDs implement quinn's `ConnectionIdGenerator`, whose error
+# type `InvalidCid` quinn does not re-export. Pinned to the exact version quinn
+# 0.11 locks: a second quinn-proto in the tree would make the trait we implement
+# a different trait than `EndpointConfig::cid_generator` accepts.
+quinn-proto = { version = "=0.11.19", default-features = false }
+idna = "1"
+x509-parser = "0.18.1"
+
+# The egress pacer's thread-priority knobs use this on Linux (`setpriority`
+# is per-thread there), as do reusePortSteering's BPF syscalls.
+[target.'cfg(unix)'.dependencies]
+libc = { workspace = true }
+
+# No program can list the authorities iOS trusts, so the system judges there.
+[target.'cfg(all(target_vendor = "apple", not(target_os = "macos")))'.dependencies]
+rustls-platform-verifier = "0.7"
+
+# Paused-clock unit tests for the handshake deadline. Adds no crate to the
+# lock: test-util only enables tokio::time::pause.
+[dev-dependencies]
+tokio = { workspace = true, features = ["test-util"] }
+syn = { version = "2", features = ["full", "visit", "extra-traits"] }
+
+[lints]
+workspace = true

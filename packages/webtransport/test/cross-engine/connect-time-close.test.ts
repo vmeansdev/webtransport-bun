@@ -9,14 +9,14 @@
  * 1.0.0 that connect rejected with a bare E_SESSION_CLOSED and lost the pair.
  */
 import { describe, expect, test } from "bun:test";
-import { connectWasm, WasmWebTransport } from "../../src/wasm/api.js";
-import { BunUdpTransport } from "../../src/wasm/transport/bun-udp.js";
 import {
 	connect as connectNative,
 	createServer as createNativeServer,
 	WebTransport,
 } from "../../src/index.js";
+import { connectWasm, WasmWebTransport } from "../../src/wasm/api.js";
 import { createServer as createWasmServer } from "../../src/wasm/server/wasm-create-server.js";
+import { BunUdpTransport } from "../../src/wasm/transport/bun-udp.js";
 import { withTimeout } from "../helpers/harness.js";
 import { loadWasmModule, wasmAvailable } from "../helpers/wasm-availability.js";
 
@@ -43,7 +43,7 @@ async function startServer(
 ): Promise<{ port: number; close(): Promise<void> }> {
 	if (!wasm || !cert) throw new Error("wasm pkg unavailable");
 	const tls = { certPem: cert.certPem, keyPem: cert.keyPem };
-	const onSession = (s: ServerSession) => s.close(CLOSE);
+	const onSession = (s: ServerSession) => s.close({ ...CLOSE });
 	if (engine === "native") {
 		const server = createNativeServer({
 			host: "127.0.0.1",

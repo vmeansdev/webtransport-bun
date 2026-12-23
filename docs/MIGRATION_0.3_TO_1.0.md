@@ -12,7 +12,7 @@ specific setups.
 
 ## Checklist
 
-- [ ] **Upgrade Bun to 1.3.14 or newer.** `engines.bun` is `>=1.3.14`.
+- [ ] **Upgrade Bun to 1.5.x.** `engines.bun` is `>=1.5.0 <1.6.0`.
 - [ ] **Fix options the validator now refuses.** Run your startup path once:
   `createServer`, `connect` and the TLS methods throw `E_INVALID_ARGUMENT`
   naming any unknown key, a non-boolean flag, or a `limits`/`rateLimits` value

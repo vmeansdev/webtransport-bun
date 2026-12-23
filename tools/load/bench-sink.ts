@@ -27,6 +27,12 @@ import {
 	openReadSink,
 } from "../../packages/webtransport/src/index.js";
 import type { StreamSinkFraming } from "../../packages/webtransport/src/sink/sink-layout.js";
+import {
+	cleanupBench,
+	receiveSink,
+	sinkParticipants,
+	sinkSamples,
+} from "./bench-lifecycle.ts";
 
 const FRAME_HEADER_BYTES = 16; // u32 totalLen (incl header) | u32 seq | f64 sendWallMs
 const FRAMING: StreamSinkFraming = {
@@ -143,12 +149,12 @@ if (!Bun.isMainThread) {
 						p.byteLength,
 					).getFloat64(8, true);
 					latencies.push(performance.timeOrigin + performance.now() - sent);
-				} else if (record.type !== "data" && record.type !== "drops") {
+				} else if (record.type === "eof") {
 					active -= 1;
-				}
+				} else throw Error("unexpected sink record: " + record.type);
 			}
 		}
-		postMessage(latencies);
+		postMessage({ latencies, active });
 	};
 	for (const event of queued.splice(0)) handler(event);
 }
@@ -167,111 +173,141 @@ if (Bun.isMainThread && process.argv[2] !== "sender") {
 		}[] = [];
 		const streamsReady = Promise.withResolvers<void>();
 		let acceptedStreams = 0;
+		const failure = Promise.withResolvers<never>();
+		// The callback can fail before the child is spawned.
+		void failure.promise.catch(() => {});
+		let worker: Worker | undefined;
+		let closing = false;
+		const readers: Promise<void>[] = [];
+		let workerLatencies: number[] = [];
+		let saturator: ReturnType<typeof setInterval> | null = null;
 
 		const server = createServer({
 			port: 0,
 			host: "127.0.0.1",
 			tls: { certPem: "", keyPem: "" },
 			onSession: async (session: any) => {
-				const iterator =
-					session.incomingBidirectionalStreams[Symbol.asyncIterator]();
-				for (;;) {
-					const next = await iterator.next().catch(() => ({ done: true }));
-					if (next.done) return;
-					acceptedStreams += 1;
-					if (acceptedStreams === STREAMS) streamsReady.resolve();
-					const stream = next.value;
-					if (mode === "sink") {
-						const handle = openReadSink(stream, {
-							ringBytes: 4 * 1024 * 1024,
-							framing: FRAMING,
-							clock: "wall",
-						});
-						sinkHandles.push({
-							sab: handle.buffer,
-							descriptor: handle.descriptor,
-							close: () => handle.close(),
-						});
-					} else {
-						// Facade path: cut frames on the main loop, stamp on consume.
-						void (async () => {
-							const reader = stream.readable.getReader();
-							let staging = Buffer.alloc(0);
-							for (;;) {
-								const { done, value } = await reader
-									.read()
-									.catch(() => ({ done: true, value: undefined }));
-								if (done) return;
-								staging = staging.length
-									? Buffer.concat([staging, Buffer.from(value!)])
-									: Buffer.from(value!);
-								while (staging.length >= FRAME_HEADER_BYTES) {
-									const total = staging.readUInt32LE(0);
-									if (staging.length < total) break;
-									const sent = staging.readDoubleLE(8);
-									latencies.push(wallNowMs() - sent);
-									staging = staging.subarray(total);
+				try {
+					const iterator =
+						session.incomingBidirectionalStreams[Symbol.asyncIterator]();
+					for (;;) {
+						const next = await iterator.next();
+						if (next.done || closing) return;
+						acceptedStreams += 1;
+						if (acceptedStreams > STREAMS) throw Error("extra sink stream");
+						const stream = next.value;
+						if (mode === "sink") {
+							const handle = openReadSink(stream, {
+								ringBytes: 4 * 1024 * 1024,
+								framing: FRAMING,
+								clock: "wall",
+							});
+							sinkHandles.push({
+								sab: handle.buffer,
+								descriptor: handle.descriptor,
+								close: () => handle.close(),
+							});
+						} else {
+							// Facade path: cut frames on the main loop, stamp on consume.
+							const consume = (async () => {
+								const reader = stream.readable.getReader();
+								let staging = Buffer.alloc(0);
+								for (;;) {
+									const { done, value } = await reader.read();
+									if (done) {
+										if (staging.length) throw Error("incomplete facade frame");
+										return;
+									}
+									staging = staging.length
+										? Buffer.concat([staging, Buffer.from(value!)])
+										: Buffer.from(value!);
+									while (staging.length >= FRAME_HEADER_BYTES) {
+										const total = staging.readUInt32LE(0);
+										if (total !== FRAME_HEADER_BYTES + PAYLOAD)
+											throw Error("invalid facade frame size");
+										if (staging.length < total) break;
+										const sent = staging.readDoubleLE(8);
+										latencies.push(wallNowMs() - sent);
+										staging = staging.subarray(total);
+									}
 								}
-							}
-						})();
+							})();
+							readers.push(consume);
+							void consume.catch(failure.reject);
+						}
+						if (acceptedStreams === STREAMS) streamsReady.resolve();
 					}
+				} catch (error) {
+					failure.reject(error);
 				}
 			},
 		});
-		await Bun.sleep(300);
-		const port = server.address.port;
+		try {
+			await Bun.sleep(300);
+			const port = server.address.port;
 
-		// Receiver-loop saturator: busy-spin SATURATE_PCT of every 10ms slice.
-		let saturator: ReturnType<typeof setInterval> | null = null;
-		if (SATURATE_PCT > 0) {
-			const sliceMs = 10;
-			const busyMs = (SATURATE_PCT / 100) * sliceMs;
-			saturator = setInterval(() => {
-				const start = performance.now();
-				while (performance.now() - start < busyMs) {
-					// spin
-				}
-			}, sliceMs);
-		}
+			// Receiver-loop saturator: busy-spin SATURATE_PCT of every 10ms slice.
 
-		const sender = Bun.spawn(
-			["bun", import.meta.path, "sender", `https://127.0.0.1:${port}/`],
-			{
-				env: {
-					...process.env,
-					WEBTRANSPORT_SUPPRESS_INSECURE_SKIP_VERIFY_WARN: "1",
+			if (SATURATE_PCT > 0) {
+				const sliceMs = 10;
+				const busyMs = (SATURATE_PCT / 100) * sliceMs;
+				saturator = setInterval(() => {
+					const start = performance.now();
+					while (performance.now() - start < busyMs) {
+						// spin
+					}
+				}, sliceMs);
+			}
+
+			const sender = Bun.spawn(
+				[
+					process.execPath,
+					import.meta.path,
+					"sender",
+					`https://127.0.0.1:${port}/`,
+				],
+				{
+					env: {
+						...process.env,
+						WEBTRANSPORT_SUPPRESS_INSECURE_SKIP_VERIFY_WARN: "1",
+					},
+					stdout: "inherit",
+					stderr: "inherit",
 				},
-				stdout: "inherit",
-				stderr: "inherit",
-			},
-		);
+			);
 
-		let workerLatencies: number[] = [];
-		if (mode === "sink") {
-			await streamsReady.promise;
-			const worker = new Worker(import.meta.url);
-			workerLatencies = await new Promise<number[]>((resolve) => {
-				worker.onmessage = (e) => resolve(e.data as number[]);
-				worker.postMessage({
-					sinks: sinkHandles.map((h) => ({
-						sab: h.sab,
-						descriptor: h.descriptor,
-					})),
-					wakeTimeoutMs: WAKE_MS,
-					deadlineMs: (DURATION_S + 10) * 1000,
-				});
-			});
-			worker.terminate();
+			const workerDeadline = (DURATION_S + 10) * 1000;
+			workerLatencies = await sinkParticipants(
+				sender,
+				streamsReady.promise,
+				failure.promise,
+				async () => {
+					if (mode !== "sink") return [];
+
+					worker = new Worker(import.meta.url);
+					return receiveSink(worker, {
+						sinks: sinkHandles.map((h) => ({
+							sab: h.sab,
+							descriptor: h.descriptor,
+						})),
+						wakeTimeoutMs: WAKE_MS,
+						deadlineMs: workerDeadline,
+					});
+				},
+				workerDeadline + 15000,
+			);
+			await Promise.race([failure.promise, Bun.sleep(500)]);
+		} finally {
+			closing = true;
+			if (saturator) clearInterval(saturator);
+			await cleanupBench([
+				() => worker?.terminate(),
+				...readers.map((task) => () => task),
+				...sinkHandles.map((handle) => () => handle.close()),
+				() => server.close(),
+			]);
 		}
-		await sender.exited;
-		await Bun.sleep(500);
-		if (saturator) clearInterval(saturator);
-		for (const handle of sinkHandles) await handle.close();
-		await server.close();
-
-		const all = (mode === "sink" ? workerLatencies : latencies)
-			.filter((v) => Number.isFinite(v))
-			.sort((a, b) => a - b);
+		const all = sinkSamples(mode === "sink" ? workerLatencies : latencies);
 		const summary = {
 			mode,
 			streams: STREAMS,

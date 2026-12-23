@@ -1,0 +1,4 @@
+# Tokio adds a socket to epoll through a duplicate of the descriptor it waits
+# on. ThreadSanitizer does not see that the two are one, and so not that the
+# socket's entry was complete before the reactor used it.
+race:tokio::runtime::io::registration_set::RegistrationSet>::allocate

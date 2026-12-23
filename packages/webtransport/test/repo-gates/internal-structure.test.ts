@@ -18,6 +18,8 @@ const CHILD_TIMEOUT = 20_000;
 
 function runStructure(files?: Record<string, string>) {
 	const env = { ...process.env };
+	delete env.CHECK_STRUCTURE_ROOT;
+	delete env.CHECK_STRUCTURE_ROOT_UNSAFE_TEST_SEAM;
 	if (files) {
 		const root = mkdtempSync(join(tmpdir(), "wt-structure-"));
 		tempRoots.push(root);
@@ -44,10 +46,21 @@ function runStructure(files?: Record<string, string>) {
 	return result;
 }
 
+function expectCycleMembers(stderr: string) {
+	const members = stderr
+		.split("runtime import cycle: ")[1]
+		?.split(". Break")[0]
+		?.split(", ")
+		.sort();
+	expect(members, "cycle participants").toEqual([
+		"packages/webtransport/src/a.ts",
+		"packages/webtransport/src/b.ts",
+	]);
+}
 describe("structural and modularity policy", () => {
 	it("passes on the real repository", () => {
 		const res = runStructure();
-		expect(res.error).toBeUndefined();
+		expect(res.stderr, "clean structural diagnostics").toBe("");
 		expect(res.status, res.stderr).toBe(0);
 		expect(res.stdout).toContain("structural check passed");
 	}, 25_000);
@@ -61,8 +74,9 @@ describe("structural and modularity policy", () => {
 			"packages/webtransport/src/too-big.ts": tooLong,
 		});
 		expect(res.status).toBe(1);
-		expect(res.stderr).toContain("packages/webtransport/src/too-big.ts");
-		expect(res.stderr).toContain("max 300");
+		expect(res.stderr, "new source diagnostic").toContain(
+			"packages/webtransport/src/too-big.ts: has 305 lines (max 300)",
+		);
 	}, 25_000);
 
 	it("counts the last source line once with or without a trailing newline", () => {
@@ -92,8 +106,9 @@ describe("structural and modularity policy", () => {
 			"packages/webtransport/src/backend.ts": grown,
 		});
 		expect(res.status).toBe(1);
-		expect(res.stderr).toContain("packages/webtransport/src/backend.ts");
-		expect(res.stderr).toContain("max 300");
+		expect(res.stderr, "legacy source diagnostic").toContain(
+			"packages/webtransport/src/backend.ts: has 305 lines (max 300)",
+		);
 	}, 25_000);
 
 	it("exempts files under a *_tests/ directory that has a sibling coordinator", () => {
@@ -109,8 +124,9 @@ describe("structural and modularity policy", () => {
 		const big = Array.from({ length: 400 }, () => "// test line").join("\n");
 		const res = runStructure({ "crates/wasm/src/foo_tests/topic.rs": big });
 		expect(res.status).toBe(1);
-		expect(res.stderr).toContain("foo_tests/topic.rs");
-		expect(res.stderr).toContain("max 300");
+		expect(res.stderr, "orphan module diagnostic").toContain(
+			"crates/wasm/src/foo_tests/topic.rs: has 400 lines (max 300)",
+		);
 	}, 25_000);
 
 	it("does not exempt a directory whose name does not end in _tests", () => {
@@ -120,8 +136,9 @@ describe("structural and modularity policy", () => {
 			"crates/wasm/src/foo_testsuite/topic.rs": big,
 		});
 		expect(res.status).toBe(1);
-		expect(res.stderr).toContain("foo_testsuite/topic.rs");
-		expect(res.stderr).toContain("max 300");
+		expect(res.stderr, "near suffix diagnostic").toContain(
+			"crates/wasm/src/foo_testsuite/topic.rs: has 400 lines (max 300)",
+		);
 	}, 25_000);
 
 	it("exempts *_tests.rs test-only Rust files from the production line cap", () => {
@@ -232,8 +249,7 @@ describe("structural and modularity policy", () => {
 		});
 		expect(bad.status).toBe(1);
 		expect(bad.stderr).toContain("runtime import cycle");
-		expect(bad.stderr).toContain("packages/webtransport/src/a.ts");
-		expect(bad.stderr).toContain("packages/webtransport/src/b.ts");
+		expectCycleMembers(bad.stderr);
 
 		const typeOnly = runStructure({
 			"packages/webtransport/src/a.ts":
@@ -280,11 +296,11 @@ describe("structural and modularity policy", () => {
 		it(`treats ${name} as a runtime cycle edge`, () => {
 			const res = runStructure({
 				"packages/webtransport/src/a.ts":
-					'import { b } from "./b.js";\nexport const a = () => b;\nexport type A = number;\n',
+					'import { b } from "./b.js";\nexport const a = () => b;\nexport type A = number; export default 1;\n',
 				"packages/webtransport/src/b.ts": bSource,
 			});
 			expect(res.status).toBe(1);
-			expect(res.stderr).toContain("runtime import cycle");
+			expectCycleMembers(res.stderr);
 		}, 25_000);
 	}
 
@@ -303,19 +319,19 @@ describe("structural and modularity policy", () => {
 
 	it("blocks #[napi] and napi::Env bindings in floored native Rust logic modules", () => {
 		const badAttr = runStructure({
-			"crates/native/src/session.rs": "#[napi]\npub fn oops() {}\n",
+			"crates/core/src/session.rs": "#[napi]\npub fn oops() {}\n",
 		});
 		expect(badAttr.status).toBe(1);
 		expect(badAttr.stderr).toContain("floored native logic module");
 
 		const badEnv = runStructure({
-			"crates/native/src/server.rs": "pub fn oops(env: Env) { let _ = env; }\n",
+			"crates/core/src/server.rs": "pub fn oops(env: Env) { let _ = env; }\n",
 		});
 		expect(badEnv.status).toBe(1);
 		expect(badEnv.stderr).toContain("floored native logic module");
 
 		const commentOnly = runStructure({
-			"crates/native/src/server.rs":
+			"crates/core/src/server.rs":
 				"// Doc comment mentioning #[napi] and napi::Env is allowed.\npub fn ok() {}\n",
 		});
 		expect(commentOnly.status, commentOnly.stderr).toBe(0);
@@ -348,8 +364,9 @@ describe("structural and modularity policy", () => {
 		it(`holds production files under ${root} to the 300-line cap`, () => {
 			const res = runStructure({ [production]: lines301 });
 			expect(res.status).toBe(1);
-			expect(res.stderr).toContain(production);
-			expect(res.stderr).toContain("max 300");
+			expect(res.stderr, "secondary root diagnostic").toContain(
+				`${production}: has 301 lines (max 300)`,
+			);
 		}, 25_000);
 
 		it(`exempts test-only files under ${root} from the cap`, () => {
@@ -357,4 +374,198 @@ describe("structural and modularity policy", () => {
 			expect(res.status, res.stderr).toBe(0);
 		}, 25_000);
 	}
+});
+
+describe("resolved structural boundaries", () => {
+	it("rejects static import equals aliases across engines", () => {
+		const res = runStructure({
+			"packages/webtransport/src/native/helper.ts":
+				'import engine = require("../wasm"); export const x = engine.x;',
+			"packages/webtransport/src/wasm.ts": "export const x = 1;",
+		});
+		expect(res.status, "static import alias").toBe(1);
+		expect(res.stderr).toContain("native module imports WASM-only module");
+	}, 25000);
+	it("rejects extensionless namespace imports of the facade", () => {
+		const res = runStructure({
+			"packages/webtransport/src/index.ts": "export const x = 1;",
+			"packages/webtransport/src/helper.ts":
+				'import * as facade from "./index"; export const x = facade.x;',
+		});
+		expect(res.status, "namespace facade edge").toBe(1);
+		expect(res.stderr).toContain('runtime value import from "./index"');
+	}, 25000);
+	it("rejects a directory index re-export of the facade", () => {
+		const res = runStructure({
+			"packages/webtransport/src/index.ts": "export const x = 1;",
+			"packages/webtransport/src/shared/helper.ts":
+				'export * as facade from "..";',
+		});
+		expect(res.status, "directory facade edge").toBe(1);
+		expect(res.stderr).toContain("shared module imports native engine module");
+		expect(res.stderr).toContain('runtime value import from ".."');
+	}, 25000);
+	it("prefers an extensionless sibling over its index directory", () => {
+		const res = runStructure({
+			"packages/webtransport/src/native/helper.ts": 'import "../wasm";',
+			"packages/webtransport/src/wasm.ts": "export {};",
+			"packages/webtransport/src/wasm/index.ts": 'import "../native/helper";',
+		});
+		expect(res.status).toBe(1);
+		expect(res.stderr).toContain("native module imports WASM-only module");
+		expect(res.stderr, "sibling precedes directory").not.toContain(
+			"runtime import cycle",
+		);
+	}, 25000);
+	it("detects directory cycles through namespace re-exports", () => {
+		const res = runStructure({
+			"packages/webtransport/src/a.ts": 'export * as b from "./b";',
+			"packages/webtransport/src/b/index.ts": 'import "../a";',
+		});
+		expect(res.status, "resolved directory cycle").toBe(1);
+		expect(res.stderr).toContain(
+			"runtime import cycle: packages/webtransport/src/a.ts, packages/webtransport/src/b/index.ts",
+		);
+	}, 25000);
+	it("classifies nested index by WASM directory", () => {
+		const res = runStructure({
+			"packages/webtransport/src/wasm/session/index.ts":
+				'import "../../native/addon";',
+			"packages/webtransport/src/native/addon.ts": "export {};",
+		});
+		expect(res.status, "nested index isolation").toBe(1);
+		expect(res.stderr).toContain("WASM module imports native-only module");
+	}, 25000);
+
+	for (const [label, code] of [
+		[
+			"grouped Env alias",
+			"use napi::{Result, Env as Context}; fn f(cx: Context) {}",
+		],
+		["namespace Env alias", "use napi as api; fn f(cx: api::Env) {}"],
+		["macro alias", "use napi_derive::napi as wrap; #[wrap] fn f() {}"],
+		["renamed Env parameter", "fn f(context: &mut Env) {}"],
+		["qualified macro", "#[napi_derive::napi] fn f() {}"],
+	] as const) {
+		it(`rejects ${label} in floored code`, () => {
+			const res = runStructure({ "crates/core/src/server.rs": code });
+			expect(res.status, `floor violation ${label}`).toBe(1);
+			expect(res.stderr).toContain(
+				"crates/core/src/server.rs: floored native logic module",
+			);
+		}, 25000);
+	}
+	it("allows locally declared Env and unrelated Rust imports", () => {
+		const res = runStructure({
+			"crates/core/src/server.rs":
+				"use crate::error::{Result, Error}; struct Env; fn f(env: Env) {}",
+			"crates/wasm/src/bad.rs":
+				'use std::io as rt; const S: &str = "use tokio as rt;"; /* use napi; */',
+		});
+		expect(res.status, "local Env exemption").toBe(0);
+	}, 25000);
+	for (const [label, code] of [
+		[
+			"namespace import",
+			"use tokio as rt; fn f() { let _ = rt::runtime::Builder::new_multi_thread(); }",
+		],
+		["extern crate", "extern crate wtransport as transport;"],
+		["group import", "use {std::io, napi as binding};"],
+		[
+			"spaced path",
+			"fn f() { let _ = tokio /* nested */ :: runtime::Builder::new_multi_thread(); }",
+		],
+	] as const) {
+		it(`rejects WASM ${label}`, () => {
+			const res = runStructure({ "crates/wasm/src/bad.rs": code });
+			expect(res.status, `forbidden WASM ${label}`).toBe(1);
+			expect(res.stderr).toContain(
+				"crates/wasm/src/bad.rs: WASM sans-IO crate references",
+			);
+		}, 25000);
+	}
+	it("allows web_time clocks, Duration and test-only std clocks in crates/wasm/src", () => {
+		const res = runStructure({
+			"crates/wasm/src/ok.rs":
+				'use web_time::{Instant, SystemTime}; use std::time::Duration; thread_local! { static X: u8 = 0; }\n// std::time::Instant::now() in a comment\nfn f() -> web_time::Instant { let _ = "std::thread::spawn"; Instant::now() + Duration::ZERO }\n',
+			"crates/wasm/src/ok_tests.rs":
+				"fn t() { let _ = std::time::Instant::now(); std::thread::sleep(std::time::Duration::ZERO); }\n",
+		});
+		expect(res.status, `portable WASM clocks: ${res.stderr}`).toBe(0);
+	}, 25000);
+	for (const [label, code, found] of [
+		[
+			"std Instant path",
+			"fn f() { let _ = std::time::Instant::now(); }",
+			"std::time::Instant",
+		],
+		[
+			"grouped SystemTime",
+			"use std::{sync::Mutex, time::{Duration, SystemTime}};",
+			"std::time::SystemTime",
+		],
+		["glob clock import", "use std::time::*;", "std::time::*"],
+		[
+			"UNIX_EPOCH",
+			"const E: u8 = { let _ = std :: time :: UNIX_EPOCH; 0 };",
+			"std::time::UNIX_EPOCH",
+		],
+		[
+			"aliased time module",
+			"use std::time as clock; fn f() { let _ = clock::Instant::now(); }",
+			"std::time as clock::Instant",
+		],
+		["thread spawn", "fn f() { std::thread::spawn(|| {}); }", "std::thread"],
+		["grouped thread import", "use std::{io, thread};", "std::thread"],
+		[
+			"aliased std thread",
+			"use std as s; fn f() { s::thread::yield_now(); }",
+			"std as s::thread",
+		],
+	] as const) {
+		it(`rejects a WASM ${label}`, () => {
+			const res = runStructure({ "crates/wasm/src/bad.rs": code });
+			expect(res.status, `unportable WASM ${label}`).toBe(1);
+			expect(res.stderr).toContain(
+				`crates/wasm/src/bad.rs: WASM crate uses "${found}"`,
+			);
+		}, 25000);
+	}
+
+	describe("core boundary", () => {
+		const CORE = "crates/core/src/new.rs";
+
+		it("accepts test code, comments, strings and the host's own calls", () => {
+			const res = runStructure({
+				[CORE]: `// napi::Error
+pub const NAME: &str = "napi";
+#[cfg(test)]
+fn host() -> Option<String> { std::env::var("X").ok() }
+pub fn report() { crate::process::report!("line"); }
+#[tokio::test]
+async fn reads() { eprintln!("{:?}", std::env::var("X")); }
+`,
+				"crates/core/src/new_tests.rs": "use napi::Error;\n",
+				"crates/native/src/new.rs": "use napi::Error;\n",
+			});
+			expect(res.stderr).toBe("");
+			expect(res.status).toBe(0);
+		}, 25_000);
+
+		for (const [code, what] of [
+			["use napi::bindgen_prelude::*;", "names a language binding (napi)"],
+			["#[napi]\npub fn f() {}", "names a language binding (napi)"],
+			["pub fn f() -> uniffi::Error {}", "names a language binding (uniffi)"],
+			["#[cfg(test)]\nfn t() {}\nfn f() { std::env::var(K); }", "env::var"],
+			["fn f() { std::io::stderr().lock(); }", "stderr("],
+			["fn f() { eprintln!(); }", "eprintln!"],
+			["fn f() { std::process::abort(); }", "process::abort"],
+		] as const)
+			it(`refuses ${JSON.stringify(code)}`, () => {
+				const res = runStructure({ [CORE]: `${code}\n` });
+				expect(res.status).toBe(1);
+				expect(res.stderr).toContain(`${CORE}: `);
+				expect(res.stderr).toContain(what);
+			}, 25_000);
+	});
 });

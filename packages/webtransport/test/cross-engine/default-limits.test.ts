@@ -4,12 +4,12 @@
  */
 
 import { describe, expect, expectTypeOf, it } from "bun:test";
+import { DEFAULT_LIMITS, DEFAULT_RATE_LIMITS } from "../../src/index.js";
 import {
 	DEFAULT_WASM_LIMITS,
 	DEFAULT_WASM_RATE_LIMITS,
 	normalizeWasmEndpointOptions,
 } from "../../src/wasm/api.js";
-import { DEFAULT_LIMITS, DEFAULT_RATE_LIMITS } from "../../src/index.js";
 
 describe("exported default limits", () => {
 	it("are frozen", () => {

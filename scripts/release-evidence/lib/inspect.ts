@@ -66,10 +66,11 @@ export function assetMembers(
 }
 
 export type InspectTarget = {
+	tag?: string | null;
 	commit: string;
 	status: EvidenceStatus;
 	claimIds: string[];
-	producerKind: Producer["kind"];
+	producer: Producer;
 };
 
 /** Content-level checks shared by package (before upload) and verify (after
@@ -128,7 +129,9 @@ export function inspectMembers(
 		}
 		for (const problem of validateClaimProof(claim, {
 			commit: target.commit,
-			producerKind: target.producerKind,
+			tag: target.tag,
+			producerKind: target.producer.kind,
+			producer: target.producer,
 			members,
 			root,
 		}))

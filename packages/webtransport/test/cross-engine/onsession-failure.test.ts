@@ -221,6 +221,11 @@ describe.skipIf(!wasmAvailable)("onSession failure", () => {
 								(e) => e.level === "error" && String(e.msg).includes(SECRET),
 							);
 							expect(errors).toHaveLength(1);
+							if (serverEngine === "wasm" || surface === "portable") {
+								expect(errors[0]?.type, "failure log event type").toBe(
+									serverEngine === "wasm" ? "session_callback_failed" : "log",
+								);
+							}
 							expect(failed.peer.port).toBeGreaterThan(0);
 							expect(errors[0]).toMatchObject({
 								sessionId: failed.id,
@@ -279,11 +284,11 @@ describe.skipIf(!wasmAvailable)("onSession failure", () => {
 			try {
 				const client = await openClient(engine, server.port, cleanups, false);
 				await settle(client.closed, "peer closed");
-				await withTimeout(
-					(async () => {
-						while (failing.length === 0) await Bun.sleep(5);
-					})(),
+				await waitFor(
+					() => failing.length,
+					(n) => n > 0,
 					WAIT_MS,
+					5,
 					"session accepted",
 				);
 				await withTimeout(

@@ -1,18 +1,18 @@
 import { describe, expect, it } from "bun:test";
 import { createSocket } from "node:dgram";
 import { readFileSync } from "node:fs";
-import { isIP } from "node:net";
 import { isBuiltin } from "node:module";
+import { isIP } from "node:net";
 import { networkInterfaces } from "node:os";
-import ts from "typescript";
 import { fileURLToPath } from "node:url";
-import { normalizeBindHost } from "../../../src/shared/bind-host.js";
+import ts from "typescript";
 import {
 	connect,
 	createServer,
 	E_INVALID_ARGUMENT,
 	WebTransportError,
 } from "../../../src/index.js";
+import { normalizeBindHost } from "../../../src/shared/bind-host.js";
 import { withTimeout } from "../../helpers/harness.js";
 
 const CONNECT_OPTS = {

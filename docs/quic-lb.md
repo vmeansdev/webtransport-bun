@@ -9,7 +9,7 @@ the step-by-step sharded setup is in [`scenarios/deployment.md`](scenarios/deplo
 [`examples/quic-lb/`](https://github.com/vmeansdev/webtransport-bun/blob/main/examples/quic-lb/README.md).
 
 Everything here is pinned to **draft-ietf-quic-load-balancers-21**, the same
-revision as `crates/native/src/quic_lb.rs` and
+revision as `crates/core/src/quic_lb.rs` and
 `packages/webtransport/src/native/options/quic-lb.ts`.
 
 ## The problem in one paragraph

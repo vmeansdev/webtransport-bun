@@ -1,0 +1,134 @@
+{
+	"G1": {
+		"snapshot": "c8ebd47fd2ca68e4af0c543c027f1a6d4caac0c6",
+		"registration": {
+			"path": "docs/research/preregistrations/gate-g1.md",
+			"sha256": "71a62c75ccafc723ee46049712aa40eccac55e5308a02999e1d6a62b163b20bc"
+		},
+		"conductor": {
+			"path": "tools/load/bench-session-scale.ts",
+			"sha256": "95759428b1801daecb38550b94a63b458748ee95046f26a5b55bc800e1f0c726"
+		}
+	},
+	"G2": {
+		"snapshot": "77bc2b8bb5fd714774fdfc56cad5cbdd4f23b049",
+		"registration": {
+			"path": "docs/research/preregistrations/gate-g2-do.md",
+			"sha256": "b03cd5602feb4548383e0d11c8f5f8a6b269a07406a746ba310c0e9ec7c329dc"
+		},
+		"conductor": {
+			"path": "tools/load/bench-latency.ts",
+			"sha256": "8a3d66d8dd2d48a212822a119c151f86ccbeec47da9012e269a9cbd9c584c2d5"
+		}
+	},
+	"G3": {
+		"snapshot": "63c3e0efd5c9c751be22e41395a4317a2daf0a6c",
+		"registration": {
+			"path": "docs/research/preregistrations/gate-g3.md",
+			"sha256": "bff5a8f83975c6f3bd191ff6ac24cc8da567d1a925061a9b6f548610c4187704"
+		},
+		"conductor": {
+			"path": "tools/load/bench-egress.ts",
+			"sha256": "c2d908447b534d3c204ab454cd3ab7b033a94e9c974b606dd1f6f124ea87d2d5"
+		}
+	},
+	"G4": {
+		"snapshot": "b3efb40587419b7965f4943f70b055c1729fceb2",
+		"registration": {
+			"path": "docs/research/preregistrations/g4-sfu.md",
+			"sha256": "9a514fdf27e064262f33d2885e94eabd808f9fbe407901fcfbaab6285a389442"
+		},
+		"conductor": {
+			"path": "tools/load/bench-egress.ts",
+			"sha256": "e3900aea6a47fbbcc70f6a69e016eb58afff69b34fd0c52d70bba4401479324c"
+		}
+	},
+	"G5": {
+		"snapshot": "5979891ba25dd3fa0f2643636fb6d43e42bb8e22",
+		"registration": {
+			"path": "docs/research/preregistrations/gate-g5-bulk.md",
+			"sha256": "077f6a0d9fd37e596e4f200d812a9d2670708286c46a93d9d3bc656f0aa09b14"
+		},
+		"conductor": {
+			"path": "tools/load/bench-stream.ts",
+			"sha256": "e0c3f6dbb493ce3f0391d198a0ccbbce9d70dc889b40c34accf0fe8aff6121ea"
+		}
+	},
+	"G6": {
+		"snapshot": "77bc2b8bb5fd714774fdfc56cad5cbdd4f23b049",
+		"registration": {
+			"path": "docs/research/preregistrations/gate-g6-sharded.md",
+			"sha256": "7368aa0708e2f39054e2d433797c9b71176eb9e03a1e169c73253a99642bbb5b"
+		},
+		"conductor": {
+			"path": "tools/load/bench-g6.ts",
+			"sha256": "47cab97ba064e8b2554d840d29875e3af972cc40f0145f561c356263df81f020"
+		}
+	},
+	"G7": {
+		"snapshot": "4f4a8fbd47e89f75ca5c108cfb7bc25580a1f7da",
+		"registration": {
+			"path": "docs/research/preregistrations/gate-g7-stream-egress.md",
+			"sha256": "8fa886aa1b91d2389332b4a94334d9862797a1bae6ccd9d87e069f960235ddec"
+		},
+		"conductor": {
+			"path": "tools/load/bench-g7.ts",
+			"sha256": "acf89ec0705fc54639833eac34f18b09daa332cf8aa7c1125b5bdd1c65152a84"
+		}
+	},
+	"G8": {
+		"snapshot": "a275bb53f0586336c6acd4192e8b179edc693c12",
+		"registration": {
+			"path": "docs/research/preregistrations/gate-g8-many-rooms.md",
+			"sha256": "184cbdae14bc8b5213c3140d70591b91ec6565c1e8e5eb8f157e0dd58946a41d"
+		},
+		"conductor": {
+			"path": "tools/load/bench-g8.ts",
+			"sha256": "ed181423f6546a38c85aca54a7ef10c2d83fba7fa27a9207d30d29c4f916a745"
+		}
+	},
+	"G9": {
+		"snapshot": "156616d83c86826958a2e64e9bdcc28fa49acca3",
+		"registration": {
+			"path": "docs/research/preregistrations/gate-g9-churn.md",
+			"sha256": "3da02bb70fcfd91a17c861c56c56701a0cd7a14ecaf4ff103bf5949577bcb291"
+		},
+		"conductor": {
+			"path": "tools/load/bench-g9.ts",
+			"sha256": "1bed2323c982dfd09c38a509b4bcf1a46d334d476a96783db064304ba0d90162"
+		}
+	},
+	"G10": {
+		"snapshot": "e592058b2890f1688bca2202b9b271cdf23f2e41",
+		"registration": {
+			"path": "docs/research/preregistrations/gate-g10-broadcast.md",
+			"sha256": "8cd97393072324f08393f65a2a32c9f2ee5389ee122c71dd09718e825469d946"
+		},
+		"conductor": {
+			"path": "tools/load/bench-g10.ts",
+			"sha256": "d5a40504ff591bfbfb6237659af79b5aad568a4ac1c2054782487eaba13037ae"
+		}
+	},
+	"paced": {
+		"snapshot": "f097ce8199888bfa70a6d355bf3c791ad68a75ec",
+		"registration": {
+			"path": "docs/research/preregistrations/gate-g10-broadcast.md",
+			"sha256": "8cd97393072324f08393f65a2a32c9f2ee5389ee122c71dd09718e825469d946"
+		},
+		"conductor": {
+			"path": "tools/load/bench-g10.ts",
+			"sha256": "d5a40504ff591bfbfb6237659af79b5aad568a4ac1c2054782487eaba13037ae"
+		}
+	},
+	"G11": {
+		"snapshot": "7937a0ed76e7794925c0dedd64d58bc27479ce09",
+		"registration": {
+			"path": "docs/research/preregistrations/gate-g11-bidi.md",
+			"sha256": "9901127c1eb095e9c354d403efa62fc415c9d24f3c004ed54052a1b5d2f59581"
+		},
+		"conductor": {
+			"path": "tools/load/bench-g11.ts",
+			"sha256": "4797da99a3171424e3eda9d7a68fb22c869f4d8013ed8fa67de92a408b717356"
+		}
+	}
+}

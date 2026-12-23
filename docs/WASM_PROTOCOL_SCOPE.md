@@ -200,3 +200,14 @@ For compatibility the decoder treats an absent or truncated trailing detail as e
 a missing or zero host token as no reservation. Reject a record truncated
 inside its mandatory prefix. Encoder and decoder tests use fixed byte
 examples so a coordinated change to both ends still requires review.
+
+## Raw stream delivery
+
+After a raw receive stream is stopped, release buffered and newly dispatched
+payload reservations without delivering more data, even when the stop occurs
+inside a callback. Session shutdown signals session end to late subscribers if
+it discards an unread FIN. A previously delivered FIN remains settled.
+
+When a subscriber drains queued incoming streams, offer each stream once.
+Continue after callback failures, then rethrow a single failure or report
+multiple failures together in an `AggregateError`.

@@ -1,132 +1,87 @@
-//! N-API ClientSessionHandle struct and thin binding surface.
+//! The N-API class over [`ClientSession`].
 
-use super::{
-    effective_max_datagram_size, AcceptBiReq, AcceptUniReq, ClientMetrics, ClientSendLine,
-    OpenBiReq, OpenUniReq, SessionTransport,
-};
+use super::ClientSession;
+use super::session_ops::UNSETTLED;
 use crate::client_stream::{ClientBidiStreamHandle, ClientUniRecvHandle, ClientUniSendHandle};
-use crate::error::WtResult;
+use crate::napi_error::{Failure, NapiReturn};
+use crate::promise_napi::SpawnSettled;
+use crate::session_registry::OpenAttempt;
 use napi::bindgen_prelude::{Buffer, Either, Uint8Array};
 use napi::{Env, JsObject, Result};
 use napi_derive::napi;
-use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::Arc;
-use tokio::sync::{mpsc, watch, Mutex as TokioMutex, Notify};
 
 #[napi]
-#[derive(Clone)]
 pub struct ClientSessionHandle {
-    pub(super) id: String,
-    pub(super) peer_ip: String,
-    pub(super) peer_port: u32,
-    pub(super) dgram_send_tx: Option<mpsc::Sender<Vec<u8>>>,
-    pub(super) dgram_recv_rx: Arc<TokioMutex<mpsc::Receiver<bytes::Bytes>>>,
-    pub(super) datagram_budget_bytes: u64,
-    pub(super) backpressure_timeout_ms: u64,
-    pub(super) max_datagram_size: usize,
-    pub(super) stream_open_bi_tx: Option<mpsc::Sender<OpenBiReq>>,
-    pub(super) stream_open_uni_tx: Option<mpsc::Sender<OpenUniReq>>,
-    pub(super) stream_accept_bi_tx: Option<mpsc::Sender<AcceptBiReq>>,
-    pub(super) stream_accept_uni_tx: Option<mpsc::Sender<AcceptUniReq>>,
-    pub(super) close_tx: Option<Arc<watch::Sender<(u32, String)>>>,
-    pub(super) client_metrics: Arc<ClientMetrics>,
-    pub(super) closed: Arc<AtomicBool>,
-    pub(super) datagram_lifecycle_notify: Arc<Notify>,
-    /// The connection, for wire-level stats, drain and close; empty for
-    /// detached/test handles and once the session has ended.
-    pub(super) transport: Arc<SessionTransport>,
-    /// The order of this session's datagram sends that wait.
-    pub(super) send_line: Arc<ClientSendLine>,
-    pub(super) zero_rtt: Option<crate::zero_rtt::ZeroRttHandleState>,
+    pub(super) session: ClientSession,
+}
+
+impl From<ClientSession> for ClientSessionHandle {
+    fn from(session: ClientSession) -> Self {
+        Self { session }
+    }
 }
 
 #[napi]
 impl ClientSessionHandle {
     #[napi(getter)]
     pub fn id(&self) -> String {
-        self.id.clone()
+        self.session.id.clone()
     }
 
     #[napi(getter)]
     pub fn peer_ip(&self) -> String {
-        self.peer_ip.clone()
+        self.session.peer_ip.clone()
     }
 
     #[napi(getter)]
     pub fn peer_port(&self) -> u32 {
-        self.peer_port
+        self.session.peer_port
     }
 
     #[napi(getter, js_name = "has0Rtt")]
     pub fn has_0rtt(&self) -> bool {
-        self.zero_rtt.as_ref().is_some_and(|z| z.has_0rtt)
+        self.session.has_0rtt()
     }
 
     #[napi(getter, js_name = "accepted0Rtt")]
     pub fn accepted_0rtt(&self) -> bool {
-        self.zero_rtt
-            .as_ref()
-            .is_some_and(|z| z.has_0rtt && z.accepted.get().copied() == Some(true))
+        self.session.accepted_0rtt()
     }
 
     #[napi(getter, js_name = "handshakeConfirmed")]
     pub fn handshake_confirmed(&self) -> bool {
-        match self.zero_rtt.as_ref() {
-            Some(z) => z.accepted.get().is_some(),
-            None => true,
-        }
+        self.session.handshake_confirmed()
     }
 
     #[napi]
-    pub fn connection_stats(&self) -> WtResult<Option<crate::metrics::QuicConnectionStats>> {
-        if self.closed.load(Ordering::Relaxed) {
-            return Ok(None);
-        }
-        let budget_drops = self
-            .client_metrics
-            .datagrams_dropped
-            .load(Ordering::Relaxed);
-        Ok(self.transport.conn().as_ref().map(|conn| {
-            let mut stats = crate::metrics::quic_stats_from_conn(conn);
-            stats.datagrams_dropped_incoming += budget_drops as f64;
-            stats
-        }))
-    }
-
-    /// Resolves once the session's QUIC connection has closed (at most
-    /// `CONNECTION_GONE_WAIT` after the session ended): from then on its
-    /// stream handles can be disposed without anything reaching the wire.
-    #[napi]
-    pub async fn connection_closed(&self) {
-        self.transport.gone.wait().await;
+    pub fn connection_stats(&self) -> NapiReturn<Option<crate::metrics_napi::QuicConnectionStats>> {
+        Ok(self.session.connection_stats().map(Into::into))
     }
 
     #[napi]
     pub fn max_datagram_size(&self) -> u32 {
-        let path = self.transport.conn().and_then(|c| c.max_datagram_size());
-        effective_max_datagram_size(self.max_datagram_size, path)
+        self.session.max_datagram_size()
     }
 
     #[napi]
-    pub fn path_max_datagram_size(&self) -> WtResult<Option<u32>> {
-        Ok(self
-            .transport
-            .conn()
-            .and_then(|c| c.max_datagram_size())
-            .map(|n| n as u32))
+    pub fn path_max_datagram_size(&self) -> NapiReturn<Option<u32>> {
+        Ok(self.session.path_max_datagram_size())
     }
 
-    #[napi(ts_return_type = "Promise<string | null>")]
+    #[napi(ts_return_type = "Promise<Error | null>")]
     pub fn send_datagram(&self, env: Env, data: Buffer) -> Result<JsObject> {
         self.send_datagram_inner(env, data)
     }
 
     #[napi(js_name = "trySendDatagram")]
     pub fn try_send_datagram(&self, data: Buffer) -> Option<String> {
-        let Some(state) = self.datagram_send_state() else {
+        let Some(state) = self.session.datagram_send_state() else {
             return Some("E_SESSION_CLOSED".to_string());
         };
-        state.try_send_one(data.as_ref()).map(str::to_string)
+        state
+            .try_send_one(data.as_ref())
+            .err()
+            .map(|refusal| refusal.code().to_string())
     }
 
     #[napi(ts_return_type = "Promise<DatagramBatchResult>")]
@@ -150,16 +105,15 @@ impl ClientSessionHandle {
     }
 
     #[napi]
-    pub fn close(&self, code: Option<u32>, reason: Option<String>) -> WtResult<()> {
-        self.initiate_close(code.unwrap_or(0), reason.unwrap_or_default());
+    pub fn close(&self, code: Option<u32>, reason: Option<String>) -> NapiReturn<()> {
+        self.session
+            .close(code.unwrap_or(0), reason.unwrap_or_default());
         Ok(())
     }
 
     #[napi]
-    pub fn drain(&self) -> WtResult<()> {
-        if let Some(conn) = self.transport.conn() {
-            conn.drain_session();
-        }
+    pub fn drain(&self) -> NapiReturn<()> {
+        self.session.drain();
         Ok(())
     }
 
@@ -169,33 +123,80 @@ impl ClientSessionHandle {
     }
 
     #[napi]
-    pub fn metrics_snapshot(&self) -> WtResult<crate::metrics::SessionMetricsSnapshot> {
-        self.metrics_snapshot_inner()
+    pub fn metrics_snapshot(&self) -> NapiReturn<crate::metrics_napi::SessionMetricsSnapshot> {
+        Ok(self.session.metrics_snapshot().into())
     }
 
-    #[napi]
-    pub async fn create_bidi_stream(&self) -> Either<ClientBidiStreamHandle, String> {
-        match self.create_bidi_stream_inner().await {
-            Ok(handle) => Either::A(handle),
-            Err(error) => Either::B(error.reason.clone()),
-        }
+    #[napi(ts_return_type = "Promise<ClientBidiStreamHandle | Error>")]
+    pub fn create_bidi_stream(&self, env: Env) -> Result<JsObject> {
+        let opened = self.session.create_bidi_stream();
+        env.spawn_settled(UNSETTLED, async move {
+            Ok(match opened.await {
+                Ok(stream) => Either::A(ClientBidiStreamHandle::from(stream)),
+                Err(error) => Either::B(Failure(error)),
+            })
+        })
     }
 
-    #[napi]
-    pub async fn create_uni_stream(&self) -> Either<ClientUniSendHandle, String> {
-        match self.create_uni_stream_inner().await {
-            Ok(handle) => Either::A(handle),
-            Err(error) => Either::B(error.reason.clone()),
-        }
+    #[napi(ts_return_type = "Promise<ClientUniSendHandle | Error>")]
+    pub fn create_uni_stream(&self, env: Env) -> Result<JsObject> {
+        let opened = self.session.create_uni_stream();
+        env.spawn_settled(UNSETTLED, async move {
+            Ok(match opened.await {
+                Ok(stream) => Either::A(ClientUniSendHandle::from(stream)),
+                Err(error) => Either::B(Failure(error)),
+            })
+        })
     }
 
-    #[napi]
-    pub async fn accept_bidi_stream(&self) -> Result<Option<ClientBidiStreamHandle>> {
-        self.accept_bidi_stream_inner().await
+    // Waiting opens; the server handle's methods say how.
+    #[napi(ts_return_type = "Promise<ClientBidiStreamHandle | Error>")]
+    pub fn open_bidi_stream_within(
+        &self,
+        env: Env,
+        timeout_ms: u32,
+        already_refused: bool,
+    ) -> Result<JsObject> {
+        let attempt = OpenAttempt::after(already_refused);
+        let opened = self.session.open_bidi_stream_within(timeout_ms, attempt);
+        env.spawn_settled(UNSETTLED, async move {
+            Ok(match opened.await {
+                Ok(stream) => Either::A(ClientBidiStreamHandle::from(stream)),
+                Err(error) => Either::B(Failure(error)),
+            })
+        })
     }
 
-    #[napi]
-    pub async fn accept_uni_stream(&self) -> Result<Option<ClientUniRecvHandle>> {
-        self.accept_uni_stream_inner().await
+    #[napi(ts_return_type = "Promise<ClientUniSendHandle | Error>")]
+    pub fn open_uni_stream_within(
+        &self,
+        env: Env,
+        timeout_ms: u32,
+        already_refused: bool,
+    ) -> Result<JsObject> {
+        let attempt = OpenAttempt::after(already_refused);
+        let opened = self.session.open_uni_stream_within(timeout_ms, attempt);
+        env.spawn_settled(UNSETTLED, async move {
+            Ok(match opened.await {
+                Ok(stream) => Either::A(ClientUniSendHandle::from(stream)),
+                Err(error) => Either::B(Failure(error)),
+            })
+        })
+    }
+
+    #[napi(ts_return_type = "Promise<ClientBidiStreamHandle | null>")]
+    pub fn accept_bidi_stream(&self, env: Env) -> Result<JsObject> {
+        let accepted = self.session.accept_bidi_stream();
+        env.spawn_settled(UNSETTLED, async move {
+            Ok(accepted.await?.map(ClientBidiStreamHandle::from))
+        })
+    }
+
+    #[napi(ts_return_type = "Promise<ClientUniRecvHandle | null>")]
+    pub fn accept_uni_stream(&self, env: Env) -> Result<JsObject> {
+        let accepted = self.session.accept_uni_stream();
+        env.spawn_settled(UNSETTLED, async move {
+            Ok(accepted.await?.map(ClientUniRecvHandle::from))
+        })
     }
 }

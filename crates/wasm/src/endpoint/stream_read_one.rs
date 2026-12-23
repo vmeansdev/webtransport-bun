@@ -4,7 +4,7 @@ use super::*;
 
 #[cfg(test)]
 thread_local! {
-    pub(super) static PROTOCOL_READS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    pub(super) static PROTOCOL_READS: std::cell::RefCell<Vec<StreamId>> = const { std::cell::RefCell::new(Vec::new()) };
 }
 
 #[derive(Clone, Copy)]
@@ -20,7 +20,7 @@ impl WtEndpoint {
         let is_connect_self = self
             .sessions
             .get(&h)
-            .map(|s| s.connect_self_opened && s.connect_stream == Some(id))
+            .map(|s| s.primary.is_self_opened() && s.primary.stream() == Some(id))
             .unwrap_or(false);
         if is_connect_self {
             self.read_primary_connect(h, id);
@@ -41,7 +41,7 @@ impl WtEndpoint {
         let is_extra_self = self
             .sessions
             .get(&h)
-            .is_some_and(|s| s.connect_self_opened && s.extra_sessions.contains(&id));
+            .is_some_and(|s| s.primary.is_self_opened() && s.extra_sessions.contains(&id));
         if is_extra_self {
             self.read_extra_connect(h, id);
             return;
@@ -72,7 +72,7 @@ impl WtEndpoint {
         &mut self,
         h: ConnectionHandle,
         id: StreamId,
-        kind: ProtocolStream,
+        mut kind: ProtocolStream,
     ) -> ReadOutcome {
         let mut final_outcome = ReadOutcome::Open;
         for _ in 0..MAX_READ_BATCHES_PER_PUMP {
@@ -83,10 +83,21 @@ impl WtEndpoint {
             } else {
                 PROTOCOL_READ_CHUNK
             };
-            let mut data = Vec::with_capacity(limit.min(PROTOCOL_READ_BUF_CAP));
+            let mut data = Vec::new();
             #[cfg(test)]
-            PROTOCOL_READS.with(|count| count.set(count.get() + 1));
-            let outcome = read_stream(self.conns.get_mut(&h), id, &mut data, limit);
+            PROTOCOL_READS.with_borrow_mut(|reads| {
+                // Both idle CONNECTs plus one unexpected read suffice.
+                if reads.len() < 3 {
+                    reads.push(id);
+                }
+            });
+            let outcome = read_stream(
+                self.conns.get_mut(&h),
+                id,
+                &mut data,
+                limit,
+                PROTOCOL_READ_BUF_CAP,
+            );
             let made_progress = !data.is_empty();
             if made_progress {
                 match kind {
@@ -105,6 +116,15 @@ impl WtEndpoint {
                             pending.rx.extend_from_slice(&data);
                         }
                         self.parse_pending_client_connect(h, id);
+                        // A 2xx may promote this stream in the middle of
+                        // a bounded read batch. Later chunks are capsules.
+                        if self
+                            .sessions
+                            .get(&h)
+                            .is_some_and(|s| s.extra_sessions.contains(&id))
+                        {
+                            kind = ProtocolStream::Extra;
+                        }
                     }
                     ProtocolStream::Extra => {
                         if let Some(s) = self.sessions.get_mut(&h) {
@@ -113,6 +133,10 @@ impl WtEndpoint {
                         self.parse_extra_connect_capsules(h, id);
                     }
                 }
+            }
+            if self.locally_closed.contains(&h) {
+                // A protocol error takes precedence over FIN in this read.
+                return ReadOutcome::Open;
             }
             final_outcome = outcome;
             if should_stop_read_batch(outcome == ReadOutcome::Open, made_progress) {
@@ -192,12 +216,18 @@ impl WtEndpoint {
                 return;
             }
             if self.qpack_read_blocked(h, id) {
-                final_outcome = read_stream(self.conns.get_mut(&h), id, &mut Vec::new(), 0);
+                final_outcome = read_stream(self.conns.get_mut(&h), id, &mut Vec::new(), 0, 0);
                 break;
             }
             let read_limit = self.in_stream_read_limit(h, id);
-            let mut data = Vec::with_capacity(read_limit.min(DATA_READ_BUF_CAP));
-            let outcome = read_stream(self.conns.get_mut(&h), id, &mut data, read_limit);
+            let mut data = Vec::new();
+            let outcome = read_stream(
+                self.conns.get_mut(&h),
+                id,
+                &mut data,
+                read_limit,
+                DATA_READ_BUF_CAP,
+            );
             let made_progress = !data.is_empty();
             if should_backpressure_zero_progress_read(
                 read_limit,
@@ -217,7 +247,7 @@ impl WtEndpoint {
             return;
         };
         let is_connect_stream = s.is_wt_connect(id);
-        let is_primary_connect = s.connect_stream == Some(id);
+        let is_primary_connect = s.primary.stream() == Some(id);
         match final_outcome {
             // The complete field section can still be decoded when the
             // encoder stream catches up, even if its own stream has a FIN.
@@ -250,45 +280,5 @@ impl WtEndpoint {
         {
             self.on_connect_stream_ended(h, id, is_primary_connect);
         }
-    }
-
-    fn read_self_bidi(&mut self, h: ConnectionHandle, id: StreamId, handle: u32) {
-        let Some(&conn) = self.handle_to_id.get(&h) else {
-            return;
-        };
-        let mut final_outcome = ReadOutcome::Open;
-        for _ in 0..MAX_READ_BATCHES_PER_PUMP {
-            if !self.has_event_slot_capacity(1) {
-                self.set_last_error("E_QUEUE_FULL: event queue item cap reached");
-                self.enqueue_capacity_waiter(h);
-                return;
-            }
-            let read_limit = self.stream_bytes_available(conn, handle);
-            let mut data = Vec::with_capacity(read_limit.min(DATA_READ_BUF_CAP));
-            let outcome = read_stream(self.conns.get_mut(&h), id, &mut data, read_limit);
-            let made_progress = !data.is_empty();
-            if should_backpressure_zero_progress_read(
-                read_limit,
-                made_progress,
-                outcome == ReadOutcome::Open,
-            ) {
-                self.enqueue_capacity_waiter(h);
-                return;
-            }
-            let finished = outcome == ReadOutcome::Finished;
-            if should_emit_self_bidi_chunk(made_progress, finished) {
-                self.push_event(WtEvent::StreamData {
-                    conn,
-                    stream: handle,
-                    fin: finished,
-                    data,
-                });
-            }
-            final_outcome = outcome;
-            if should_stop_read_batch(outcome == ReadOutcome::Open, made_progress) {
-                break;
-            }
-        }
-        self.on_self_bidi_read_outcome(h, id, handle, conn, final_outcome);
     }
 }

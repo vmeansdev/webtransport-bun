@@ -1,9 +1,6 @@
 import { contentProblems } from "../../release-evidence-content.ts";
-import {
-	commandRecords,
-	faultMatrix,
-	playwrightReport,
-} from "./command-proofs.ts";
+import { commandRecords, playwrightReport } from "./command-proofs.ts";
+import { faultMatrix } from "./fault-proof.ts";
 import { noChangeConfirmation, reviewRecord } from "./human-records.ts";
 import { iwaProof } from "./iwa-proof.ts";
 import { requireProvenance } from "./proof-helpers.ts";
@@ -37,9 +34,9 @@ export function validateClaimProof(
 	}
 	switch (spec.kind) {
 		case "command-records":
-			return commandRecords(ctx, spec);
+			return commandRecords(ctx, spec, claim.id);
 		case "playwright-report":
-			return playwrightReport(ctx, spec);
+			return playwrightReport(ctx, spec, claim.id);
 		case "fault-matrix":
 			return faultMatrix(ctx, spec);
 		case "fuzz-release-smoke":

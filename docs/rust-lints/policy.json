@@ -1,0 +1,223 @@
+{
+	"comment": "Reviewed Rust lint policy, checked by scripts/check-rust-lints.ts. manifests and clippyToml are regenerated with --update; every other field is edited by hand with a reason. A change here is a lint-policy change: review it like one.",
+	"manifests": {
+		"Cargo.toml": {
+			"workspace.lints": {
+				"rust": {
+					"unsafe_code": "deny",
+					"unsafe_op_in_unsafe_fn": "deny",
+					"unused_must_use": "deny",
+					"unreachable_pub": "deny",
+					"unexpected_cfgs": {
+						"level": "deny",
+						"check-cfg": ["cfg(wt_ship_production)"]
+					}
+				},
+				"clippy": {
+					"all": {
+						"level": "deny",
+						"priority": -1
+					},
+					"allow_attributes": "deny",
+					"allow_attributes_without_reason": "deny",
+					"undocumented_unsafe_blocks": "deny",
+					"multiple_unsafe_ops_per_block": "deny",
+					"unwrap_used": "deny",
+					"expect_used": "deny",
+					"panic": "deny",
+					"todo": "deny",
+					"unimplemented": "deny",
+					"dbg_macro": "deny",
+					"print_stdout": "deny",
+					"print_stderr": "deny",
+					"await_holding_lock": "deny",
+					"await_holding_refcell_ref": "deny",
+					"let_underscore_future": "deny",
+					"unused_async": "deny",
+					"or_fun_call": "deny",
+					"large_futures": "deny",
+					"large_enum_variant": "deny",
+					"large_stack_frames": "deny",
+					"mem_forget": "deny",
+					"exit": "deny"
+				}
+			}
+		},
+		"crates/adversary/Cargo.toml": {
+			"lints": {
+				"workspace": true
+			}
+		},
+		"crates/core/Cargo.toml": {
+			"lints": {
+				"workspace": true
+			}
+		},
+		"crates/ffi/Cargo.toml": {
+			"lints": {
+				"workspace": true
+			}
+		},
+		"crates/native/Cargo.toml": {
+			"lints": {
+				"workspace": true
+			}
+		},
+		"crates/reference/Cargo.toml": {
+			"lints": {
+				"workspace": true
+			}
+		},
+		"crates/uniffi/Cargo.toml": {
+			"lints": {
+				"workspace": true
+			}
+		},
+		"crates/wasm/Cargo.toml": {
+			"lints": {
+				"rust": {
+					"unsafe_code": "forbid",
+					"unsafe_op_in_unsafe_fn": "deny",
+					"unused_must_use": "deny",
+					"unexpected_cfgs": {
+						"level": "deny",
+						"check-cfg": ["cfg(wt_ship_production)"]
+					}
+				},
+				"clippy": {
+					"all": {
+						"level": "deny",
+						"priority": -1
+					},
+					"allow_attributes": "deny",
+					"allow_attributes_without_reason": "deny",
+					"undocumented_unsafe_blocks": "deny",
+					"multiple_unsafe_ops_per_block": "deny",
+					"unwrap_used": "deny",
+					"expect_used": "deny",
+					"panic": "deny",
+					"todo": "deny",
+					"unimplemented": "deny",
+					"dbg_macro": "deny",
+					"print_stdout": "deny",
+					"print_stderr": "deny",
+					"await_holding_lock": "deny",
+					"await_holding_refcell_ref": "deny",
+					"let_underscore_future": "deny",
+					"unused_async": "deny",
+					"or_fun_call": "deny",
+					"large_futures": "deny",
+					"large_enum_variant": "deny",
+					"large_stack_frames": "deny",
+					"mem_forget": "deny",
+					"exit": "deny"
+				}
+			}
+		},
+		"tools/bench/mirror-send/fanout/Cargo.toml": {
+			"lints": {
+				"rust": {
+					"unsafe_code": "forbid",
+					"unsafe_op_in_unsafe_fn": "deny",
+					"unused_must_use": "deny",
+					"unreachable_pub": "deny",
+					"unexpected_cfgs": "deny"
+				},
+				"clippy": {
+					"all": {
+						"level": "deny",
+						"priority": -1
+					},
+					"allow_attributes": "deny",
+					"allow_attributes_without_reason": "deny",
+					"undocumented_unsafe_blocks": "deny",
+					"multiple_unsafe_ops_per_block": "deny",
+					"unwrap_used": "deny",
+					"expect_used": "deny",
+					"panic": "deny",
+					"todo": "deny",
+					"unimplemented": "deny",
+					"dbg_macro": "deny",
+					"print_stdout": "deny",
+					"print_stderr": "deny",
+					"await_holding_lock": "deny",
+					"await_holding_refcell_ref": "deny",
+					"let_underscore_future": "deny",
+					"unused_async": "deny",
+					"or_fun_call": "deny",
+					"large_futures": "deny",
+					"large_enum_variant": "deny",
+					"large_stack_frames": "deny",
+					"mem_forget": "deny",
+					"exit": "deny"
+				}
+			}
+		},
+		"tools/fuzz/Cargo.toml": {
+			"lints": {
+				"rust": {
+					"unsafe_code": "forbid",
+					"unsafe_op_in_unsafe_fn": "deny",
+					"unused_must_use": "deny",
+					"unreachable_pub": "deny",
+					"unexpected_cfgs": "deny"
+				},
+				"clippy": {
+					"all": {
+						"level": "deny",
+						"priority": -1
+					},
+					"allow_attributes": "deny",
+					"allow_attributes_without_reason": "deny",
+					"undocumented_unsafe_blocks": "deny",
+					"multiple_unsafe_ops_per_block": "deny",
+					"unwrap_used": "deny",
+					"expect_used": "deny",
+					"panic": "deny",
+					"todo": "deny",
+					"unimplemented": "deny",
+					"dbg_macro": "deny",
+					"print_stdout": "deny",
+					"print_stderr": "deny",
+					"await_holding_lock": "deny",
+					"await_holding_refcell_ref": "deny",
+					"let_underscore_future": "deny",
+					"unused_async": "deny",
+					"or_fun_call": "deny",
+					"large_futures": "deny",
+					"large_enum_variant": "deny",
+					"large_stack_frames": "deny",
+					"mem_forget": "deny",
+					"exit": "deny"
+				}
+			}
+		}
+	},
+	"clippyToml": {
+		"allow-unwrap-in-tests": true,
+		"allow-expect-in-tests": true,
+		"allow-panic-in-tests": true,
+		"allow-print-in-tests": true,
+		"allow-dbg-in-tests": true
+	},
+	"parityExceptions": {
+		"crates/wasm/Cargo.toml": {
+			"rust.unreachable_pub": "pub on the #[wasm_bindgen] bridge functions in private modules is the JS export surface (phase7-lints, wasm table difference 2)"
+		}
+	},
+	"ignoredTests": {
+		"crates/wasm/src/wt_error.rs::exhaustive_property_holds": "exhaustive 0..=0xffffffff sweep of the application error mapping; minutes in debug, run explicitly"
+	},
+	"insecureFeatures": {
+		"crates/wasm/Cargo.toml": {
+			"dev-insecure": "crates/wasm/src/lib.rs"
+		},
+		"crates/core/Cargo.toml": {
+			"test-seams": "crates/core/src/lib.rs"
+		}
+	},
+	"forbidUnsafeCode": [
+		"crates/adversary/src/main.rs",
+		"crates/core/src/stream_sink/geometry.rs"
+	]
+}
