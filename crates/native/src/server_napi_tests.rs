@@ -126,7 +126,7 @@ async fn a_rotation_outlives_its_handle() {
     let (cert_pem, key_pem) = self_signed_pem();
     let (shutdown_tx, _shutdown_rx) = watch::channel(());
     let handle = ServerHandle::for_test(
-        u64::MAX - 33,
+        u64::MAX - 39,
         9,
         Arc::default(),
         ServerRuntimeState {
@@ -148,7 +148,7 @@ async fn a_rotation_outlives_its_handle() {
         .expect("the rotation runs after its handle is gone");
     assert!(core.upgrade().is_none(), "and lets the core go when done");
     let refused = ServerHandle::for_test(
-        u64::MAX - 34,
+        u64::MAX - 40,
         9,
         Arc::default(),
         ServerRuntimeState {
