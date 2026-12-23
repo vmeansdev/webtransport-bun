@@ -47,6 +47,23 @@ impl Server {
         &self.runtime
     }
 
+    pub fn metrics_snapshot(&self) -> WtResult<crate::metrics::ServerMetricsSnapshot> {
+        let tls = self.state()?.tls_resolver.metrics_snapshot();
+        Ok(self.metrics.snapshot_for_owner(&self.engine, self.id, tls))
+    }
+
+    /// Changes the certificates of the handshakes that follow, all of it or
+    /// nothing. Parses them under the state lock.
+    pub fn update_tls(&self, update: crate::server_tls::TlsUpdate) -> WtResult<()> {
+        rotate_tls_config(&mut *self.state()?, update)
+    }
+
+    fn state(&self) -> WtResult<std::sync::MutexGuard<'_, ServerRuntimeState>> {
+        self.state
+            .lock()
+            .map_err(|_| WtError::exact("E_INTERNAL: server state lock poisoned"))
+    }
+
     /// Close's first step, which never waits: stops accepting, closes every
     /// session and ends session events. Returns the log sender, kept until the
     /// drain ends so its one socket note can be heard.

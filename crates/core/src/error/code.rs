@@ -18,7 +18,7 @@ pub enum WtCode {
 }
 
 impl WtCode {
-    pub(super) fn as_str(self) -> &'static str {
+    pub fn as_str(self) -> &'static str {
         match self {
             Self::EInvalidArgument => "E_INVALID_ARGUMENT",
             Self::EUnsupportedArgument => "E_UNSUPPORTED_ARGUMENT",

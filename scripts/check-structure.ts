@@ -2,7 +2,7 @@
 /**
  * Structural & modularity lint for webtransport-bun:
  *  1. Hard file-size ceiling (300 lines max for every production TS/Rust
- *     source across packages/webtransport/src, crates/core/src, crates/native/src, crates/wasm/src,
+ *     source across packages/webtransport/src, crates/core/src, crates/ffi/src, crates/native/src, crates/wasm/src,
  *     scripts, crates/reference/src, crates/adversary/src).
  *  2. TypeScript engine-isolation and facade layering rules in
  *     packages/webtransport/src (WASM vs native separation; no value back-edges

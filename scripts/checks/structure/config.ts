@@ -3,6 +3,7 @@ export const DEFAULT_MAX_LINES = 300;
 export const SOURCE_ROOTS = [
 	{ dir: "packages/webtransport/src", ext: ".ts" },
 	{ dir: "crates/core/src", ext: ".rs" },
+	{ dir: "crates/ffi/src", ext: ".rs" },
 	{ dir: "crates/native/src", ext: ".rs" },
 	{ dir: "crates/wasm/src", ext: ".rs" },
 	{ dir: "scripts", ext: ".ts" },

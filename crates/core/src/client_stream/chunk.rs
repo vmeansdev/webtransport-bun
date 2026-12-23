@@ -170,6 +170,11 @@ pub struct CoalescedChunks {
 }
 
 impl CoalescedChunks {
+    /// The pieces in stream order.
+    pub fn chunks(&self) -> &[StreamChunk] {
+        &self.chunks
+    }
+
     /// Total payload bytes across the chunks.
     pub fn total_bytes(&self) -> usize {
         self.len

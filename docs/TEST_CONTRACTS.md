@@ -163,6 +163,7 @@ The gate checks tracked TypeScript test, spec and Playwright files, package help
 | DIRECT-STREAM | SPEC.md | Keep direct reads active while waiting. A direct send failure must preserve receive delivery unless the session ends. | unit/bidi-send-failure unit/stream-activity-contract |
 | DISPATCH | TEST_CONTRACTS.md | Wait for complete headers, isolate queue admission, preserve error codes, count terminal crossings and release operation deadlines on settlement. | unit/dispatch-contracts unit/transport-residual-paths unit/coverage-boundaries rs/core/client/datagram_line |
 | WASM-FAILURES | SPEC.md | Distinguish peer close from local termination, preserve directional warnings and map sink failures. Validate trust and retain unwritten bytes across waits. | unit/wasm-session-close-log unit/wasm-sink-clock wasm/client/wasm-option-and-write-contracts |
+| C-API | RFC_GENERIC_CORE.md | Each accepted operation of the C interface completes exactly once, also when it is cancelled or its queue, server or engine ends. A released or foreign handle is refused and never reaches another object. The committed header is the one the declarations make. | rs/ffi/handles_tests rs/ffi/ring_tests rs/ffi/ring_model_tests crates/ffi/tests/header |
 
 See [runtime verification contracts](TEST_CONTRACTS_RUNTIME.md) and
 [transport verification contracts](TEST_CONTRACTS_TRANSPORT.md) for

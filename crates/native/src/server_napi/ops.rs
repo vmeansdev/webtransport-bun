@@ -99,25 +99,7 @@ impl ServerHandle {
     pub(super) fn metrics_snapshot_impl(
         &self,
     ) -> NapiReturn<crate::metrics_napi::ServerMetricsSnapshot> {
-        panic_guard::catch_panic(|| {
-            let state = self
-                .core
-                .server
-                .state
-                .lock()
-                .map_err(|_| WtError::exact("E_INTERNAL: server state lock poisoned"))?;
-            Ok(self
-                .core
-                .server
-                .metrics
-                .snapshot_for_owner(
-                    crate::host::engine(),
-                    self.core.server.id,
-                    state.tls_resolver.metrics_snapshot(),
-                )
-                .into())
-        })
-        .into_napi()
+        panic_guard::catch_panic(|| Ok(self.core.server.metrics_snapshot()?.into())).into_napi()
     }
 }
 
