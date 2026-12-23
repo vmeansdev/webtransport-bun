@@ -207,6 +207,7 @@ export function createDocTruthRunner() {
 		mkdirSync(join(root, "crates", "core", "src", "engine"), {
 			recursive: true,
 		});
+		mkdirSync(join(root, "crates", "native", "src"), { recursive: true });
 		mkdirSync(join(root, "packages", "webtransport"), { recursive: true });
 		mkdirSync(join(root, "tools", "load"), { recursive: true });
 		mkdirSync(join(root, ".github", "workflows"), { recursive: true });
