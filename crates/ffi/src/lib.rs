@@ -13,6 +13,7 @@ pub mod buffer;
 pub mod config;
 pub mod datagram;
 pub mod engine;
+pub mod experimental;
 pub mod fault;
 pub mod handles;
 pub mod log;

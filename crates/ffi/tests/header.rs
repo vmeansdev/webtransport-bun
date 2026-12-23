@@ -220,7 +220,17 @@ fn count_of<'a>(pointer: &Type, next: Option<&'a (String, Type)>) -> Option<&'a 
 /// What a caller may leave out: null, or a pointer with length 0.
 fn may_be_null(name: &str, ty: &Type, counted: bool) -> bool {
     counted
-        || matches!(name, "op" | "error" | "len" | "context" | "wake_context")
+        || matches!(
+            name,
+            "op" | "error"
+                | "len"
+                | "context"
+                | "wake_context"
+                | "statuses"
+                | "trust"
+                | "rule"
+                | "options"
+        )
         || matches!(ty, Type::Ptr(to) if matches!(&*to.elem, Type::Path(_)) && named(&to.elem).0 == "wt_client_config")
 }
 
@@ -464,6 +474,13 @@ const STABLE: &[&str] = &[
     "vault",
 ];
 
+const EXPERIMENTAL: &[&str] = &[
+    "experimental/sink",
+    "experimental/pacer",
+    "experimental/reflector",
+    "experimental/process",
+];
+
 fn check(file: &str, made: &str) {
     let path = root().join("include").join(file);
     if std::env::var_os("WT_UPDATE_HEADERS").is_some() {
@@ -490,4 +507,13 @@ fn the_headers_are_current() {
         docs/C_API.md explains the rules.";
     let made = header(&read(STABLE), "WEBTRANSPORT_H", about, PROLOGUE);
     check("webtransport.h", &made);
+    let about = "WebTransport over HTTP/3: what may still change in a minor version.\n\
+        The rules of webtransport.h hold here too.";
+    let made = header(
+        &read(EXPERIMENTAL),
+        "WEBTRANSPORT_EXPERIMENTAL_H",
+        about,
+        "#include \"webtransport.h\"\n",
+    );
+    check("webtransport_experimental.h", &made);
 }

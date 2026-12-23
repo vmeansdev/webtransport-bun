@@ -666,7 +666,7 @@ WT_API void wt_tls_update_init(wt_tls_update *update WT_NOESCAPE);
 /* ---- wt_client_trust. ---- */
 
 /* Fills in the defaults: `WT_TRUST_PLATFORM`. */
-WT_API void wt_client_trust_init(wt_client_trust *trust WT_NOESCAPE);
+WT_API void wt_client_trust_init(wt_client_trust *WT_NULLABLE trust WT_NOESCAPE);
 
 /* ---- wt_session: connecting, closing and what a session says about itself. ---- */
 
@@ -995,7 +995,7 @@ WT_API wt_status wt_server_mirror_datagram(
     size_t target_count,
     const uint8_t *WT_NULLABLE WT_COUNTED_BY(len) data WT_NOESCAPE,
     size_t len,
-    wt_status *statuses WT_NOESCAPE,
+    wt_status *WT_NULLABLE statuses WT_NOESCAPE,
     size_t *sent WT_NOESCAPE);
 
 /* ---- Moving the tickets that 0-RTT connects need. ---- */
@@ -1008,7 +1008,7 @@ WT_API wt_status wt_server_mirror_datagram(
  */
 WT_API wt_status wt_engine_export_tickets(
     wt_engine engine,
-    const wt_client_trust *trust WT_NOESCAPE,
+    const wt_client_trust *WT_NULLABLE trust WT_NOESCAPE,
     const uint8_t *WT_NULLABLE WT_COUNTED_BY(server_name_len) server_name WT_NOESCAPE,
     size_t server_name_len,
     wt_buf *WT_OWNED WT_NULLABLE *out,
@@ -1019,7 +1019,7 @@ WT_API wt_status wt_engine_export_tickets(
  */
 WT_API wt_status wt_engine_import_tickets(
     wt_engine engine,
-    const wt_client_trust *trust WT_NOESCAPE,
+    const wt_client_trust *WT_NULLABLE trust WT_NOESCAPE,
     const uint8_t *WT_NULLABLE WT_COUNTED_BY(token_len) token WT_NOESCAPE,
     size_t token_len,
     uint8_t *imported WT_NOESCAPE,

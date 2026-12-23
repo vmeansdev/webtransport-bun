@@ -18,13 +18,13 @@ use std::sync::atomic::{AtomicBool, Ordering};
 /// is only ever sent on request. The futures its methods return do not keep
 /// it open.
 pub struct Stream {
-    ends: Ends,
+    pub(super) ends: Ends,
     /// FIN or RESET was asked for.
     ended: AtomicBool,
     reading: Reading,
 }
 
-enum Ends {
+pub(super) enum Ends {
     Both(BidiStream),
     Send(UniSendStream),
     Receive(UniRecvStream),
@@ -59,7 +59,7 @@ impl From<UniRecvStream> for Stream {
     }
 }
 
-fn wrong_direction(what: &str) -> WtError {
+pub(super) fn wrong_direction(what: &str) -> WtError {
     WtError::new(
         WtCode::EInvalidArgument,
         format!("this stream cannot {what}"),

@@ -39,12 +39,37 @@ fn config() -> Option<&'static ProcessConfig> {
 #[expect(clippy::unnecessary_wraps, reason = "matches the function it replaces")]
 fn config() -> Option<&'static ProcessConfig> {
     Some(CONFIG.get_or_init(|| ProcessConfig {
-        knob: Box::new(|name| std::env::var(name).ok()),
+        knob: Box::new(|name| {
+            assert!(KNOBS.contains(&name), "{name} is missing from KNOBS");
+            std::env::var(name).ok()
+        }),
         report: Box::new(|line| {
             let _ = std::io::Write::write_fmt(&mut std::io::stderr(), format_args!("{line}\n"));
         }),
     }))
 }
+
+/// Every knob the library asks for.
+pub const KNOBS: &[&str] = &[
+    "WEBTRANSPORT_CLIENT_DATAGRAM_RETAIN",
+    "WEBTRANSPORT_LOG_EXPECTED_CHANNEL_CLOSES",
+    "WEBTRANSPORT_NATIVE_ACK_CADENCE",
+    "WEBTRANSPORT_NATIVE_REFLECT_RING_BYPASS",
+    "WEBTRANSPORT_NATIVE_SEND_PATH_DIAGNOSTICS",
+    "WEBTRANSPORT_NATIVE_SERVER_RECV_RUNTIME",
+    "WEBTRANSPORT_NATIVE_SERVER_UDP_SNDBUF_BYTES",
+    "WEBTRANSPORT_NATIVE_SERVER_WORKERS",
+    "WEBTRANSPORT_NATIVE_STDERR_WARNINGS",
+    "WEBTRANSPORT_NATIVE_UDP_SEND_BATCH",
+    "WEBTRANSPORT_NATIVE_UDP_SEND_BATCH_WAIT_US",
+    "WEBTRANSPORT_NATIVE_UDP_SEND_EAGAIN_MODE",
+    "WEBTRANSPORT_PACER_CLUMP",
+    "WEBTRANSPORT_PACER_NICE",
+    "WEBTRANSPORT_PACER_PPS",
+    "WEBTRANSPORT_PACER_QUEUE_MS",
+    "WEBTRANSPORT_PACER_SCHED",
+    "WEBTRANSPORT_VERBOSE_PANICS",
+];
 
 pub fn knob(name: &str) -> Option<String> {
     (config()?.knob)(name)

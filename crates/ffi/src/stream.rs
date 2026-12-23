@@ -15,7 +15,7 @@ use webtransport_core::session_handle::Stream;
 pub type wt_stream = u64;
 
 struct StreamObject {
-    core: Stream,
+    core: Arc<Stream>,
     /// One write or finish, and one read, at a time.
     sending: Arc<AtomicBool>,
     reading: Arc<AtomicBool>,
@@ -23,7 +23,7 @@ struct StreamObject {
 
 fn gift(stream: Stream) -> Gift {
     Gift::Object(Arc::new(StreamObject {
-        core: stream,
+        core: Arc::new(stream),
         sending: Arc::default(),
         reading: Arc::default(),
     }) as Object)
@@ -35,6 +35,10 @@ fn accepted(result: WtResult<Option<Stream>>) -> Outcome {
 
 fn get(stream: wt_stream) -> Result<Arc<StreamObject>, Fault> {
     handles::get(stream)
+}
+
+pub(crate) fn core_of(stream: wt_stream) -> Result<Arc<Stream>, Fault> {
+    Ok(Arc::clone(&get(stream)?.core))
 }
 
 /// Holds one direction of a stream until its operation is over.

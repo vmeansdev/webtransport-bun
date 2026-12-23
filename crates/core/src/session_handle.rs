@@ -3,9 +3,11 @@
 
 mod datagrams;
 mod reading;
+mod sink;
 mod streams;
 
 pub use datagrams::ReceivedDatagram;
+pub use sink::StreamSink;
 pub use streams::Stream;
 
 use crate::client::{ClientConfig, ClientSession};

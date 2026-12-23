@@ -81,16 +81,24 @@ pub struct MirrorOutcome {
     pub codes: Vec<u8>,
 }
 
+impl MirrorFailure {
+    pub fn from_wire(code: u8) -> Self {
+        match code {
+            1 => Self::SessionClosed,
+            2 => Self::QueueFull,
+            3 => Self::WouldBlock,
+            _ => Self::TooManyTargets,
+        }
+    }
+}
+
 impl MirrorOutcome {
     /// The targets that did not take the payload, by index, and why.
     pub fn failures(&self) -> impl Iterator<Item = (usize, MirrorFailure)> + '_ {
-        let known = |code: &u8| match code {
-            1 => MirrorFailure::SessionClosed,
-            2 => MirrorFailure::QueueFull,
-            3 => MirrorFailure::WouldBlock,
-            _ => MirrorFailure::TooManyTargets,
-        };
-        let codes = self.codes.iter().map(known);
+        let codes = self
+            .codes
+            .iter()
+            .map(|code| MirrorFailure::from_wire(*code));
         self.failed.iter().map(|index| *index as usize).zip(codes)
     }
 

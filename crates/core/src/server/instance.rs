@@ -3,7 +3,7 @@
 use super::*;
 use crate::datagram_mirror::MirrorOutcome;
 use crate::engine::EngineRef;
-use crate::session::send_datagram_mirror_for_owner;
+use crate::session::{send_datagram_mirror_for_owner, send_datagram_mirror_paced_for_owner};
 use crate::{LogEvent, SessionEvent};
 use std::sync::Mutex;
 use tokio::sync::mpsc;
@@ -54,6 +54,17 @@ impl Server {
     pub fn mirror_datagram<T: AsRef<str>>(&self, targets: &[T], payload: &[u8]) -> MirrorOutcome {
         let sessions = &self.engine.sessions;
         send_datagram_mirror_for_owner(sessions, self.id, targets, payload, &self.metrics)
+    }
+
+    /// [`Self::mirror_datagram`] on the egress pacer's schedule: what was
+    /// admitted to it, not what was sent. `None` without a pacer.
+    pub fn mirror_datagram_paced(
+        &self,
+        targets: Vec<String>,
+        payload: Vec<u8>,
+    ) -> Option<MirrorOutcome> {
+        let metrics = &self.metrics;
+        send_datagram_mirror_paced_for_owner(&self.engine, self.id, targets, payload, metrics)
     }
 
     pub fn metrics_snapshot(&self) -> WtResult<crate::metrics::ServerMetricsSnapshot> {

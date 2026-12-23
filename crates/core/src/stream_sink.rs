@@ -88,6 +88,19 @@ pub enum RecordType {
 }
 
 impl RecordType {
+    fn from_wire(kind: u8) -> Option<Self> {
+        Some(match kind {
+            1 => Self::Data,
+            2 => Self::Message,
+            3 => Self::Eof,
+            4 => Self::Error,
+            5 => Self::Reset,
+            6 => Self::Wrap,
+            7 => Self::DropGap,
+            _ => return None,
+        })
+    }
+
     pub fn is_terminal(self) -> bool {
         matches!(self, Self::Eof | Self::Error | Self::Reset)
     }
@@ -205,6 +218,7 @@ pub struct SinkCounters {
 mod framing;
 mod geometry;
 mod options;
+mod reader;
 mod ring;
 mod ring_push;
 mod source;
@@ -212,6 +226,7 @@ mod task;
 
 pub use framing::{Deframer, FrameFault, FramingConfig, ValidFraming};
 pub use options::{ResolvedSinkOptions, SinkOpened, SinkOptions, SinkStats, resolve_sink_options};
+pub use reader::{SinkReader, SinkRecord};
 pub use ring::SinkRing;
 pub use ring::ring_base;
 pub use source::{SinkSource, SinkStop, SinkTaskConfig, SinkWireError};

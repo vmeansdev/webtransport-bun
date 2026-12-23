@@ -90,6 +90,7 @@ export! {
     fn wt_engine_new(out: Out<'_, wt_engine>, error: Out<'_, wt_error>) {
         crate::fault::explained(error, || {
             let out = required(out)?;
+            crate::experimental::process::install();
             let engine = EngineObject {
                 core: Engine::new(),
                 ops: Arc::new(OpsRuntime::start()?),
