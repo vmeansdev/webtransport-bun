@@ -146,8 +146,8 @@ export! {
         Ok(get(stream)?.core.reset(code)?)
     }
 
-    /// Waits for data and takes what is there, up to about `max_bytes`. It
-    /// gives a buffer, or `WT_RESULT_END` after the peer's end. One read at a
+    /// Waits for data and takes what is there, up to `max_bytes`, which
+    /// may come as several items: `wt_buf_copy` joins them. It gives a buffer, or `WT_RESULT_END` after the peer's end. One read at a
     /// time: `WT_E_BUSY` while another is pending. Cancelling it loses
     /// nothing.
     fn wt_stream_read(stream: wt_stream, queue: wt_cq, max_bytes: u32, user_data: u64, op: Out<'_, wt_op>) {

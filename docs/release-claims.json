@@ -25,7 +25,7 @@
 			"producers": [
 				{
 					"workflow": ".github/workflows/test.yml",
-					"workflowSha256": "dadea788ffc88060e810010a867d98a20157cbc78d031cccbd32eb6285438a3a",
+					"workflowSha256": "fd16b63688f2016c9e49baa7028021bdf8438b94e2e7bbe6996c2083d991f5b8",
 					"jobs": [
 						"test"
 					],
@@ -56,7 +56,7 @@
 			"producers": [
 				{
 					"workflow": ".github/workflows/test.yml",
-					"workflowSha256": "dadea788ffc88060e810010a867d98a20157cbc78d031cccbd32eb6285438a3a",
+					"workflowSha256": "fd16b63688f2016c9e49baa7028021bdf8438b94e2e7bbe6996c2083d991f5b8",
 					"jobs": [
 						"wasm"
 					],
@@ -90,7 +90,7 @@
 			"producers": [
 				{
 					"workflow": ".github/workflows/test.yml",
-					"workflowSha256": "dadea788ffc88060e810010a867d98a20157cbc78d031cccbd32eb6285438a3a",
+					"workflowSha256": "fd16b63688f2016c9e49baa7028021bdf8438b94e2e7bbe6996c2083d991f5b8",
 					"jobs": [
 						"release-evidence"
 					],
@@ -121,7 +121,7 @@
 			"producers": [
 				{
 					"workflow": ".github/workflows/test.yml",
-					"workflowSha256": "dadea788ffc88060e810010a867d98a20157cbc78d031cccbd32eb6285438a3a",
+					"workflowSha256": "fd16b63688f2016c9e49baa7028021bdf8438b94e2e7bbe6996c2083d991f5b8",
 					"jobs": [
 						"release-evidence"
 					],
@@ -171,7 +171,7 @@
 			"producers": [
 				{
 					"workflow": ".github/workflows/test.yml",
-					"workflowSha256": "dadea788ffc88060e810010a867d98a20157cbc78d031cccbd32eb6285438a3a",
+					"workflowSha256": "fd16b63688f2016c9e49baa7028021bdf8438b94e2e7bbe6996c2083d991f5b8",
 					"jobs": [
 						"wasm"
 					],
@@ -232,7 +232,7 @@
 			"producers": [
 				{
 					"workflow": ".github/workflows/test.yml",
-					"workflowSha256": "dadea788ffc88060e810010a867d98a20157cbc78d031cccbd32eb6285438a3a",
+					"workflowSha256": "fd16b63688f2016c9e49baa7028021bdf8438b94e2e7bbe6996c2083d991f5b8",
 					"jobs": [
 						"fault-matrix"
 					],
@@ -495,7 +495,7 @@
 			"producers": [
 				{
 					"workflow": ".github/workflows/test.yml",
-					"workflowSha256": "dadea788ffc88060e810010a867d98a20157cbc78d031cccbd32eb6285438a3a",
+					"workflowSha256": "fd16b63688f2016c9e49baa7028021bdf8438b94e2e7bbe6996c2083d991f5b8",
 					"jobs": [
 						"wasm"
 					],
@@ -526,7 +526,7 @@
 			"producers": [
 				{
 					"workflow": ".github/workflows/test.yml",
-					"workflowSha256": "dadea788ffc88060e810010a867d98a20157cbc78d031cccbd32eb6285438a3a",
+					"workflowSha256": "fd16b63688f2016c9e49baa7028021bdf8438b94e2e7bbe6996c2083d991f5b8",
 					"jobs": [
 						"wasm"
 					],
@@ -557,7 +557,7 @@
 			"producers": [
 				{
 					"workflow": ".github/workflows/test.yml",
-					"workflowSha256": "dadea788ffc88060e810010a867d98a20157cbc78d031cccbd32eb6285438a3a",
+					"workflowSha256": "fd16b63688f2016c9e49baa7028021bdf8438b94e2e7bbe6996c2083d991f5b8",
 					"jobs": [
 						"wasm"
 					],
@@ -588,7 +588,7 @@
 			"producers": [
 				{
 					"workflow": ".github/workflows/test.yml",
-					"workflowSha256": "dadea788ffc88060e810010a867d98a20157cbc78d031cccbd32eb6285438a3a",
+					"workflowSha256": "fd16b63688f2016c9e49baa7028021bdf8438b94e2e7bbe6996c2083d991f5b8",
 					"jobs": [
 						"wasm"
 					],

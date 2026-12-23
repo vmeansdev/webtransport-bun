@@ -16,8 +16,11 @@ pub struct StreamSink {
 
 impl Stream {
     /// Hands the receiving side to a sink; reads of the stream are refused
-    /// from then on. It is refused if a read is pending or was given up.
+    /// from then on. It is refused if a read is pending, was given up or left something.
     pub fn open_sink(self: &Arc<Self>, options: &SinkOptions) -> WtResult<StreamSink> {
+        if self.reading.is_begun() {
+            return Err(WtError::exact("E_SINK_READ_ACTIVE"));
+        }
         let mut reader = None;
         let lend = |options: &_, _: &_| {
             let (own, ring, memory) = SinkReader::with_ring(options)?;

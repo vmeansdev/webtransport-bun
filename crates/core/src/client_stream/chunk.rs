@@ -36,6 +36,19 @@ impl StreamChunk {
 }
 
 impl StreamChunk {
+    /// Cuts the chunk at `at`, copy-free. Each part keeps the reservation of
+    /// its own bytes.
+    fn split_off(&mut self, at: usize) -> Self {
+        let data = self.data.split_off(at);
+        let reserved = self.reserved.min(data.len() as u64);
+        self.reserved -= reserved;
+        Self {
+            data,
+            budget: self.budget.clone(),
+            reserved,
+        }
+    }
+
     /// Move this chunk's reservation out, so dropping the chunk no longer
     /// releases it: the receive half's [`ReadHold`] keeps it instead.
     pub(super) fn detach_reservation(&mut self) -> Option<HeldReservation> {
@@ -193,6 +206,24 @@ impl CoalescedChunks {
     pub(super) fn new(chunks: Vec<StreamChunk>) -> Self {
         let len = chunks.iter().map(|chunk| chunk.as_bytes().len()).sum();
         Self { chunks, len }
+    }
+
+    /// Leaves the first `at` bytes and gives what is behind them, if anything.
+    pub(crate) fn split_off(&mut self, at: usize) -> Option<Self> {
+        let mut before = 0;
+        let cut = self.chunks.iter().position(|chunk| {
+            before += chunk.data.len();
+            before > at
+        })?;
+        let kept = self.chunks[cut].data.len() - (before - at);
+        let mut rest = self.chunks.split_off(cut);
+        if kept > 0 {
+            let behind = rest[0].split_off(kept);
+            self.chunks.push(std::mem::replace(&mut rest[0], behind));
+        }
+        let rest = Self::new(rest);
+        self.len -= rest.len;
+        Some(rest)
     }
 
     /// Move every chunk's reservation out as one (see

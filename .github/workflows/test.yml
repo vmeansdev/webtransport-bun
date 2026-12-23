@@ -1165,6 +1165,11 @@ jobs:
         run: |
           rustup component add rust-src
           bun scripts/test-c-api.ts --sanitize=thread
+      - name: C and the Bun package against each other
+        run: |
+          bun install --frozen-lockfile
+          bun run build:native
+          bun scripts/test-c-api.ts --interop
 
   linux-rust-checks:
     name: Linux Rust fmt/clippy/test gates

@@ -225,6 +225,42 @@ async fn a_dropped_stream_read_loses_nothing_and_chunks_hold_their_budget() {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_read_gives_no_more_than_was_asked_and_the_next_has_the_rest() {
+    let pair = pair(|_| {}).await;
+    let sent: Vec<u8> = (0..200_000u32).map(|at| (at % 251) as u8).collect();
+    for (from, to) in pair.both_ways() {
+        let out = soon("an open", from.open_bidi(1000)).await.expect("opens");
+        soon("a write", out.write(sent.clone()).expect("sends"))
+            .await
+            .expect("written");
+        let seen = soon("the stream", to.accept_bidi())
+            .await
+            .expect("accepts")
+            .expect("open");
+        let mut got = Vec::new();
+        for limit in [1, 2, 700, 65_537].into_iter().cycle() {
+            let read = soon("a read", seen.read(limit).expect("receives")).await;
+            let bytes = read.expect("reads").expect("open").to_contiguous();
+            assert!(!bytes.is_empty() && bytes.len() <= limit as usize);
+            got.extend(bytes);
+            if got.len() == sent.len() {
+                break;
+            }
+        }
+        assert_eq!(got, sent);
+        // Stopping gives up what a read left.
+        soon("a write", out.write(b"last".to_vec()).expect("sends"))
+            .await
+            .expect("written");
+        let read = soon("a read", seen.read(1).expect("receives")).await;
+        assert_eq!(read.expect("reads").expect("open").to_contiguous(), b"l");
+        seen.stop_sending(0).expect("receives");
+        queued_bytes_reach(to, 0).await;
+    }
+    pair.end().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn streams_of_every_direction_carry_their_bytes_and_fin() {
     let pair = pair(|_| {}).await;
     let sent = vec![7u8; 300_000];

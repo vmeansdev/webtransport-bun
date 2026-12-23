@@ -21,7 +21,7 @@ pub struct Stream {
     pub(super) ends: Ends,
     /// FIN or RESET was asked for.
     ended: AtomicBool,
-    reading: Reading,
+    pub(super) reading: Reading,
 }
 
 pub(super) enum Ends {
@@ -131,10 +131,10 @@ impl Stream {
         Ok(())
     }
 
-    /// Waits for data and takes up to about `max_bytes` of what is there, or
+    /// Waits for data and takes up to `max_bytes` of what is there, or
     /// `None` after the peer's FIN. The chunks keep their share of the receive
     /// budget until they are dropped. Dropping the future loses nothing: the
-    /// next read goes on where it was, up to the limit it had.
+    /// next read goes on where it was.
     pub fn read(
         &self,
         max_bytes: u32,
@@ -145,12 +145,17 @@ impl Stream {
             Ends::Receive(stream) => Receiving::Uni(stream.core()),
             Ends::Send(_) => return Err(wrong_direction("receive")),
         };
-        Ok(self.reading.clone().resume(move || match receiving {
-            Receiving::Both(core) => {
-                Box::pin(async move { core.read_batch_owned(max_bytes).await })
-            }
-            Receiving::Uni(core) => Box::pin(async move { core.read_batch_owned(max_bytes).await }),
-        }))
+        Ok(self
+            .reading
+            .clone()
+            .resume(max_bytes as usize, move || match receiving {
+                Receiving::Both(core) => {
+                    Box::pin(async move { core.read_batch_owned(max_bytes).await })
+                }
+                Receiving::Uni(core) => {
+                    Box::pin(async move { core.read_batch_owned(max_bytes).await })
+                }
+            }))
     }
 
     /// STOP_SENDING: receives no more and tells the peer `code`.

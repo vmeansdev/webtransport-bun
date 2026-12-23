@@ -856,8 +856,8 @@ WT_API wt_status wt_stream_reset(
     wt_stream stream,
     uint32_t code);
 
-/* Waits for data and takes what is there, up to about `max_bytes`. It
- * gives a buffer, or `WT_RESULT_END` after the peer's end. One read at a
+/* Waits for data and takes what is there, up to `max_bytes`, which
+ * may come as several items: `wt_buf_copy` joins them. It gives a buffer, or `WT_RESULT_END` after the peer's end. One read at a
  * time: `WT_E_BUSY` while another is pending. Cancelling it loses
  * nothing.
  */

@@ -2,7 +2,11 @@
 /**
  * Builds the C library and runs the C conformance program and the C example
  * against it, linked statically. Usage: bun scripts/test-c-api.ts [--release]
- * [--sanitize=address|thread] [group]. CC and CARGO pick other tools.
+ * [--sanitize=address|thread] [--interop] [group]. CC and CARGO pick other
+ * tools.
+ *
+ * `--interop` runs crates/ffi/interop/peer.c against the Bun package instead,
+ * each as the server and as the client. Build the addon first.
  *
  * `thread` works on Linux and also instruments the library and Rust's own,
  * which needs `rustup component add rust-src`. Without that every lock taken
@@ -10,6 +14,7 @@
  */
 import { createHash, X509Certificate } from "node:crypto";
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { interoperate } from "./c-interop.ts";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 
@@ -132,18 +137,24 @@ try {
 		run([...link, "-o", program, ...objects, library, ...needs]);
 		return program;
 	};
-	const scenarios = new Bun.Glob("crates/ffi/conformance/*.c").scanSync(ROOT);
-	const conformance = compile("conformance", [...scenarios].sort());
 	const suppressions = `suppressions=${ROOT}/crates/ffi/conformance/tsan.supp`;
 	const options = { WT_CERTS: work, TSAN_OPTIONS: suppressions };
-	process.stdout.write(run([...fixed, conformance, ...group], options));
-	if (group.length === 0) {
-		const said = run(
-			[...fixed, compile("echo", ["examples/c/echo.c"])],
-			options,
-		);
-		if (said !== "hello\n") throw new Error(`the example said: ${said}`);
-		console.log("ok example");
+	if (args.includes("--interop")) {
+		const harness = "crates/ffi/conformance/harness.c";
+		const peer = compile("peer", [harness, "crates/ffi/interop/peer.c"]);
+		await interoperate([...fixed, peer], work, options);
+	} else {
+		const scenarios = new Bun.Glob("crates/ffi/conformance/*.c").scanSync(ROOT);
+		const conformance = compile("conformance", [...scenarios].sort());
+		process.stdout.write(run([...fixed, conformance, ...group], options));
+		if (group.length === 0) {
+			const said = run(
+				[...fixed, compile("echo", ["examples/c/echo.c"])],
+				options,
+			);
+			if (said !== "hello\n") throw new Error(`the example said: ${said}`);
+			console.log("ok example");
+		}
 	}
 } finally {
 	rmSync(work, { recursive: true, force: true });

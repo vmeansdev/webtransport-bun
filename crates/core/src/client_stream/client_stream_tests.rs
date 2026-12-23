@@ -3006,3 +3006,30 @@ async fn a_bridge_that_fails_to_start_never_leaves_the_stream_marked_bridged() {
     .await
     .expect("bounded");
 }
+
+#[test]
+fn a_split_read_keeps_each_byte_and_its_reservation_on_one_side() {
+    for at in 0..=7 {
+        let queued = Arc::new(AtomicU64::new(0));
+        let budget = budget(&queued);
+        let chunk = |bytes: &'static [u8]| {
+            assert!(budget.try_reserve(bytes.len() as u64));
+            StreamChunk::new(bytes, Some(budget.clone()), bytes.len() as u64)
+        };
+        let mut front = CoalescedChunks::new(vec![chunk(b"abc"), chunk(b"d"), chunk(b"efg")]);
+        let behind = front.split_off(at);
+        assert_eq!(front.to_contiguous(), b"abcdefg"[..at]);
+        assert_eq!(front.total_bytes(), at);
+        assert_eq!(behind.is_none(), at == 7);
+        if let Some(behind) = behind {
+            assert_eq!(behind.to_contiguous(), b"abcdefg"[at..]);
+            assert_eq!(behind.total_bytes(), 7 - at);
+            drop(front);
+            assert_eq!(queued.load(Ordering::Acquire), 7 - at as u64);
+            drop(behind);
+        } else {
+            drop(front);
+        }
+        assert_eq!(queued.load(Ordering::Acquire), 0);
+    }
+}

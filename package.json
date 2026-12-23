@@ -53,6 +53,7 @@
 		"bench:regress": "bun tools/bench/bench-regress.ts",
 		"test:scripts": "bun test scripts/",
 		"test:c-api": "bun scripts/test-c-api.ts",
+		"test:c-interop": "bun run build:native && bun scripts/test-c-api.ts --interop",
 		"check:c-abi": "bun scripts/check-c-abi.ts",
 		"check:safe-c": "bun scripts/check-safe-c.ts",
 		"fuzz:release-smoke": "bun tools/fuzz/release-smoke.ts",
