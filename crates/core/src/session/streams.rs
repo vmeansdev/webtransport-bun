@@ -38,7 +38,9 @@ async fn request_stream<T>(
     .await?;
     // Once submitted, consume the response even if closing. Dropping
     // the reply channel would report a spurious delivery failure.
-    let result = response.await.map_err(|_| closed())?;
+    let result = crate::queued_reply::queued_reply(&tx, response)
+        .await
+        .ok_or_else(closed)?;
     if sm.lifecycle.is_closed() {
         return Err(closed());
     }

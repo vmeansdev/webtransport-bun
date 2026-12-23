@@ -284,7 +284,7 @@
     ]
   },
   "crates/core/src/client/session.rs": {
-    "sha256": "14afa0cd3fd094e70e2939af42107e29ecc169df713dde857e13ac1c0c8e2edd",
+    "sha256": "6c3fae04e18a5a0d39e80cee2dbf72d55d03dedb7d5f5393bc5ff961899922f2",
     "candidates": [
       "let handle = reply.await??;",
       "let handle = reply.await??;",
@@ -434,7 +434,7 @@
     "sha256": "5a0ba5b30a490ddbb6e1b0b16b35be5955aea3b59d0a3e57d7a7adbb5aba5531"
   },
   "crates/core/src/client_stream/bidi_write.rs": {
-    "sha256": "eff4daf2d90038d6bda343418e1c4bbc0b120849729cc31d8239065b608253e6"
+    "sha256": "3aa0938ac2b362fe4ab35c9ef44699ccd771e02ee5fac787eed7f9c89ab4dbeb"
   },
   "crates/core/src/client_stream/bridge_end.rs": {
     "sha256": "a1fc8827dbbe94708e4daef00a1f6775480cdcac8b1f036a98bc82654d001991",
@@ -778,7 +778,7 @@
     "sha256": "29075ea09d8646cc1cf027a9810e17d736260d4a87d1607a2939245b2ea9c6c5"
   },
   "crates/core/src/client_stream/uni_send_handle.rs": {
-    "sha256": "6f95c0802e9f27c93a21e09c37fc4d2ea77c54e854bee349c8e7acd1db190a63"
+    "sha256": "3620a5b73d4831971c4a891e76c940e68b224512276f2fc8b1e9bdd67eba4ad4"
   },
   "crates/core/src/client_stream/write_admit.rs": {
     "sha256": "b61a11605ee869994f6775a0e0bce885b17f4fc67eb0fec4c5093aada9c52092",
@@ -1193,7 +1193,7 @@
     ]
   },
   "crates/core/src/lib.rs": {
-    "sha256": "f571b404e5eed43da68201f1fd44caaca6ad4671c23b508b727083b3f8c90a52"
+    "sha256": "e6f1e60f3cbe83b006eca037b8a32550a5e748a2bbe947a3741e1f834a12bf2c"
   },
   "crates/core/src/lib_tests.rs": {
     "sha256": "8626315af7529d2b89b00e8da2716ee770a86e46fb2c2f7fb71fd39529a3d4b6",
@@ -1325,6 +1325,14 @@
       "sum_secs: 0.021,",
       "..Default::default()",
       "&ServerMetricsSnapshot::default(),"
+    ]
+  },
+  "crates/core/src/queued_reply.rs": {
+    "sha256": "51333ba1809616529406b113043592ec8d9e4007aca718b9588c327414867f0b",
+    "candidates": [
+      "let (queue, reader) = mpsc::channel(1);",
+      "let (queue, mut reader) = mpsc::channel(1);",
+      "let (slot, reply) = oneshot::channel();"
     ]
   },
   "crates/core/src/quic_lb.rs": {
@@ -1647,7 +1655,7 @@
     ]
   },
   "crates/core/src/server/socket_release_tests.rs": {
-    "sha256": "98a17f4b7eb9ad2eea772a3fc3631a2b6820002b42420ad207aad4d140955e12",
+    "sha256": "19bf676b9362a48bc711b079a8aeffa83add88c0f2c09301d33cf8e6cbe5f599",
     "candidates": [
       "const TIMING: CloseDrainTiming = CloseDrainTiming::production();",
       "const BOUND: Duration = Duration::from_secs(20);",
@@ -1997,7 +2005,7 @@
     ]
   },
   "crates/core/src/session/streams.rs": {
-    "sha256": "baafb68ce8441dfa27417fd43d076f6128c6af7aec452809ba8d2b2e74cf0e0f",
+    "sha256": "97ee458f2916be69f5e94658072b474104d2b2b347b3493cc818541e82ac9155",
     "candidates": [
       "let (reply, response) = tokio::sync::oneshot::channel();",
       "let left_ms = u32::try_from(left.as_millis()).unwrap_or(u32::MAX);"

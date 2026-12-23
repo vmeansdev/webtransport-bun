@@ -204,11 +204,11 @@ impl BidiStreamCore {
             )
             .await?;
         }
-        match done_rx.await {
-            Ok(Ok(())) => Ok(()),
-            Ok(Err(fault)) => Err(fault.into_error()),
+        match crate::queued_reply::queued_reply(&tx, done_rx).await {
+            Some(Ok(())) => Ok(()),
+            Some(Err(fault)) => Err(fault.into_error()),
             // Queue drain can drop the reply after recording STOP_SENDING or closure.
-            Err(_) => Err(ended_half_error(Some(&state))),
+            None => Err(ended_half_error(Some(&state))),
         }
     }
 }

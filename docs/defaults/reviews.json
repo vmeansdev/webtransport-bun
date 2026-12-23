@@ -551,7 +551,7 @@
   },
   "file/crates/core/src/session/streams.rs": {
     "decision": "no-default",
-    "digest": "0576f35d81d332dd55df678ed9bc945bcb8b1fd6c8db93059af1731a9f0ec676",
+    "digest": "3429c4916008d299d96ebb583711a60f683804c4b635f2ab326cb5782ca69bd1",
     "reason": "crates/core/src/session/streams.rs: names, visibility, errors or structure changed for the core that other languages share; its fallbacks keep the values they had — Wait for a stream in the core; Give native failures fields a caller can decide by; and 1 more"
   },
   "file/crates/core/src/server_metrics/counters.rs": {
@@ -1231,7 +1231,7 @@
   },
   "file/crates/core/src/client_stream/bidi_write.rs": {
     "decision": "no-default",
-    "digest": "181ab4445d6b0376540ed4be93363e623843b4324c37a9dcd8c7d66334a491bc",
+    "digest": "9e5a1db8d75277438bd2758bfe14edb708aca69316eb8db44c188cb259ccf1bb",
     "reason": "crates/core/src/client_stream/bidi_write.rs: names, visibility, errors or structure changed for the core that other languages share; its fallbacks keep the values they had — Hold a stream's release in the core until its ended session's connection is gone; Move the core out of the N-API adapter into its own crate"
   },
   "file/crates/core/src/client_stream/bridge_panic_tests.rs": {
@@ -1296,8 +1296,8 @@
   },
   "file/crates/core/src/client_stream/uni_send_handle.rs": {
     "decision": "no-default",
-    "digest": "7060b6b08ac94cc827209fc9373de000dabdb1525f5d865f7c35d43448c6aa4e",
-    "reason": "crates/core/src/client_stream/uni_send_handle.rs: names, visibility, errors or structure changed for the core that other languages share; its fallbacks keep the values they had — Hold a stream's release in the core until its ended session's connection is gone; Move the core out of the N-API adapter into its own crate"
+    "digest": "90ee4066708ecc3848d3d6616d079290b550b153296dedb36d54fdda08bc7a00",
+    "reason": "crates/core/src/client_stream/uni_send_handle.rs: names, visibility, errors or structure changed for the core that other languages share; its fallbacks keep the values they had — Record the session's end on a send half before releasing it; Hold a stream's release in the core until its ended session's connection is gone; and 1 more"
   },
   "file/crates/core/src/datagram_mirror.rs": {
     "decision": "no-default",
@@ -2756,7 +2756,7 @@
   },
   "file/crates/core/src/server/socket_release_tests.rs": {
     "decision": "no-default",
-    "digest": "ec02f23217e94b85a8d10e9542e009bfa1ccba07e2089274feff6fa34929e089",
+    "digest": "9a719797b899ceb6bfb0f861ceabfc7e4062c3595ad3c1c7aabbbefddc064c8b",
     "reason": "crates/core/src/server/socket_release_tests.rs: names, visibility, errors or structure changed for the core that other languages share; its fallbacks keep the values they had — Move the core out of the N-API adapter into its own crate"
   },
   "id/native.closeEndpointLinger": {
@@ -2806,7 +2806,7 @@
   },
   "file/crates/core/src/client/session.rs": {
     "decision": "no-default",
-    "digest": "35fefb0a59c9ed9bbfff53c3a59ef6ea4736006fb2ee3915f1d28f2609237a74",
+    "digest": "b0c5f31a50c28ee87bd221a74a412421db3882fbbad7e6f4081b2698b6b56ecb",
     "reason": "crates/core/src/client/session.rs: names, visibility, errors or structure changed for the core that other languages share; its fallbacks keep the values they had — Keep the first close code on both sides and make stream reads safe to drop; Add one server start and one session type to the core; and 1 more"
   },
   "file/crates/core/src/client/session_open_wait.rs": {
@@ -2817,7 +2817,7 @@
   "file/crates/core/src/client/stream_end_tests.rs": {
     "decision": "no-default",
     "digest": "c5e1c721a3944f9ed7100a2a9d77cd1697f42b496a658e702db7f31ab6ccee84",
-    "reason": "crates/core/src/client/stream_end_tests.rs: names, visibility, errors or structure changed for the core that other languages share; its fallbacks keep the values they had — Hold a stream's release in the core until its ended session's connection is gone"
+    "reason": "crates/core/src/client/stream_end_tests.rs: names, visibility, errors or structure changed for the core that other languages share; its fallbacks keep the values they had — Record the session's end on a send half before releasing it; Hold a stream's release in the core until its ended session's connection is gone"
   },
   "file/crates/core/src/client/tls_apple.rs": {
     "decision": "no-default",
@@ -2837,7 +2837,7 @@
   "file/crates/core/src/client_stream/session_over.rs": {
     "decision": "no-default",
     "digest": "c2595c079981abb4779cbb4bdb8c82d9590030a0feba26819e669e0a43aec627",
-    "reason": "crates/core/src/client_stream/session_over.rs: names, visibility, errors or structure changed for the core that other languages share; its fallbacks keep the values they had — Hold a stream's release in the core until its ended session's connection is gone"
+    "reason": "crates/core/src/client_stream/session_over.rs: names, visibility, errors or structure changed for the core that other languages share; its fallbacks keep the values they had — Record the session's end on a send half before releasing it; Hold a stream's release in the core until its ended session's connection is gone"
   },
   "file/crates/core/src/client_stream/sink_open.rs": {
     "decision": "no-default",
@@ -2896,7 +2896,7 @@
   },
   "file/crates/core/src/lib.rs": {
     "decision": "no-default",
-    "digest": "eea1b6415b2b86e3162c153f4566dd0261f8f7476587059e843ed50e1874025b",
+    "digest": "20e7e12777b9204ebfc0fe34a67f1ed73727ab0624eecfbde618e38b4ec4ddb6",
     "reason": "crates/core/src/lib.rs: names, visibility, errors or structure changed for the core that other languages share; its fallbacks keep the values they had — Let the system judge certificates on iOS; Add one server start and one session type to the core; and 5 more"
   },
   "file/crates/core/src/limits_tests.rs": {
@@ -2918,6 +2918,11 @@
     "decision": "no-default",
     "digest": "07daec4d036bdcca728d8a17bfea8166067d876bcdc7faa6a731630c18c7c331",
     "reason": "crates/core/src/prometheus_tests.rs: names, visibility, errors or structure changed for the core that other languages share; its fallbacks keep the values they had — Render Prometheus text in the core"
+  },
+  "file/crates/core/src/queued_reply.rs": {
+    "decision": "no-default",
+    "digest": "2c594e3877714ddac9786e703ec488d7153055eb580fe83eb7e8dc5693f83acf",
+    "reason": "crates/core/src/queued_reply.rs: names, visibility, errors or structure changed for the core that other languages share; its fallbacks keep the values they had — this change"
   },
   "file/crates/core/src/read_group/handle.rs": {
     "decision": "no-default",
@@ -3087,12 +3092,12 @@
   "file/crates/native/src/host.rs": {
     "decision": "no-default",
     "digest": "20e846070cb73b9dfd45a49c1e141df8dee62e4115de33050aa291e55938dad0",
-    "reason": "crates/native/src/host.rs: names, visibility, errors or structure changed for the core that other languages share; its fallbacks keep the values they had — Shut an Engine down in order; Take tuning knobs and stderr reports from the host process; and 2 more"
+    "reason": "crates/native/src/host.rs: names, visibility, errors or structure changed for the core that other languages share; its fallbacks keep the values they had — Record the session's end on a send half before releasing it; Shut an Engine down in order; and 3 more"
   },
   "file/crates/native/src/host_tests.rs": {
     "decision": "no-default",
     "digest": "6d9bc14e53ac847bbda90f238ec85ea8c3bc009d7a3a0b7c360aae9fadfd588f",
-    "reason": "crates/native/src/host_tests.rs: names, visibility, errors or structure changed for the core that other languages share; its fallbacks keep the values they had — this change"
+    "reason": "crates/native/src/host_tests.rs: names, visibility, errors or structure changed for the core that other languages share; its fallbacks keep the values they had — Record the session's end on a send half before releasing it"
   },
   "file/crates/native/src/metrics_napi.rs": {
     "decision": "no-default",

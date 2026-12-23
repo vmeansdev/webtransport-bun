@@ -248,8 +248,8 @@ pub(super) fn request<R: Send + 'static>(
             .send(reply_tx)
             .await
             .map_err(|_| crate::error::WtError::exact("E_SESSION_CLOSED"))?;
-        reply_rx
+        crate::queued_reply::queued_reply(&requests, reply_rx)
             .await
-            .map_err(|_| crate::error::WtError::exact("E_SESSION_CLOSED"))
+            .ok_or_else(|| crate::error::WtError::exact("E_SESSION_CLOSED"))
     }
 }
