@@ -1,8 +1,8 @@
 //! What a session's handle says while its session lives, and after.
 
 use super::*;
-use crate::SessionEvent;
 use crate::client::insecure_loopback_client_config;
+use crate::close_info::SessionEvent;
 use crate::server_metrics::ServerMetrics;
 use crate::server_spawn::{ServerSpawn, ShutdownOnDrop, spawn_server_instance};
 use crate::server_tls::build_default_dev_resolver;

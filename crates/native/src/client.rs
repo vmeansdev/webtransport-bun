@@ -9,7 +9,7 @@ mod connect_napi;
 mod datagram_line;
 mod datagram_read;
 mod datagrams;
-#[cfg(test)]
+#[cfg(any(test, feature = "test-seams"))]
 mod detached;
 mod env_teardown;
 mod metrics;
@@ -51,7 +51,7 @@ pub use connect::{ConnectedSession, RunConnectResult};
 pub(crate) use connect_error::map_connecting_error;
 pub use connect_napi::{connect, flush_client_closes, take_client_session};
 pub(crate) use datagram_read::ClientDatagramReadState;
-#[cfg(test)]
+#[cfg(any(test, feature = "test-seams"))]
 pub(crate) use datagrams::retain_knob_resolved;
 pub(crate) use datagrams::{CLIENT_DATAGRAM_RECV_CAPACITY, client_datagram_retain_enabled};
 pub use metrics::{ClientMetrics, ClientSessionClosed};
@@ -62,7 +62,9 @@ pub use session_handle::ClientSessionHandle;
 pub(crate) use tls_pinning::ClientTrust;
 
 #[cfg(test)]
-pub(crate) use config::{congestion_controller_label, insecure_loopback_client_config};
+pub(crate) use config::congestion_controller_label;
+#[cfg(any(test, feature = "test-seams"))]
+pub(crate) use config::insecure_loopback_client_config;
 
 use close_flush::note_closing_connection;
 use config::{

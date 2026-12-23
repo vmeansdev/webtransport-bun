@@ -149,8 +149,8 @@ impl EngineState {
     }
 }
 
-/// The engine the core's own tests share.
-#[cfg(test)]
+/// The engine tests share.
+#[cfg(any(test, feature = "test-seams"))]
 pub(crate) fn for_tests() -> &'static EngineRef {
     static ENGINE: std::sync::LazyLock<Engine> = std::sync::LazyLock::new(Engine::new);
     ENGINE.state()

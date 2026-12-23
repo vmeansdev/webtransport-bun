@@ -216,8 +216,8 @@ impl crate::tsfn_slot::Abandon for Callback {
 struct NotedServer {
     handle: ServerHandle,
     shutdown_rx: watch::Receiver<()>,
-    sessions: tokio::sync::mpsc::Receiver<crate::SessionEvent>,
-    logs: tokio::sync::mpsc::Receiver<crate::LogEvent>,
+    sessions: tokio::sync::mpsc::Receiver<crate::close_info::SessionEvent>,
+    logs: tokio::sync::mpsc::Receiver<crate::close_info::LogEvent>,
     callback: Arc<Callback>,
 }
 

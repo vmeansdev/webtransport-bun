@@ -4,6 +4,9 @@
 //! It owns a dedicated Tokio runtime thread and communicates
 //! with JS via bounded channels + ThreadsafeFunction.
 
+#[cfg(all(feature = "test-seams", wt_ship_production))]
+compile_error!("feature \"test-seams\" is for tests; a shipped build must leave it out");
+
 // Use glibc plus separately mapped UDP receive batches on Linux arm64 and x64
 // and mimalloc on other targets.
 #[cfg(not(any(
@@ -166,7 +169,7 @@ pub mod zero_rtt_napi;
 
 #[cfg(test)]
 mod lib_tests;
-#[cfg(test)]
+#[cfg(any(test, feature = "test-seams"))]
 mod test_support;
 
 pub(crate) use close_info::{IDLE_TIMEOUT_CLOSE_CODE, resolve_close_info};

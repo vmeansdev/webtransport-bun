@@ -186,7 +186,7 @@ pub(crate) struct ServerSpawn {
     pub(crate) bind: BindOptions,
 }
 
-#[cfg(test)]
+#[cfg(any(test, feature = "test-seams"))]
 impl ServerSpawn {
     /// A loopback server on an ephemeral port with every option at its default.
     pub(crate) fn local(
@@ -237,10 +237,10 @@ pub(crate) fn spawn_server_instance(
 }
 
 /// Sends shutdown when dropped so panic/early-return paths still stop the accept loop.
-#[cfg(test)]
+#[cfg(any(test, feature = "test-seams"))]
 pub(crate) struct ShutdownOnDrop(pub Option<watch::Sender<()>>);
 
-#[cfg(test)]
+#[cfg(any(test, feature = "test-seams"))]
 impl Drop for ShutdownOnDrop {
     fn drop(&mut self) {
         if let Some(tx) = self.0.take() {

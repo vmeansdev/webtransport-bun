@@ -79,6 +79,7 @@ unsafe_code = "forbid"
 unsafe_op_in_unsafe_fn = "deny"
 unused_must_use = "deny"
 unreachable_pub = "deny"
+unexpected_cfgs = "deny"
 
 [lints.clippy]
 all = { level = "deny", priority = -1 }

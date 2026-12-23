@@ -7,7 +7,11 @@
 					"unsafe_code": "deny",
 					"unsafe_op_in_unsafe_fn": "deny",
 					"unused_must_use": "deny",
-					"unreachable_pub": "deny"
+					"unreachable_pub": "deny",
+					"unexpected_cfgs": {
+						"level": "deny",
+						"check-cfg": ["cfg(wt_ship_production)"]
+					}
 				},
 				"clippy": {
 					"all": {
@@ -61,7 +65,7 @@
 					"unsafe_op_in_unsafe_fn": "deny",
 					"unused_must_use": "deny",
 					"unexpected_cfgs": {
-						"level": "warn",
+						"level": "deny",
 						"check-cfg": ["cfg(wt_ship_production)"]
 					}
 				},
@@ -101,7 +105,8 @@
 					"unsafe_code": "forbid",
 					"unsafe_op_in_unsafe_fn": "deny",
 					"unused_must_use": "deny",
-					"unreachable_pub": "deny"
+					"unreachable_pub": "deny",
+					"unexpected_cfgs": "deny"
 				},
 				"clippy": {
 					"all": {
@@ -139,7 +144,8 @@
 					"unsafe_code": "forbid",
 					"unsafe_op_in_unsafe_fn": "deny",
 					"unused_must_use": "deny",
-					"unreachable_pub": "deny"
+					"unreachable_pub": "deny",
+					"unexpected_cfgs": "deny"
 				},
 				"clippy": {
 					"all": {
@@ -190,6 +196,9 @@
 	"insecureFeatures": {
 		"crates/wasm/Cargo.toml": {
 			"dev-insecure": "crates/wasm/src/lib.rs"
+		},
+		"crates/native/Cargo.toml": {
+			"test-seams": "crates/native/src/lib.rs"
 		}
 	},
 	"forbidUnsafeCode": [

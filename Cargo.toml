@@ -16,6 +16,7 @@ unsafe_code = "deny"
 unsafe_op_in_unsafe_fn = "deny"
 unused_must_use = "deny"
 unreachable_pub = "deny"
+unexpected_cfgs = { level = "deny", check-cfg = ['cfg(wt_ship_production)'] }
 
 [workspace.lints.clippy]
 all = { level = "deny", priority = -1 }

@@ -138,7 +138,7 @@ pub(super) struct ClientTransportOptions<'a> {
     pub(super) limits: &'a crate::limits::Limits,
 }
 
-#[cfg(test)]
+#[cfg(any(test, feature = "test-seams"))]
 impl<'a> ClientTransportOptions<'a> {
     /// Accept-any trust with the loopback tests' timeouts.
     pub(super) fn insecure_loopback(limits: &'a crate::limits::Limits) -> Self {
@@ -186,7 +186,7 @@ pub(super) fn build_wtransport_client_config(
 }
 
 /// Insecure client config for Rust loopback coverage tests only.
-#[cfg(test)]
+#[cfg(any(test, feature = "test-seams"))]
 pub(crate) fn insecure_loopback_client_config()
 -> std::result::Result<wtransport::ClientConfig, crate::error::WtError> {
     build_wtransport_client_config(

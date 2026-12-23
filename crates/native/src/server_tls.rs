@@ -241,14 +241,14 @@ impl LiveServerCertResolver {
 
 mod parse_config;
 mod refusal;
+#[cfg(any(test, feature = "test-seams"))]
+pub(crate) use parse_config::build_default_dev_resolver;
 pub(crate) use parse_config::{
     SniName, build_server_resolver, build_server_tls_config, normalize_server_name,
     parse_certified_key, sni_cap_refusal,
 };
 #[cfg(test)]
-pub(crate) use parse_config::{
-    build_default_dev_resolver, build_live_resolver_from_config, build_live_resolver_from_pem,
-};
+pub(crate) use parse_config::{build_live_resolver_from_config, build_live_resolver_from_pem};
 #[cfg(test)]
 use parse_config::{parse_private_key, parse_resolver_config, wildcard_lookup_key};
 pub(crate) use refusal::{MAX_SNI_ENTRIES, TlsRefusal};

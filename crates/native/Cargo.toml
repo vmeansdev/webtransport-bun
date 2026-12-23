@@ -8,6 +8,9 @@ crate-type = ["cdylib"]
 
 [features]
 default = []
+# Helpers the tests of another crate need: a loopback server, a detached
+# session, a poisoned lock. Only dev-dependencies may enable it.
+test-seams = []
 
 [dependencies]
 bytes = "1"

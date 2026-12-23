@@ -46,7 +46,7 @@ pub(crate) fn client_datagram_retain_enabled() -> bool {
     })
 }
 
-#[cfg(test)]
+#[cfg(any(test, feature = "test-seams"))]
 pub(crate) fn retain_knob_resolved() -> bool {
     RETAIN.get().is_some()
 }

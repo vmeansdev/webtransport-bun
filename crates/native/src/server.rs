@@ -95,11 +95,13 @@ mod drain;
 mod instance;
 mod tls_rotation;
 
+#[cfg(any(test, feature = "test-seams"))]
+pub(crate) use drain::SOCKET_HELD_LOG;
 pub(crate) use drain::{
     CloseDrainTiming, HandshakeDeadline, HandshakeTimedOut, wait_for_server_drain,
 };
 #[cfg(test)]
-pub(crate) use drain::{ENDPOINT_LINGER, SOCKET_HELD_LOG, server_runtime_is_idle};
+pub(crate) use drain::{ENDPOINT_LINGER, server_runtime_is_idle};
 pub(crate) use instance::Server;
 pub(crate) use tls_rotation::{
     remove_sni_cert_state, replace_sni_certs_state, rotate_default_cert, rotate_tls_config,
