@@ -1,5 +1,5 @@
+import Testing
 import WebTransport
-import XCTest
 
 /// Runs a scenario and shuts the engine down. A scenario that hangs is
 /// ended by the engine, which ends everything that waits on it.
@@ -9,7 +9,7 @@ func withEngine(
     let engine = try WebTransportEngine()
     let limit = Task {
         try await Task.sleep(for: .seconds(20))
-        XCTFail("the scenario took too long")
+        Issue.record("the scenario took too long")
         try await engine.shutdown(grace: .zero)
     }
     defer { limit.cancel() }
