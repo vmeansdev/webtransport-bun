@@ -17,12 +17,12 @@ import {
 	WasmTransportManager,
 } from "../../../src/wasm/api.js";
 import { waitFor, withTimeout } from "../../helpers/harness.js";
+import { wasmAvailable } from "../../helpers/wasm-availability.js";
 import {
 	droppableTransportPair,
 	trackedStreamCount,
 	wasm,
 } from "../../helpers/wasm-limits-setup.js";
-import { wasmAvailable } from "../../helpers/wasm-availability.js";
 
 const WAIT_MS = 3000;
 const PENDING_MS = 400;

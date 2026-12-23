@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { runChild, childResult } from "../helpers/child.js";
+import { childResult, runChild } from "../helpers/child.js";
 
 test("the child deadline interrupts an open pipe before waiting for EOF", async () => {
 	await expect(runChild("await Bun.sleep(20000);", {}, 200)).rejects.toThrow(

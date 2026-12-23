@@ -291,7 +291,7 @@ describe("the datagram batch cap", () => {
 		const rustSource = readFileSync(
 			fileURLToPath(
 				new URL(
-					"../../../../../crates/native/src/datagram_batch.rs",
+					"../../../../../crates/core/src/datagram_batch.rs",
 					import.meta.url,
 				),
 			),
@@ -306,7 +306,7 @@ describe("the datagram batch cap", () => {
 		// No second native definition anywhere: the server read path, the client
 		// read path and both send paths must all point at the one above.
 		const nativeSrc = fileURLToPath(
-			new URL("../../../../../crates/native/src/", import.meta.url),
+			new URL("../../../../../crates/core/src/", import.meta.url),
 		);
 		const definitions: string[] = [];
 		for (const file of readdirSync(nativeSrc, {

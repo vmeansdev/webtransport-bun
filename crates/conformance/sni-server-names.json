@@ -1,5 +1,5 @@
 {
- "_comment": "Single source of truth for SNI server-name rules. Both crates/native/src/server_tls.rs and crates/wasm/src/server_tls.rs run every row; each value was measured by running the code. Names that could never match a handshake (labels over 63 octets, names over 253, empty labels, leading or trailing hyphens, IPv4-literal-shaped last label) are refused. See docs/SPEC.md.",
+ "_comment": "Single source of truth for SNI server-name rules. Both crates/core/src/server_tls.rs and crates/wasm/src/server_tls.rs run every row; each value was measured by running the code. Names that could never match a handshake (labels over 63 octets, names over 253, empty labels, leading or trailing hyphens, IPv4-literal-shaped last label) are refused. See docs/SPEC.md.",
  "normalize": [
   {
    "input": "example.com",

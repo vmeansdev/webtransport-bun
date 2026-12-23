@@ -268,7 +268,11 @@ async function facadeErrorShapes(engine: Engine, strict: boolean) {
 		for (const holder of [first, second]) {
 			const writer = holder.getWriter();
 			try {
-				await withTimeout(writer.write(Uint8Array.of(1)), WAIT_MS, "cap holder");
+				await withTimeout(
+					writer.write(Uint8Array.of(1)),
+					WAIT_MS,
+					"cap holder",
+				);
 			} finally {
 				writer.releaseLock();
 			}

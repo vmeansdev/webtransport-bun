@@ -1023,7 +1023,7 @@ governors, which see a datagram only when the pacer hands it to a session.
 Targets past either bound are refused in the admission envelope
 (`E_QUEUE_FULL`). The whole surface is
 experimental (`docs/SPEC.md`, "Experimental surfaces"). See
-`crates/native/docs/egress-pacer.md` for how the schedule behaves.
+`crates/core/docs/egress-pacer.md` for how the schedule behaves.
 
 ## Transport defaults that changed for 1.0
 
@@ -1318,7 +1318,7 @@ turning it on:
   — after a NAT rebind or a client interface change the same connection hashes
   to a *different* process, which does not recognize it. The connection does not
   close: it **stalls until the idle timeout expires (60 s by default,
-  `crates/native/src/limits.rs:47`)**, so what the application sees is a hang
+  `crates/core/src/limits.rs:47`)**, so what the application sees is a hang
   followed by a timeout, not a clean drop. The mechanism was traced in
   quinn-proto's source; [`scenarios/deployment.md`](scenarios/deployment.md)
   ("What not to do") summarizes it.

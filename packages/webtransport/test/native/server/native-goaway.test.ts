@@ -15,8 +15,8 @@
  */
 
 import { describe, expect, it, spyOn } from "bun:test";
-import { __TESTING__ } from "../../../src/internal.js";
 import { createServer, type ServerSession } from "../../../src/index.js";
+import { __TESTING__ } from "../../../src/internal.js";
 import {
 	nextWithTimeout,
 	readWithTimeout,

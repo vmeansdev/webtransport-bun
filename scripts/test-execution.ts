@@ -96,13 +96,13 @@ export const targets: Target[] = [
 		command: "node scripts/verify-stream-progress.mjs",
 	},
 	{
-		match: /^crates\/(native|adversary|reference)\//,
+		match: /^crates\/(core|native|adversary|reference)\//,
 		job: "test",
 		condition: "runner.os != 'macOS'",
 		command: `bun scripts/record-command.ts --out "$RUNNER_TEMP/release-evidence" --name "cargo-test-${runner}" -- cargo test --workspace`,
 	},
 	{
-		match: /^crates\/(native|adversary|reference)\//,
+		match: /^crates\/(core|native|adversary|reference)\//,
 		job: "macos-rust-checks",
 		command: `bun scripts/record-command.ts --out "$RUNNER_TEMP/release-evidence" --name "cargo-test-${runner}" -- cargo test --workspace`,
 	},

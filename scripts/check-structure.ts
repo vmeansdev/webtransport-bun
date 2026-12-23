@@ -2,7 +2,7 @@
 /**
  * Structural & modularity lint for webtransport-bun:
  *  1. Hard file-size ceiling (300 lines max for every production TS/Rust
- *     source across packages/webtransport/src, crates/native/src, crates/wasm/src,
+ *     source across packages/webtransport/src, crates/core/src, crates/native/src, crates/wasm/src,
  *     scripts, crates/reference/src, crates/adversary/src).
  *  2. TypeScript engine-isolation and facade layering rules in
  *     packages/webtransport/src (WASM vs native separation; no value back-edges
@@ -16,7 +16,6 @@
  *  6. No runtime (value) import cycles among packages/webtransport/src modules.
  */
 import { resolve } from "node:path";
-import { readTsImports } from "./checks/structure/ts-imports.ts";
 import { checkCoreBoundary } from "./checks/structure/core-boundary.ts";
 import { checkFileSizes } from "./checks/structure/line-cap.ts";
 import { violations } from "./checks/structure/report.ts";
@@ -26,6 +25,7 @@ import {
 	checkWasmPortability,
 } from "./checks/structure/rust-boundaries.ts";
 import { checkTsRuntimeCycles } from "./checks/structure/ts-cycles.ts";
+import { readTsImports } from "./checks/structure/ts-imports.ts";
 import { checkTsLayering } from "./checks/structure/ts-layering.ts";
 
 if (process.env.CHECK_STRUCTURE_ROOT && rootOverride === undefined) {

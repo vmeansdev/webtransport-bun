@@ -6,10 +6,10 @@ import { describe, expect, it } from "bun:test";
 import {
 	connect,
 	createServer,
-	WebTransportError,
 	E_RATE_LIMITED,
+	WebTransportError,
 } from "../../../src/index.js";
-import { withHarness, withTimeout, waitFor } from "../../helpers/harness.js";
+import { waitFor, withHarness, withTimeout } from "../../helpers/harness.js";
 
 describe("abuse resistance (P0-D)", () => {
 	it("handshake burst limit is enforced", async () => {

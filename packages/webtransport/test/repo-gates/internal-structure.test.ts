@@ -319,19 +319,19 @@ describe("structural and modularity policy", () => {
 
 	it("blocks #[napi] and napi::Env bindings in floored native Rust logic modules", () => {
 		const badAttr = runStructure({
-			"crates/native/src/session.rs": "#[napi]\npub fn oops() {}\n",
+			"crates/core/src/session.rs": "#[napi]\npub fn oops() {}\n",
 		});
 		expect(badAttr.status).toBe(1);
 		expect(badAttr.stderr).toContain("floored native logic module");
 
 		const badEnv = runStructure({
-			"crates/native/src/server.rs": "pub fn oops(env: Env) { let _ = env; }\n",
+			"crates/core/src/server.rs": "pub fn oops(env: Env) { let _ = env; }\n",
 		});
 		expect(badEnv.status).toBe(1);
 		expect(badEnv.stderr).toContain("floored native logic module");
 
 		const commentOnly = runStructure({
-			"crates/native/src/server.rs":
+			"crates/core/src/server.rs":
 				"// Doc comment mentioning #[napi] and napi::Env is allowed.\npub fn ok() {}\n",
 		});
 		expect(commentOnly.status, commentOnly.stderr).toBe(0);
@@ -448,16 +448,16 @@ describe("resolved structural boundaries", () => {
 		["qualified macro", "#[napi_derive::napi] fn f() {}"],
 	] as const) {
 		it(`rejects ${label} in floored code`, () => {
-			const res = runStructure({ "crates/native/src/server.rs": code });
+			const res = runStructure({ "crates/core/src/server.rs": code });
 			expect(res.status, `floor violation ${label}`).toBe(1);
 			expect(res.stderr).toContain(
-				"crates/native/src/server.rs: floored native logic module",
+				"crates/core/src/server.rs: floored native logic module",
 			);
 		}, 25000);
 	}
 	it("allows locally declared Env and unrelated Rust imports", () => {
 		const res = runStructure({
-			"crates/native/src/server.rs":
+			"crates/core/src/server.rs":
 				"use napi::{Result, Error}; struct Env; fn f(env: Env) {}",
 			"crates/wasm/src/bad.rs":
 				'use std::io as rt; const S: &str = "use tokio as rt;"; /* use napi; */',

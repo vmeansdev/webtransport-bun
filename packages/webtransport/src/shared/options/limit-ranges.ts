@@ -1,7 +1,7 @@
 /**
  * The accepted range of every integer `limits` field, shared by both engines
  * so their ranges cannot drift apart. Pure: loads no addon and no `node:`
- * module. The native parser mirrors it (`crates/native/src/limits.rs`), except
+ * module. The native parser mirrors it (`crates/core/src/limits.rs`), except
  * for `streamIdleWarningMs`, which only the TypeScript layer reads.
  */
 

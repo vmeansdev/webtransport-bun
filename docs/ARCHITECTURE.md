@@ -206,7 +206,7 @@ Release reservation as bytes are handed off to wtransport (outgoing: the write b
 
 ### Native stream send admission
 Stream writes reserve send bytes stream first, then session, then global
-(`crates/native/src/client_stream/send_budget.rs`), so a narrower refusal
+(`crates/core/src/client_stream/send_budget.rs`), so a narrower refusal
 never touches the global counter. While nobody in the session waits and
 nobody waits in its server's line (below), a write reserves its piece
 directly. A write that cannot joins the session's

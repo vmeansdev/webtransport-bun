@@ -5,13 +5,13 @@
  * CONNECTION_CLOSE left, so the client waited for its idle timeout.
  */
 import { describe, expect, test } from "bun:test";
-import { connectWasm, WasmWebTransport } from "../../src/wasm/api.js";
-import { BunUdpTransport } from "../../src/wasm/transport/bun-udp.js";
 import {
 	createServer as createNativeRootServer,
 	WebTransport,
 } from "../../src/index.js";
+import { connectWasm, WasmWebTransport } from "../../src/wasm/api.js";
 import { createServer as createWasmRootServer } from "../../src/wasm/server/wasm-create-server.js";
+import { BunUdpTransport } from "../../src/wasm/transport/bun-udp.js";
 import { withTimeout } from "../helpers/harness.js";
 import { loadWasmModule, wasmAvailable } from "../helpers/wasm-availability.js";
 

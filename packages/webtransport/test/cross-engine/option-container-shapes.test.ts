@@ -10,6 +10,15 @@
 
 import { afterAll, describe, expect, test } from "bun:test";
 import {
+	connect,
+	createServer,
+	E_INVALID_ARGUMENT,
+	exportTicketVault,
+	importTicketVault,
+	WebTransportError,
+} from "../../src/index.js";
+import { createServer as createPortableServer } from "../../src/portable.js";
+import {
 	connectWasm,
 	connectWasmUnified,
 	createUnifiedClient,
@@ -18,15 +27,6 @@ import {
 	serveOverUdp,
 } from "../../src/wasm/api.js";
 import type { WasmModule } from "../../src/wasm/endpoint/endpoint.js";
-import {
-	connect,
-	exportTicketVault,
-	importTicketVault,
-	createServer,
-	E_INVALID_ARGUMENT,
-	WebTransportError,
-} from "../../src/index.js";
-import { createServer as createPortableServer } from "../../src/portable.js";
 import { createServer as createWasmPlugServer } from "../../src/wasm/server/wasm-create-server.js";
 import { InMemoryRelay } from "../../src/wasm/transport/wasm-relay.js";
 import { generateLocalhostCert } from "../helpers/certs.js";

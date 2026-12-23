@@ -9,14 +9,14 @@
  */
 import { describe, expect, test } from "bun:test";
 import {
-	E_SESSION_CLOSED,
-	WebTransportError,
-} from "../../../src/shared/errors.js";
-import {
 	BidiStream,
 	RecvStream,
 	SendStream,
 } from "../../../src/native/streams/streams.js";
+import {
+	E_SESSION_CLOSED,
+	WebTransportError,
+} from "../../../src/shared/errors.js";
 import type { ErrorCode } from "../../../src/shared/types.js";
 import { withTimeout } from "../../helpers/harness.js";
 

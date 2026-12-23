@@ -1,0 +1,217 @@
+//! Session capacity, datagram, and stream helpers (NAPI-free).
+//! NAPI bindings live in `session_napi.rs`. Coverage floors target this module.
+
+use crate::client_stream::StreamKind;
+use crate::error::{WtError, WtResult};
+pub use datagrams_park::DatagramSend;
+use std::sync::Arc;
+use std::sync::atomic::Ordering;
+use tokio::sync::Notify;
+use tokio::time::{Duration, Instant};
+
+use crate::client_stream::{BidiStream, UniRecvStream, UniSendStream};
+use crate::error::from_upstream_error as wt_from_upstream_error;
+use crate::session_registry;
+use crate::session_registry::{SessionMetrics, SessionRegistry};
+
+pub(crate) struct StreamCapacityView {
+    pub global_active: u64,
+    pub max_global: u64,
+    pub bidi_active: u64,
+    pub uni_active: u64,
+    pub max_bidi: u64,
+    pub max_uni: u64,
+    pub notify: Arc<Notify>,
+    pub global_notify: Arc<Notify>,
+}
+
+/// Outcome of asking the JS-facing datagram channel for room.
+pub(crate) enum DatagramPermit<'a, T> {
+    /// A slot is reserved; sending through the permit cannot block or fail.
+    Queued(tokio::sync::mpsc::Permit<'a, T>),
+    /// The channel is full: the datagram must be dropped, never awaited on.
+    Dropped,
+    /// The receiving side is gone: the forwarder should stop.
+    Closed,
+}
+
+/// Takes a channel slot without waiting. A forwarder that awaited a full
+/// channel would outlive its connection whenever the app never reads
+/// datagrams, so overflow is dropped instead (SPEC "Incoming datagram delivery").
+pub(crate) fn reserve_datagram_permit<T>(
+    tx: &tokio::sync::mpsc::Sender<T>,
+) -> DatagramPermit<'_, T> {
+    match tx.try_reserve() {
+        Ok(permit) => DatagramPermit::Queued(permit),
+        Err(tokio::sync::mpsc::error::TrySendError::Full(())) => DatagramPermit::Dropped,
+        Err(tokio::sync::mpsc::error::TrySendError::Closed(())) => DatagramPermit::Closed,
+    }
+}
+
+/// Pure capacity predicate used by stream-open waiters.
+#[cfg(test)]
+pub(crate) fn stream_kind_has_capacity(
+    kind: StreamKind,
+    global_active: u64,
+    max_global: u64,
+    session_metrics: &SessionMetrics,
+    max_bidi: u64,
+    max_uni: u64,
+) -> bool {
+    stream_kind_view_has_capacity(
+        kind,
+        global_active,
+        max_global,
+        session_metrics.streams_bidi_active.load(Ordering::Relaxed),
+        session_metrics.streams_uni_active.load(Ordering::Relaxed),
+        max_bidi,
+        max_uni,
+    )
+}
+
+pub(crate) fn stream_kind_view_has_capacity(
+    kind: StreamKind,
+    global_active: u64,
+    max_global: u64,
+    bidi_active: u64,
+    uni_active: u64,
+    max_bidi: u64,
+    max_uni: u64,
+) -> bool {
+    let global_ok = global_active < max_global;
+    let kind_ok = match kind {
+        StreamKind::Bidi => bidi_active < max_bidi,
+        StreamKind::Uni => uni_active < max_uni,
+    };
+    global_ok && kind_ok
+}
+
+/// Async wait loop shared by `wait_bidi_capacity` / `wait_uni_capacity`.
+/// `load` returns `None` when the session is gone (`E_SESSION_CLOSED`). It
+/// takes `load` as a trait object so the loop exists once, not once per
+/// caller's closure type.
+pub(crate) async fn wait_stream_kind_capacity_with_timeout(
+    timeout_ms: u32,
+    kind: StreamKind,
+    load: &mut (dyn FnMut() -> Option<StreamCapacityView> + Send),
+) -> WtResult<()> {
+    let deadline = Instant::now() + Duration::from_millis(timeout_ms as u64);
+    let closed = || WtError::exact("E_SESSION_CLOSED");
+    let timed_out = || WtError::exact("E_BACKPRESSURE_TIMEOUT");
+    // The session and its owning server keep these notifiers for their
+    // lifetime. This first snapshot can already be stale when load returns.
+    let signals = load().ok_or_else(closed)?;
+    loop {
+        // Register both before reading the counters. A guard may be dropped
+        // or a provisional reservation rolled back during that read.
+        let local = signals.notify.notified();
+        let global = signals.global_notify.notified();
+        tokio::pin!(local, global);
+        local.as_mut().enable();
+        global.as_mut().enable();
+        let view = load().ok_or_else(closed)?;
+        if stream_kind_view_has_capacity(
+            kind,
+            view.global_active,
+            view.max_global,
+            view.bidi_active,
+            view.uni_active,
+            view.max_bidi,
+            view.max_uni,
+        ) {
+            return Ok(());
+        }
+        if Instant::now() >= deadline {
+            return Err(timed_out());
+        }
+        // While locally blocked, only this session can free the necessary
+        // slot or end the wait by closing. Recheck both limits on every wake.
+        let local_blocked = match kind {
+            StreamKind::Bidi => view.bidi_active >= view.max_bidi,
+            StreamKind::Uni => view.uni_active >= view.max_uni,
+        };
+        tokio::select! {
+            biased;
+            _ = tokio::time::sleep_until(deadline) => return Err(timed_out()),
+            _ = local => {},
+            _ = global, if !local_blocked => {},
+        }
+    }
+}
+
+pub(crate) fn session_metrics_snapshot_from(
+    sm: Option<&SessionMetrics>,
+) -> crate::metrics::SessionMetricsSnapshot {
+    let Some(sm) = sm else {
+        return Default::default();
+    };
+    crate::metrics::SessionMetricsSnapshot {
+        datagrams_in: sm.datagrams_in.load(Ordering::Relaxed),
+        datagrams_out: sm.datagrams_out.load(Ordering::Relaxed),
+        streams_active: sm.streams_active() as u32,
+        queued_bytes: sm.queued_bytes.load(Ordering::Relaxed)
+            + sm.queued_bytes_send.load(Ordering::Relaxed),
+        stream_write_wait_count: sm.stream_write_wait_count.load(Ordering::Relaxed),
+        stream_write_timeout_count: sm.stream_write_timeout_count.load(Ordering::Relaxed),
+        streams_abandoned: sm.streams_abandoned.load(Ordering::Relaxed),
+        datagrams_dropped_outgoing: None,
+        datagrams_dropped_incoming: None,
+    }
+}
+
+/// What a session handle's `metricsSnapshot()` reports: the metrics block it
+/// retained when it was built, so a closed session keeps its last counters
+/// after its registry entry is gone; the registry's block when none was
+/// retained (a handle built for an unknown or already-removed session).
+pub fn session_metrics_for_handle(
+    sessions: &SessionRegistry,
+    retained: Option<&Arc<SessionMetrics>>,
+    session_id: &str,
+) -> crate::metrics::SessionMetricsSnapshot {
+    match retained {
+        Some(sm) => session_metrics_snapshot_from(Some(sm)),
+        None => session_metrics_snapshot_from(sessions.get_session_metrics(session_id).as_deref()),
+    }
+}
+
+mod datagrams_park;
+mod datagrams_recv;
+mod datagrams_send;
+mod stream_discard;
+mod streams;
+
+pub use datagrams_park::begin_datagram_batch;
+pub use datagrams_park::begin_datagram_send;
+pub use datagrams_park::send_datagram_batch_for_session;
+#[cfg(test)]
+pub(crate) use datagrams_park::send_datagram_for_session;
+pub use datagrams_recv::discard_datagram_for_session;
+pub use datagrams_recv::discard_datagrams_for_session;
+pub use datagrams_recv::read_datagram_batch_for_session;
+pub use datagrams_recv::read_datagram_for_session;
+#[cfg(test)]
+use datagrams_recv::{clamp_batch_max, read_datagram_batch_from_state};
+pub use datagrams_send::SendRefusal;
+pub use datagrams_send::send_datagram_mirror_for_owner;
+pub use datagrams_send::send_datagram_mirror_paced_for_owner;
+#[cfg(test)]
+pub(crate) use datagrams_send::send_datagram_mirror_paced_with;
+pub use datagrams_send::try_send_datagram_for_session;
+pub(crate) use datagrams_send::try_send_datagram_on_state;
+pub use stream_discard::discard_bidi_streams_for_session;
+pub use stream_discard::discard_uni_streams_for_session;
+#[cfg(test)]
+use stream_discard::{
+    DiscardableStream, STREAM_DISCARD_QUEUE_IDLE, StreamDiscardOutcome, StreamDiscardSink,
+    discard_streams_for_session, drain_queued_discard_streams, finish_stream_discard,
+    lock_with_deadline, wait_for_stream_discard,
+};
+pub use streams::{
+    accept_bidi_stream_for_session, accept_uni_stream_for_session, create_bidi_stream_for_session,
+    create_uni_stream_for_session, handle_bidi_probe_for_session, handle_uni_probe_for_session,
+    wait_session_stream_capacity,
+};
+
+#[cfg(test)]
+#[path = "session_tests.rs"]
+mod tests;

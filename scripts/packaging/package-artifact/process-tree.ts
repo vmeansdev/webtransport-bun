@@ -1,5 +1,6 @@
 import { closeSync } from "node:fs";
 import { readFile } from "node:fs/promises";
+
 export * from "../../process-tree.ts";
 
 export function closeQuietly(fd: number | undefined): void {

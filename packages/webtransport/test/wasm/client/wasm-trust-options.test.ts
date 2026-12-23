@@ -1,6 +1,5 @@
-import { createHash } from "node:crypto";
-import * as pool from "../../../src/wasm/client/wasm-endpoint-pool.js";
 import { afterEach, describe, expect, spyOn, test } from "bun:test";
+import { createHash } from "node:crypto";
 import {
 	E_INVALID_ARGUMENT,
 	E_TLS,
@@ -14,6 +13,7 @@ import {
 	validateWasmConnectOptions,
 	type WasmConnectOptions,
 } from "../../../src/wasm/api.js";
+import * as pool from "../../../src/wasm/client/wasm-endpoint-pool.js";
 import type {
 	WasmModule,
 	WasmSessionEvents,

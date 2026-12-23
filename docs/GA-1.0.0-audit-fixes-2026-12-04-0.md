@@ -69,7 +69,7 @@ These are defined once and used by several phases. A phase must not introduce a 
 - **Note:** the close frame is sent once and not retransmitted after the drop; the peer's idle timeout covers loss. Skipping quinn's draining period is accepted.
 
 ### A3. Native datagram forwarder must not outlive its connection (P0-C)
-- **Files:** `crates/native/src/lib.rs`, `crates/native/src/session.rs` (pure helper + unit tests), `packages/webtransport/test/native/datagrams/datagram-unread-session-release.test.ts` (new), `docs/SPEC.md` (M2).
+- **Files:** `crates/native/src/lib.rs`, `crates/core/src/session.rs` (pure helper + unit tests), `packages/webtransport/test/native/datagrams/datagram-unread-session-release.test.ts` (new), `docs/SPEC.md` (M2).
 - **Fix:** take a channel permit with `dgram_tx.try_reserve()` before `try_reserve_queued_bytes_with_session` (lib.rs:1917), so a failed permit never leaves bytes reserved. On a full channel the datagram is dropped and counted under `DatagramDropReason::QueueSession` (no new reason, so the metrics surface does not widen). The decision is a pure function in `session.rs` returning `Queued | Dropped | Closed`. The byte-budget park stays as the first line of backpressure.
 - **Tests:** Rust unit tests for the three outcomes. Bun test: server that never reads datagrams, client sends 2,300 small datagrams and closes; `sessionsActive` returns to 0, `session.closed` settles, `datagramsDropped` > 0, all within bounded waits.
 - **Not changed:** the client forwarder's select-on-notify, which is correct for the client.
@@ -90,7 +90,7 @@ These are defined once and used by several phases. A phase must not introduce a 
 - **Tests:** the audit's four server-side variants read `data → E_SESSION_CLOSED`.
 
 ### N1b. Unaccepted client stream reads EOF on peer close (P2)
-- **Files:** `crates/native/src/client_stream.rs` and/or `packages/webtransport/src/index.ts`, one test file.
+- **Files:** `crates/core/src/client_stream.rs` and/or `packages/webtransport/src/index.ts`, one test file.
 - **Fix:** diagnosis first (the native origin is not traced). The stream must error like the accepted case.
 - **Test:** the audit's variant rejects with `E_SESSION_CLOSED`.
 
@@ -110,12 +110,12 @@ These are defined once and used by several phases. A phase must not introduce a 
 - **Tests:** after `E_STOP_SENDING` and after `E_BACKPRESSURE_TIMEOUT`, the next write callback fires with an error, `'close'` is emitted, the peer observes a reset within a bounded wait, `streamsActive` returns to 0.
 
 ### N3b. Write deadline and out-of-band reset, Rust (P2)
-- **Files:** `crates/native/src/client_stream.rs` (the deadline and abort logic as plain functions with unit tests in this module, outside the NAPI-typed methods), one TS test file if needed.
+- **Files:** `crates/core/src/client_stream.rs` (the deadline and abort logic as plain functions with unit tests in this module, outside the NAPI-typed methods), one TS test file if needed.
 - **Fix:** the backpressure deadline covers the command enqueue (client_stream.rs:2063, 2338); reset is signalled out of band (flag + `Notify` selected against `write_all`/`finish`) so it cannot queue behind stalled data.
 - **Tests:** Rust unit tests — a write behind a full command queue fails at the deadline; `reset()` frees the reservation while a write is stalled.
 
 ### N4a. Stream-limit ceiling and timeout bounds (P1 N4, N5)
-- **Files:** `packages/webtransport/src/index.ts`, `crates/native/src/limits.rs`, `crates/native/src/lib.rs`, `crates/native/src/client.rs`, one new test file.
+- **Files:** `packages/webtransport/src/index.ts`, `crates/core/src/limits.rs`, `crates/native/src/lib.rs`, `crates/core/src/client.rs`, one new test file.
 - **Cause (known):** quinn-proto pre-allocates one map entry per permitted remote stream at connection creation (`connection/streams/state.rs:191-195`), and lib.rs:906-911 / client.rs:899-904 pass `limit + 16` straight in. Cost is O(limit) per connection; 1e9 is the hang.
 - **Fix:** M4 in `validateLimitsShape` and `limits.rs`, plus a clamp at the two quinn call sites; every `*TimeoutMs` ≤ 2^31−1. Out of range → `E_INVALID_ARGUMENT`.
 - **Tests:** each bound rejects just above and accepts at the limit; Rust unit tests for `limits.rs`. `options-validation.test.ts` is unaffected because M4 has no cross-check.
@@ -129,34 +129,34 @@ These are defined once and used by several phases. A phase must not introduce a 
 - **Tests:** `close({code:"7"})` throws, a following valid `close()` works and `closed` settles; out-of-range codes and an over-long reason throw.
 
 ### N5a. Bounded rate-limit maps (P1 N6)
-- **Files:** `crates/native/src/rate_limit.rs`, `crates/native/src/lib.rs` (only if call sites change), `SECURITY.md`, `docs/SPEC.md`.
+- **Files:** `crates/core/src/rate_limit.rs`, `crates/native/src/lib.rs` (only if call sites change), `SECURITY.md`, `docs/SPEC.md`.
 - **Fix:** key IPv6 peers by /64 always (the existing `ip_prefix`, rate_limit.rs:138-150), IPv4 per address. Cap each map at 65,536 entries as a backstop to the existing idle sweep; at the cap, new keys share one per-server overflow bucket (constant time, still limiting, existing peers unaffected).
 - **Tests:** Rust unit tests — two addresses in one /64 share a bucket; more distinct keys than the cap leaves the map at the cap and the overflow bucket still limits.
 
 ### N5b. Atomic server stream admission (P2)
-- **Files:** `crates/native/src/server_metrics.rs`, `crates/native/src/lib.rs`.
+- **Files:** `crates/core/src/server_metrics.rs`, `crates/native/src/lib.rs`.
 - **Fix:** add `ServerMetrics::try_admit_stream_with_session(session_counter, global_cap, session_cap)` with rollback, beside `try_reserve_queued_bytes_with_session`; use it at lib.rs:1407/1412, 1519/1524, 1615/1622, 1687/1694, reserving before `open_bi()/open_uni()` and releasing on failure.
 - **Tests:** Rust unit test — N concurrent admissions against caps admit exactly the cap, globally and per session.
 
 ### N6a. Error wrapping on stream accept/open (P2)
-- **Files:** `crates/native/src/client.rs`, `crates/native/src/error.rs` (the "codeless" prefix, :78), `crates/native/src/lib.rs`, one new test file, `docs/SPEC.md`.
+- **Files:** `crates/core/src/client.rs`, `crates/core/src/error.rs` (the "codeless" prefix, :78), `crates/native/src/lib.rs`, one new test file, `docs/SPEC.md`.
 - **Fix:** carry the upstream message through the channel without re-stringifying a `napi::Error`; map a connection timeout to `E_SESSION_IDLE_TIMEOUT`. **Contract:** a local or peer application close ends the accept iterator as done; an idle timeout or transport error rejects with the mapped code. This agrees with N1a, where data streams error with `E_SESSION_CLOSED` at session end.
 - **Tests:** idle-timeout accept iteration rejects with `E_SESSION_IDLE_TIMEOUT` (not `E_INTERNAL`); a peer close ends the iteration cleanly; Rust unit tests for the mapping.
 
 ### N6b. Certificate-rotation error code (P2)
-- **Files:** `crates/native/src/server.rs` (construction sites :108-131, :179, :222 and its unit tests at :458-679), `packages/webtransport/test/native/tls/tls.test.ts` (asserts `E_INTERNAL` at :474, :867, :909, :912), `docs/SPEC.md` (:336 documents `E_INTERNAL`).
+- **Files:** `crates/core/src/server.rs` (construction sites :108-131, :179, :222 and its unit tests at :458-679), `packages/webtransport/test/native/tls/tls.test.ts` (asserts `E_INTERNAL` at :474, :867, :909, :912), `docs/SPEC.md` (:336 documents `E_INTERNAL`).
 - **Fix:** a rotation refused because the certificate or key material is invalid reports `E_TLS`, exactly where `createServer` would report `E_TLS` for the same input. Refusals that are not about TLS material — an unknown name on `removeSniCert`, SNI configured without a default certificate — keep `E_INTERNAL`.
 - **Tests:** the existing Rust unit tests and `tls.test.ts` assertions are updated to the new code for bad material and left as they are for the other refusals.
 
 ### N7. Stream sink (P2 framing length wrap; P2 buffer reference release)
-- **Files:** `crates/native/src/stream_sink.rs`, `client_stream.rs`, `packages/webtransport/src/sink/sink.ts`, one new test file.
+- **Files:** `crates/core/src/stream_sink.rs`, `client_stream.rs`, `packages/webtransport/src/sink/sink.ts`, one new test file.
 - **Fixes:**
   1. `frame_len` does its arithmetic in `u64` with `checked_add`, compares against `max_frame_bytes` as `u64`, then casts; overflow or a total below the header size → `E_SINK_FRAME_FAULT`.
   2. At `open_read_sink_common`, create a threadsafe function (pattern at client.rs:1804) and unref it so it does not hold the event loop. Its JS-thread callback takes `buffer_ref` under the mutex and unrefs it. The sink task calls it once, non-blocking, from a drop guard on every exit path. `sinkReleaseBuffer` stays as the idempotent fast path.
 - **Tests:** Rust unit test for the wrapping length. A process-global live-reference counter (incremented at `create_reference`, decremented at `unref`, exposed through the existing test seam) returns to baseline after a stream ends without `close()`. The counter is compiled only under the existing test-seam cfg, so it does not add to the shipped seams the audit lists as P3.
 
 ### N8. 0-RTT caches and pool key (P2 ×2)
-- **Files:** `crates/native/src/zero_rtt.rs`, `client_pool.rs`, `client.rs`, `docs/SPEC.md`.
+- **Files:** `crates/core/src/zero_rtt.rs`, `client_pool.rs`, `client.rs`, `docs/SPEC.md`.
 - **Fixes:** cap `SHARED_TLS` and `VAULTS` with least-recently-used eviction; trim `early_takes` with ticket eviction; sort and dedup pins in `TlsIdentityKey::new`. `PoolKey` includes idle timeout, keep-alive, QUIC windows, stream caps and QPACK capacity.
 - **Tests:** Rust unit tests — maps stay at the cap; `[a,b]`, `[b,a]`, `[a,b,a]` share one key; two connects differing in idle timeout do not share an endpoint.
 - **Not changed:** vault tokens stay sequential; they are presentable only by code in the same process. Recorded in SPEC.

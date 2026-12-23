@@ -11,8 +11,8 @@ import type { Writable } from "node:stream";
 import {
 	connect,
 	createServer,
-	WebTransportError,
 	type ServerSession,
+	WebTransportError,
 } from "../../../src/index.js";
 import {
 	type GeneratedCert,

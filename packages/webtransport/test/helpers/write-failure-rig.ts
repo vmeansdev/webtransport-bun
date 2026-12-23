@@ -6,10 +6,11 @@
  * its W3C facade and as the session under it (native `connect()` session or
  * `WasmSession`), whose `metricsSnapshot()` counts the client's streams.
  */
-import { connectWasm, WasmWebTransport } from "../../src/wasm/api.js";
-import { BunUdpTransport } from "../../src/wasm/transport/bun-udp.js";
+
 import { connect, WebTransport } from "../../src/index.js";
 import { createServer } from "../../src/portable.js";
+import { connectWasm, WasmWebTransport } from "../../src/wasm/api.js";
+import { BunUdpTransport } from "../../src/wasm/transport/bun-udp.js";
 import { readWithTimeout, waitFor, withTimeout } from "./harness.js";
 import type { Engine, Loose } from "./session-end-writers.js";
 import { loadWasmModule, wasmAvailable } from "./wasm-availability.js";

@@ -7,8 +7,9 @@
  * on the still-open connection. Driven on a recording stand-in handle, since
  * the wire cannot show a frame the peer ignores once its session ended.
  */
-import { WebTransportError } from "../../../src/index.js";
+
 import { describe, expect, test } from "bun:test";
+import { WebTransportError } from "../../../src/index.js";
 import { createServerBidiWebStreams } from "../../../src/native/streams/web-streams-server-bidi.js";
 import { createServerIncomingUniWebReadable } from "../../../src/native/streams/web-streams-server-uni.js";
 import { readWithTimeout, withTimeout } from "../../helpers/harness.js";

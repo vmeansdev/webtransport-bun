@@ -1,8 +1,5 @@
 import { expect, test } from "bun:test";
-import { WebTransportError } from "../../src/shared/errors.js";
 import { sendDatagramMirrorChecked } from "../../src/native/datagrams/datagram-mirror-core.js";
-import { normalizeRingBytes } from "../../src/sink/sink.js";
-import { ServerBidiResource } from "../../src/native/streams/web-streams-server-resource.js";
 import {
 	decodeMirrorAdmission,
 	decodeMirrorReports,
@@ -22,7 +19,10 @@ import {
 	finishNativeSendHandle,
 	teardownNativeBidiHandle,
 } from "../../src/native/streams/stream-common.js";
+import { ServerBidiResource } from "../../src/native/streams/web-streams-server-resource.js";
 import { ServerIncomingUniResource } from "../../src/native/streams/web-streams-server-uni.js";
+import { WebTransportError } from "../../src/shared/errors.js";
+import { normalizeRingBytes } from "../../src/sink/sink.js";
 import { SinkReader } from "../../src/sink-reader.js";
 import { deliverQueued } from "../../src/wasm/manager/reservations.js";
 import { withTimeout } from "../helpers/harness.js";

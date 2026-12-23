@@ -671,6 +671,7 @@ dependencies = [
  "syn",
  "tokio",
  "url",
+ "webtransport-core",
  "wtransport",
  "x509-parser",
 ]
@@ -1463,6 +1464,30 @@ checksum = "5a6580f308b1fad9207618087a65c04e7a10bc77e02c8e84e9b00dd4b12fa0bb"
 dependencies = [
  "js-sys",
  "wasm-bindgen",
+]
+
+[[package]]
+name = "webtransport-core"
+version = "0.3.0"
+dependencies = [
+ "base64",
+ "bytes",
+ "dashmap",
+ "idna",
+ "libc",
+ "once_cell",
+ "quinn-proto",
+ "rustls",
+ "rustls-native-certs",
+ "serde",
+ "serde_json",
+ "sha2 0.10.9",
+ "socket2",
+ "syn",
+ "tokio",
+ "url",
+ "wtransport",
+ "x509-parser",
 ]
 
 [[package]]

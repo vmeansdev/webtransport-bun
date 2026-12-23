@@ -45,7 +45,7 @@ export const HISTORICAL_HARDENING_PLAN_PATH = resolve(
 export const RUNTIME_SOURCE_PATH = resolve(
 	ROOT,
 	"crates",
-	"native",
+	"core",
 	"src",
 	"engine",
 	"runtimes.rs",

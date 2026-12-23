@@ -1,6 +1,5 @@
 import { afterAll, beforeAll, describe, expect, it } from "bun:test";
 import type { Duplex } from "node:stream";
-import { peerStreamErrorCode } from "../../../src/shared/errors.js";
 import {
 	connect,
 	createServer,
@@ -11,6 +10,7 @@ import {
 	WT_STOP_SENDING,
 } from "../../../src/index.js";
 import { RecvStream } from "../../../src/native/streams/streams.js";
+import { peerStreamErrorCode } from "../../../src/shared/errors.js";
 import {
 	type GeneratedCert,
 	generateCertForNames,

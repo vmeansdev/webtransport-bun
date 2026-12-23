@@ -45,7 +45,7 @@
 // mismatch from the wire, because the wire does not carry the answer.
 //
 // Layout, per draft-ietf-quic-load-balancers-21 §5.2/§5.3 (keyless), the same
-// revision `crates/native/src/quic_lb.rs` and
+// revision `crates/core/src/quic_lb.rs` and
 // `packages/webtransport/src/native/options/quic-lb.ts` are pinned to:
 //
 //     first octet   3 config-rotation bits + 5 random bits   §3.1, §3.3

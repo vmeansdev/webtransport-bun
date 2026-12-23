@@ -3,7 +3,7 @@
  * decoders a balancer needs.
  *
  * Written against **draft-ietf-quic-load-balancers-21**, the same revision the
- * native generator is pinned to (`crates/native/src/quic_lb.rs` carries the
+ * native generator is pinned to (`crates/core/src/quic_lb.rs` carries the
  * layout in full). The keyless configuration (§5.3) writes the server ID into
  * the connection ID in the clear:
  *

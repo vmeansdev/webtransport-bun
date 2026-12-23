@@ -4,9 +4,6 @@
 //! It owns a dedicated Tokio runtime thread and communicates
 //! with JS via bounded channels + ThreadsafeFunction.
 
-#[cfg(all(feature = "test-seams", wt_ship_production))]
-compile_error!("feature \"test-seams\" is for tests; a shipped build must leave it out");
-
 // Use glibc plus separately mapped UDP receive batches on Linux arm64 and x64
 // and mimalloc on other targets.
 #[cfg(not(any(
@@ -103,90 +100,38 @@ pub(crate) mod alloc_counter {
     }
 }
 
-pub mod ack_cadence;
-pub mod async_ops;
 pub mod client;
-pub(crate) mod client_log;
-pub mod client_pool;
 pub mod client_stream;
-mod close_info;
-mod datagram_batch;
 pub mod datagram_batch_napi;
-mod datagram_driver;
-pub mod datagram_mirror;
 pub mod datagram_mirror_napi;
-pub mod datagram_reflector;
 pub mod datagram_reflector_napi;
-pub mod egress_pacer;
-mod endpoint_cut;
-pub mod engine;
 mod env_teardown;
-pub mod error;
-mod event_batcher;
 mod event_sink_napi;
-pub mod histogram;
 mod host;
-pub mod limits;
-pub mod metrics;
 mod metrics_napi;
 mod napi_diagnostics;
 mod napi_error;
 pub mod native_memory;
 pub(crate) mod options_json;
-pub mod panic_guard;
 pub mod payload_buffer;
-pub mod process;
 mod promise_napi;
-pub mod quic_lb;
-pub mod quic_runtime;
-pub mod rate_limit;
 pub mod read_group;
-pub(crate) mod read_ownership;
-pub mod reuseport_steering;
-mod runtime_events;
-mod send_path_diagnostics;
-pub mod server;
-mod server_accept;
-mod server_bridges;
-mod server_config;
-pub mod server_metrics;
 pub mod server_napi;
-pub mod server_spawn;
-pub mod server_tls;
-pub mod session;
 pub mod session_napi;
-pub mod session_registry;
-pub mod socket_witness;
-pub mod spawn_tracked;
-pub(crate) mod stream_fault;
-pub mod stream_sink;
-pub mod transport_memory;
 mod tsfn_slot;
 mod tsfn_status;
-pub mod udp_send_batch;
-pub mod zero_rtt;
 pub mod zero_rtt_napi;
 
-#[cfg(test)]
-mod lib_tests;
-#[cfg(any(test, feature = "test-seams"))]
-mod test_support;
-
-pub(crate) use close_info::{IDLE_TIMEOUT_CLOSE_CODE, resolve_close_info};
-pub use close_info::{
-    LogEvent, SERVER_CLOSING_CLOSE_CODE, SERVER_CLOSING_CLOSE_REASON, SessionAccepted, SessionEvent,
+// The core's modules, by the names they have there.
+use webtransport_core::{
+    ack_cadence, async_ops, client_log, close_info, datagram_batch, datagram_driver,
+    datagram_mirror, datagram_reflector, egress_pacer, engine, error, event_batcher, limits,
+    metrics, panic_guard, process, quic_lb, quic_runtime, rate_limit, reuseport_steering,
+    runtime_events, send_path_diagnostics, server, server_config, server_metrics, server_spawn,
+    server_tls, session, session_registry, stream_sink, transport_memory, udp_send_batch, zero_rtt,
 };
-pub(crate) use event_batcher::EventSink;
+
+#[cfg(test)]
+use webtransport_core::test_support;
+
 pub use napi_diagnostics::*;
-pub(crate) use runtime_events::{
-    LogLevel, LogText, emit_log, report_channel_closed, report_channel_failure,
-};
-pub(crate) use server_accept::spawn_wtransport_server;
-
-#[cfg(test)]
-use runtime_events::{
-    CHANNEL_DELIVERY_FAILURE_COUNT, parse_server_udp_send_buffer_bytes, parse_stderr_warnings,
-    send_startup_result,
-};
-#[cfg(test)]
-use server_accept::{DISCARD_DRAIN_CONCURRENCY, SessionCounters, run_bounded_discard};

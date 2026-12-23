@@ -247,7 +247,7 @@ jobs:
           set -euo pipefail
           for round in {1..30}; do
             echo "Native round $round"
-            cargo test --locked -p native --lib -- --exact --test-threads=6 \
+            cargo test --locked -p webtransport-core --lib -- --exact --test-threads=6 \
               spawn_tracked::tests::a_panicking_connection_ends_alone_at_every_stage \
               client::open_reply_tests::refused_opens_keep_their_messages \
               client::open_reply_tests::reported_close_rejects_even_with_a_live_unserviced_queue \

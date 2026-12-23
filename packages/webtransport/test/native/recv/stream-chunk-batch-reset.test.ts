@@ -29,7 +29,7 @@
  * EOFs; the fixed addon produced 0/400. The iteration count is sized to make
  * a regression likely to be caught, not certain — the deterministic guard for
  * the same defect is `classify_batch_poll` / `TerminalLatch` in
- * `crates/native/src/client_stream.rs`, which are unit-tested directly.
+ * `crates/core/src/client_stream.rs`, which are unit-tested directly.
  *
  * ## Accounting
  *

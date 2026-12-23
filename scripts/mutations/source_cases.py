@@ -2,7 +2,8 @@
 from collections import defaultdict
 from pathlib import Path
 
-SRC = "crates/native/src/"
+SRC = "crates/core/src/"
+ADAPTER = "crates/native/src/"
 GEOMETRY = "stream_sink::tests::layout_validation_is_numeric_and_precedes_all_memory_access"
 SEND = "session_napi::tests::client_datagrams_stay_on_the_napi_runtime"
 DROP = "spawn_tracked::tests::"
@@ -16,8 +17,8 @@ TARGETS = {
            "std::ptr::write_bytes(base, 0, DATA_OFFSET); "),
     1503: (SRC + "spawn_tracked.rs", "if let Some(f) = self.f.take()",
            'if self.f.is_none() { eprintln!("unexpected empty drop"); } '),
-    1504: (SRC + "client/session_ops.rs", "let (state, place, bytes) = match parked", HOP),
-    1505: (SRC + "client/session_ops.rs", "let (state, place, prepared) = match admitted", HOP),
+    1504: (ADAPTER + "client/session_ops.rs", "let (state, place, bytes) = match parked", HOP),
+    1505: (ADAPTER + "client/session_ops.rs", "let (state, place, prepared) = match admitted", HOP),
 }
 RUST = {
     1501: (GEOMETRY, ["geometry must contain only numeric checks and success"]),
@@ -39,10 +40,11 @@ def prepare(work, ids):
             raise ValueError(f"{number}: ambiguous or missing source mutation in {path}")
         groups[path].append((number, source.replace(anchor, insertion + anchor)))
     for path, variants in groups.items():
-        relative = Path(path).relative_to(SRC).as_posix()
+        base = ADAPTER if path.startswith(ADAPTER) else SRC
+        relative = Path(path).relative_to(base).as_posix()
         test = {"stream_sink": "stream_sink_tests.rs", "client": "session_napi_tests.rs",
                 "spawn_tracked.rs": "spawn_tracked_tests.rs"}[relative.split("/")[0]]
-        inspector = work / SRC / test
+        inspector = work / base / test
         text = inspector.read_text()
         anchor = f'include_str!("{relative}")'
         if text.count(anchor) != 1:

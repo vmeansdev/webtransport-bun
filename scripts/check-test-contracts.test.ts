@@ -74,7 +74,7 @@ test("test-only Rust assertion helpers are indexed without a test attribute", ()
 	for (const alias of [
 		"rs/wasm/endpoint_tests/helpers",
 		"rs/wasm/endpoint_tests/session_lifecycle",
-		"rs/native/client_stream/send_admission",
+		"rs/core/client_stream/send_admission",
 	]) {
 		const path = suites.get(alias);
 		if (!path) throw Error(`Missing helper ${alias}`);

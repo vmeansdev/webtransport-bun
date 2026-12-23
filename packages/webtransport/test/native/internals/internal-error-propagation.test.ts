@@ -1,4 +1,3 @@
-import { runChild, childResult } from "../../helpers/child.js";
 import { describe, expect, it } from "bun:test";
 import { Duplex } from "node:stream";
 import {
@@ -19,6 +18,7 @@ import {
 	WebTransportError,
 } from "../../../src/index.js";
 import { __TESTING__ } from "../../../src/internal.js";
+import { childResult, runChild } from "../../helpers/child.js";
 import {
 	nextWithTimeout,
 	readWithTimeout,

@@ -209,7 +209,7 @@ test("certificate generation requires callable wasm glue", () => {
 
 test("failed rotation reporter preserves original failure and schedules retry", () => {
 	jest.useFakeTimers();
-jest.setSystemTime(new Date("2026-03-01T00:00:00Z"));
+	jest.setSystemTime(new Date("2026-03-01T00:00:00Z"));
 	const original = console.error;
 	const seen: unknown[][] = [];
 	const cause = new Error("distribution");

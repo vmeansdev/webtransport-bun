@@ -204,7 +204,7 @@ export function createDocTruthRunner() {
 		const root = mkdtempSync(join(tmpdir(), "wt-doc-truth-"));
 		roots.push(root);
 		mkdirSync(join(root, "docs"), { recursive: true });
-		mkdirSync(join(root, "crates", "native", "src", "engine"), {
+		mkdirSync(join(root, "crates", "core", "src", "engine"), {
 			recursive: true,
 		});
 		mkdirSync(join(root, "packages", "webtransport"), { recursive: true });
@@ -348,7 +348,7 @@ export function createDocTruthRunner() {
 			].join("\n"),
 		);
 		writeFileSync(
-			join(root, "crates", "native", "src", "engine", "runtimes.rs"),
+			join(root, "crates", "core", "src", "engine", "runtimes.rs"),
 			`pub(crate) const DEFAULT_SERVER_WORKER_THREADS: usize = 2;
 	fn parse_server_worker_threads(raw: Option<&str>) -> Result<usize, ()> {
 	  let Some(raw) = raw else {

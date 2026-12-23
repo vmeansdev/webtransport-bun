@@ -1,6 +1,12 @@
 import { describe, expect, test } from "bun:test";
-import { withTimeout } from "../../helpers/harness.js";
-import { childResult, runChild } from "../../helpers/child.js";
+import type { WasmEndpoint } from "../../../src/wasm/endpoint/endpoint.js";
+import type { ConnStatsSnapshot } from "../../../src/wasm/endpoint/endpoint-helpers.js";
+import {
+	clientConstructionError,
+	isConstructorOptions,
+	MemoryTicketStoreHost,
+	parseDest,
+} from "../../../src/wasm/endpoint/endpoint-types.js";
 import { ManagerLogger } from "../../../src/wasm/manager/manager-logger.js";
 import {
 	closeManagerResources,
@@ -10,14 +16,8 @@ import {
 } from "../../../src/wasm/manager/manager-tls.js";
 import type { WasmNormalizedEndpointOptions } from "../../../src/wasm/options-defaults.js";
 import { sessionConnectionStats } from "../../../src/wasm/session/session-stats.js";
-import type { WasmEndpoint } from "../../../src/wasm/endpoint/endpoint.js";
-import type { ConnStatsSnapshot } from "../../../src/wasm/endpoint/endpoint-helpers.js";
-import {
-	clientConstructionError,
-	isConstructorOptions,
-	MemoryTicketStoreHost,
-	parseDest,
-} from "../../../src/wasm/endpoint/endpoint-types.js";
+import { childResult, runChild } from "../../helpers/child.js";
+import { withTimeout } from "../../helpers/harness.js";
 
 const ZERO_STATS = {
 	bytesSent: 0,

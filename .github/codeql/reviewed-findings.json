@@ -33,7 +33,7 @@
     {
       "alert": 65,
       "rule": "rust/access-invalid-pointer",
-      "path": "crates/native/src/client_stream/bidi_handle.rs",
+      "path": "crates/core/src/client_stream/bidi_handle.rs",
       "region": [
         77,
         12,
@@ -47,7 +47,7 @@
     {
       "alert": 66,
       "rule": "rust/access-invalid-pointer",
-      "path": "crates/native/src/client_stream/uni_recv_handle.rs",
+      "path": "crates/core/src/client_stream/uni_recv_handle.rs",
       "region": [
         52,
         12,
@@ -61,7 +61,7 @@
     {
       "alert": 67,
       "rule": "rust/access-invalid-pointer",
-      "path": "crates/native/src/client_stream/uni_send_handle.rs",
+      "path": "crates/core/src/client_stream/uni_send_handle.rs",
       "region": [
         32,
         12,

@@ -9,6 +9,7 @@ import sys
 import tempfile
 
 from build import ROOT, compile_target, environment, instrument, run, snapshot
+from rust_tests import rust_test_kind
 from targets import ADDON, RUST, TARGETS, CONTAINED
 from aggregate import supported_ids, REQUIRED
 import harness
@@ -511,13 +512,16 @@ def main():
                         raise RuntimeError("wasm fixture build failed")
                 elif group == "rust-pool" or not group.startswith("rust-"):
                     instrument(work, selected)
-                    target = "native" if group == "rust-pool" else group
-                    binary = compile_target(work, target, output, settings)
+                    binaries = {}
                 for number in selected:
                     if number in harness.CASES:
                         result = harness.probe(number, work, output, revision, settings, run)
                     else:
-                        result = probe(number, binary, work, output, revision)
+                        # Core tests and adapter tests are in different binaries.
+                        target = rust_test_kind(RUST[number][0]) if group in ("native", "rust-pool") else group
+                        if target not in binaries:
+                            binaries[target] = compile_target(work, target, output, settings)
+                        result = probe(number, binaries[target], work, output, revision)
                     print(json.dumps(result), file=ledger, flush=True)
                     print(number, result["disposition"], result["phases"], flush=True)
                     failed |= result["disposition"] not in ("killed", "equivalent")

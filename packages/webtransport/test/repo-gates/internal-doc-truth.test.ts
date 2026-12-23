@@ -176,9 +176,9 @@ describe("documentation truth policy", () => {
 	it("rejects source that drifts from the exact documented Tokio constructor", () => {
 		const result = runPolicy((_fixture, root) => {
 			writeFileSync(
-				join(root, "crates", "native", "src", "engine", "runtimes.rs"),
+				join(root, "crates", "core", "src", "engine", "runtimes.rs"),
 				readFileSync(
-					join(root, "crates", "native", "src", "engine", "runtimes.rs"),
+					join(root, "crates", "core", "src", "engine", "runtimes.rs"),
 					"utf8",
 				).replace(
 					"Builder::new_multi_thread()",
@@ -197,14 +197,7 @@ describe("documentation truth policy", () => {
 	// protecting the mitigation.
 	it("rejects a server runtime that reverts to a single worker", () => {
 		const result = runPolicy((_fixture, root) => {
-			const path = join(
-				root,
-				"crates",
-				"native",
-				"src",
-				"engine",
-				"runtimes.rs",
-			);
+			const path = join(root, "crates", "core", "src", "engine", "runtimes.rs");
 			writeFileSync(
 				path,
 				readFileSync(path, "utf8").replace(
@@ -221,14 +214,7 @@ describe("documentation truth policy", () => {
 
 	it("rejects a server resolver whose default reverts to a single worker", () => {
 		const result = runPolicy((_fixture, root) => {
-			const path = join(
-				root,
-				"crates",
-				"native",
-				"src",
-				"engine",
-				"runtimes.rs",
-			);
+			const path = join(root, "crates", "core", "src", "engine", "runtimes.rs");
 			writeFileSync(
 				path,
 				readFileSync(path, "utf8").replace(
@@ -445,14 +431,7 @@ describe("documentation truth policy", () => {
 
 	it("rejects a scheduler worker count derived from the host", () => {
 		const result = runPolicy((_fixture, root) => {
-			const path = join(
-				root,
-				"crates",
-				"native",
-				"src",
-				"engine",
-				"runtimes.rs",
-			);
+			const path = join(root, "crates", "core", "src", "engine", "runtimes.rs");
 			writeFileSync(
 				path,
 				readFileSync(path, "utf8").replace(
@@ -469,14 +448,7 @@ describe("documentation truth policy", () => {
 
 	it("rejects host sizing elsewhere in the runtime builder", () => {
 		const result = runPolicy((_fixture, root) => {
-			const path = join(
-				root,
-				"crates",
-				"native",
-				"src",
-				"engine",
-				"runtimes.rs",
-			);
+			const path = join(root, "crates", "core", "src", "engine", "runtimes.rs");
 			writeFileSync(
 				path,
 				readFileSync(path, "utf8").replace(
@@ -493,14 +465,7 @@ describe("documentation truth policy", () => {
 
 	it("rejects a server resolver that derives its unset default from the host", () => {
 		const result = runPolicy((_fixture, root) => {
-			const path = join(
-				root,
-				"crates",
-				"native",
-				"src",
-				"engine",
-				"runtimes.rs",
-			);
+			const path = join(root, "crates", "core", "src", "engine", "runtimes.rs");
 			writeFileSync(
 				path,
 				readFileSync(path, "utf8").replace(

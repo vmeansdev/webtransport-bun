@@ -21,7 +21,7 @@ import type { ReceiveProgress } from "../../shared/receive-progress.js";
  * readable's queue and stays charged to the stream's receive budgets: the
  * addon keeps the reservation of a handle's last read until the handle's
  * next read begins, a STOP_SENDING, or its release (`ReadHold`,
- * crates/native/src/client_stream/chunk.rs). Everything after that chunk
+ * crates/core/src/client_stream/chunk.rs). Everything after that chunk
  * stays in the transport, where QUIC flow control pushes back on the peer.
  */
 

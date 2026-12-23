@@ -4,7 +4,7 @@
  *
  * Scope, stated honestly: everything kernel-facing (the sockarray insert with
  * BPF_NOEXIST, the program attach, the EEXIST sibling-eviction refusal) lives
- * in the gated Rust test in crates/native/src/reuseport_steering.rs and runs
+ * in the gated Rust test in crates/core/src/reuseport_steering.rs and runs
  * on the Linux bench rig with CAP_BPF. What is portable — and what this file
  * pins — is that a malformed or cross-field-invalid option never reaches the
  * addon, and that on a non-Linux host a well-formed option is refused with

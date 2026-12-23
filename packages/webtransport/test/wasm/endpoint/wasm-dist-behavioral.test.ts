@@ -1,12 +1,12 @@
 import { describe, expect, test } from "bun:test";
+import { E_TLS, WebTransportError } from "../../../src/shared/errors.js";
 import {
 	connectWasm,
 	normalizeWasmEndpointOptions,
 	WasmTransportManager,
 } from "../../../src/wasm/api.js";
-import { E_TLS, WebTransportError } from "../../../src/shared/errors.js";
-import { loadWasmModule } from "../../../src/wasm.js";
 import { InMemoryRelay } from "../../../src/wasm/transport/wasm-relay.js";
+import { loadWasmModule } from "../../../src/wasm.js";
 import { wasmDistAvailable } from "../../helpers/wasm-dist-availability.js";
 
 /**

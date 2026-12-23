@@ -13,8 +13,8 @@ import {
 	WasmWebTransport,
 	wasmClientPoolMetricsSnapshot,
 } from "../../../src/wasm/api.js";
-import type { TicketStoreHost } from "../../../src/wasm/endpoint/endpoint.js";
 import { __setWasmClientPoolLimitForTests } from "../../../src/wasm/client/wasm-endpoint-pool.js";
+import type { TicketStoreHost } from "../../../src/wasm/endpoint/endpoint.js";
 import {
 	InMemoryRelay,
 	type UdpTransport,

@@ -7,15 +7,15 @@
 
 import { describe, expect, test } from "bun:test";
 import {
+	E_INVALID_ARGUMENT,
+	WebTransportError,
+} from "../../../src/shared/errors.js";
+import {
 	createWasmServer,
 	normalizeWasmEndpointOptions,
 	type WasmRateLimitOptions,
 } from "../../../src/wasm/api.js";
 import type { WasmModule } from "../../../src/wasm/endpoint/endpoint.js";
-import {
-	E_INVALID_ARGUMENT,
-	WebTransportError,
-} from "../../../src/shared/errors.js";
 import { InMemoryRelay } from "../../../src/wasm/transport/wasm-relay.js";
 
 const ALIASED = {

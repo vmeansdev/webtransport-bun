@@ -1,6 +1,6 @@
 /**
  * Cross-stream batched receive delivery, the JavaScript half (the native half
- * and the reasoning are in crates/native/src/read_group.rs).
+ * and the reasoning are in crates/core/src/read_group.rs).
  *
  * By default, every server-accepted incoming readable this process builds is
  * fed by one process-level read group: each stream's handle runs a native

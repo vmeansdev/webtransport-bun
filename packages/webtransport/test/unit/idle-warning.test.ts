@@ -1,9 +1,9 @@
 import { expect, test } from "bun:test";
-import { WasmSessionIdle } from "../../src/wasm/session/session-idle.js";
 import {
-	WasmClientLog,
 	bindSessionLog,
+	WasmClientLog,
 } from "../../src/wasm/client/client-log.js";
+import { WasmSessionIdle } from "../../src/wasm/session/session-idle.js";
 
 function fixture(threshold = 30) {
 	const log: unknown[] = [];

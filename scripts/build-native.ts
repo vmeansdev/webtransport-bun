@@ -80,7 +80,16 @@ const real = (path: string) => (existsSync(path) ? realpathSync(path) : path);
 const fromRoot = relative(real(root), real(targetDir));
 if (fromRoot.startsWith("..") || isAbsolute(fromRoot)) {
 	const clean = Bun.spawnSync(
-		[...cargo, "clean", "--profile", profile, "-p", "native"],
+		[
+			...cargo,
+			"clean",
+			"--profile",
+			profile,
+			"-p",
+			"native",
+			"-p",
+			"webtransport-core",
+		],
 		{ cwd: root, env: bind.env, stdout: "inherit", stderr: "inherit" },
 	);
 	if (!clean.success) process.exit(clean.exitCode ?? 1);

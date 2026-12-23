@@ -1,13 +1,11 @@
-import { withTimeout } from "../helpers/harness.js";
+import { expect, test } from "bun:test";
+import { resolve } from "node:path";
+import { Readable } from "node:stream";
+import { __TESTING__ } from "../../src/index.js";
 import {
 	buildNativeAddonLoadErrorMessage,
 	requireNativeAddon,
 } from "../../src/native/addon.js";
-import { resolve } from "node:path";
-import { expect, test } from "bun:test";
-import { isPeerStreamReset } from "../../src/shared/errors.js";
-import { __TESTING__ } from "../../src/index.js";
-import { Readable } from "node:stream";
 import { decodeMirrorAdmission } from "../../src/native/datagrams/datagram-mirror-paced.js";
 import {
 	datagramReflectorRuleChecked,
@@ -23,8 +21,10 @@ import {
 	readNativeIntoNode,
 	writeNodeChunk,
 } from "../../src/native/streams/stream-io.js";
+import { isPeerStreamReset } from "../../src/shared/errors.js";
 import { isSocketAddress } from "../../src/wasm/client/connect-target.js";
 import { releaseSocketStream } from "../../src/wasm/transport/direct-sockets-socket.js";
+import { withTimeout } from "../helpers/harness.js";
 
 test("discard distinguishes unsupported, closed, timeout parameter and unexpected failure", async () => {
 	const calls: (number | undefined)[] = [];

@@ -2,6 +2,7 @@ export const DEFAULT_MAX_LINES = 300;
 
 export const SOURCE_ROOTS = [
 	{ dir: "packages/webtransport/src", ext: ".ts" },
+	{ dir: "crates/core/src", ext: ".rs" },
 	{ dir: "crates/native/src", ext: ".rs" },
 	{ dir: "crates/wasm/src", ext: ".rs" },
 	{ dir: "scripts", ext: ".ts" },
@@ -10,16 +11,16 @@ export const SOURCE_ROOTS = [
 ] as const;
 
 export const FLOORED_NATIVE_LOGIC_FILES = new Set([
-	"crates/native/src/limits.rs",
-	"crates/native/src/server.rs",
-	"crates/native/src/server/drain.rs",
-	"crates/native/src/server/tls_rotation.rs",
-	"crates/native/src/session.rs",
-	"crates/native/src/session/datagrams_recv.rs",
-	"crates/native/src/session/datagrams_send.rs",
-	"crates/native/src/session/stream_discard.rs",
-	"crates/native/src/session/streams.rs",
-	"crates/native/src/spawn_tracked.rs",
+	"crates/core/src/limits.rs",
+	"crates/core/src/server.rs",
+	"crates/core/src/server/drain.rs",
+	"crates/core/src/server/tls_rotation.rs",
+	"crates/core/src/session.rs",
+	"crates/core/src/session/datagrams_recv.rs",
+	"crates/core/src/session/datagrams_send.rs",
+	"crates/core/src/session/stream_discard.rs",
+	"crates/core/src/session/streams.rs",
+	"crates/core/src/spawn_tracked.rs",
 ]);
 
 export const ALLOWED_INDEX_VALUE_IMPORTERS = new Set([

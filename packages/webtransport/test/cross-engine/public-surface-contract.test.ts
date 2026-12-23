@@ -12,20 +12,20 @@
 import { describe, expect, test } from "bun:test";
 import { readdirSync, readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
-import type { WasmLimitsOptions } from "../../src/wasm/api.js";
-import { connectWasm } from "../../src/wasm/api.js";
 import * as rootSurface from "../../src/index.js";
+import { INTERNAL_METRIC_KEYS } from "../../src/native/server/server-internals.js";
 import type {
 	PortableLimits,
 	PortableServer,
 	PortableServerSession,
 } from "../../src/portable.js";
 import * as portableSurface from "../../src/portable.js";
-import { INTERNAL_METRIC_KEYS } from "../../src/native/server/server-internals.js";
 import * as sinkReaderSurface from "../../src/sink-reader.js";
-import * as wasmSurface from "../../src/wasm.js";
-import { InMemoryRelay } from "../../src/wasm/transport/wasm-relay.js";
+import type { WasmLimitsOptions } from "../../src/wasm/api.js";
+import { connectWasm } from "../../src/wasm/api.js";
 import type { WasmServerSession } from "../../src/wasm/server/wasm-server-session.js";
+import { InMemoryRelay } from "../../src/wasm/transport/wasm-relay.js";
+import * as wasmSurface from "../../src/wasm.js";
 import { generateLocalhostCert } from "../helpers/certs.js";
 import { nextWithTimeout, withTimeout } from "../helpers/harness.js";
 import { openWTWithRetry } from "../helpers/network.js";
@@ -648,6 +648,7 @@ describe("experimental sink error codes", () => {
 		// be added to the union (and this list) before it can ship.
 		const roots = [
 			new URL("../../src/", import.meta.url),
+			new URL("../../../../crates/core/src/", import.meta.url),
 			new URL("../../../../crates/native/src/", import.meta.url),
 		];
 		const found = new Set<string>();

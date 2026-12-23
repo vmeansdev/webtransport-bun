@@ -2,7 +2,7 @@
  * G11-T fixes B and A: the direct byte-stream readable every native-backed
  * incoming stream uses (native-readable.ts), and the default-on cross-stream
  * read group that feeds many of them through one crossing (read-group.ts,
- * crates/native/src/read_group.rs).
+ * crates/core/src/read_group.rs).
  *
  * The readable and the pump are driven against fake handles and a fake group
  * so the lifecycle assertions do not depend on network timing; the real

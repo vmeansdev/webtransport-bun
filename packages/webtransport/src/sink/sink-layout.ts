@@ -1,7 +1,7 @@
 /**
  * Stream sink ring layout, LAYOUT_VERSION 1 (docs/RFC_STREAM_SINK.md §4).
  *
- * The Rust writer in crates/native/src/stream_sink.rs is the layout
+ * The Rust writer in crates/core/src/stream_sink.rs is the layout
  * authority; this module mirrors it for the TS consumer (SinkReader) and the
  * wasm producer (RingWriter). The cross-language golden vector pins both
  * sides to the same bytes. No native imports: workers load this standalone.

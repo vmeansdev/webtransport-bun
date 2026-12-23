@@ -9,7 +9,6 @@ import {
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
-	type WasmSession,
 	__resetWasmClientPoolForTests,
 	connectWasm,
 	createWasmServer,
@@ -17,14 +16,15 @@ import {
 	MemoryTicketStoreHost,
 	normalizeWasmEndpointOptions,
 	toWasmServerSession,
+	type WasmSession,
 	wasmClientPoolMetricsSnapshot,
 } from "../../../src/wasm/api.js";
 import {
 	wasmCaFingerprint,
 	wasmPoolKey,
 } from "../../../src/wasm/client/wasm-endpoint-pool.js";
-import { withTimeout } from "../../helpers/harness.js";
 import { InMemoryRelay } from "../../../src/wasm/transport/wasm-relay.js";
+import { withTimeout } from "../../helpers/harness.js";
 import {
 	loadWasmModule,
 	wasmAvailable,

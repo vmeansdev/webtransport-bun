@@ -1,6 +1,6 @@
 import { describe, expect, it } from "bun:test";
-import { createHash } from "node:crypto";
 import { spawnSync } from "node:child_process";
+import { createHash } from "node:crypto";
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import {
@@ -1285,7 +1285,7 @@ function coverageHygieneFailures(
 	else {
 		const run = String(floor.run);
 		for (const entry of [
-			'"crates/native/src/limits.rs": (90.0, 90.0, 80.0),',
+			'"crates/core/src/limits.rs": (90.0, 90.0, 80.0),',
 			'"crates/wasm/src/governor.rs": (90.0, 90.0, 80.0),',
 			'"packages/webtransport/src/wasm/api.ts": (90.0, 90.0, None),',
 		])

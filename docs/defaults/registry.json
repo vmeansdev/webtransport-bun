@@ -974,10 +974,10 @@
     "environment": "No hardware, OS or runtime qualification",
     "network": "No measured topology",
     "confidence": "uncalibrated",
-    "evidence": "crates/native/src/egress_pacer.rs",
+    "evidence": "crates/core/src/egress_pacer.rs",
     "anchors": [
       [
-        "crates/native/src/egress_pacer.rs",
+        "crates/core/src/egress_pacer.rs",
         "const CLUMP_DEFAULT: usize = 32;"
       ]
     ],
@@ -998,10 +998,10 @@
     "environment": "No hardware, OS or runtime qualification",
     "network": "No measured topology",
     "confidence": "uncalibrated",
-    "evidence": "crates/native/src/egress_pacer.rs",
+    "evidence": "crates/core/src/egress_pacer.rs",
     "anchors": [
       [
-        "crates/native/src/egress_pacer.rs",
+        "crates/core/src/egress_pacer.rs",
         "const QUEUE_MS_DEFAULT: u64 = 250;"
       ]
     ],
@@ -1022,10 +1022,10 @@
     "environment": "No hardware, OS or runtime qualification",
     "network": "No measured topology",
     "confidence": "uncalibrated",
-    "evidence": "crates/native/src/udp_send_batch.rs",
+    "evidence": "crates/core/src/udp_send_batch.rs",
     "anchors": [
       [
-        "crates/native/src/udp_send_batch.rs",
+        "crates/core/src/udp_send_batch.rs",
         "const DEFAULT_WAIT_US: u64 = 0;"
       ]
     ],
@@ -1046,10 +1046,10 @@
     "environment": "No hardware, OS or runtime qualification",
     "network": "No measured topology",
     "confidence": "uncalibrated",
-    "evidence": "crates/native/src/transport_memory.rs",
+    "evidence": "crates/core/src/transport_memory.rs",
     "anchors": [
       [
-        "crates/native/src/transport_memory.rs",
+        "crates/core/src/transport_memory.rs",
         "pub(crate) const H1B_DATAGRAM_RECEIVE_BUFFER_BYTES: usize = 256 * 1024;"
       ]
     ],
@@ -1070,10 +1070,10 @@
     "environment": "No hardware, OS or runtime qualification",
     "network": "No measured topology",
     "confidence": "uncalibrated",
-    "evidence": "crates/native/src/transport_memory.rs",
+    "evidence": "crates/core/src/transport_memory.rs",
     "anchors": [
       [
-        "crates/native/src/transport_memory.rs",
+        "crates/core/src/transport_memory.rs",
         "pub(crate) const H1B_DATAGRAM_SEND_BUFFER_BYTES: usize = 64 * 1024;"
       ]
     ],
@@ -1094,10 +1094,10 @@
     "environment": "No hardware, OS or runtime qualification",
     "network": "No measured topology",
     "confidence": "uncalibrated",
-    "evidence": "crates/native/src/session_registry.rs",
+    "evidence": "crates/core/src/session_registry.rs",
     "anchors": [
       [
-        "crates/native/src/session_registry.rs",
+        "crates/core/src/session_registry.rs",
         "const STREAM_ACCEPT_CAPACITY: usize = 256;"
       ]
     ],
@@ -1118,10 +1118,10 @@
     "environment": "No hardware, OS or runtime qualification",
     "network": "No measured topology",
     "confidence": "uncalibrated",
-    "evidence": "crates/native/src/client/datagrams.rs",
+    "evidence": "crates/core/src/client/datagrams.rs",
     "anchors": [
       [
-        "crates/native/src/client/datagrams.rs",
+        "crates/core/src/client/datagrams.rs",
         "pub(crate) const CLIENT_DATAGRAM_RECV_CAPACITY: usize = 256;"
       ]
     ],
@@ -1142,10 +1142,10 @@
     "environment": "No hardware, OS or runtime qualification",
     "network": "No measured topology",
     "confidence": "uncalibrated",
-    "evidence": "crates/native/src/client/datagrams.rs",
+    "evidence": "crates/core/src/client/datagrams.rs",
     "anchors": [
       [
-        "crates/native/src/client/datagrams.rs",
+        "crates/core/src/client/datagrams.rs",
         "const CLIENT_DATAGRAM_RETAIN_MAX_DEPTH: usize = 64;"
       ]
     ],
@@ -1166,10 +1166,10 @@
     "environment": "No hardware, OS or runtime qualification",
     "network": "No measured topology",
     "confidence": "uncalibrated",
-    "evidence": "crates/native/src/session_registry/datagram_slot.rs",
+    "evidence": "crates/core/src/session_registry/datagram_slot.rs",
     "anchors": [
       [
-        "crates/native/src/session_registry/datagram_slot.rs",
+        "crates/core/src/session_registry/datagram_slot.rs",
         "pub(super) const TRANSPORT_DATAGRAM_BACKING_ESTIMATE: usize = 1500;"
       ]
     ],
@@ -1190,14 +1190,14 @@
     "environment": "No hardware, OS or runtime qualification",
     "network": "No measured topology",
     "confidence": "uncalibrated",
-    "evidence": "crates/native/src/session_registry/datagram_slot.rs",
+    "evidence": "crates/core/src/session_registry/datagram_slot.rs",
     "anchors": [
       [
-        "crates/native/src/session_registry/datagram_slot.rs",
+        "crates/core/src/session_registry/datagram_slot.rs",
         "pub(crate) const TRANSPORT_ZERO_COPY_MIN_PAYLOAD: usize = TRANSPORT_DATAGRAM_BACKING_ESTIMATE / 2;"
       ],
       [
-        "crates/native/src/session_registry/datagram_slot.rs",
+        "crates/core/src/session_registry/datagram_slot.rs",
         "pub(super) const TRANSPORT_DATAGRAM_BACKING_ESTIMATE: usize = 1500;"
       ]
     ],
@@ -1218,10 +1218,10 @@
     "environment": "No hardware, OS or runtime qualification",
     "network": "No measured topology",
     "confidence": "uncalibrated",
-    "evidence": "crates/native/src/client_pool.rs",
+    "evidence": "crates/core/src/client_pool.rs",
     "anchors": [
       [
-        "crates/native/src/client_pool.rs",
+        "crates/core/src/client_pool.rs",
         "pub(super) const MAX_POOL_ENTRIES: usize = 256;"
       ]
     ],
@@ -1242,10 +1242,10 @@
     "environment": "No hardware, OS or runtime qualification",
     "network": "No measured topology",
     "confidence": "uncalibrated",
-    "evidence": "crates/native/src/zero_rtt/shared_cache.rs",
+    "evidence": "crates/core/src/zero_rtt/shared_cache.rs",
     "anchors": [
       [
-        "crates/native/src/zero_rtt/shared_cache.rs",
+        "crates/core/src/zero_rtt/shared_cache.rs",
         "pub(super) const MAX_SHARED_TLS_IDENTITIES: usize = 64;"
       ]
     ],
@@ -1266,10 +1266,10 @@
     "environment": "No hardware, OS or runtime qualification",
     "network": "No measured topology",
     "confidence": "uncalibrated",
-    "evidence": "crates/native/src/zero_rtt/shared_cache.rs",
+    "evidence": "crates/core/src/zero_rtt/shared_cache.rs",
     "anchors": [
       [
-        "crates/native/src/zero_rtt/shared_cache.rs",
+        "crates/core/src/zero_rtt/shared_cache.rs",
         "pub(super) const MAX_VAULTS: usize = 256;"
       ]
     ],
@@ -1283,17 +1283,17 @@
     "kind": "invariant",
     "origin": "3da632ff5c6e6bbc1cdb74d02c858d7744d35096",
     "motivation": "Limit dynamic header table memory.",
-    "justification": "native.MAX_QPACK_TABLE_CAPACITY — Limit dynamic header table memory. The exact threshold remains uncalibrated. Declared in crates/native/src/client/qpack.rs since the QPACK parsing shared by server and client options moved out of client/config.rs; the value is unchanged.",
+    "justification": "native.MAX_QPACK_TABLE_CAPACITY — Limit dynamic header table memory. The exact threshold remains uncalibrated. Declared in crates/core/src/client/qpack.rs since the QPACK parsing shared by server and client options moved out of client/config.rs; the value is unchanged.",
     "tradeoff": "Small tables reduce header reuse.",
     "trigger": "Recheck after changes to native.MAX_QPACK_TABLE_CAPACITY, its caller, runtime or workload.",
     "workload": "Source audit only",
     "environment": "No hardware, OS or runtime qualification",
     "network": "No measured topology",
     "confidence": "uncalibrated",
-    "evidence": "crates/native/src/client/qpack.rs",
+    "evidence": "crates/core/src/client/qpack.rs",
     "anchors": [
       [
-        "crates/native/src/client/qpack.rs",
+        "crates/core/src/client/qpack.rs",
         "pub(crate) const MAX_QPACK_TABLE_CAPACITY: u64 = 65_536;"
       ]
     ],
@@ -1307,17 +1307,17 @@
     "kind": "invariant",
     "origin": "3da632ff5c6e6bbc1cdb74d02c858d7744d35096",
     "motivation": "Bound the opt-in dynamic QPACK preset.",
-    "justification": "native.QPACK_DYNAMIC_PRESET_CAPACITY — Bound the opt-in dynamic QPACK preset. The exact threshold remains uncalibrated. Declared in crates/native/src/client/qpack.rs since the QPACK parsing shared by server and client options moved out of client/config.rs; the value is unchanged.",
+    "justification": "native.QPACK_DYNAMIC_PRESET_CAPACITY — Bound the opt-in dynamic QPACK preset. The exact threshold remains uncalibrated. Declared in crates/core/src/client/qpack.rs since the QPACK parsing shared by server and client options moved out of client/config.rs; the value is unchanged.",
     "tradeoff": "Table state adds memory and synchronization.",
     "trigger": "Recheck after changes to native.QPACK_DYNAMIC_PRESET_CAPACITY, its caller, runtime or workload.",
     "workload": "Source audit only",
     "environment": "No hardware, OS or runtime qualification",
     "network": "No measured topology",
     "confidence": "uncalibrated",
-    "evidence": "crates/native/src/client/qpack.rs",
+    "evidence": "crates/core/src/client/qpack.rs",
     "anchors": [
       [
-        "crates/native/src/client/qpack.rs",
+        "crates/core/src/client/qpack.rs",
         "pub(crate) const QPACK_DYNAMIC_PRESET_CAPACITY: u64 = 4096;"
       ]
     ],
@@ -1338,10 +1338,10 @@
     "environment": "No hardware, OS or runtime qualification",
     "network": "No measured topology",
     "confidence": "uncalibrated",
-    "evidence": "crates/native/src/datagram_batch.rs",
+    "evidence": "crates/core/src/datagram_batch.rs",
     "anchors": [
       [
-        "crates/native/src/datagram_batch.rs",
+        "crates/core/src/datagram_batch.rs",
         "pub(crate) const DATAGRAM_BATCH_MAX: u32 = 256;"
       ]
     ],
@@ -1362,10 +1362,10 @@
     "environment": "No hardware, OS or runtime qualification",
     "network": "No measured topology",
     "confidence": "uncalibrated",
-    "evidence": "crates/native/src/client_stream/chunk.rs",
+    "evidence": "crates/core/src/client_stream/chunk.rs",
     "anchors": [
       [
-        "crates/native/src/client_stream/chunk.rs",
+        "crates/core/src/client_stream/chunk.rs",
         "pub(crate) const STREAM_BATCH_MAX_BYTES: usize = 1024 * 1024;"
       ]
     ],
@@ -1386,10 +1386,10 @@
     "environment": "No hardware, OS or runtime qualification",
     "network": "No measured topology",
     "confidence": "uncalibrated",
-    "evidence": "crates/native/src/client_stream/discard.rs",
+    "evidence": "crates/core/src/client_stream/discard.rs",
     "anchors": [
       [
-        "crates/native/src/client_stream/discard.rs",
+        "crates/core/src/client_stream/discard.rs",
         "pub(crate) const STREAM_READ_BUFFER_BYTES: usize = 4 * 1024;"
       ]
     ],
@@ -1410,10 +1410,10 @@
     "environment": "No hardware, OS or runtime qualification",
     "network": "No measured topology",
     "confidence": "uncalibrated",
-    "evidence": "crates/native/src/datagram_reflector/queue.rs",
+    "evidence": "crates/core/src/datagram_reflector/queue.rs",
     "anchors": [
       [
-        "crates/native/src/datagram_reflector/queue.rs",
+        "crates/core/src/datagram_reflector/queue.rs",
         "const REFLECT_QUEUE_CAPACITY: usize = 65_536;"
       ]
     ],
@@ -1434,10 +1434,10 @@
     "environment": "No hardware, OS or runtime qualification",
     "network": "No measured topology",
     "confidence": "uncalibrated",
-    "evidence": "crates/native/src/egress_pacer.rs",
+    "evidence": "crates/core/src/egress_pacer.rs",
     "anchors": [
       [
-        "crates/native/src/egress_pacer.rs",
+        "crates/core/src/egress_pacer.rs",
         "const CLUMP_MAX: usize = 64;"
       ]
     ],
@@ -1458,10 +1458,10 @@
     "environment": "No hardware, OS or runtime qualification",
     "network": "No measured topology",
     "confidence": "uncalibrated",
-    "evidence": "crates/native/src/egress_pacer.rs",
+    "evidence": "crates/core/src/egress_pacer.rs",
     "anchors": [
       [
-        "crates/native/src/egress_pacer.rs",
+        "crates/core/src/egress_pacer.rs",
         "pub(crate) const QUEUE_MS_MAX: u64 = 5_000;"
       ]
     ],
@@ -1482,10 +1482,10 @@
     "environment": "No hardware, OS or runtime qualification",
     "network": "No measured topology",
     "confidence": "uncalibrated",
-    "evidence": "crates/native/src/client/config.rs",
+    "evidence": "crates/core/src/client/config.rs",
     "anchors": [
       [
-        "crates/native/src/client/config.rs",
+        "crates/core/src/client/config.rs",
         "pub const DEFAULT_CLIENT_IDLE_TIMEOUT_MS: u64 = 30_000;"
       ]
     ],
@@ -1822,10 +1822,10 @@
     "environment": "No hardware, OS or runtime qualification",
     "network": "No measured topology",
     "confidence": "uncalibrated",
-    "evidence": "crates/native/src/client_log.rs",
+    "evidence": "crates/core/src/client_log.rs",
     "anchors": [
       [
-        "crates/native/src/client_log.rs",
+        "crates/core/src/client_log.rs",
         "pub(crate) const CLIENT_LOG_CAPACITY: usize = 64;"
       ]
     ],
@@ -1846,10 +1846,10 @@
     "environment": "No hardware, OS or runtime qualification",
     "network": "No measured topology",
     "confidence": "uncalibrated",
-    "evidence": "crates/native/src/client_log.rs",
+    "evidence": "crates/core/src/client_log.rs",
     "anchors": [
       [
-        "crates/native/src/client_log.rs",
+        "crates/core/src/client_log.rs",
         "pub(crate) const CLIENT_LOG_MAX_BATCH: usize = 32;"
       ]
     ],
@@ -1870,10 +1870,10 @@
     "environment": "No hardware, OS or runtime qualification",
     "network": "No measured topology",
     "confidence": "uncalibrated",
-    "evidence": "crates/native/src/client_log.rs",
+    "evidence": "crates/core/src/client_log.rs",
     "anchors": [
       [
-        "crates/native/src/client_log.rs",
+        "crates/core/src/client_log.rs",
         "pub(crate) const CLIENT_LOG_FLUSH_MS: u64 = 10;"
       ]
     ],
@@ -1894,10 +1894,10 @@
     "environment": "No hardware, OS or runtime qualification",
     "network": "No measured topology",
     "confidence": "uncalibrated",
-    "evidence": "crates/native/src/client_stream/discard.rs",
+    "evidence": "crates/core/src/client_stream/discard.rs",
     "anchors": [
       [
-        "crates/native/src/client_stream/discard.rs",
+        "crates/core/src/client_stream/discard.rs",
         "pub(super) const STREAM_CHANNEL_CAPACITY: usize = 256;"
       ]
     ],
@@ -1918,10 +1918,10 @@
     "environment": "No hardware, OS or runtime qualification",
     "network": "No measured topology",
     "confidence": "uncalibrated",
-    "evidence": "crates/native/src/client_stream/discard.rs",
+    "evidence": "crates/core/src/client_stream/discard.rs",
     "anchors": [
       [
-        "crates/native/src/client_stream/discard.rs",
+        "crates/core/src/client_stream/discard.rs",
         "pub(super) const DEFERRED_READ_BRIDGE_CAPACITY: usize = 64;"
       ]
     ],
@@ -1942,10 +1942,10 @@
     "environment": "No hardware, OS or runtime qualification",
     "network": "No measured topology",
     "confidence": "uncalibrated",
-    "evidence": "crates/native/src/transport_memory.rs",
+    "evidence": "crates/core/src/transport_memory.rs",
     "anchors": [
       [
-        "crates/native/src/transport_memory.rs",
+        "crates/core/src/transport_memory.rs",
         "pub(crate) const DATAGRAM_CHANNEL_CAPACITY_CEILING: usize = 2048;"
       ]
     ],
@@ -1966,10 +1966,10 @@
     "environment": "No hardware, OS or runtime qualification",
     "network": "No measured topology",
     "confidence": "uncalibrated",
-    "evidence": "crates/native/src/server_tls/refusal.rs",
+    "evidence": "crates/core/src/server_tls/refusal.rs",
     "anchors": [
       [
-        "crates/native/src/server_tls/refusal.rs",
+        "crates/core/src/server_tls/refusal.rs",
         "pub(crate) const MAX_SNI_ENTRIES: usize = 1024;"
       ]
     ],
@@ -1990,10 +1990,10 @@
     "environment": "No hardware, OS or runtime qualification",
     "network": "No measured topology",
     "confidence": "uncalibrated",
-    "evidence": "crates/native/src/datagram_reflector.rs",
+    "evidence": "crates/core/src/datagram_reflector.rs",
     "anchors": [
       [
-        "crates/native/src/datagram_reflector.rs",
+        "crates/core/src/datagram_reflector.rs",
         "const PRIORITY_CAPACITY: usize = 50_000;"
       ]
     ],
@@ -2014,10 +2014,10 @@
     "environment": "No hardware, OS or runtime qualification",
     "network": "No measured topology",
     "confidence": "uncalibrated",
-    "evidence": "crates/native/src/quic_lb.rs",
+    "evidence": "crates/core/src/quic_lb.rs",
     "anchors": [
       [
-        "crates/native/src/quic_lb.rs",
+        "crates/core/src/quic_lb.rs",
         "const MIN_SERVER_ID_LEN: usize = 1;"
       ]
     ],
@@ -2038,10 +2038,10 @@
     "environment": "No hardware, OS or runtime qualification",
     "network": "No measured topology",
     "confidence": "uncalibrated",
-    "evidence": "crates/native/src/quic_lb.rs",
+    "evidence": "crates/core/src/quic_lb.rs",
     "anchors": [
       [
-        "crates/native/src/quic_lb.rs",
+        "crates/core/src/quic_lb.rs",
         "const MIN_NONCE_LEN: usize = 4;"
       ]
     ],
@@ -2134,14 +2134,14 @@
     "environment": "No hardware, OS or runtime qualification",
     "network": "No measured topology",
     "confidence": "uncalibrated",
-    "evidence": "crates/native/src/client/options.rs",
+    "evidence": "crates/core/src/client/options.rs",
     "anchors": [
       [
-        "crates/native/src/client/options.rs",
+        "crates/core/src/client/options.rs",
         ".unwrap_or(idle_ms / 3),"
       ],
       [
-        "crates/native/src/client/config.rs",
+        "crates/core/src/client/config.rs",
         "keep_alive_interval_ms.min(idle_timeout_ms / 2)"
       ]
     ],
@@ -2162,10 +2162,10 @@
     "environment": "No hardware, OS or runtime qualification",
     "network": "No measured topology",
     "confidence": "uncalibrated",
-    "evidence": "crates/native/src/limits.rs",
+    "evidence": "crates/core/src/limits.rs",
     "anchors": [
       [
-        "crates/native/src/limits.rs",
+        "crates/core/src/limits.rs",
         "let cap = (self.idle_timeout_ms / 3).max(1);"
       ]
     ],
@@ -2186,10 +2186,10 @@
     "environment": "No hardware, OS or runtime qualification",
     "network": "No measured topology",
     "confidence": "uncalibrated",
-    "evidence": "crates/native/src/transport_memory.rs",
+    "evidence": "crates/core/src/transport_memory.rs",
     "anchors": [
       [
-        "crates/native/src/transport_memory.rs",
+        "crates/core/src/transport_memory.rs",
         ".unwrap_or(limits.max_queued_bytes_per_stream)"
       ]
     ],
@@ -2210,10 +2210,10 @@
     "environment": "No hardware, OS or runtime qualification",
     "network": "No measured topology",
     "confidence": "uncalibrated",
-    "evidence": "crates/native/src/transport_memory.rs",
+    "evidence": "crates/core/src/transport_memory.rs",
     "anchors": [
       [
-        "crates/native/src/transport_memory.rs",
+        "crates/core/src/transport_memory.rs",
         "limits.receive_window.unwrap_or(session_window)"
       ]
     ],
@@ -2234,10 +2234,10 @@
     "environment": "No hardware, OS or runtime qualification",
     "network": "No measured topology",
     "confidence": "uncalibrated",
-    "evidence": "crates/native/src/transport_memory.rs",
+    "evidence": "crates/core/src/transport_memory.rs",
     "anchors": [
       [
-        "crates/native/src/transport_memory.rs",
+        "crates/core/src/transport_memory.rs",
         "limits.send_window.unwrap_or(session_window)"
       ]
     ],
@@ -2251,17 +2251,17 @@
     "kind": "derived",
     "origin": "85f7a05ab11cabf6e400294b1b3fc1a4104962b5",
     "motivation": "Avoid dynamic compression state by default.",
-    "justification": "native.qpack — Avoid dynamic compression state by default. The exact threshold remains uncalibrated. Declared in crates/native/src/client/qpack.rs since the QPACK parsing shared by server and client options moved out of client/config.rs; the value is unchanged.",
+    "justification": "native.qpack — Avoid dynamic compression state by default. The exact threshold remains uncalibrated. Declared in crates/core/src/client/qpack.rs since the QPACK parsing shared by server and client options moved out of client/config.rs; the value is unchanged.",
     "tradeoff": "Static headers may require more wire bytes.",
     "trigger": "Recheck after changes to native.qpack, its caller, runtime or workload.",
     "workload": "Source audit only",
     "environment": "No hardware, OS or runtime qualification",
     "network": "No measured topology",
     "confidence": "uncalibrated",
-    "evidence": "crates/native/src/client/qpack.rs",
+    "evidence": "crates/core/src/client/qpack.rs",
     "anchors": [
       [
-        "crates/native/src/client/qpack.rs",
+        "crates/core/src/client/qpack.rs",
         "return Ok(QPACK_DYNAMIC_PRESET_CAPACITY);"
       ]
     ],
@@ -2282,10 +2282,10 @@
     "environment": "macOS arm64 local only; no Linux or Windows qualification",
     "network": "Loopback only",
     "confidence": "uncalibrated",
-    "evidence": "crates/native/src/server/drain.rs",
+    "evidence": "crates/core/src/server/drain.rs",
     "anchors": [
       [
-        "crates/native/src/server/drain.rs",
+        "crates/core/src/server/drain.rs",
         "socket_release: Duration::from_secs(1),"
       ]
     ],
@@ -2306,10 +2306,10 @@
     "environment": "macOS arm64 and a Linux arm64 container, local only; no Windows qualification",
     "network": "Loopback only",
     "confidence": "uncalibrated",
-    "evidence": "crates/native/src/server/drain.rs",
+    "evidence": "crates/core/src/server/drain.rs",
     "anchors": [
       [
-        "crates/native/src/server/drain.rs",
+        "crates/core/src/server/drain.rs",
         "ENDPOINT_LINGER: Duration = Duration::from_secs(5);"
       ]
     ],
@@ -2378,10 +2378,10 @@
     "environment": "macOS arm64 local only; no Linux or Windows qualification",
     "network": "No measured topology",
     "confidence": "uncalibrated",
-    "evidence": "crates/native/src/runtime_events/log.rs",
+    "evidence": "crates/core/src/runtime_events/log.rs",
     "anchors": [
       [
-        "crates/native/src/runtime_events/log.rs",
+        "crates/core/src/runtime_events/log.rs",
         "const SUMMARY_INTERVAL_NS: u64 = 1_000_000_000;"
       ]
     ],
@@ -2402,14 +2402,14 @@
     "environment": "macOS arm64 local only; no Linux or Windows qualification",
     "network": "No measured topology",
     "confidence": "uncalibrated",
-    "evidence": "crates/native/src/event_batcher.rs",
+    "evidence": "crates/core/src/event_batcher.rs",
     "anchors": [
       [
-        "crates/native/src/event_batcher.rs",
+        "crates/core/src/event_batcher.rs",
         "    capacity.div_ceil(max_batch.max(1)).max(1)"
       ],
       [
-        "crates/native/src/event_batcher.rs",
+        "crates/core/src/event_batcher.rs",
         "    let backlog_limit = tsfn_backlog_limit(capacity, max_batch);"
       ]
     ],

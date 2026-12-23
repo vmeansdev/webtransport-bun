@@ -7,7 +7,7 @@ import type { WasmSession } from "../session/session.js";
  * same text, each kind at most once per session (a connect failure at most
  * once per connect), code-only text unless `debug`, and a throwing callback
  * reported on the console and otherwise ignored. The texts mirror
- * `crates/native/src/client_log.rs`.
+ * `crates/core/src/client_log.rs`.
  *
  * Every logger belongs to one connect call and its session, so connects that
  * share a pooled endpoint never see each other's events.

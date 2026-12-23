@@ -12,7 +12,7 @@ from build import ROOT, compile_command, compile_target, instrument, run
 from run import disposition, evaluate
 
 # Every file an instrumented probe or its inspector can touch lives here.
-PROBE_SOURCES = ("crates/native/src", "crates/wasm/src", "packages/webtransport/src",
+PROBE_SOURCES = ("crates/core/src", "crates/native/src", "crates/wasm/src", "packages/webtransport/src",
                  "scripts/test-attempt.ts")
 
 
@@ -73,7 +73,7 @@ class RunnerChecks(unittest.TestCase):
     def test_anchor_gate_refuses_missing_and_duplicated_anchors(self):
         from harness import CASES
         from targets import TARGETS
-        harness_id = min(n for n, case in CASES.items() if case[0].startswith("crates/native/src/"))
+        harness_id = min(n for n, case in CASES.items() if case[0].startswith("crates/core/src/"))
         with tempfile.TemporaryDirectory() as tmp:
             source = Path(tmp)
             copy_probe_sources(ROOT, source)
@@ -94,9 +94,9 @@ class RunnerChecks(unittest.TestCase):
 
     def test_build_commands_and_environment_are_scoped(self):
         for platform in ("darwin", "linux", "win32"):
-            for kind in ("addon", "native", "wasm"):
+            for kind in ("addon", "core", "native", "wasm"):
                 with self.subTest(platform=platform, kind=kind):
-                    crate = "wasm" if kind == "wasm" else "native"
+                    crate = "native" if kind == "addon" else kind
                     operation = ("rustc" if platform == "darwin" else "build") if kind == "addon" else "test"
                     expected = ["cargo", operation, "--lib", "--locked", "--manifest-path",
                                 f"crates/{crate}/Cargo.toml", "--message-format=json"]

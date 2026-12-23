@@ -7,17 +7,17 @@
  */
 
 import { describe, expect, test } from "bun:test";
+import {
+	E_INTERNAL,
+	E_INVALID_ARGUMENT,
+	WebTransportError,
+} from "../../../src/shared/errors.js";
 import { normalizeWasmEndpointOptions } from "../../../src/wasm/api.js";
 import type {
 	WasmModule,
 	WasmSessionEvents,
 } from "../../../src/wasm/endpoint/endpoint.js";
 import { makeManagedEndpoint } from "../../../src/wasm/manager/manager-ops.js";
-import {
-	E_INTERNAL,
-	E_INVALID_ARGUMENT,
-	WebTransportError,
-} from "../../../src/shared/errors.js";
 import type { UdpTransport } from "../../../src/wasm/transport/wasm-relay.js";
 import {
 	loadWasmModule,

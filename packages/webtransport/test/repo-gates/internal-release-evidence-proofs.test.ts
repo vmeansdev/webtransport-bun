@@ -1138,7 +1138,7 @@ describe("evidence content allowlist", () => {
 							{
 								files: [
 									{
-										filename: "<repo>/crates/native/src/limits.rs",
+										filename: "<repo>/crates/core/src/limits.rs",
 										segments: [[1, 1, 5, true, true, false]],
 										branches: [[3, 5, 3, 20, 1, 0, 0, 0, 4]],
 										expansions: [],
@@ -1166,7 +1166,7 @@ describe("evidence content allowlist", () => {
 										count: 5,
 										regions: [[1, 1, 3, 2, 5, 0, 0, 0]],
 										branches: [],
-										filenames: ["<repo>/crates/native/src/limits.rs"],
+										filenames: ["<repo>/crates/core/src/limits.rs"],
 									},
 								],
 								totals: {

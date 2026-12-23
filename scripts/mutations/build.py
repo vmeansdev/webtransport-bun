@@ -150,9 +150,12 @@ def instrument(work, ids):
             out.write(HELPER.replace("// CONTAINED_CASES", guards))
 
 
+def crate_of(kind):
+    return "native" if kind == "addon" else kind
+
+
 def compile_command(kind, platform):
-    wasm = kind == "wasm"
-    crate = "wasm" if wasm else "native"
+    crate = crate_of(kind)
     # Rust 1.95's automatic debuginfo stripping can misalign Mach-O LINKEDIT
     # on macOS 27. Keep the final disposable addon unstripped. Dependencies,
     # release builds, signing, and loader validation retain their normal policy.
@@ -168,7 +171,7 @@ def compile_command(kind, platform):
 
 
 def compile_target(work, kind, output, env):
-    crate = "wasm" if kind == "wasm" else "native"
+    crate = crate_of(kind)
     cmd = compile_command(kind, sys.platform)
     log = output / f"{kind}-build.log"
     if run(cmd, work, env, log, 1200) != 0:

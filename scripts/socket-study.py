@@ -151,7 +151,7 @@ def build(root, revision, scenario):
     archive = root / "source.tar"
     subprocess.run(["git", "archive", "-o", str(archive), revision], check=True)
     subprocess.run(["tar", "-xf", str(archive), "-C", str(work)], check=True)
-    src = work / "crates/native/src"
+    src = work / "crates/core/src"
     udp = src / "udp_send_batch_tests.rs"
     if scenario == "connect":
         client = src / "client_stream/client_stream_tests.rs"
@@ -175,7 +175,7 @@ def build(root, revision, scenario):
             with udp.open("a") as out:
                 out.write(Path(__file__).with_name("socket-window.rs").read_text())
     env = dict(os.environ, CARGO_TARGET_DIR=str(work / "target"), CARGO_PROFILE_TEST_DEBUG="0")
-    result = subprocess.run(["cargo", "test", "--locked", "-p", "native", "--lib",
+    result = subprocess.run(["cargo", "test", "--locked", "-p", "webtransport-core", "--lib",
                              "--no-run", "--message-format=json-render-diagnostics"],
                             cwd=work, env=env, text=True, stdout=subprocess.PIPE, check=True, timeout=360)
     binaries = [j["executable"] for j in map(json.loads, result.stdout.splitlines()) if j.get("executable")]
