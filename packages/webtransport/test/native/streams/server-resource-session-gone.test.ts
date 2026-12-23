@@ -1,8 +1,8 @@
 /**
  * A native server's W3C stream whose read or write fails because its session
  * is ending (E_SESSION_CLOSED, which the peer's WT_SESSION_GONE also reads
- * as) ends with the session: it sends no STOP_SENDING or RESET_STREAM and
- * keeps its handle until the session's end tears it down after the close.
+ * as) ends with the session: it asks for no STOP_SENDING or RESET_STREAM and
+ * keeps its handle until the session's end disposes it.
  * Until 1.0.0 such a failure stopped and reset the stream with code 0 at once,
  * on the still-open connection. Driven on a recording stand-in handle, since
  * the wire cannot show a frame the peer ignores once its session ended.
@@ -59,14 +59,6 @@ async function failure(p: Promise<unknown>) {
 	return "resolved";
 }
 
-function closedLater() {
-	let close!: () => void;
-	const closed = new Promise<void>((r) => {
-		close = r;
-	});
-	return { closed, close };
-}
-
 describe("a native server stream its session's end failed", () => {
 	test("a bidi read sends nothing and the writable fails with it", async () => {
 		const { calls, handle } = recordingHandle("E_SESSION_CLOSED", null);
@@ -86,14 +78,8 @@ describe("a native server stream its session's end failed", () => {
 		expect(calls).toEqual([]);
 		expect(disposed).toEqual([]);
 
-		const { closed, close } = closedLater();
-		resource.endWithSession(closed);
-		await Bun.sleep(10);
-		expect(calls).toEqual([]);
-		close();
-		await closed;
-		await Bun.sleep(0);
-		expect(calls).toEqual(["stop 0", "reset 0", "dispose"]);
+		resource.endWithSession();
+		expect(calls).toEqual(["dispose"]);
 		expect(disposed).toEqual([resource]);
 		expect(disposed[0], "dispose the original resource exactly once").toBe(
 			resource,
@@ -127,14 +113,10 @@ describe("a native server stream its session's end failed", () => {
 			await failure(readWithTimeout(readable.getReader(), WAIT_MS, "read")),
 		).toBe("E_SESSION_CLOSED");
 		expect(calls).toEqual([]);
-		const { closed, close } = closedLater();
-		resource.endWithSession(closed);
-		await Bun.sleep(0);
-		expect(calls, "uni handle remains live until wire close").toEqual([]);
-		close();
-		await closed;
-		await Bun.sleep(0);
-		expect(calls).toEqual(["stop 0", "dispose"]);
+		resource.endWithSession();
+		expect(calls, "an ended uni stream asks nothing of the peer").toEqual([
+			"dispose",
+		]);
 	});
 
 	test("any other failure still stops and resets with code 0 at once", async () => {

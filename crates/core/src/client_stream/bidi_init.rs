@@ -41,6 +41,7 @@ impl BidiStream {
             delivered: AtomicBool::new(true),
             released: AtomicBool::new(false),
             slot_watch: std::sync::OnceLock::new(),
+            session_over: SessionOver::default(),
         })
     }
 
@@ -55,6 +56,7 @@ impl BidiStream {
         budget: Option<DeferredStreamBudgetConfig>,
         runtime: BridgeRuntime,
     ) -> Self {
+        let session = budget.as_ref().map(|budget| Arc::clone(budget.session()));
         LIVE_BIDI_HANDLES.fetch_add(1, Ordering::Relaxed);
         Self::from_core(BidiStreamCore {
             read_ownership: ReadOwnership::deferred(),
@@ -81,6 +83,7 @@ impl BidiStream {
             delivered: AtomicBool::new(false),
             released: AtomicBool::new(false),
             slot_watch: std::sync::OnceLock::new(),
+            session_over: SessionOver::of(session.as_ref()),
         })
     }
 
@@ -96,6 +99,7 @@ impl BidiStream {
         budget: StreamBudget,
         runtime: BridgeRuntime,
     ) -> Self {
+        let session = Arc::clone(&budget.session_metrics);
         LIVE_BIDI_HANDLES.fetch_add(1, Ordering::Relaxed);
         Self::from_core(BidiStreamCore {
             read_ownership: ReadOwnership::deferred(),
@@ -122,6 +126,7 @@ impl BidiStream {
             delivered: AtomicBool::new(true),
             released: AtomicBool::new(false),
             slot_watch: std::sync::OnceLock::new(),
+            session_over: SessionOver::of(Some(&session)),
         })
     }
 
@@ -150,7 +155,7 @@ impl BidiStream {
         {
             let _ = send.quic_stream_mut().finish();
         }
-        self.dispose();
+        self.dispose_now();
         result
     }
 }

@@ -52,51 +52,47 @@ test("only the latest read can end drain eligibility and a send failure waits fo
 	expect(state.drainNode(async () => "done")).toBeUndefined();
 });
 
-for (const first of ["connection", "reader"])
-	test(`session release waits for both parties when ${first} finishes first`, async () => {
-		const disposed = Promise.withResolvers<void>();
-		const conn = Promise.withResolvers<void>(),
-			read = Promise.withResolvers<void>();
-		const events: string[] = [];
-		const registry = new SessionStreams({
-			add() {
-				events.push("add");
-			},
-			delete() {
-				events.push("delete");
-			},
-		});
-		const stream = Object.assign(new Readable({ read() {} }), {
-			[WT_SESSION_END]() {
-				events.push("end");
-				return read.promise;
-			},
-			[WT_ENDED_WITH_SESSION]() {
-				return true;
-			},
-		});
-		new StreamActivity(stream);
-		const handle = {
-			dispose() {
-				events.push("dispose");
-				disposed.resolve();
-			},
-		};
-		registry.track(stream, handle);
-		expect(registry.trackedHandleCount).toBe(1);
-		registry.end(conn.promise);
-		registry.end(conn.promise);
-		expect(registry.trackedHandleCount).toBe(0);
-		stream.emit("close");
-		const [a, b] = first === "connection" ? [conn, read] : [read, conn];
-		a.resolve();
-		await new Promise<void>((resolve) => setTimeout(resolve, 0));
-		expect(events).toEqual(["add", "end", "delete"]);
-		b.resolve();
-		await withTimeout(disposed.promise, 1000, "native handle disposal");
-		expect(events).toEqual(["add", "end", "delete", "dispose"]);
-		expect(registry.trackedHandleCount).toBe(0);
+test("session release waits for the reader to drain", async () => {
+	const disposed = Promise.withResolvers<void>();
+	const read = Promise.withResolvers<void>();
+	const events: string[] = [];
+	const registry = new SessionStreams({
+		add() {
+			events.push("add");
+		},
+		delete() {
+			events.push("delete");
+		},
 	});
+	const stream = Object.assign(new Readable({ read() {} }), {
+		[WT_SESSION_END]() {
+			events.push("end");
+			return read.promise;
+		},
+		[WT_ENDED_WITH_SESSION]() {
+			return true;
+		},
+	});
+	new StreamActivity(stream);
+	const handle = {
+		dispose() {
+			events.push("dispose");
+			disposed.resolve();
+		},
+	};
+	registry.track(stream, handle);
+	expect(registry.trackedHandleCount).toBe(1);
+	registry.end();
+	registry.end();
+	expect(registry.trackedHandleCount).toBe(0);
+	stream.emit("close");
+	await new Promise<void>((resolve) => setTimeout(resolve, 0));
+	expect(events).toEqual(["add", "end", "delete"]);
+	read.resolve();
+	await withTimeout(disposed.promise, 1000, "native handle disposal");
+	expect(events).toEqual(["add", "end", "delete", "dispose"]);
+	expect(registry.trackedHandleCount).toBe(0);
+});
 
 test("a stream closed independently leaves the registry before session shutdown", () => {
 	const registry = new SessionStreams();

@@ -18,6 +18,7 @@ import type { ErrorCode } from "../../shared/types.js";
 import type { NativeRecvStreamHandle } from "../addon-types.js";
 import { toWebTransportError } from "../error-helpers.js";
 import {
+	disposeHandle,
 	endsWithSession,
 	type StreamRegistry,
 	streamError,
@@ -36,7 +37,7 @@ export class ServerIncomingUniResource implements ServerStreamResource {
 	/** Set when the session ended before this stream finished by itself. */
 	sessionEnded = false;
 	/** The session ended with a read waiting; see ServerBidiResource. */
-	draining: { wireAfter?: Promise<unknown> } | null = null;
+	draining = false;
 	/** True once the W3C readable began reading the handle (its first direct
 	 * pull, or its read-group feeder starting) — a sink cannot open after that. */
 	didRead = false;
@@ -51,45 +52,35 @@ export class ServerIncomingUniResource implements ServerStreamResource {
 		this.onDisposed = onDisposed;
 	}
 
-	release(abort: boolean, code = 0, wireAfter?: Promise<unknown>): void {
+	release(abort: boolean, code = 0): void {
 		if (this.disposed) return;
 		this.disposed = true;
 		const current = this.handle;
 		this.handle = null;
-		const teardown = () => {
-			if (!current) return;
-			if (abort) {
-				try {
-					current.stopSending?.(code);
-				} catch {
-					// Session teardown may already have closed the stream.
-				}
-			}
+		if (abort) {
 			try {
-				current.dispose?.();
+				current?.stopSending?.(code);
 			} catch {
-				// Resource disposal is best-effort during stream teardown.
+				// Session teardown may already have closed the stream.
 			}
-		};
-		if (wireAfter) wireAfter.then(teardown, teardown);
-		else teardown();
+		}
+		disposeHandle(current ?? undefined);
 		this.onDisposed(this);
 		// A group-fed readable detaches from the pump and settles.
 		this.readOwner.released?.();
 	}
 
-	endWithSession(wireAfter?: Promise<unknown>): void {
+	endWithSession(): void {
 		if (this.disposed || this.sessionEnded) return;
 		this.sessionEnded = true;
-		if (this.readOwner.released?.()) this.draining = { wireAfter };
-		else this.release(true, 0, wireAfter);
+		if (this.readOwner.released?.()) this.draining = true;
+		else this.release(false);
 	}
 
 	private drained(): void {
-		const draining = this.draining;
-		if (!draining) return;
-		this.draining = null;
-		this.release(true, 0, draining.wireAfter);
+		if (!this.draining) return;
+		this.draining = false;
+		this.release(false);
 	}
 
 	dispose(): void {
@@ -192,7 +183,6 @@ export function createServerIncomingUniStreams(
 	nativeHandle: any,
 	isClosed: () => boolean,
 	ended?: SessionEndSignal,
-	wireAfter?: Promise<unknown>,
 	idle?: StreamRegistry,
 ): ReadableStream<WebTransportReceiveStream> {
 	// Pull-based for the same backpressure reasons as the bidi variant.
@@ -214,7 +204,6 @@ export function createServerIncomingUniStreams(
 		},
 		isClosed,
 		ended,
-		wireAfter,
 		idle,
 	});
 }

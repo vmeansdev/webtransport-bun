@@ -140,7 +140,7 @@ export class NativeClientSession implements ClientSession {
 	 * returns (docs/SPEC.md, "Streams at session end"). */
 	#endStreams(): void {
 		this.#closed = true;
-		this.#streams.end(this.#nativeHandle.connectionClosed?.());
+		this.#streams.end();
 		this.#idle.end();
 	}
 

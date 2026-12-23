@@ -35,6 +35,8 @@ mod connect_error_tests;
 #[path = "client/open_reply_tests.rs"]
 mod open_reply_tests;
 #[cfg(test)]
+mod stream_end_tests;
+#[cfg(test)]
 mod terminal_tests;
 
 pub use close_flush::flush_closes;

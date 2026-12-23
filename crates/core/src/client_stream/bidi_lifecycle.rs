@@ -118,8 +118,8 @@ impl BidiStreamCore {
         }
     }
 
-    /// `dispose()`: release the native resources and the live count now.
-    pub fn dispose(&self) {
+    /// Release the native resources and the live count.
+    pub(super) fn dispose_now(&self) {
         self.dispose_resources();
         self.release_live_counter();
     }
@@ -172,7 +172,11 @@ impl BidiStreamCore {
         }
     }
 
+    /// STOP_SENDING with `code`; nothing once the session is over.
     pub fn stop_sending(&self, code: u32) -> WtResult<()> {
+        if self.session_is_over() {
+            return Ok(());
+        }
         // Before the abort: a direct read in flight stops its stream with it.
         self.read_stop_code.store(code, Ordering::Release);
         self.read_ownership.mark_consumed();

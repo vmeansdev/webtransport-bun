@@ -1,11 +1,11 @@
 //! How a client session ends: once, in order, whether its task finished or
 //! panicked.
 
-use super::session_transport::CONNECTION_GONE_WAIT;
 use super::{
     ClientMetrics, ClientSessionClosed, SessionTransport,
     settle_client_receive_accounting_after_close,
 };
+use crate::client_stream::CONNECTION_GONE_WAIT;
 use crate::panic_guard::{panic_owner, panic_point};
 use std::sync::Arc;
 use std::sync::atomic::AtomicBool;
@@ -60,7 +60,7 @@ impl<F: FnOnce(ClientSessionClosed)> ClientTerminal<F> {
         self.ended.send_replace(true);
         self.transport.release();
         let _ = tokio::time::timeout(CONNECTION_GONE_WAIT, self.conn.closed()).await;
-        self.transport.gone.mark();
+        self.metrics.stream_budget.lifecycle.mark_connection_gone();
     }
 
     /// The session task panicked: close the connection, which the stream

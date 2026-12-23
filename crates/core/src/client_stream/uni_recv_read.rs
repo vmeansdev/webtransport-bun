@@ -35,6 +35,10 @@ impl ReadHandle for UniRecvCore {
     fn read_hold(&self) -> &ReadHold {
         &self.read_hold
     }
+
+    fn session_over(&self) -> &SessionOver {
+        &self.session_over
+    }
 }
 
 impl UniRecvCore {

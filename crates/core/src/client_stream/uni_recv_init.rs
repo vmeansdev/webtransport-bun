@@ -3,8 +3,8 @@
 use super::*;
 use crate::error::{WtError, WtResult};
 use crate::read_ownership::ReadOwnership;
-use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
+use std::sync::{Arc, Mutex};
 use tokio::sync::Notify;
 #[cfg(test)]
 use tokio::sync::{mpsc, oneshot};
@@ -33,6 +33,7 @@ impl UniRecvStream {
             delivered: AtomicBool::new(true),
             released: AtomicBool::new(false),
             slot_watch: std::sync::OnceLock::new(),
+            session_over: SessionOver::default(),
         })
     }
 
@@ -44,6 +45,7 @@ impl UniRecvStream {
         budget: Option<DeferredStreamBudgetConfig>,
         runtime: BridgeRuntime,
     ) -> Self {
+        let session = budget.as_ref().map(|budget| Arc::clone(budget.session()));
         LIVE_UNI_RECV_HANDLES.fetch_add(1, Ordering::Relaxed);
         Self::from_core(UniRecvCore {
             read_ownership: ReadOwnership::deferred(),
@@ -63,6 +65,7 @@ impl UniRecvStream {
             delivered: AtomicBool::new(false),
             released: AtomicBool::new(false),
             slot_watch: std::sync::OnceLock::new(),
+            session_over: SessionOver::of(session.as_ref()),
         })
     }
 
@@ -75,6 +78,7 @@ impl UniRecvStream {
         budget: StreamBudget,
         runtime: BridgeRuntime,
     ) -> Self {
+        let session = Arc::clone(&budget.session_metrics);
         LIVE_UNI_RECV_HANDLES.fetch_add(1, Ordering::Relaxed);
         Self::from_core(UniRecvCore {
             read_ownership: ReadOwnership::deferred(),
@@ -94,6 +98,7 @@ impl UniRecvStream {
             delivered: AtomicBool::new(true),
             released: AtomicBool::new(false),
             slot_watch: std::sync::OnceLock::new(),
+            session_over: SessionOver::of(Some(&session)),
         })
     }
 
@@ -112,7 +117,7 @@ impl UniRecvStream {
         if let Some((recv_stream, _guard)) = pending {
             result = discard_recv_stream(recv_stream, scratch).await;
         }
-        self.dispose();
+        self.dispose_now();
         result
     }
 }
@@ -209,8 +214,8 @@ impl UniRecvCore {
         }
     }
 
-    /// `dispose()`: release the native resources and the live count now.
-    pub fn dispose(&self) {
+    /// Release the native resources and the live count.
+    pub(super) fn dispose_now(&self) {
         self.dispose_resources();
         self.release_live_counter();
     }

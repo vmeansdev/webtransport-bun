@@ -78,7 +78,7 @@ impl BidiStreamCore {
             Ok(())
         }
         .await;
-        self.dispose();
+        self.dispose_now();
         result
     }
 
@@ -128,7 +128,11 @@ impl BidiStreamCore {
         admit_write(target, bytes).await
     }
 
+    /// RESET_STREAM with `code`; nothing once the session is over.
     pub fn reset(&self, code: u32) -> WtResult<()> {
+        if self.session_is_over() {
+            return Ok(());
+        }
         self.finished.store(true, Ordering::Release);
         // Accepted server bidi streams keep their send half lazy until JS writes.
         // Resetting such a stream must not materialize a write bridge just to send

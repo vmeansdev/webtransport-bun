@@ -74,7 +74,11 @@ async fn a_client_session_that_panics_still_ends_once_and_completely() {
         );
         bounded(
             "the connection is reported gone",
-            s.handle.transport.gone.wait(),
+            s.handle
+                .client_metrics
+                .stream_budget
+                .lifecycle
+                .connection_gone(),
         )
         .await;
         assert!(s.handle.transport.conn().is_none(), "{stage}: released");

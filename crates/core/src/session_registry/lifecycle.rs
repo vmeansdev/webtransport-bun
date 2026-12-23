@@ -9,10 +9,21 @@ use super::*;
 /// half whose write failed because the session went) and setting it wakes
 /// everyone parked on the session, so a write waiting for budget fails with
 /// E_SESSION_CLOSED instead of waiting for bytes the end gives back.
-#[derive(Default)]
 pub struct SessionLifecycle {
     closed: Arc<AtomicBool>,
     notify: Arc<Notify>,
+    /// Set after `closed`, once the session's QUIC connection has closed.
+    connection_gone: tokio::sync::watch::Sender<bool>,
+}
+
+impl Default for SessionLifecycle {
+    fn default() -> Self {
+        Self {
+            closed: Arc::default(),
+            notify: Arc::default(),
+            connection_gone: tokio::sync::watch::channel(false).0,
+        }
+    }
 }
 
 impl SessionLifecycle {
@@ -29,6 +40,24 @@ impl SessionLifecycle {
     /// from its creation, so create it before checking [`Self::is_closed`].
     pub fn closing(&self) -> tokio::sync::futures::Notified<'_> {
         self.notify.notified()
+    }
+
+    /// The session's connection has closed, or its end stopped waiting for
+    /// that: nothing a stream lets go of reaches the wire any more.
+    pub(crate) fn mark_connection_gone(&self) {
+        self.connection_gone.send_replace(true);
+    }
+
+    pub(crate) fn connection_is_gone(&self) -> bool {
+        *self.connection_gone.borrow()
+    }
+
+    pub(crate) async fn connection_gone(&self) {
+        let _ = self
+            .connection_gone
+            .subscribe()
+            .wait_for(|gone| *gone)
+            .await;
     }
 
     pub(crate) fn flag(&self) -> Arc<AtomicBool> {

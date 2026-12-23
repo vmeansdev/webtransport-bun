@@ -10,11 +10,16 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { PassThrough } from "node:stream";
 import { fileURLToPath } from "node:url";
 import { connectWithNative } from "../../src/native/client/client-connect.js";
 import { ReadGroupPump } from "../../src/native/recv/read-group-pump.js";
 import { metricsToPrometheus } from "../../src/native/server/prometheus.js";
-import { disposeHandlesAfter } from "../../src/native/streams/session-streams.js";
+import { SessionStreams } from "../../src/native/streams/session-streams.js";
+import {
+	WT_ENDED_WITH_SESSION,
+	WT_SESSION_END,
+} from "../../src/native/streams/stream-common.js";
 import { WeakRefSet } from "../../src/native/streams/weak-ref-set.js";
 import { WasmClientLog } from "../../src/wasm/client/client-log.js";
 import { DatagramWaiters } from "../../src/wasm/manager/manager-datagram-waiters.js";
@@ -268,29 +273,25 @@ test("a legacy histogram without cumulative samples keeps its total and supplies
 	]);
 });
 
-test("a disposal failure cannot suppress subsequent handles on resolve or reject", async () => {
-	for (const failed of [false, true]) {
-		const disposed: number[] = [];
-		const release = Promise.withResolvers<void>();
-		disposeHandlesAfter(release.promise, [
-			{
-				dispose() {
-					disposed.push(1);
-					throw Error("released");
-				},
-			},
-			{
-				dispose() {
-					disposed.push(2);
-				},
-			},
-		]);
-		expect(disposed).toEqual([]);
-		if (failed) release.reject(Error("closed"));
-		else release.resolve();
-		await Promise.resolve();
-		expect(disposed).toEqual([1, 2]);
-	}
+test("a disposal failure cannot suppress subsequent handles at a session's end", () => {
+	const disposed: number[] = [];
+	const streams = new SessionStreams();
+	const handles = [1, 2].map((id) => ({
+		dispose() {
+			disposed.push(id);
+			if (id === 1) throw Error("released");
+		},
+	}));
+	for (const handle of handles)
+		streams.track(
+			Object.assign(new PassThrough(), {
+				[WT_SESSION_END]() {},
+				[WT_ENDED_WITH_SESSION]: () => true,
+			}),
+			handle,
+		);
+	streams.end();
+	expect(disposed).toEqual([1, 2]);
 });
 
 test("strict and ordinary native handshake timeout names preserve the same code", async () => {

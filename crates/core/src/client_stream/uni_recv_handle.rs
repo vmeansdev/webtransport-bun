@@ -39,6 +39,8 @@ pub struct UniRecvCore {
     /// Reaches the slot guard after it moved into a bridge task, so a
     /// finalised handle can still mark the stream abandoned.
     pub(super) slot_watch: std::sync::OnceLock<Arc<AtomicBool>>,
+    /// What the session's end changes for this stream.
+    pub(super) session_over: SessionOver,
 }
 
 /// Owns one incoming uni stream; see [`BidiStream`].
@@ -75,8 +77,12 @@ impl Drop for UniRecvStream {
             &self.slot_watch,
             !self.delivered.load(Ordering::Acquire)
                 || self.released.load(Ordering::Acquire)
+                || self.session_over.is_releasing()
                 || self.read_aborted.load(Ordering::Acquire),
         );
+        if self.session_over.is_over(None) {
+            return self.dispose();
+        }
         stop_undelivered_receive(&self.deferred_recv, self.delivered.load(Ordering::Acquire));
         self.release_live_counter();
     }

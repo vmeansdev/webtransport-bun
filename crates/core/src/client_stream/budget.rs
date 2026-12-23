@@ -88,6 +88,10 @@ impl DeferredStreamBudgetConfig {
         }
     }
 
+    pub(super) fn session(&self) -> &Arc<crate::session_registry::SessionMetrics> {
+        &self.session_metrics
+    }
+
     pub(super) fn materialize(self) -> StreamBudget {
         StreamBudget {
             server_metrics: self.server_metrics,

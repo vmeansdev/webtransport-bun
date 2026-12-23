@@ -207,15 +207,14 @@ export class BidiStream
 		this.#drain.finish();
 		if (!this.#destroyed) {
 			this.#destroyed = true;
-			// Abort both halves unless both completed cleanly; once the session
-			// ended, it disposes the handle after the close.
-			if (!this.#sessionEnded)
-				teardownNativeBidiHandle(
-					this.#nativeHandle,
-					!this.#nativeTerminationRequested &&
-						Boolean(error || !this.#readableEnded || !this.#writableFinished),
-					this.#sendError,
-				);
+			// Abort both halves unless both completed cleanly or the session's
+			// end took them.
+			teardownNativeBidiHandle(
+				this.#nativeHandle,
+				!this.#nativeTerminationRequested &&
+					Boolean(error || !this.#readableEnded || !this.#writableFinished),
+				this.#sendError,
+			);
 			this.#nativeHandle = null;
 		}
 		callback(error);

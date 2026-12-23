@@ -14,6 +14,7 @@ pub(super) trait ReadHandle: Sync {
     fn bridge_ctx(&self) -> BridgeReadCtx<'_>;
     fn ensure_bridge(&self) -> impl Future<Output = WtResult<()>> + Send;
     fn read_hold(&self) -> &ReadHold;
+    fn session_over(&self) -> &SessionOver;
 }
 
 /// A JavaScript read of the receive half: the previous read's reservation is
@@ -25,6 +26,9 @@ async fn held_read<H: ReadHandle, T>(
 ) -> WtResult<T> {
     handle.read_hold().release();
     let result = read.await;
+    if let Err(error) = &result {
+        handle.session_over().note_read_failure(error);
+    }
     if handle.direct_ctx().read_aborted.load(Ordering::Acquire) {
         handle.read_hold().release();
     }

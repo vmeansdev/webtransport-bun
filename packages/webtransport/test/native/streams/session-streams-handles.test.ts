@@ -1,10 +1,10 @@
 /**
  * A session keeps the native handle of each stream it handed out so its end
- * can dispose the ones still alive once the connection closed. A stream that
- * closed before the session ended and released its handle itself leaves that
- * set: until 1.0.0 every such stream left one entry behind until the session
- * ended, and the end disposed its handle a second time. A stream that ended
- * with its session keeps the entry, since it leaves its handle to the end.
+ * can dispose the ones still alive. A stream that closed released its handle
+ * itself and leaves that set: until 1.0.0 every such stream left one entry
+ * behind until the session ended, and the end disposed its handle a second
+ * time. When a disposal may touch the wire is the addon's to decide
+ * (client/stream_end_tests.rs).
  */
 import { describe, expect, test } from "bun:test";
 import { SessionStreams } from "../../../src/native/streams/session-streams.js";
@@ -41,7 +41,7 @@ function closed(stream: NodeJS.EventEmitter) {
 }
 
 describe("SessionStreams native handles", () => {
-	test("collected handles leave a live session and independently held handles survive to wire close", async () => {
+	test("collected handles leave a live session and independently held handles are disposed at its end", async () => {
 		const streams = new SessionStreams();
 		const retained: ReturnType<typeof countingHandle>[] = [];
 		const collections = { handle: 0, streamWithRetainedHandle: 0 };
@@ -85,12 +85,8 @@ describe("SessionStreams native handles", () => {
 		);
 		expect(streams.trackedHandleCount).toBeGreaterThanOrEqual(retained.length);
 
-		const wire = Promise.withResolvers<void>();
-		streams.end(wire.promise);
-		await Bun.sleep(0);
 		expect(retained.every((handle) => handle.disposed === 0)).toBe(true);
-		wire.resolve();
-		await Bun.sleep(0);
+		streams.end();
 		expect(retained.every((handle) => handle.disposed === 1)).toBe(true);
 	}, 12000);
 
@@ -108,12 +104,11 @@ describe("SessionStreams native handles", () => {
 			await done;
 		}
 		expect(streams.trackedHandleCount).toBe(0);
-		streams.end(Promise.resolve());
-		await Bun.sleep(0);
+		streams.end();
 		expect(handles.map((h) => h.disposed)).toEqual(Array(50).fill(1));
 	});
 
-	test("a stream that ended with its session leaves its handle to the end", async () => {
+	test("a stream its session ended disposes its handle once and leaves the set", async () => {
 		const streams = new SessionStreams();
 		const handle = countingHandle();
 		const stream = streams.track(
@@ -125,10 +120,9 @@ describe("SessionStreams native handles", () => {
 		// Its own read fails with E_SESSION_CLOSED: it ends with its session.
 		stream.resume();
 		await done;
-		expect(handle.disposed).toBe(0);
-		expect(streams.trackedHandleCount).toBe(1);
-		streams.end(Promise.resolve());
-		await Bun.sleep(0);
+		expect(handle.disposed).toBe(1);
+		expect(streams.trackedHandleCount).toBe(0);
+		streams.end();
 		expect(handle.disposed).toBe(1);
 	});
 
@@ -140,10 +134,12 @@ describe("SessionStreams native handles", () => {
 			handle,
 		);
 		stream[WT_SESSION_END]();
-		streams.end(Promise.resolve());
+		streams.end();
 		expect(streams.trackedHandleCount).toBe(0);
-		stream.destroy();
-		await Bun.sleep(0);
 		expect(handle.disposed).toBe(1);
+		const done = closed(stream);
+		stream.destroy();
+		await done;
+		expect(streams.trackedHandleCount).toBe(0);
 	});
 });

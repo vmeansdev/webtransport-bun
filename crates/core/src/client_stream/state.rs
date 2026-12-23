@@ -97,6 +97,10 @@ impl WriteState {
         })
     }
 
+    pub(super) fn runtime(&self) -> &BridgeRuntime {
+        &self.runtime
+    }
+
     /// Reset the half out of band with `code` (the first reset wins) and wake
     /// every write waiting on it.
     pub(super) fn abort(&self, code: u32) {

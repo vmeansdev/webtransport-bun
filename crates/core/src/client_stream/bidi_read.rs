@@ -34,6 +34,10 @@ impl ReadHandle for BidiStreamCore {
     fn read_hold(&self) -> &ReadHold {
         &self.read_hold
     }
+
+    fn session_over(&self) -> &SessionOver {
+        &self.session_over
+    }
 }
 
 impl BidiStreamCore {

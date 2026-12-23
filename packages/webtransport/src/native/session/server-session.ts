@@ -78,7 +78,6 @@ export class NativeServerSession implements ServerSession {
 			streamOpenWaitTimeoutMs,
 			() => this.#closed,
 			this.#idle,
-			this.#closedPromise,
 		);
 		this.#closedPromise.then(() => this.#endStreams());
 		this.#streams.registerWebOpens(this);
@@ -250,7 +249,6 @@ export class NativeServerSession implements ServerSession {
 				this.#nativeHandle,
 				() => this.#closed,
 				this.#ended,
-				this.#closedPromise,
 				this.#idle,
 			);
 		}
@@ -276,7 +274,6 @@ export class NativeServerSession implements ServerSession {
 				this.#nativeHandle,
 				() => this.#closed,
 				this.#ended,
-				this.#closedPromise,
 				this.#idle,
 			);
 		}

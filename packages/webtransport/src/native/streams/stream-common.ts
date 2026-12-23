@@ -60,10 +60,7 @@ export const WT_ABORT_SEND: unique symbol = Symbol("WT_ABORT_SEND");
  */
 export const WT_SESSION_END: unique symbol = Symbol("WT_SESSION_END");
 
-/**
- * Internal: whether the stream ended with its session, so it left its native
- * handle for the session's end to dispose once the connection closed.
- */
+/** Internal: whether the stream ended with its session. */
 export const WT_ENDED_WITH_SESSION: unique symbol = Symbol(
 	"WT_ENDED_WITH_SESSION",
 );
@@ -78,7 +75,7 @@ export function sessionClosedError(): WebTransportError {
 	return new WebTransportError(E_SESSION_CLOSED as ErrorCode);
 }
 
-export type { NativeDisposable, StreamRegistry } from "./session-streams.js";
+export type { StreamRegistry } from "./session-streams.js";
 
 /** A Node stream whose sending half can be aborted on its own. */
 export type SendAbortable = { [WT_ABORT_SEND](code: number): void };
@@ -203,9 +200,17 @@ export function teardownNativeBidiHandle(
 			);
 		}
 	}
+	disposeHandle(nativeHandle);
+}
+
+/** A native stream handle as {@link SessionStreams} disposes it. */
+export type NativeDisposable = { dispose?(): unknown };
+
+/** @internal Best-effort: a stream's teardown reports nothing. */
+export function disposeHandle(handle: NativeDisposable | undefined): void {
 	try {
-		nativeHandle?.dispose?.();
+		handle?.dispose?.();
 	} catch {
-		// Resource disposal is best-effort during stream teardown.
+		// The stream is over either way.
 	}
 }

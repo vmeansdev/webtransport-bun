@@ -44,7 +44,11 @@ impl UniRecvCore {
         }
     }
 
+    /// STOP_SENDING with `code`; nothing once the session is over.
     pub fn stop_sending(&self, code: u32) -> WtResult<()> {
+        if self.session_over.is_over(None) {
+            return Ok(());
+        }
         // Before the abort: a direct read in flight stops its stream with it.
         self.read_stop_code.store(code, Ordering::Release);
         self.read_ownership.mark_consumed();

@@ -9,7 +9,6 @@ use crate::session_registry::OpenAttempt;
 use napi::bindgen_prelude::{Buffer, Either, Uint8Array};
 use napi::{Env, JsObject, Result};
 use napi_derive::napi;
-use std::sync::Arc;
 
 #[napi]
 pub struct ClientSessionHandle {
@@ -57,18 +56,6 @@ impl ClientSessionHandle {
     #[napi]
     pub fn connection_stats(&self) -> NapiReturn<Option<crate::metrics_napi::QuicConnectionStats>> {
         Ok(self.session.connection_stats().map(Into::into))
-    }
-
-    /// Resolves once the session's QUIC connection has closed (at most
-    /// `CONNECTION_GONE_WAIT` after the session ended): from then on its
-    /// stream handles can be disposed without anything reaching the wire.
-    #[napi(ts_return_type = "Promise<void>")]
-    pub fn connection_closed(&self, env: Env) -> Result<JsObject> {
-        let transport = Arc::clone(&self.session.transport);
-        env.spawn_settled(UNSETTLED, async move {
-            transport.gone.wait().await;
-            Ok(())
-        })
     }
 
     #[napi]

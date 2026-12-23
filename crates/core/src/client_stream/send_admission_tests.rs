@@ -1071,8 +1071,9 @@ async fn zero_shared_byte_caps_disable_both_directions_without_joining_the_line(
         assert_eq!(s.queued(), 0);
         s.session.lifecycle.close();
         assert_eq!(write(vec![42]).unwrap_err().to_string(), "E_SESSION_CLOSED");
+        // Too late to end the half another way.
         half.handle.reset(0);
-        assert_eq!(write(vec![42]).unwrap_err().to_string(), "E_STREAM_RESET");
+        assert_eq!(write(vec![42]).unwrap_err().to_string(), "E_SESSION_CLOSED");
     }
 }
 

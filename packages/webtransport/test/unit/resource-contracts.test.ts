@@ -448,23 +448,17 @@ test("failed bidi teardown steps do not suppress later steps or release twice", 
 	expect(resource.readOwner.current()).toBeNull();
 });
 
-test("disposing during a pending drain waits for the connection before touching the wire", async () => {
+test("disposing during a pending drain releases once and asks nothing of the ended session's peer", () => {
 	const events: string[] = [];
 	const resource = failingTeardown(events);
-	let finish!: () => void;
-	const closed = new Promise<void>((resolve) => {
-		finish = resolve;
-	});
 	resource.readOwner.released = () => true;
-	resource.endWithSession(closed);
+	resource.endWithSession();
 	expect(resource.readOwner.current()).toMatchObject({ id: 77 });
+	expect(events).toEqual([]);
 	resource.dispose();
-	expect(events).toEqual(["released"]);
 	expect(resource.readOwner.current()).toBeNull();
-	finish();
-	await closed;
 	resource.dispose();
-	expect(events).toEqual(["released", "stop:0", "reset:0", "dispose"]);
+	expect(events).toEqual(["dispose", "released"]);
 });
 
 test("a failed native reset does not obscure write failure or close the readable sibling", async () => {

@@ -20,6 +20,7 @@ mod read_single;
 mod send_admission;
 mod send_admission_server;
 mod send_budget;
+mod session_over;
 mod sink_open;
 mod sink_ref;
 mod state;
@@ -72,6 +73,7 @@ pub use guard::{StreamGuard, StreamKind};
 pub(crate) use guard::{open_with_credit, refuse_peer_bidi};
 pub(crate) use send_admission::StreamSendLine;
 pub(crate) use send_admission_server::ServerSendLine;
+pub(crate) use session_over::CONNECTION_GONE_WAIT;
 pub use sink_open::Producer;
 pub use sink_open::SinkLease;
 pub use sink_open::sink_memory_is_free;
@@ -98,6 +100,7 @@ use read_batch::{
     BatchStep, BridgeReadCtx, DirectReadCtx, TerminalLatch, classify_batch_poll, read_bridge_batch,
 };
 use read_direct::read_deferred_direct_batch;
+use session_over::SessionOver;
 use sink_open::{open_sink, wait_sink_exit};
 use sink_ref::{SinkOpenCtx, fire_sink_stop, sink_of};
 use state::{

@@ -4,39 +4,6 @@ use super::ClientEndpoint;
 use std::sync::Arc;
 use tokio::sync::watch;
 
-/// How long after a session ended its streams wait for the QUIC connection to
-/// close before they let go of it anyway. A local close flushes its capsule
-/// for up to 3 s and then waits up to 1 s for the peer's close.
-pub(super) const CONNECTION_GONE_WAIT: std::time::Duration = std::time::Duration::from_secs(5);
-
-/// Set once a session's QUIC connection has closed, after which nothing a
-/// stream handle drops can reach the wire. Stream handles keep the connection
-/// (each quinn stream owns a reference to it), so the session's streams are
-/// released only then: earlier, a dropped stream would send its FIN or
-/// STOP_SENDING ahead of the session's close.
-pub struct ConnectionGone(watch::Sender<bool>);
-
-impl ConnectionGone {
-    pub(super) fn pending() -> Self {
-        Self(watch::channel(false).0)
-    }
-
-    pub(super) fn mark(&self) {
-        self.0.send_replace(true);
-    }
-
-    pub async fn wait(&self) {
-        let _ = self.0.subscribe().wait_for(|gone| *gone).await;
-    }
-}
-
-impl Default for ConnectionGone {
-    /// A handle with no connection has nothing to wait for.
-    fn default() -> Self {
-        Self(watch::channel(true).0)
-    }
-}
-
 /// A session's connection and the endpoint it was dialled from (none for a
 /// pooled connection). Released when the session ends rather than when
 /// JavaScript drops the handle, so a closed session hands its UDP socket back
@@ -44,14 +11,12 @@ impl Default for ConnectionGone {
 #[derive(Default)]
 pub struct SessionTransport {
     slot: std::sync::Mutex<Option<(wtransport::Connection, Option<Arc<ClientEndpoint>>)>>,
-    pub gone: ConnectionGone,
 }
 
 impl SessionTransport {
     pub(super) fn new(conn: wtransport::Connection, endpoint: Option<Arc<ClientEndpoint>>) -> Self {
         Self {
             slot: std::sync::Mutex::new(Some((conn, endpoint))),
-            gone: ConnectionGone::pending(),
         }
     }
 

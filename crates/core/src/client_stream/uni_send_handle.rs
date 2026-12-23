@@ -22,6 +22,7 @@ pub struct UniSendCore {
     /// Reaches the slot guard after it moved into a bridge task, so a
     /// finalised handle can still mark the stream abandoned.
     slot_watch: std::sync::OnceLock<Arc<AtomicBool>>,
+    session_over: SessionOver,
 }
 
 /// Owns one outgoing uni stream; see [`BidiStream`].
@@ -59,7 +60,9 @@ impl UniSendStream {
     ) -> Self {
         LIVE_UNI_SEND_HANDLES.fetch_add(1, Ordering::Relaxed);
         let budget = budget.map(|b| b.for_send());
+        let session = budget.as_ref().map(|budget| &budget.session_metrics);
         let core = UniSendCore {
+            session_over: SessionOver::of(session),
             write_tx: Mutex::new(Some(write_tx)),
             budget,
             write_error_slot,
@@ -71,6 +74,17 @@ impl UniSendStream {
         Self {
             core: Arc::new(core),
         }
+    }
+
+    /// See [`BidiStream::dispose`].
+    pub fn dispose(&self) {
+        let core = self.core();
+        let release = move || core.dispose_now();
+        self.session_over.release_when_silent(
+            self.session_is_over(),
+            self.write_error_slot.runtime(),
+            release,
+        );
     }
 
     /// Lets the finaliser mark the slot guard, which the write bridge owns.
@@ -109,8 +123,11 @@ impl UniSendCore {
         }
     }
 
-    /// RESET_STREAM.
+    /// RESET_STREAM with `code`; nothing once the session is over.
     pub fn reset(&self, code: u32) {
+        if self.session_is_over() {
+            return;
+        }
         self.finished.store(true, Ordering::Release);
         // Out of band: the bridge may be parked in write_all with a full queue.
         self.write_error_slot.abort(code);
@@ -134,10 +151,13 @@ impl UniSendCore {
         }
     }
 
-    /// `dispose()`: release the native resources and the live count now.
-    pub fn dispose(&self) {
+    fn dispose_now(&self) {
         self.dispose_resources();
         self.release_live_counter();
+    }
+
+    fn session_is_over(&self) -> bool {
+        self.session_over.is_over(Some(&self.write_error_slot))
     }
 }
 
@@ -148,9 +168,13 @@ impl Drop for UniSendStream {
         if self.delivered.load(Ordering::Acquire)
             && !self.finished.load(Ordering::Acquire)
             && !self.released.load(Ordering::Acquire)
+            && !self.session_over.is_releasing()
             && let Some(watch) = self.slot_watch.get()
         {
             watch.store(true, Ordering::Release);
+        }
+        if self.session_is_over() {
+            return self.dispose();
         }
         self.release_live_counter();
     }

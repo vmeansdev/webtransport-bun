@@ -65,6 +65,8 @@ pub struct BidiStreamCore {
     /// Reaches the slot guard after it moved into a bridge task, so a
     /// finalised handle can still mark the stream abandoned.
     pub(super) slot_watch: std::sync::OnceLock<Arc<AtomicBool>>,
+    /// What the session's end changes for this stream.
+    pub(super) session_over: SessionOver,
 }
 
 /// Owns one bidi stream. A language binding wraps it; dropping it is the
@@ -97,8 +99,9 @@ impl std::ops::Deref for BidiStream {
 /// Letting go counts even while a call the owner started still holds the core.
 impl Drop for BidiStream {
     fn drop(&mut self) {
-        let dealt_with =
-            !self.delivered.load(Ordering::Acquire) || self.released.load(Ordering::Acquire);
+        let dealt_with = !self.delivered.load(Ordering::Acquire)
+            || self.released.load(Ordering::Acquire)
+            || self.session_over.is_releasing();
         mark_abandoned_receive(
             &self.deferred_recv,
             &self.slot_watch,
@@ -110,6 +113,9 @@ impl Drop for BidiStream {
             && let Some(slot) = slot.as_mut()
         {
             slot.mark_abandoned();
+        }
+        if self.session_is_over() {
+            return self.dispose();
         }
         end_unfinished_lazy_send(
             &self.lazy_send_stream,

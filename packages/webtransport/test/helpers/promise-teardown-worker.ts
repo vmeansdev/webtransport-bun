@@ -139,17 +139,15 @@ if (side === "client-streams") {
 	const handle = lastHandle as Record<
 		| "acceptBidiStream"
 		| "acceptUniStream"
-		| "connectionClosed"
 		| "createBidiStream"
 		| "createUniStream",
 		() => Promise<unknown>
 	>;
 	if (!handle) throw new Error("no client session handle method ran");
-	// The peer opens nothing: the accepts and the connection-closed wait
-	// settle when the teardown ends the session, after the worker is gone.
+	// The peer opens nothing: the accepts settle when the teardown ends the
+	// session, after the worker is gone.
 	handle.acceptBidiStream().catch(quiet);
 	handle.acceptUniStream().catch(quiet);
-	handle.connectionClosed().catch(quiet);
 	// The peer reads nothing, so 3 MiB over twelve streams (a 256 KiB stream
 	// window each) uses up its 2 MiB connection window. A stream opened after
 	// that waits for credit to write its header, the opens asked for behind

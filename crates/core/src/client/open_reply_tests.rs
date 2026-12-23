@@ -10,20 +10,20 @@ use std::sync::Arc;
 use std::time::Duration;
 use tokio::sync::mpsc;
 
-async fn bounded<T>(what: &str, wait: impl Future<Output = T>) -> T {
+pub(super) async fn bounded<T>(what: &str, wait: impl Future<Output = T>) -> T {
     let out = tokio::time::timeout(Duration::from_secs(3), wait).await;
     out.unwrap_or_else(|_| panic!("timed out: {what}"))
 }
 
-struct OneOfEach {
-    client: ClientSession,
+pub(super) struct OneOfEach {
+    pub(super) client: ClientSession,
     closes: mpsc::UnboundedReceiver<ClientSessionClosed>,
-    server: wtransport::Connection,
+    pub(super) server: wtransport::Connection,
     _server_endpoint: wtransport::Endpoint<wtransport::endpoint::endpoint_side::Server>,
 }
 
 /// A client session over loopback with room for one stream of each kind.
-async fn session_with_one_of_each() -> OneOfEach {
+pub(super) async fn session_with_one_of_each() -> OneOfEach {
     let (conn, endpoint, _port, accepted) = loopback_client_connection().await;
     let (server_endpoint, server) = accepted.await.expect("accept task");
     let (report, closes) = mpsc::unbounded_channel::<ClientSessionClosed>();

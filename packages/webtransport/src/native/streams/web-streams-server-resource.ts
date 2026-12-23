@@ -20,7 +20,11 @@ import {
 import type { NativeBidiStreamHandle } from "../addon-types.js";
 import { toWebTransportError } from "../error-helpers.js";
 import type { NativeReadableOwner } from "../recv/native-readable.js";
-import { endsWithSession, streamError } from "./stream-common.js";
+import {
+	disposeHandle,
+	endsWithSession,
+	streamError,
+} from "./stream-common.js";
 import { unwrapNative, isPeerStreamReset } from "../native-failure.js";
 
 /** @internal */
@@ -31,10 +35,8 @@ export type ServerStreamResource = {
 	/** The session ended: release the handle; the readable errors with
 	 * E_SESSION_CLOSED instead of closing as if the peer had finished, unless
 	 * a read was waiting: it then reads on to its end first, and the handle
-	 * is released after that. The stream's own wire teardown waits for
-	 * `wireAfter` (the session's closed promise), so it never races ahead of
-	 * the session close. */
-	endWithSession(wireAfter?: Promise<unknown>): void;
+	 * is released after that. */
+	endWithSession(): void;
 	reset(code?: number): void;
 	stopSending(code?: number): void;
 };
@@ -52,8 +54,8 @@ export class ServerBidiResource implements ServerStreamResource {
 	/** Set when the session ended before this stream finished by itself. */
 	sessionEnded = false;
 	/** The session ended with a read waiting: the readable reads on to its
-	 * end, then the stream is released after `wireAfter`. */
-	draining: { wireAfter?: Promise<unknown> } | null = null;
+	 * end, then the stream is released. */
+	draining = false;
 	/** The read failure that ended both halves; later writes fail with it.
 	 * A peer reset ends the readable alone. */
 	terminalError: WebTransportError | null = null;
@@ -82,56 +84,46 @@ export class ServerBidiResource implements ServerStreamResource {
 		return this.writableStream;
 	}
 
-	release(abort: boolean, code = 0, wireAfter?: Promise<unknown>): void {
+	release(abort: boolean, code = 0): void {
 		if (this.disposed) return;
 		this.disposed = true;
 		const current = this.handle;
 		this.handle = null;
-		const teardown = () => {
-			if (!current) return;
-			if (abort) {
-				try {
-					current.stopSending?.(code);
-				} catch {
-					// Session teardown may already have closed the stream.
-				}
-				try {
-					current.reset?.(code);
-				} catch {
-					// Session teardown may already have closed the stream.
-				}
+		if (abort) {
+			try {
+				current?.stopSending?.(code);
+			} catch {
+				// Session teardown may already have closed the stream.
 			}
 			try {
-				current.dispose?.();
+				current?.reset?.(code);
 			} catch {
-				// Resource disposal is best-effort during stream teardown.
+				// Session teardown may already have closed the stream.
 			}
-		};
-		if (wireAfter) wireAfter.then(teardown, teardown);
-		else teardown();
+		}
+		disposeHandle(current ?? undefined);
 		this.onDisposed(this);
 		// A group-fed readable detaches from the pump and settles.
 		this.readOwner.released?.();
 	}
 
-	endWithSession(wireAfter?: Promise<unknown>): void {
+	endWithSession(): void {
 		if (this.disposed || this.sessionEnded) return;
 		this.sessionEnded = true;
 		endSessionWriters(this);
 		if (this.readOwner.released?.()) {
 			this.sessionGone = true;
-			this.draining = { wireAfter };
+			this.draining = true;
 		} else {
-			this.release(true, 0, wireAfter);
+			this.release(false);
 		}
 	}
 
 	/** The drain ended: release the stream as its session's end would have. */
 	private drained(): void {
-		const draining = this.draining;
-		if (!draining) return;
-		this.draining = null;
-		this.release(true, 0, draining.wireAfter);
+		if (!this.draining) return;
+		this.draining = false;
+		this.release(false);
 	}
 
 	dispose(): void {

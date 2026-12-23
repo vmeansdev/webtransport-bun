@@ -1,7 +1,7 @@
 /**
- * A Node stream ends with its session (nothing on the wire, the handle kept
- * for the session to dispose after the close) only when its own session
- * ended or its own native read, write or finish failed with
+ * A Node stream ends with its session (no STOP_SENDING or RESET_STREAM asked
+ * for; the addon releases the handle once the connection is gone) only when
+ * its own session ended or its own native read, write or finish failed with
  * E_SESSION_CLOSED. An E_SESSION_CLOSED handed to destroy() from elsewhere,
  * as `pipeline()` does with another session's error, aborts the stream like
  * any other error. Driven on recording handles: the wire cannot tell a
@@ -77,7 +77,7 @@ describe("a Node stream destroyed with another session's E_SESSION_CLOSED", () =
 });
 
 describe("a Node stream whose own native call failed with E_SESSION_CLOSED", () => {
-	test("a send stream whose write failed sends nothing", async () => {
+	test("a send stream whose write failed asks nothing of the peer", async () => {
 		const { calls, handle } = recordingHandle("E_SESSION_CLOSED");
 		const stream = new SendStream({ handleId: 4, nativeHandle: handle });
 		stream.on("error", () => {});
@@ -85,10 +85,10 @@ describe("a Node stream whose own native call failed with E_SESSION_CLOSED", () 
 		stream.write(Uint8Array.of(1));
 		await done;
 		expect((stream.errored as { code?: string })?.code).toBe(E_SESSION_CLOSED);
-		expect(calls).toEqual([]);
+		expect(calls).toEqual(["dispose"]);
 	});
 
-	test("a receive stream whose read failed sends nothing", async () => {
+	test("a receive stream whose read failed asks nothing of the peer", async () => {
 		const { calls, handle } = recordingHandle("E_SESSION_CLOSED");
 		const stream = new RecvStream({ handleId: 5, nativeHandle: handle });
 		stream.on("error", () => {});
@@ -96,10 +96,10 @@ describe("a Node stream whose own native call failed with E_SESSION_CLOSED", () 
 		stream.resume();
 		await done;
 		expect((stream.errored as { code?: string })?.code).toBe(E_SESSION_CLOSED);
-		expect(calls).toEqual([]);
+		expect(calls).toEqual(["dispose"]);
 	});
 
-	test("a bidi stream whose read failed sends nothing", async () => {
+	test("a bidi stream whose read failed asks nothing of the peer", async () => {
 		const { calls, handle } = recordingHandle("E_SESSION_CLOSED");
 		const stream = new BidiStream({ handleId: 6, nativeHandle: handle });
 		stream.on("error", () => {});
@@ -107,10 +107,10 @@ describe("a Node stream whose own native call failed with E_SESSION_CLOSED", () 
 		stream.resume();
 		await done;
 		expect((stream.errored as { code?: string })?.code).toBe(E_SESSION_CLOSED);
-		expect(calls).toEqual([]);
+		expect(calls).toEqual(["dispose"]);
 	});
 
-	test("a bidi stream whose write failed sends nothing", async () => {
+	test("a bidi stream whose write failed asks nothing of the peer", async () => {
 		const { calls, handle } = recordingHandle("E_SESSION_CLOSED");
 		const stream = new BidiStream({ handleId: 7, nativeHandle: handle });
 		stream.on("error", () => {});
@@ -118,6 +118,6 @@ describe("a Node stream whose own native call failed with E_SESSION_CLOSED", () 
 		stream.write(Uint8Array.of(1));
 		await done;
 		expect((stream.errored as { code?: string })?.code).toBe(E_SESSION_CLOSED);
-		expect(calls).toEqual([]);
+		expect(calls).toEqual(["dispose"]);
 	});
 });

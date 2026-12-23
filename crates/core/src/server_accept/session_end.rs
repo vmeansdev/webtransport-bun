@@ -86,6 +86,7 @@ impl SessionEnd {
             );
         }
         metrics.record_session_close(code);
+        self.session_metrics.lifecycle.mark_connection_gone();
         self.counters.release();
     }
 

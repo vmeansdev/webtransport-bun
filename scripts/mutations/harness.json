@@ -3688,12 +3688,12 @@
 		"native server stream rejection must be typed"
 	],
 	"2335": [
-		"packages/webtransport/test/native/streams/server-resource-session-gone.test.ts",
-		"resource.endWithSession(closed);\n\t\tawait Bun.sleep(0);",
-		"resource.endWithSession(Promise.resolve());\n\t\tawait Bun.sleep(0);",
+		"packages/webtransport/src/native/streams/web-streams-server-uni.ts",
+		"else this.release(false);",
+		"else this.release(true);",
 		"packages/webtransport/test/native/streams/server-resource-session-gone.test.ts",
 		"incoming uni read",
-		"uni handle remains live until wire close"
+		"an ended uni stream asks nothing of the peer"
 	],
 	"2336": [
 		"packages/webtransport/test/native/streams/server-resource-session-gone.test.ts",

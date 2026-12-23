@@ -1736,48 +1736,33 @@ async fn a_flush_returns_once_the_close_is_out_rather_than_at_the_age_limit() {
 
 #[tokio::test]
 async fn connection_gone_waits_until_marked() {
-    let gone = super::session_transport::ConnectionGone::pending();
+    let session = crate::session_registry::SessionLifecycle::default();
+    session.close();
+    assert!(!session.connection_is_gone());
     assert!(
-        timeout(Duration::from_millis(50), gone.wait())
+        timeout(Duration::from_millis(50), session.connection_gone())
             .await
             .is_err(),
-        "a pending connection must not read as gone"
+        "an ended session's connection must not read as gone"
     );
-    gone.mark();
-    timeout(Duration::from_millis(500), gone.wait())
-        .await
-        .expect("a marked connection reads as gone");
-    gone.mark();
-    timeout(Duration::from_millis(500), gone.wait())
-        .await
-        .expect("marking twice keeps it gone");
+    for how in ["marked", "marked twice"] {
+        session.mark_connection_gone();
+        timeout(Duration::from_millis(500), session.connection_gone())
+            .await
+            .expect(how);
+        assert!(session.connection_is_gone(), "{how}");
+    }
 }
 
 #[tokio::test]
-async fn a_detached_transport_is_gone_at_once() {
-    let transport = super::SessionTransport::default();
-    assert!(transport.conn().is_none());
-    timeout(Duration::from_millis(500), transport.gone.wait())
-        .await
-        .expect("a transport with no connection has nothing to wait for");
-}
-
-#[tokio::test]
-async fn a_session_transport_reads_gone_only_once_marked() {
+async fn a_session_transport_lets_go_of_its_connection() {
     let (conn, endpoint, _port, accepted) = loopback_client_connection().await;
     let _server = accepted.await.expect("accept task");
     let transport = super::SessionTransport::new(conn, Some(Arc::new(endpoint)));
-    assert!(
-        timeout(Duration::from_millis(50), transport.gone.wait())
-            .await
-            .is_err()
-    );
+    assert!(transport.conn().is_some());
     transport.release();
     assert!(transport.conn().is_none());
-    transport.gone.mark();
-    timeout(Duration::from_millis(500), transport.gone.wait())
-        .await
-        .expect("marked gone after release");
+    assert!(super::SessionTransport::default().conn().is_none());
 }
 
 fn line_send_state(capacity: usize) -> (super::ClientDatagramSendState, mpsc::Receiver<Vec<u8>>) {
