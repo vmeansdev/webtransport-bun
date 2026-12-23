@@ -15100,7 +15100,7 @@
 		".unwrap_or(StreamFault::Code(\"E_STREAM_RESET\"))",
 		".unwrap_or(StreamFault::Code(\"E_SESSION_CLOSED\"))",
 		"native",
-		"client_stream::send_admission_tests::zero_shared_byte_caps_disable_both_directions_without_joining_the_line",
+		"client::stream_end_tests::a_write_after_the_release_says_whether_the_session_or_a_reset_ended_it",
 		"right: \"E_STREAM_RESET\""
 	],
 	"4774": [
@@ -18548,8 +18548,8 @@
 		"    let _ = writeln!(std::io::stderr().lock(), \"{line}\");",
 		"    eprintln!(\"{line}\");",
 		"native",
-		"lib_tests::panic_containment_and_teardown_survive_a_broken_stderr",
-		"fails once stderr is broken"
+		"host::tests::a_report_survives_a_broken_stderr",
+		"a report fails once stderr is broken"
 	],
 	"5626": [
 		"crates/core/src/client/datagrams.rs",
@@ -18685,7 +18685,7 @@
 		"            std::mem::forget(handle);\n",
 		"native",
 		"client::registry::tests::a_connect_that_panics_after_registering_takes_its_session_back",
-		"timed out: the session is closed"
+		"the session is closed"
 	],
 	"5643": [
 		"crates/core/src/client_pool/manager.rs",

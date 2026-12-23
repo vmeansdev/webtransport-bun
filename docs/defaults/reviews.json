@@ -1296,7 +1296,7 @@
   },
   "file/crates/core/src/client_stream/uni_send_handle.rs": {
     "decision": "no-default",
-    "digest": "42608774db167d2bf07ed6a7d8d592e731d83b06dab663eef5b7bd49bb9e89d7",
+    "digest": "7060b6b08ac94cc827209fc9373de000dabdb1525f5d865f7c35d43448c6aa4e",
     "reason": "crates/core/src/client_stream/uni_send_handle.rs: names, visibility, errors or structure changed for the core that other languages share; its fallbacks keep the values they had — Hold a stream's release in the core until its ended session's connection is gone; Move the core out of the N-API adapter into its own crate"
   },
   "file/crates/core/src/datagram_mirror.rs": {
@@ -2816,7 +2816,7 @@
   },
   "file/crates/core/src/client/stream_end_tests.rs": {
     "decision": "no-default",
-    "digest": "20aba0f2ed1f291d2f6b44b159675ddaf1dff132731d8f0d33a66af1f0af10dc",
+    "digest": "c5e1c721a3944f9ed7100a2a9d77cd1697f42b496a658e702db7f31ab6ccee84",
     "reason": "crates/core/src/client/stream_end_tests.rs: names, visibility, errors or structure changed for the core that other languages share; its fallbacks keep the values they had — Hold a stream's release in the core until its ended session's connection is gone"
   },
   "file/crates/core/src/client/tls_apple.rs": {
@@ -2836,7 +2836,7 @@
   },
   "file/crates/core/src/client_stream/session_over.rs": {
     "decision": "no-default",
-    "digest": "81467f382d1dfaf8b4c1f85647b585a7d3536613b425c0f31766ba8f6b84d776",
+    "digest": "c2595c079981abb4779cbb4bdb8c82d9590030a0feba26819e669e0a43aec627",
     "reason": "crates/core/src/client_stream/session_over.rs: names, visibility, errors or structure changed for the core that other languages share; its fallbacks keep the values they had — Hold a stream's release in the core until its ended session's connection is gone"
   },
   "file/crates/core/src/client_stream/sink_open.rs": {
@@ -3086,8 +3086,13 @@
   },
   "file/crates/native/src/host.rs": {
     "decision": "no-default",
-    "digest": "22f2885d3f7f983bf77e7da6cc30d08e9239aff52031d936879f307281bd521f",
+    "digest": "20e846070cb73b9dfd45a49c1e141df8dee62e4115de33050aa291e55938dad0",
     "reason": "crates/native/src/host.rs: names, visibility, errors or structure changed for the core that other languages share; its fallbacks keep the values they had — Shut an Engine down in order; Take tuning knobs and stderr reports from the host process; and 2 more"
+  },
+  "file/crates/native/src/host_tests.rs": {
+    "decision": "no-default",
+    "digest": "6d9bc14e53ac847bbda90f238ec85ea8c3bc009d7a3a0b7c360aae9fadfd588f",
+    "reason": "crates/native/src/host_tests.rs: names, visibility, errors or structure changed for the core that other languages share; its fallbacks keep the values they had — this change"
   },
   "file/crates/native/src/metrics_napi.rs": {
     "decision": "no-default",

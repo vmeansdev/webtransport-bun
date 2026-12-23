@@ -99,3 +99,33 @@ async fn a_stream_released_in_a_live_session_ends_at_once() {
     let end = bounded("end", incoming.read(&mut bytes)).await.unwrap();
     assert_eq!(end, None, "and then the stream finishes");
 }
+
+/// A write still on its way when the stream is let go of learns what ended it.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_write_after_the_release_says_whether_the_session_or_a_reset_ended_it() {
+    for session_ends in [true, false] {
+        let session = session_with_one_of_each().await;
+        let client = &session.client;
+        let send = bounded("uni", client.create_uni_stream()).await.unwrap();
+        let bidi = bounded("bidi", client.create_bidi_stream()).await.unwrap();
+        if session_ends {
+            let lifecycle = &client.client_metrics.stream_budget.lifecycle;
+            lifecycle.close();
+            lifecycle.mark_connection_gone();
+        } else {
+            send.reset(7);
+            bidi.reset(7).unwrap();
+        }
+        send.dispose();
+        bidi.dispose();
+        let expected = if session_ends {
+            "E_SESSION_CLOSED"
+        } else {
+            "E_STREAM_RESET"
+        };
+        let uni = bounded("uni write", send.write_bytes(b"u".to_vec())).await;
+        assert_eq!(uni.unwrap_err().to_string(), expected, "uni");
+        let two_way = bounded("bidi write", bidi.write_bytes(b"b".to_vec())).await;
+        assert_eq!(two_way.unwrap_err().to_string(), expected, "bidi");
+    }
+}

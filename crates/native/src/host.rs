@@ -39,3 +39,7 @@ pub(crate) fn server_runtime() -> &'static Handle {
 pub(crate) fn client_runtime() -> &'static Handle {
     engine().client_runtime()
 }
+
+#[cfg(test)]
+#[path = "host_tests.rs"]
+mod tests;

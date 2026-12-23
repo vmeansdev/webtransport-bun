@@ -316,7 +316,7 @@
     ]
   },
   "crates/core/src/client/stream_end_tests.rs": {
-    "sha256": "fafc41d31c54624b9384d727474667012707fd028c256cc04b227397a2f1b0cb"
+    "sha256": "ae9a1f7a8f120d42aac42ad21125ad1f427e9d74c6a78d828391c536d64bb646"
   },
   "crates/core/src/client/terminal.rs": {
     "sha256": "0434b04956bd1853e08154328f0a52bcf1f4f1cb544791f0c7dd1256f9ad3d6b",
@@ -718,7 +718,7 @@
     ]
   },
   "crates/core/src/client_stream/session_over.rs": {
-    "sha256": "c0335d8f6b9fad7737c1bee0641fe87fccb72ce43325f1bda300dc7aea79225c",
+    "sha256": "4fd9b5be6c1536bef857f118c23b0bb72c8d0c75f7d4249ba911fdeb6938bdc4",
     "candidates": [
       "pub(crate) const CONNECTION_GONE_WAIT: Duration = Duration::from_secs(5);",
       "..Self::default()"
@@ -778,7 +778,7 @@
     "sha256": "29075ea09d8646cc1cf027a9810e17d736260d4a87d1607a2939245b2ea9c6c5"
   },
   "crates/core/src/client_stream/uni_send_handle.rs": {
-    "sha256": "1953272b2e6ae3a59e76dd446f34a178f6d30e3fa4f869bfb7fb2bd3faf15058"
+    "sha256": "6f95c0802e9f27c93a21e09c37fc4d2ea77c54e854bee349c8e7acd1db190a63"
   },
   "crates/core/src/client_stream/write_admit.rs": {
     "sha256": "b61a11605ee869994f6775a0e0bce885b17f4fc67eb0fec4c5093aada9c52092",
@@ -3003,7 +3003,13 @@
     "sha256": "1e8daabba82c54008bdf009f322f10cb614e498108eb299ce384f10707598930"
   },
   "crates/native/src/host.rs": {
-    "sha256": "9bedb5838022b30d04286860f9de43fcd930cff85e6f125ecb5c846e27cd37c5"
+    "sha256": "f2dcb52d123ee64e725c72c5834383b8b7be0540f2c2c442dabb51c8b3b691d5"
+  },
+  "crates/native/src/host_tests.rs": {
+    "sha256": "dd37855642f81e3a9648c26a96f195ca49d95c5a004be43de8fb6011eedc5d60",
+    "candidates": [
+      "const CHILD: &str = \"WT_TEST_BROKEN_STDERR_CHILD\";"
+    ]
   },
   "crates/native/src/lib.rs": {
     "sha256": "1b69bd5890ba8e149c1d68e5c8fa5fcf45e093135541fc7f2352af9689149232"

@@ -51,6 +51,14 @@ impl SessionOver {
             || write.and_then(WriteState::fault) == Some(StreamFault::Code(E_SESSION_CLOSED))
     }
 
+    /// Says why a send half that its session's end cut off is over, before the
+    /// release drops its bridge: a write still in flight reports it.
+    pub(super) fn note_cut_off(over: bool, finished: &AtomicBool, write: &WriteState) {
+        if over && !finished.load(Ordering::Acquire) {
+            write.record_fault(StreamFault::Code(E_SESSION_CLOSED));
+        }
+    }
+
     pub(super) fn is_releasing(&self) -> bool {
         self.releasing.load(Ordering::Acquire)
     }
@@ -89,13 +97,14 @@ impl BidiStream {
     /// Releases the stream's native resources: now, or once the connection is
     /// gone when the session is over.
     pub fn dispose(&self) {
+        let over = self.session_is_over();
+        if let Ok(write) = self.write_state_or_init() {
+            SessionOver::note_cut_off(over, &self.finished, &write);
+        }
         let core = self.core();
         let release = move || core.dispose_now();
-        self.session_over.release_when_silent(
-            self.session_is_over(),
-            &self.bridge_runtime,
-            release,
-        );
+        self.session_over
+            .release_when_silent(over, &self.bridge_runtime, release);
     }
 }
 

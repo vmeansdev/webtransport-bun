@@ -78,13 +78,12 @@ impl UniSendStream {
 
     /// See [`BidiStream::dispose`].
     pub fn dispose(&self) {
+        let over = self.session_is_over();
+        SessionOver::note_cut_off(over, &self.finished, &self.write_error_slot);
         let core = self.core();
         let release = move || core.dispose_now();
-        self.session_over.release_when_silent(
-            self.session_is_over(),
-            self.write_error_slot.runtime(),
-            release,
-        );
+        self.session_over
+            .release_when_silent(over, self.write_error_slot.runtime(), release);
     }
 
     /// Lets the finaliser mark the slot guard, which the write bridge owns.
@@ -194,7 +193,7 @@ impl UniSendCore {
             .map_err(|_| WtError::exact("E_INTERNAL: stream write lock poisoned"))?
             .as_ref()
             .cloned()
-            .ok_or_else(|| WtError::exact("E_STREAM_RESET"))?;
+            .ok_or_else(|| ended_half_error(Some(&self.write_error_slot)))?;
         if bytes.is_empty() {
             return Ok(());
         }
@@ -216,7 +215,7 @@ impl UniSendCore {
             .map_err(|_| WtError::exact("E_INTERNAL: stream write lock poisoned"))?
             .as_ref()
             .cloned()
-            .ok_or_else(|| WtError::exact("E_STREAM_RESET"))?;
+            .ok_or_else(|| ended_half_error(Some(&self.write_error_slot)))?;
         let deadline = admission_deadline(self.budget.as_ref());
         let state = &self.write_error_slot;
         let target = WriteTarget {
