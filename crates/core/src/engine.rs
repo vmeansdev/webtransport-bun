@@ -9,7 +9,7 @@ use crate::async_ops::AsyncOps;
 use crate::client::ClosingConnections;
 use crate::client_pool::ClientPoolManager;
 use crate::client_stream::DEFERRED_READ_BRIDGE_CAPACITY;
-use crate::error::{WtError, WtResult};
+use crate::error::{WtCode, WtError, WtResult};
 use crate::rate_limit::RateLimiter;
 use crate::server_bridges::ServerBridges;
 use crate::session_registry::SessionRegistry;
@@ -34,6 +34,25 @@ pub(crate) use shutdown::OpenHandles;
 pub fn next_server_id() -> u64 {
     static NEXT: AtomicU64 = AtomicU64::new(1);
     NEXT.fetch_add(1, Ordering::Relaxed)
+}
+
+/// What an engine is made with.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct EngineConfig {
+    /// Threads its servers share, 1 to 1024. `None` is the process's default.
+    pub server_threads: Option<usize>,
+}
+
+impl EngineConfig {
+    fn validate(self) -> WtResult<Self> {
+        match self.server_threads {
+            Some(n) if !runtimes::is_server_worker_count(n) => Err(WtError::new(
+                WtCode::EInvalidArgument,
+                format!("an engine has 1 to 1024 server threads, not {n}"),
+            )),
+            _ => Ok(self),
+        }
+    }
 }
 
 /// A reference to an engine, held by everything that runs on it.
@@ -69,7 +88,7 @@ impl Drop for EngineState {
 }
 
 impl EngineState {
-    pub fn new() -> EngineRef {
+    pub fn new(config: EngineConfig) -> EngineRef {
         Arc::new(Self {
             sessions: SessionRegistry::default(),
             tasks: TrackedTasks::default(),
@@ -81,7 +100,7 @@ impl EngineState {
             zero_rtt: ZeroRttState::default(),
             deferred_reads: Arc::new(Semaphore::new(DEFERRED_READ_BRIDGE_CAPACITY)),
             open: OpenHandles::default(),
-            server: RuntimeSlot::server(),
+            server: RuntimeSlot::server(config.server_threads),
             client: RuntimeSlot::client(),
         })
     }

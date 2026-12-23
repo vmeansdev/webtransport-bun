@@ -39,6 +39,8 @@ From a checkout, `bun run package:c` makes the archive for your machine in `dist
 - Config structs have a `_init` function. Call it first: it sets the defaults and the struct's
   size, by which a newer library knows what an older program did not know about.
 - Unknown values, bad UTF-8 and numbers out of range are refused, never replaced by a default.
+- An engine's servers share two threads. `wt_engine_config.server_threads` changes that; see
+  [Native server threads](OPERATIONS.md#native-server-threads) for when it helps.
 - Engines, queues, servers, requests, sessions, streams and sinks are numbers. A released one is
   refused with `WT_E_INVALID_HANDLE` and never means another object. Releasing 0 is fine.
 

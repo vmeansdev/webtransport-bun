@@ -11,7 +11,7 @@ use std::time::Duration;
 use tokio::runtime::{Handle, Runtime};
 use tokio::sync::{Mutex, mpsc};
 use webtransport_core::client_log::open_client_log_channel;
-use webtransport_core::engine::Engine as Core;
+use webtransport_core::engine::{Engine as Core, EngineConfig};
 use webtransport_core::session_handle::Session as CoreSession;
 use webtransport_core::{LogEvent, LogLevel, zero_rtt};
 
@@ -113,11 +113,16 @@ pub struct Engine {
 
 #[uniffi::export]
 impl Engine {
-    #[uniffi::constructor]
-    pub fn new() -> Result<Arc<Self>> {
+    /// `server_threads` is how many threads all servers of the engine share, 1
+    /// to 1024. Left out, it is the default of 2.
+    #[uniffi::constructor(default(server_threads = None))]
+    pub fn new(server_threads: Option<u32>) -> Result<Arc<Self>> {
+        let config = EngineConfig {
+            server_threads: server_threads.map(|n| n as usize),
+        };
         let (log, logged) = mpsc::channel(LOG);
         Ok(Arc::new(Self {
-            core: Arc::new(Core::new()),
+            core: Arc::new(Core::with_config(config)?),
             ops: Arc::new(OpsRuntime::start()?),
             log,
             logged: Arc::new(Mutex::new(logged)),
@@ -225,3 +230,7 @@ impl Engine {
         zero_rtt::import_vault(state, &trust.into_core()?, &token).map_err(WebTransportError::wire)
     }
 }
+
+#[cfg(test)]
+#[path = "engine_tests.rs"]
+mod tests;

@@ -88,7 +88,7 @@ macro_rules! report {
 }
 pub use report;
 
-/// Reports an invalid value of an unsupported tuning knob.
+/// Reports an invalid value of a knob.
 pub(crate) fn warn_invalid_knob(message: &str, default: &str) {
     report!(
         "webtransport-native: warning: {message}; ignoring it and using the default ({default})"

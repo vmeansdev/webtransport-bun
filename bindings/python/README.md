@@ -39,6 +39,8 @@ async with await connect("https://127.0.0.1:4433/", config) as session:
   `WebTransportError.StreamReset`, whose `code` is the peer's.
 - A process has one engine that `connect` and `listen` share. To end it in order, use your
   own: `async with Engine() as engine`.
+- An engine's servers share two threads. `Engine(server_threads=4)` changes that; the
+  operations guide says under "Native server threads" when it helps.
 
 What the limits, timeouts and defaults mean is in the project's
 [operations guide](https://github.com/vmeansdev/webtransport-bun/blob/main/docs/OPERATIONS.md).

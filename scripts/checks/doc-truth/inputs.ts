@@ -21,6 +21,7 @@ export const EVIDENCE_MANIFEST_PATH = resolve(
 	"release-evidence-manifest.json",
 );
 export const ARCHITECTURE_PATH = resolve(ROOT, "docs", "ARCHITECTURE.md");
+export const OPERATIONS_PATH = resolve(ROOT, "docs", "OPERATIONS.md");
 export const FAQ_PATH = resolve(ROOT, "docs", "FAQ.md");
 export const COMPATIBILITY_PATH = resolve(ROOT, "docs", "COMPATIBILITY.md");
 export const CI_PATH = resolve(ROOT, "docs", "CI.md");

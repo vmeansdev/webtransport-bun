@@ -5,8 +5,10 @@ import WebTransportBindings
 public final class WebTransportEngine: Sendable {
     private let raw: WebTransportBindings.Engine
 
-    public init() throws {
-        raw = try WebTransportBindings.Engine()
+    /// All servers of the engine share `serverThreads` threads, 1 to 1024, or
+    /// 2 by default.
+    public init(serverThreads: UInt32? = nil) throws {
+        raw = try WebTransportBindings.Engine(serverThreads: serverThreads)
     }
 
     /// Connects to an `https` URL.

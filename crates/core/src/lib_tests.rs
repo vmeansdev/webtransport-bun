@@ -218,13 +218,13 @@ fn server_worker_threads_unset_is_the_measured_default() {
 fn server_worker_threads_in_range_values_are_accepted() {
     assert_eq!(parse_server_worker_threads(Some("1")), Ok(1));
     assert_eq!(parse_server_worker_threads(Some("3")), Ok(3));
-    assert_eq!(parse_server_worker_threads(Some("8")), Ok(8));
+    assert_eq!(parse_server_worker_threads(Some("1024")), Ok(1024));
 }
 
 #[test]
 fn server_worker_threads_out_of_range_values_are_refused() {
     assert!(parse_server_worker_threads(Some("0")).is_err());
-    assert!(parse_server_worker_threads(Some("9")).is_err());
+    assert!(parse_server_worker_threads(Some("1025")).is_err());
 }
 
 #[test]

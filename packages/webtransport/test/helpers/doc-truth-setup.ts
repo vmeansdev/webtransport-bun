@@ -228,11 +228,15 @@ export function createDocTruthRunner() {
 			join(root, "docs", "ARCHITECTURE.md"),
 			[
 				"The server runtime uses `Builder::new_multi_thread().worker_threads(2)`.",
-				"WEBTRANSPORT_NATIVE_SERVER_WORKERS overrides the server count with 1..=8 for campaign A/B only.",
+				"WEBTRANSPORT_NATIVE_SERVER_WORKERS overrides the server count with 1..=1024.",
 				"The client runtime uses `Builder::new_multi_thread().worker_threads(1)`.",
 				"readDatagram, readDatagramBatch, sendDatagram, and discardDatagram run on the N-API runtime and must not be wrapped in `server_runtime().spawn`.",
 				"Client single and batch reads stay on the N-API executor without `client_runtime().spawn`.",
 			].join("\n"),
+		);
+		writeFileSync(
+			join(root, "docs", "OPERATIONS.md"),
+			"## Native server threads\n\n`WEBTRANSPORT_NATIVE_SERVER_WORKERS`: 1 to 1024.\n\n## Unsupported tuning knobs\n",
 		);
 		writeFileSync(
 			join(root, "crates", "native", "src", "session_napi.rs"),
@@ -356,7 +360,7 @@ export function createDocTruthRunner() {
 	    return Ok(DEFAULT_SERVER_WORKER_THREADS);
 	  };
 	  match raw.parse::<usize>() {
-	    Ok(n) if (1..=8).contains(&n) => Ok(n),
+	    Ok(n) if (1..=1024).contains(&n) => Ok(n),
 	    _ => Err(()),
 	  }
 	}
@@ -365,14 +369,14 @@ export function createDocTruthRunner() {
 	  match parse_server_worker_threads(raw.as_deref()) {
 	    Ok(n) => n,
 	    Err(()) => {
-	      warn_invalid_knob("WEBTRANSPORT_NATIVE_SERVER_WORKERS must be an integer 1..=8", "2");
+	      warn_invalid_knob("WEBTRANSPORT_NATIVE_SERVER_WORKERS must be an integer 1..=1024", "2");
 	      DEFAULT_SERVER_WORKER_THREADS
 	    }
 	  }
 	}
 	fn build_server_runtime() -> std::io::Result<Runtime> {
 	  tokio::runtime::Builder::new_multi_thread()
-	    .worker_threads(server_worker_threads())
+	    .worker_threads(threads.unwrap_or_else(server_worker_threads))
 	    .thread_name("wt-server")
 	    .build()
 	}

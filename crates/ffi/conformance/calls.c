@@ -24,7 +24,7 @@ static void bad_pointers(void) {
     wt_cq cq;
     wt_completion one;
     setup(&p);
-    EXPECT(wt_engine_new(NULL, NULL), WT_E_INVALID_ARGUMENT);
+    EXPECT(wt_engine_new(NULL, NULL, NULL), WT_E_INVALID_ARGUMENT);
     EXPECT(wt_cq_new(p.engine, 0, NULL, NULL, &cq), WT_E_INVALID_ARGUMENT);
     EXPECT(wt_cq_new(p.engine, 1u << 21, NULL, NULL, &cq), WT_E_INVALID_ARGUMENT);
     EXPECT(wt_cq_new(p.engine, 8, NULL, NULL, NULL), WT_E_INVALID_ARGUMENT);
@@ -34,6 +34,28 @@ static void bad_pointers(void) {
     CHECK(wt_cq_wait(p.cq, &one, sizeof one, 1, 0) == 0);
     CHECK(wt_buf_item(NULL, 0, NULL) == NULL && wt_buf_count(NULL) == 0);
     wt_buf_release(NULL);
+    teardown(&p);
+}
+
+static void engine_configs(void) {
+    pair p = {0};
+    wt_error error;
+    wt_engine_config config;
+    wt_engine_config_init(&config);
+    CHECK(config.struct_size == sizeof config && config.server_threads == 0);
+    config.server_threads = 1025;
+    EXPECT(wt_engine_new(&config, &p.engine, &error), WT_E_INVALID_ARGUMENT);
+    CHECK(strstr(error.detail, "1 to 1024 server threads") != NULL && p.engine == 0);
+    config.server_threads = 1;
+    config.struct_size += 4;
+    EXPECT(wt_engine_new(&config, &p.engine, &error), WT_E_INVALID_ARGUMENT);
+    /* One thread is enough for a server. */
+    config.struct_size = sizeof config;
+    OK(wt_engine_new(&config, &p.engine, &error));
+    OK(wt_cq_new(p.engine, 8, NULL, NULL, &p.cq));
+    wt_server_config server;
+    development(&server);
+    OK(wt_server_release(listen_on(&p, &server)));
     teardown(&p);
 }
 
@@ -179,6 +201,7 @@ void test_calls(void) {
     CHECK(wt_abi_version() == WT_ABI_VERSION);
     bad_handles();
     bad_pointers();
+    engine_configs();
     client_configs();
     server_configs();
     queue_limits();

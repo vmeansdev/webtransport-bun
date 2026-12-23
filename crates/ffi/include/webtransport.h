@@ -250,6 +250,15 @@ typedef struct wt_rate_limits {
     double datagrams_burst;
 } wt_rate_limits;
 
+/* What an engine is made with. */
+typedef struct wt_engine_config {
+    uint32_t struct_size;
+    /* Threads that all servers of the engine share, 1 to 1024, or 0 for the
+     * default of 2. More cost CPU and help only once those are saturated.
+     */
+    uint32_t server_threads;
+} wt_engine_config;
+
 /* QUIC-LB connection ids, in plaintext, for a balancer that routes by them.
  */
 typedef struct wt_quic_lb_config {
@@ -552,9 +561,11 @@ WT_API uint32_t wt_abi_version(void);
 /* ---- wt_engine: what owns the threads and everything opened on them. ---- */
 
 /* Makes an engine. Its threads start with the first server or client. A
- * process seldom needs more than one.
+ * process seldom needs more than one. `config` may be null for the
+ * defaults.
  */
 WT_API wt_status wt_engine_new(
+    const wt_engine_config *WT_NULLABLE config WT_NOESCAPE,
     wt_engine *out WT_NOESCAPE,
     wt_error *WT_NULLABLE error WT_NOESCAPE);
 
@@ -673,6 +684,11 @@ WT_API void wt_rate_limits_init(wt_rate_limits *limits WT_NOESCAPE);
 
 /* Fills in the defaults: the platform's trust, no pooling, no 0-RTT. */
 WT_API void wt_client_config_init(wt_client_config *config WT_NOESCAPE);
+
+/* ---- wt_engine_config. ---- */
+
+/* Fills in the defaults. */
+WT_API void wt_engine_config_init(wt_engine_config *config WT_NOESCAPE);
 
 /* ---- wt_server_config. ---- */
 

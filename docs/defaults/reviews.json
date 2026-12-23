@@ -416,8 +416,8 @@
   },
   "file/crates/core/src/lib_tests.rs": {
     "decision": "no-default",
-    "digest": "ea56907383d9069825d88b1cbc2dd6a129c2d787b4a67948f79b8d3d1bd74216",
-    "reason": "crates/core/src/lib_tests.rs: names, visibility, errors or structure changed for the core that other languages share; its fallbacks keep the values they had — Move the core out of the N-API adapter into its own crate"
+    "digest": "ce93c89c8334b6e0489677f0f60c1d4134e75c366c56de6f879538707293b10e",
+    "reason": "crates/core/src/lib_tests.rs: names, visibility, errors or structure changed for the core that other languages share; its fallbacks keep the values they had — Move the core out of the N-API adapter into its own crate; tests the wider range of the server thread count"
   },
   "file/packages/webtransport/src/wasm/server/wasm-server-session.ts": {
     "decision": "no-default",
@@ -1361,8 +1361,8 @@
   },
   "file/crates/core/src/quic_runtime.rs": {
     "decision": "no-default",
-    "digest": "9be034f28a83243862162da78bc01c1f521087258671979146ab0d58c5c94fca",
-    "reason": "crates/core/src/quic_runtime.rs: names, visibility, errors or structure changed for the core that other languages share; its fallbacks keep the values they had — Move the core out of the N-API adapter into its own crate"
+    "digest": "8bbbfed8601113f6ba8b8ea79b6fc55587d5d55677ef1e7be4d34c5b8dad4ef6",
+    "reason": "crates/core/src/quic_runtime.rs: names, visibility, errors or structure changed for the core that other languages share; its fallbacks keep the values they had — Move the core out of the N-API adapter into its own crate; a comment no longer compares this knob with the supported worker count; no value changes"
   },
   "file/crates/core/src/read_group.rs": {
     "decision": "no-default",
@@ -2856,13 +2856,13 @@
   },
   "file/crates/core/src/engine.rs": {
     "decision": "no-default",
-    "digest": "39e3003dbb0b225a91645d0d905e3b89a0fd8b10dcf48064d21d88a07036af51",
-    "reason": "crates/core/src/engine.rs: names, visibility, errors or structure changed for the core that other languages share; its fallbacks keep the values they had — Move the core out of the N-API adapter into its own crate"
+    "digest": "3f6f274ddc91b26412d2f9927ccf82d718081096ed6e27c72d4179a6ddedd342",
+    "reason": "crates/core/src/engine.rs: names, visibility, errors or structure changed for the core that other languages share; its fallbacks keep the values they had — Move the core out of the N-API adapter into its own crate; an engine is made with a config that may name its server thread count; without one nothing changes"
   },
   "file/crates/core/src/engine/runtimes.rs": {
     "decision": "registered",
-    "digest": "e7bc43a4080203dbc3dc8a549126a21b68fcb60152d1dfa538c72373d219de60",
-    "reason": "crates/core/src/engine/runtimes.rs: the settings it declares are in the register — Move the core out of the N-API adapter into its own crate"
+    "digest": "06d7344e6c992e8a08a7a30f3e5ab9d23791686b0b4a1f319daedbb38931eed9",
+    "reason": "crates/core/src/engine/runtimes.rs: the settings it declares are in the register — Move the core out of the N-API adapter into its own crate; documents WEBTRANSPORT_NATIVE_SERVER_WORKERS as a supported setting; the default stays 2 and the range is 1 to 1024; an engine may name its own server thread count, 1 to 1024; without one the default of 2 stands"
   },
   "file/crates/core/src/engine/shards.rs": {
     "decision": "no-default",
@@ -2876,13 +2876,13 @@
   },
   "file/crates/core/src/engine/shutdown.rs": {
     "decision": "registered",
-    "digest": "86b8b986c20b5a4e38875d57d636c064c6f3849ab9490413867cc383742885c2",
-    "reason": "crates/core/src/engine/shutdown.rs: the settings it declares are in the register — Keep the first close code on both sides and make stream reads safe to drop; Move the connect deadline and the shared server close into the core; and 1 more"
+    "digest": "d5431ac91fa9e840161cebefe4acfb9f2fefa14edd7ef4a86c2aa2cb4312a665",
+    "reason": "crates/core/src/engine/shutdown.rs: the settings it declares are in the register — Keep the first close code on both sides and make stream reads safe to drop; Move the connect deadline and the shared server close into the core; and 1 more; an engine can be made with a config; the one without keeps the defaults"
   },
   "file/crates/core/src/engine/shutdown_tests.rs": {
     "decision": "no-default",
-    "digest": "d8ed04b94008e5a6dcebc90e9bf67a7924be21f3873b00f678e53610701bdd91",
-    "reason": "crates/core/src/engine/shutdown_tests.rs: names, visibility, errors or structure changed for the core that other languages share; its fallbacks keep the values they had — Move the core out of the N-API adapter into its own crate"
+    "digest": "44d3cfd11caf820da02496ba38ac7fb16f555b742b663de08f3637255c916c70",
+    "reason": "crates/core/src/engine/shutdown_tests.rs: names, visibility, errors or structure changed for the core that other languages share; its fallbacks keep the values they had — Move the core out of the N-API adapter into its own crate; tests that each engine has the threads it was made with"
   },
   "file/crates/core/src/error/visible.rs": {
     "decision": "no-default",
@@ -2906,8 +2906,8 @@
   },
   "file/crates/core/src/process.rs": {
     "decision": "no-default",
-    "digest": "f41fefd39cfd795700a50e71e74d73ed61ccd060ba26cb6a4cbd926219d605bf",
-    "reason": "crates/core/src/process.rs: names, visibility, errors or structure changed for the core that other languages share; its fallbacks keep the values they had — Add webtransport_experimental.h with the sink; Move the core out of the N-API adapter into its own crate"
+    "digest": "00159bfb05c481eacf988ceead8ca89bf10c843c9233e48048406cdef3aa415c",
+    "reason": "crates/core/src/process.rs: names, visibility, errors or structure changed for the core that other languages share; its fallbacks keep the values they had — Add webtransport_experimental.h with the sink; Move the core out of the N-API adapter into its own crate; a comment no longer calls every knob unsupported; no value changes"
   },
   "file/crates/core/src/prometheus.rs": {
     "decision": "no-default",

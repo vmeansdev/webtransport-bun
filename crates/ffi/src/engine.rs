@@ -1,5 +1,6 @@
 //! `wt_engine`: what owns the threads and everything opened on them.
 
+use crate::config::wt_engine_config;
 use crate::fault::{Fault, WT_E_INTERNAL, wt_error};
 use crate::handles;
 use crate::log::LogLine;
@@ -86,13 +87,16 @@ impl Drop for EngineObject {
 
 export! {
     /// Makes an engine. Its threads start with the first server or client. A
-    /// process seldom needs more than one.
-    fn wt_engine_new(out: Out<'_, wt_engine>, error: Out<'_, wt_error>) {
+    /// process seldom needs more than one. `config` may be null for the
+    /// defaults.
+    fn wt_engine_new(config: *const wt_engine_config, out: Out<'_, wt_engine>, error: Out<'_, wt_error>) {
         crate::fault::explained(error, || {
             let out = required(out)?;
+            // SAFETY: the header's contract for `config`.
+            let config = unsafe { wt_engine_config::read(config) }?;
             crate::experimental::process::install();
             let engine = EngineObject {
-                core: Engine::new(),
+                core: Engine::with_config(config)?,
                 ops: Arc::new(OpsRuntime::start()?),
                 log: LogLine::new(),
                 queues: Mutex::new(Some(Vec::new())),
@@ -135,3 +139,7 @@ export! {
         handles::release::<EngineObject>(engine)
     }
 }
+
+#[cfg(test)]
+#[path = "engine_tests.rs"]
+mod tests;

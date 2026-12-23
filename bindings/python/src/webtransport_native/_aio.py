@@ -309,10 +309,12 @@ class Server:
 
 class Engine:
     """The threads servers and clients run on. ``connect`` and ``listen`` use
-    one that all of the process shares; make one to shut it down in order."""
+    one that all of the process shares; make one to shut it down in order or
+    to choose ``server_threads``, which all its servers share: 1 to 1024, and
+    2 by default."""
 
-    def __init__(self) -> None:
-        self._raw = _ffi.Engine()
+    def __init__(self, *, server_threads: Optional[int] = None) -> None:
+        self._raw = _ffi.Engine(server_threads)
 
     async def connect(
         self, url: str, config: Optional[_ffi.ClientConfig] = None

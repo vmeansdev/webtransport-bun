@@ -1,7 +1,7 @@
 //! An engine that is shut down or dropped leaves nothing behind, and another
 //! engine of the process does not notice.
 
-use super::Engine;
+use super::{Engine, EngineConfig};
 use crate::client::{ClientConfig, ClientSession, ClientTrust};
 use crate::engine::EngineState;
 use crate::error::WtResult;
@@ -203,4 +203,22 @@ async fn a_shutdown_cut_short_says_so_and_still_leaves_nothing() {
     assert_port_is_free(port);
     drop((pending, server, engine));
     gone(&state).await;
+}
+
+#[test]
+fn each_engine_has_the_server_threads_it_was_made_with() {
+    let with = |n| {
+        Engine::with_config(EngineConfig {
+            server_threads: Some(n),
+        })
+    };
+    let workers = |engine: &Engine| engine.state().server_runtime().metrics().num_workers();
+    let (one, many) = (with(1).unwrap(), with(12).unwrap());
+    assert_eq!((workers(&one), workers(&many)), (1, 12));
+    assert_eq!(one.state().client_runtime().metrics().num_workers(), 1);
+    for n in [0, 1025] {
+        let refused = with(n).err().map(|error| error.to_string());
+        let said = format!("E_INVALID_ARGUMENT: an engine has 1 to 1024 server threads, not {n}");
+        assert_eq!(refused, Some(said));
+    }
 }

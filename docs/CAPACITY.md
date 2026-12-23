@@ -71,6 +71,10 @@ original shape has no verdict and is superseded by the paced-broadcast gate.
   timer overflows the kernel's UDP receive buffer before the server is busy
   (delivery 0.699 at 10,000 synchronized sessions; 1.000 staggered). Spread
   sends, raise the UDP buffers, pace broadcasts.
+- **Many busy Workers in one process share two native server threads.** Eight
+  left them 84% busy on a 48-vCPU host and sixteen saturated them; raise
+  `WEBTRANSPORT_NATIVE_SERVER_WORKERS` then
+  ([Native server threads](OPERATIONS.md#native-server-threads)).
 - **Scale out with independent processes**, one port each or one shared port
   with CID steering ([deployment](scenarios/deployment.md)). Never behind a
   4-tuple hash.

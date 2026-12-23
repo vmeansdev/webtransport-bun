@@ -42,7 +42,7 @@ wt_completion done_with_at(place at, wt_cq cq, uint64_t user, wt_status status, 
 
 void setup(pair *p) {
     memset(p, 0, sizeof *p);
-    OK(wt_engine_new(&p->engine, NULL));
+    OK(wt_engine_new(NULL, &p->engine, NULL));
     OK(wt_cq_new(p->engine, 256, NULL, NULL, &p->cq));
 }
 

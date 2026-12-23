@@ -144,7 +144,7 @@ static bool run(app *a) {
 
 int main(void) {
     app a = {0};
-    if (!ok(wt_engine_new(&a.engine, NULL), "engine") ||
+    if (!ok(wt_engine_new(NULL, &a.engine, NULL), "engine") ||
         !ok(wt_cq_new(a.engine, 64, NULL, NULL, &a.queue), "queue")) {
         return 1;
     }
