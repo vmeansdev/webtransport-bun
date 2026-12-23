@@ -8,6 +8,7 @@ The native engine is a Rust library without a host language, and thin adapters p
 | `crates/core` (`webtransport-core`) | Servers, clients, sessions, streams, budgets, limits and shutdown. It reads no environment variable, writes to no stream, never aborts and knows neither JavaScript nor C |
 | `crates/native` | The Node-API addon of the npm package. It parses options, settles Promises and hands events to JavaScript |
 | `crates/ffi` (`webtransport-ffi`) | The C library, `libwebtransport`. See [C_API.md](C_API.md) |
+| `crates/uniffi` (`webtransport-uniffi`) | The core for languages that UniFFI generates code for. `bindings/swift` and `bindings/python` are packages over it |
 
 An `Engine` owns the runtimes, sessions, pools and tables of one library user. The addon has one per
 process. A C program makes its own, and two do not see each other. `scripts/check-structure.ts` keeps

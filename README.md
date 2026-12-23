@@ -33,6 +33,7 @@
 - Keep ops predictable with queue/memory/rate limits and backpressure timeouts.
 - Use browser clients (Chromium interop tested in CI).
 - Use the same engine from C, or any language that can call C ([C API](docs/C_API.md)).
+- Try the early Swift and Python packages ([Swift](bindings/swift/README.md), [Python](bindings/python/README.md)).
 
 ## Who This Is For
 

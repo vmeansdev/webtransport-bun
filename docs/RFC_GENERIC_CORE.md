@@ -499,10 +499,10 @@ Starts after the freeze review and does not block 1.0.0.
 |---|---|
 | 7.1 | **Done.** Receives go through UniFFI; "What the spike found" below has the numbers. **Spike.** Swift and Python: async calls, timer context, receive batches. Decides whether receives go through UniFFI or the C ABI. |
 | 7.2 | **Done.** `crates/uniffi`. Every wait is an `Operation` object with `cancel()`. Export the core API. Every waiting call takes a deadline or a cancel token, because UniFFI has no built-in cancellation. |
-| 7.3 | Swift package: `AsyncSequence` for incoming data, task cancellation mapped to cancel. |
-| 7.4 | Python package: `asyncio`, async iterators, wheels. |
+| 7.3 | **Done.** `bindings/swift`. Swift package: `AsyncSequence` for incoming data, task cancellation mapped to cancel. |
+| 7.4 | **Done.** `bindings/python`. Python package: `asyncio`, async iterators, wheels. |
 | 7.5 | **Done**, except on a physical device. The simulator tests cover a real chain, a pinned certificate and own authorities. Platform trust on iOS, tested with a real certificate chain and with a pinned one. |
-| 7.6 | XCFramework and wheels through the release pipeline, versioned as `0.x`. |
+| 7.6 | **Done.** `.github/workflows/bindings.yml`, on its own tags `bindings-v0.x.y`. It has not run yet: only a push starts it. XCFramework and wheels through the release pipeline, versioned as `0.x`. |
 
 Exit: both wrappers pass the conformance scenarios, and the Swift client works on a simulator
 and one physical device.

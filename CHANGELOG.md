@@ -926,6 +926,9 @@ branch, relative to `v1.0.0-rc.5`.
   queues, without callbacks from foreign threads. Each release has archives for
   macOS, Linux and Windows with CMake and pkg-config files. Experimental
   features have a header of their own. See `docs/C_API.md`.
+- **Swift and Python packages, `0.x`.** `bindings/swift` (iOS 16, macOS 13) and
+  `bindings/python` (asyncio, Python 3.11) are thin layers over the same
+  engine, with their own versions and no promise of compatibility yet.
 
 - **Stream write counters: `streamWriteWaitCount` and
   `streamWriteTimeoutCount`.** Both engines, on the server `MetricsSnapshot`,

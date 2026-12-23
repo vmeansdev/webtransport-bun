@@ -82,7 +82,7 @@ Run `bun run check:rust` before reporting Rust work done: it runs fmt, strict cl
 
 ## Engine boundaries and runtime invariants
 
-- **Two engines:** Native (`crates/core/`, `wtransport` + Tokio) is the primary backend. `crates/native/` puts it into Bun, Node and Deno with `napi-rs`, `crates/ffi/` into C. Behaviour goes into the core and is tested there; an adapter only converts, and uses only the core's public API; WASM (`crates/wasm/`, sans-IO `quinn-proto` + H3/WT with JS-owned UDP I/O) is a separate engine.
+- **Two engines:** Native (`crates/core/`, `wtransport` + Tokio) is the primary backend. `crates/native/` puts it into Bun, Node and Deno with `napi-rs`, `crates/ffi/` into C, `crates/uniffi/` into Swift and Python (`bindings/`). Behaviour goes into the core and is tested there; an adapter only converts, and uses only the core's public API; WASM (`crates/wasm/`, sans-IO `quinn-proto` + H3/WT with JS-owned UDP I/O) is a separate engine.
 - **WASM / IWA surface:** Browser WASM networking for 1.0 targets Chromium Isolated Web Apps (IWA) over Direct Sockets (`createServer` / `createIwaServer` from `@webtransport-bun/webtransport/wasm`, async—distinct from the root sync native `createServer`). IWA proof bundles (`origin.txt`, `.wbn`/`.swbn`) are generated locally and stay untracked (typically under `.release-evidence/iwa/`).
 - **Error and budget invariants:**
   - Invalid client `caPem` must map to `E_TLS` (never `E_INTERNAL`).

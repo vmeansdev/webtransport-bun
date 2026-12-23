@@ -1,0 +1,161 @@
+# The Swift and Python packages: built, tested as a user gets them, and packed.
+# They have their own versions, 0.x, and no release of the npm package waits
+# for them. A tag bindings-v<version> publishes the packed files as a GitHub
+# pre-release; nothing is sent to PyPI.
+name: bindings
+on:
+  pull_request:
+    paths: &paths
+      - "bindings/**"
+      - "crates/core/**"
+      - "crates/uniffi/**"
+      - "scripts/*binding*"
+      - "scripts/build-python-package.ts"
+      - "scripts/build-swift-package.ts"
+      - "scripts/c-library.ts"
+      - ".github/workflows/bindings.yml"
+  push:
+    branches: [development]
+    tags: ["bindings-v*"]
+    paths: *paths
+  workflow_dispatch:
+
+permissions: {}
+
+concurrency:
+  group: bindings-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  swift:
+    name: Swift (macOS and iOS simulator)
+    runs-on: macos-latest
+    timeout-minutes: 45
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@4cda84d5c5c54efe2404f9d843567869ab1699d4 # stable action resolved 2026-07-21
+        with:
+          toolchain: 1.100.1
+          targets: aarch64-apple-darwin,x86_64-apple-darwin,aarch64-apple-ios,aarch64-apple-ios-sim,x86_64-apple-ios
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version: "1.5.0"
+      - name: Build the package
+        run: bun scripts/build-swift-package.ts --zip dist/bindings/webtransport-swift.zip
+      - name: Test on macOS
+        run: bun scripts/test-bindings.ts swift
+      - name: Test on an iOS simulator
+        run: bun scripts/test-bindings.ts swift-ios
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4 resolved 2026-07-22
+        with:
+          name: bindings-swift
+          path: dist/bindings/*
+          if-no-files-found: error
+          retention-days: 30
+
+  python:
+    name: Python (${{ matrix.name }})
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          # Built where glibc is as old as the platform tag says.
+          - name: linux-x64
+            os: ubuntu-24.04
+            container: quay.io/pypa/manylinux_2_28_x86_64@sha256:d9d8d09287b28dfe379b4398704f96753344924da416bbabacbdbf953993a05a
+            platform: manylinux_2_28_x86_64
+            python: /opt/python/cp313-cp313/bin/python
+          - name: darwin-arm64
+            os: macos-latest
+            container: ""
+            platform: ""
+            python: python3.13
+          - name: win32-x64
+            os: windows-latest
+            container: ""
+            platform: ""
+            python: python
+    runs-on: ${{ matrix.os }}
+    container: ${{ matrix.container }}
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    defaults:
+      run:
+        shell: bash
+    env:
+      PYTHON: ${{ matrix.python }}
+    steps:
+      - name: Install build prerequisites
+        if: matrix.container != ''
+        run: dnf install -y unzip openssl
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@4cda84d5c5c54efe2404f9d843567869ab1699d4 # stable action resolved 2026-07-21
+        with:
+          toolchain: 1.100.1
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version: "1.5.0"
+      - name: Build the wheel
+        env:
+          PLATFORM: ${{ matrix.platform }}
+        run: bun scripts/build-python-package.ts --platform "$PLATFORM"
+      - name: Check what glibc it needs
+        if: matrix.container != ''
+        # It gives the wheel's name the platform it really needs, and refuses
+        # one that needs more than that.
+        run: |
+          "$PYTHON" -m pip install auditwheel==6.6.0
+          "$PYTHON" -m auditwheel repair --plat manylinux_2_28_x86_64 -w /tmp/checked bindings/python/dist/*.whl
+          rm bindings/python/dist/*.whl
+          mv /tmp/checked/*.whl bindings/python/dist/
+      - name: Test the installed wheel
+        run: |
+          "$PYTHON" -m venv "$RUNNER_TEMP/clean"
+          python="$RUNNER_TEMP/clean/bin/python"
+          if [ "$RUNNER_OS" = Windows ]; then python="$RUNNER_TEMP/clean/Scripts/python.exe"; fi
+          "$python" -m pip install bindings/python/dist/*.whl
+          PYTHON="$python" WT_PYTHON_INSTALLED=1 bun scripts/test-bindings.ts python
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4 resolved 2026-07-22
+        with:
+          name: bindings-python-${{ matrix.name }}
+          path: bindings/python/dist/*.whl
+          if-no-files-found: error
+          retention-days: 30
+
+  release:
+    name: Pre-release of a bindings tag
+    if: startsWith(github.ref, 'refs/tags/bindings-v')
+    needs: [swift, python]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          pattern: bindings-*
+          path: files
+          merge-multiple: true
+      - name: Name the files by the tag and list their checksums
+        env:
+          TAG: ${{ github.ref_name }}
+        run: |
+          set -euo pipefail
+          version="${TAG#bindings-v}"
+          [[ "$version" =~ ^0\.[0-9]+\.[0-9]+$ ]] || { echo "::error::$TAG is not bindings-v0.x.y"; exit 1; }
+          cd files
+          ls webtransport_native-"$version"-*.whl
+          mv webtransport-swift.zip "webtransport-swift-$version.zip"
+          sha256sum -- * > SHA256SUMS
+      - name: Create the pre-release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
+        run: gh release create "$TAG" files/* --repo "$GITHUB_REPOSITORY" --prerelease --verify-tag --title "Swift and Python packages ${TAG#bindings-v}"

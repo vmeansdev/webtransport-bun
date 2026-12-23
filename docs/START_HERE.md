@@ -19,6 +19,7 @@ Use this page as the entry point by role.
 4. Migration from WebSocket patterns: [`MIGRATION_WEBSOCKET.md`](MIGRATION_WEBSOCKET.md)
 5. Troubleshooting: [`FAQ.md`](FAQ.md)
 6. From C, or a language that calls C: [`C_API.md`](C_API.md)
+7. From Swift or Python: [the Swift package](https://github.com/vmeansdev/webtransport-bun/blob/main/bindings/swift/README.md) and [the Python package](https://github.com/vmeansdev/webtransport-bun/blob/main/bindings/python/README.md), both `0.x`
 
 ## If you are operating in production
 
