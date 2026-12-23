@@ -725,8 +725,10 @@ describe("CI lint steps in the test workflow", () => {
 // so no tree file is edited and no dependency is fetched.
 function tomlEntry(value: unknown): string {
 	if (typeof value === "string") return JSON.stringify(value);
-	const { level, priority } = value as { level: string; priority: number };
-	return `{ level = ${JSON.stringify(level)}, priority = ${priority} }`;
+	const fields = Object.entries(value as Record<string, unknown>).map(
+		([name, field]) => `${name} = ${JSON.stringify(field)}`,
+	);
+	return `{ ${fields.join(", ")} }`;
 }
 
 function fixtureCrate(lib: string): string {
