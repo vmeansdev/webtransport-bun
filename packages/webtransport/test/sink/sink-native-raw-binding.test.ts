@@ -19,7 +19,7 @@ import {
 } from "../helpers/harness.js";
 
 type RawHandle = SinkCapableNativeHandle & {
-	read(): Promise<Uint8Array | string | null>;
+	read(): Promise<Uint8Array | Error | null>;
 };
 
 const addon = __TESTING__.nativeAddonForTests as unknown as {
@@ -39,7 +39,7 @@ const SINK_OPTIONS = {
 function boundedRead(
 	raw: RawHandle,
 	label: string,
-): Promise<Uint8Array | string | null> {
+): Promise<Uint8Array | Error | null> {
 	return readWithTimeout(raw as never, 5000, label) as Promise<never>;
 }
 
@@ -171,9 +171,9 @@ describe("native stream handle called directly", () => {
 				"sink bytes",
 			);
 			expect(stats?.bytesIn).toBe(5);
-			expect(await boundedRead(pair.raw, "sink-owned read")).toBe(
-				"E_SINK_ACTIVE",
-			);
+			expect(await boundedRead(pair.raw, "sink-owned read")).toMatchObject({
+				code: "E_SINK_ACTIVE",
+			});
 
 			pair.raw.sinkCloseBegin();
 			expect(await pair.raw.sinkWaitExit(5000)).toBe(true);
@@ -200,7 +200,7 @@ describe("native stream handle called directly", () => {
 				5000,
 				"racing read",
 			);
-			expect(refused.value).toBe("E_SINK_READ_ACTIVE");
+			expect(refused.value).toMatchObject({ code: "E_SINK_READ_ACTIVE" });
 			const inFlight = reads[1 - refused.at] as Promise<unknown>;
 
 			// The read in flight is unaffected, and a later read is served.

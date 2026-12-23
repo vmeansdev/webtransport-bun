@@ -74,11 +74,12 @@ pub enum OpenAttempt {
 }
 
 impl OpenAttempt {
-    /// The JavaScript `alreadyRefused` argument; absent is a first attempt.
-    pub fn from_js(already_refused: Option<bool>) -> Self {
-        match already_refused {
-            Some(true) => Self::AfterRefusal,
-            Some(false) | None => Self::First,
+    /// The attempt after one that was refused at a local limit, or not.
+    pub fn after(already_refused: bool) -> Self {
+        if already_refused {
+            Self::AfterRefusal
+        } else {
+            Self::First
         }
     }
 }

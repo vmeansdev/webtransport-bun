@@ -1,7 +1,5 @@
 //! NAPI bindings for SessionHandle. Risk-module coverage floors target `session.rs` logic.
-use crate::client_stream::{
-    ClientBidiStreamHandle, ClientUniRecvHandle, ClientUniSendHandle, StreamKind,
-};
+use crate::client_stream::{ClientBidiStreamHandle, ClientUniRecvHandle, ClientUniSendHandle};
 use crate::napi_error::NapiReturn;
 use napi::bindgen_prelude::{Buffer, Uint8Array};
 use napi::{Env, JsObject, Result};
@@ -11,14 +9,16 @@ use crate::async_ops::{AsyncOpGuard, AsyncOpKind};
 use crate::error::{WtResult, from_upstream_error as wt_from_upstream_error};
 use crate::host::{server_runtime, sessions};
 use crate::panic_guard;
+use crate::payload_buffer::PayloadBuffer;
 use crate::session::{
     accept_bidi_stream_for_session, accept_uni_stream_for_session, create_bidi_stream_for_session,
     create_uni_stream_for_session, discard_bidi_streams_for_session, discard_datagram_for_session,
     discard_datagrams_for_session, discard_uni_streams_for_session, handle_bidi_probe_for_session,
-    handle_uni_probe_for_session, read_datagram_batch_for_session, read_datagram_for_session,
-    send_datagram_batch_for_session, session_metrics_for_handle, wait_session_stream_capacity,
+    handle_uni_probe_for_session, open_bidi_stream_within, open_uni_stream_within,
+    read_datagram_batch_for_session, read_datagram_for_session, send_datagram_batch_for_session,
+    session_metrics_for_handle,
 };
-use crate::session_registry::{self, OpenAttempt};
+use crate::session_registry::{self, Arrival, OpenAttempt, ZeroRttState};
 
 #[napi]
 pub struct SessionHandle {
@@ -33,7 +33,7 @@ pub struct SessionHandle {
     /// The session's 0-RTT state, resolved once at construction so it
     /// outlives the registry entry. A handle whose id had no entry gets its
     /// own [`ZeroRtt::Off`](session_registry::ZeroRtt::Off) state.
-    zero_rtt: session_registry::ZeroRttState,
+    zero_rtt: ZeroRttState,
 }
 
 #[napi]
@@ -46,9 +46,9 @@ impl SessionHandle {
             None => ops.orphan_ops(),
         };
         let metrics = sessions().get_session_metrics(&id);
-        let zero_rtt = sessions().zero_rtt_state(&id).unwrap_or_else(|| {
-            session_registry::ZeroRttState::new(session_registry::Arrival::Ordinary)
-        });
+        let zero_rtt = sessions()
+            .zero_rtt_state(&id)
+            .unwrap_or_else(|| ZeroRttState::new(Arrival::Ordinary));
         Self {
             id: id.into(),
             peer_ip,
@@ -150,7 +150,7 @@ impl SessionHandle {
         self.spawn_counted(env, AsyncOpKind::Datagram, async move {
             Ok(read_datagram_for_session(sessions(), &id)
                 .await?
-                .map(crate::payload_buffer::PayloadBuffer::from))
+                .map(PayloadBuffer::from))
         })
     }
 
@@ -160,12 +160,7 @@ impl SessionHandle {
         self.spawn_counted(env, AsyncOpKind::Datagram, async move {
             Ok(read_datagram_batch_for_session(sessions(), &id, max)
                 .await?
-                .map(|batch| {
-                    batch
-                        .into_iter()
-                        .map(crate::payload_buffer::PayloadBuffer::from)
-                        .collect::<Vec<_>>()
-                }))
+                .map(|batch| -> Vec<PayloadBuffer> { batch.into_iter().map(Into::into).collect() }))
         })
     }
 
@@ -210,20 +205,25 @@ impl SessionHandle {
     }
 
     #[napi(ts_return_type = "Promise<ClientBidiStreamHandle>")]
-    pub fn create_bidi_stream(&self, env: Env, already_refused: Option<bool>) -> Result<JsObject> {
+    pub fn create_bidi_stream(&self, env: Env) -> Result<JsObject> {
         let id = self.id.clone();
         self.spawn_on_runtime(env, AsyncOpKind::Stream, async move {
-            create_bidi_stream_for_session(sessions(), &id, OpenAttempt::from_js(already_refused))
+            create_bidi_stream_for_session(sessions(), &id, OpenAttempt::First)
                 .await
                 .map(ClientBidiStreamHandle::from)
         })
     }
 
-    #[napi(ts_return_type = "Promise<void>")]
-    pub fn wait_bidi_capacity(&self, env: Env, timeout_ms: u32) -> Result<JsObject> {
+    /// `createBidiStream`, waiting for a slot or the peer's credit for up to
+    /// `ms`. `refused`: the caller's open was just refused at a limit of ours,
+    /// so another refusal is not counted again.
+    #[napi(ts_return_type = "Promise<ClientBidiStreamHandle>")]
+    pub fn open_bidi_stream_within(&self, env: Env, ms: u32, refused: bool) -> Result<JsObject> {
         let id = self.id.clone();
         self.spawn_on_runtime(env, AsyncOpKind::Stream, async move {
-            wait_session_stream_capacity(sessions(), id, timeout_ms, StreamKind::Bidi).await
+            open_bidi_stream_within(sessions(), id, ms, OpenAttempt::after(refused))
+                .await
+                .map(ClientBidiStreamHandle::from)
         })
     }
 
@@ -246,20 +246,23 @@ impl SessionHandle {
     }
 
     #[napi(ts_return_type = "Promise<ClientUniSendHandle>")]
-    pub fn create_uni_stream(&self, env: Env, already_refused: Option<bool>) -> Result<JsObject> {
+    pub fn create_uni_stream(&self, env: Env) -> Result<JsObject> {
         let id = self.id.clone();
         self.spawn_on_runtime(env, AsyncOpKind::Stream, async move {
-            create_uni_stream_for_session(sessions(), &id, OpenAttempt::from_js(already_refused))
+            create_uni_stream_for_session(sessions(), &id, OpenAttempt::First)
                 .await
                 .map(ClientUniSendHandle::from)
         })
     }
 
-    #[napi(ts_return_type = "Promise<void>")]
-    pub fn wait_uni_capacity(&self, env: Env, timeout_ms: u32) -> Result<JsObject> {
+    /// `createUniStream`, waiting as `openBidiStreamWithin` does.
+    #[napi(ts_return_type = "Promise<ClientUniSendHandle>")]
+    pub fn open_uni_stream_within(&self, env: Env, ms: u32, refused: bool) -> Result<JsObject> {
         let id = self.id.clone();
         self.spawn_on_runtime(env, AsyncOpKind::Stream, async move {
-            wait_session_stream_capacity(sessions(), id, timeout_ms, StreamKind::Uni).await
+            open_uni_stream_within(sessions(), id, ms, OpenAttempt::after(refused))
+                .await
+                .map(ClientUniSendHandle::from)
         })
     }
 

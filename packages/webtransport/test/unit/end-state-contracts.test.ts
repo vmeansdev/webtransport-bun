@@ -23,6 +23,7 @@ import { serveOverUdp } from "../../src/wasm/server/server.js";
 import { createServer } from "../../src/wasm/server/wasm-create-server.js";
 import { childResult, runChild } from "../helpers/child.js";
 import { withTimeout } from "../helpers/harness.js";
+import { nativeFailure } from "../helpers/native-failure.js";
 import { fakeModuleWithHostTokens } from "../helpers/wasm-limits-setup.js";
 
 test("only the latest read can end drain eligibility and a send failure waits for EOF", async () => {
@@ -134,9 +135,10 @@ test("explicit known codes override wrapper text and retain stream metadata", ()
 		streamErrorCode: 22,
 		code: "E_STREAM_RESET",
 	});
-	expect(isSessionCloseError(Error("connection closed by peer"))).toBe(true);
-	expect(isSessionCloseError("connection locally closed")).toBe(true);
-	expect(isSessionCloseError(Error("E_STREAM_RESET"))).toBe(false);
+	for (const code of ["E_SESSION_CLOSED", "E_SESSION_IDLE_TIMEOUT"])
+		expect(isSessionCloseError(nativeFailure(code))).toBe(true);
+	expect(isSessionCloseError(nativeFailure("E_STREAM_RESET"))).toBe(false);
+	expect(isSessionCloseError(Error("E_SESSION_CLOSED")), "text").toBe(false);
 });
 
 test("endpoint retains totals but zeroes live gauges and never calls a freed engine", () => {

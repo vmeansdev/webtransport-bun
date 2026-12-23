@@ -3,7 +3,7 @@
 use crate::client_stream::{BidiStream, StreamKind, UniRecvStream, UniSendStream};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
-use tokio::sync::oneshot;
+use tokio::sync::{oneshot, watch};
 
 /// Per-client-session atomic metrics.
 #[derive(Default)]
@@ -35,6 +35,8 @@ pub struct ClientMetrics {
     /// before this session read them: the last value read from the
     /// connection (`latch_transport_drops`).
     pub datagrams_dropped_incoming_transport: AtomicU64,
+    /// Changes when a stream slot comes back, for the opens waiting for one.
+    pub(crate) slot_freed: watch::Sender<()>,
     /// Where this session's log events go; `None` without a log callback.
     pub(crate) log: Option<Arc<crate::client_log::ClientLog>>,
 }

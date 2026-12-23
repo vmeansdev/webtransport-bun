@@ -14,7 +14,6 @@ import {
 	createServerSessionDispatcher,
 } from "../../src/native/server/server-dispatcher.js";
 import { SessionIdleStreams } from "../../src/native/session/session-idle.js";
-import { openStreamWithWait } from "../../src/native/streams/stream-open.js";
 import { createServer } from "../../src/portable.js";
 import { StreamActivity } from "../../src/shared/stream-idle.js";
 import { nativeFailure } from "../helpers/native-failure.js";
@@ -224,12 +223,12 @@ test("idle native streams warn once for actual capacity refusals, never ordinary
 	expect(watch.count()).toBe(1);
 	for (const cause of [
 		nativeFailure("E_INTERNAL"),
-		nativeFailure("E_LIMIT_EXCEEDED"),
+		nativeFailure("E_BACKPRESSURE_TIMEOUT"),
 		nativeFailure("E_LIMIT_EXCEEDED"),
 	]) {
-		await expect(
-			watch.reportRefusals(() => Promise.reject(cause))(),
-		).rejects.toBe(cause);
+		await expect(watch.reportRefusals(Promise.reject(cause))).rejects.toBe(
+			cause,
+		);
 		expect(warnings).toHaveLength(cause.message === "E_INTERNAL" ? 0 : 1);
 	}
 	expect(warnings[0]).toMatchObject({
@@ -237,28 +236,6 @@ test("idle native streams warn once for actual capacity refusals, never ordinary
 		msg: expect.stringContaining("500 ms"),
 	});
 	watch.end();
-});
-
-test("peer stream credit uses polling without waiting for local slots", async () => {
-	let n = 0;
-	const result = await openStreamWithWait(
-		async () => {
-			if (!n++)
-				throw nativeFailure(
-					"E_LIMIT_EXCEEDED: no stream credit from the peer",
-					{ noPeerCredit: true },
-				);
-			return "opened";
-		},
-		{ waitUntilAvailable: true },
-		1000,
-		() => false,
-		async () => {
-			throw new Error("local waiter used");
-		},
-	);
-	expect(result).toBe("opened");
-	expect(n).toBe(2);
 });
 
 test("throwing receive callbacks return the exact host reservation only when present", () => {

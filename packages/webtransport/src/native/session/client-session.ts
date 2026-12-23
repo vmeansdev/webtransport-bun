@@ -15,7 +15,6 @@ import type { CloseInfo, ErrorCode } from "../../shared/types.js";
 import type {
 	NativeBidiStreamHandle,
 	NativeRecvStreamHandle,
-	NativeSendStreamHandle,
 } from "../addon-stream-types.js";
 import type { NativeSessionHandle } from "../addon-types.js";
 import {
@@ -32,10 +31,8 @@ import {
 import { type SessionIdleOptions, SessionIdleStreams } from "./session-idle.js";
 import {
 	adoptOpenedStream,
-	boundNativeCapacityWait,
-	createPollingCapacityWaiter,
 	type NodeStreamClass,
-	openStreamWithWait,
+	openNativeStream,
 	wrapNative,
 } from "../streams/stream-open.js";
 import { DEFAULT_LIMITS } from "../types/types-limits.js";
@@ -48,7 +45,6 @@ import type {
 	ClientSession,
 	StreamOpenOptions,
 } from "../types/types-session.js";
-import { unwrapNative } from "../native-failure.js";
 
 /** @internal */
 export class NativeClientSession implements ClientSession {
@@ -209,21 +205,13 @@ export class NativeClientSession implements ClientSession {
 	): Promise<T> {
 		if (this.#closed)
 			throw new WebTransportError(E_SESSION_CLOSED as ErrorCode);
-		const h = this.#nativeHandle;
 		try {
-			const nativeStream = await openStreamWithWait<
-				NativeBidiStreamHandle | NativeSendStreamHandle
-			>(
-				this.#idle.reportRefusals(() =>
-					(kind === "bidi" ? h.createBidiStream() : h.createUniStream()).then(
-						unwrapNative,
-					),
-				),
+			const nativeStream = await openNativeStream(
+				this.#nativeHandle,
+				kind,
 				options,
 				this.#streamOpenWaitTimeoutMs,
-				() => this.#closed,
-				boundNativeCapacityWait(h, kind) ??
-					createPollingCapacityWaiter(() => this.#closed),
+				this.#idle,
 				this.#strictW3CErrors,
 			);
 			return adoptOpenedStream(

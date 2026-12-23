@@ -9,6 +9,7 @@ import type {
 	NativeBidiStreamHandle,
 	NativeRecvStreamHandle,
 	NativeSendStreamHandle,
+	NativeStreamOpener,
 } from "./addon-stream-types.js";
 import type {
 	QuicConnectionStats,
@@ -62,10 +63,11 @@ export type {
 	NativeBidiStreamHandle,
 	NativeRecvStreamHandle,
 	NativeSendStreamHandle,
+	NativeStreamOpener,
 } from "./addon-stream-types.js";
 
 /** @internal */
-export interface NativeSessionHandle {
+export interface NativeSessionHandle extends NativeStreamOpener {
 	id: string;
 	peerIp: string;
 	peerPort: number;
@@ -101,14 +103,6 @@ export interface NativeSessionHandle {
 	discardUniStreams?: (timeoutMs?: number) => Promise<number | null>;
 	enableBidiDiscard?: () => void;
 	enableUniDiscard?: () => void;
-	createBidiStream(
-		alreadyRefused?: boolean,
-	): Promise<NativeBidiStreamHandle | NativeFailure>;
-	createUniStream(
-		alreadyRefused?: boolean,
-	): Promise<NativeSendStreamHandle | NativeFailure>;
-	waitBidiCapacity?: (remainingMs: number) => Promise<void>;
-	waitUniCapacity?: (remainingMs: number) => Promise<void>;
 	acceptBidiStream(): Promise<NativeBidiStreamHandle | null>;
 	acceptUniStream(): Promise<NativeRecvStreamHandle | null>;
 	handleBidiProbe?: () => Promise<boolean>;

@@ -72,16 +72,6 @@ export function isSessionCloseError(err: unknown): boolean {
 }
 
 /** @internal */
-export function shouldRetryStreamOpen(err: unknown): boolean {
-	const code = (err as { code?: unknown } | null)?.code;
-	return (
-		code === E_LIMIT_EXCEEDED ||
-		code === E_QUEUE_FULL ||
-		code === E_BACKPRESSURE_TIMEOUT
-	);
-}
-
-/** @internal */
 export function shouldSuppressInsecureSkipVerifyWarning(): boolean {
 	const v = process.env.WEBTRANSPORT_SUPPRESS_INSECURE_SKIP_VERIFY_WARN;
 	return v === "1" || v === "true" || v === "yes";

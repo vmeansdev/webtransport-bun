@@ -21,8 +21,8 @@ impl From<UniSendStream> for ClientUniSendHandle {
 /// See `ClientBidiStreamHandle`'s methods.
 #[napi]
 impl ClientUniSendHandle {
-    /// Never rejects (see read): resolves null on success, the error code
-    /// string on failure.
+    /// Never rejects (see read): resolves null on success, an `Error`
+    /// on failure.
     #[napi(
         ts_args_type = "chunk: Buffer",
         ts_return_type = "Promise<Error | null>"
@@ -47,8 +47,8 @@ impl ClientUniSendHandle {
         Ok(())
     }
 
-    /// Never rejects (see read): resolves null on success, the error code
-    /// string on failure.
+    /// Never rejects (see read): resolves null on success, an `Error`
+    /// on failure.
     #[napi(ts_return_type = "Promise<Error | null>")]
     pub fn finish_wait(&self, env: Env) -> Result<JsObject> {
         let core = self.stream.core();

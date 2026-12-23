@@ -3403,7 +3403,7 @@ async fn stream_open_retries_count_only_the_first_local_cap_refusal() {
             let error = create_bidi_stream_for_session(
                 crate::session_registry::for_tests(),
                 &session.id,
-                session_registry::OpenAttempt::from_js(Some(retry)),
+                session_registry::OpenAttempt::after(retry),
             )
             .await
             .err()
@@ -3419,7 +3419,7 @@ async fn stream_open_retries_count_only_the_first_local_cap_refusal() {
             let error = create_uni_stream_for_session(
                 crate::session_registry::for_tests(),
                 &session.id,
-                session_registry::OpenAttempt::from_js(Some(retry)),
+                session_registry::OpenAttempt::after(retry),
             )
             .await
             .err()
@@ -3923,4 +3923,54 @@ async fn an_accepted_stream_bridge_is_aborted_with_its_server() {
     })
     .await
     .expect("bounded bridge ownership");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_waiting_server_open_takes_a_freed_slot_or_ends_with_its_session() {
+    use crate::session_registry::OpenAttempt;
+    let limits = crate::limits::Limits {
+        max_streams_per_session_bidi: 1,
+        max_streams_per_session_uni: 1,
+        ..crate::limits::Limits::default()
+    };
+    let session = start_loopback_session_with(unique_registry_owner(), &limits).await;
+    let sessions = crate::session_registry::for_tests();
+    let id: Arc<str> = session.id.as_str().into();
+    let bidi = |ms| open_bidi_stream_within(sessions, Arc::clone(&id), ms, OpenAttempt::First);
+    let uni = |ms| open_uni_stream_within(sessions, Arc::clone(&id), ms, OpenAttempt::First);
+
+    let held = bidi(1_000).await.expect("within the cap");
+    let refusals = || session.metrics.limit_exceeded_count.load(Ordering::Relaxed);
+    let before = refusals();
+    assert_eq!(
+        bidi(20).await.err().expect("no slot").to_string(),
+        "E_BACKPRESSURE_TIMEOUT: waitUntilAvailable timed out after 20ms"
+    );
+    assert_eq!(refusals() - before, 1, "one refusal per waiting open");
+    let waiting = tokio::spawn(bidi(60_000));
+    tokio::time::sleep(Duration::from_millis(50)).await;
+    assert!(!waiting.is_finished(), "the only slot is taken");
+    held.dispose();
+    drop(held);
+    let within = Duration::from_secs(3);
+    let opened = tokio::time::timeout(within, waiting).await;
+    opened
+        .expect("woken by the freed slot")
+        .expect("no panic")
+        .expect("the freed slot");
+
+    let _held = uni(1_000).await.expect("within the cap");
+    let waiting = tokio::spawn(uni(60_000));
+    tokio::time::sleep(Duration::from_millis(50)).await;
+    session.conn.close(0u32.into(), b"");
+    let ended = tokio::time::timeout(within, waiting).await;
+    assert_eq!(
+        ended
+            .expect("ended with the session")
+            .expect("no panic")
+            .err()
+            .expect("session ended")
+            .code,
+        crate::error::WtCode::ESessionClosed
+    );
 }

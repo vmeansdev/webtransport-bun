@@ -172,62 +172,9 @@ test("an untyped backpressure timeout waits for credit but an unrelated error do
 			() => false,
 			false,
 		);
-	expect(await attempt(nativeFailure("E_BACKPRESSURE_TIMEOUT: busy"))).toBe(
+	expect(await attempt(new Error("E_BACKPRESSURE_TIMEOUT: busy"))).toBe(
 		"retry",
 	);
-	const other = nativeFailure("E_INTERNAL");
+	const other = new Error("E_INTERNAL");
 	await expect(attempt(other)).rejects.toBe(other);
 });
-
-for (const kind of ["bidi", "uni"] as const) {
-	test(`native ${kind} retries account for one local cap refusal per open`, async () => {
-		const retries: boolean[] = [];
-		const stream = { id: 71 };
-		const create = async (alreadyRefused = false) => {
-			retries.push(alreadyRefused);
-			switch (retries.length) {
-				case 1:
-					throw nativeFailure(
-						"E_LIMIT_EXCEEDED: no stream credit from the peer",
-						{ noPeerCredit: true },
-					);
-				case 2:
-					throw nativeFailure("E_LIMIT_EXCEEDED");
-				case 3:
-					return nativeFailure("E_LIMIT_EXCEEDED");
-				default:
-					return stream;
-			}
-		};
-		const handle = {
-			createBidiStream: create,
-			createUniStream: create,
-			waitBidiCapacity: async () => {},
-			waitUniCapacity: async () => {},
-		} as never;
-		const owner = new ServerSessionStreams(
-			handle,
-			1000,
-			() => false,
-			new SessionIdleStreams(handle),
-			Promise.resolve(),
-		);
-		expect(
-			await withTimeout(
-				owner.open(kind, { waitUntilAvailable: true }),
-				1500,
-				"retry local stream open",
-			),
-		).toBe(stream);
-		expect(
-			await withTimeout(owner.open(kind), 1500, "independent stream open"),
-		).toBe(stream);
-		expect(retries, "record only the first local stream cap refusal").toEqual([
-			false,
-			false,
-			true,
-			true,
-			false,
-		]);
-	});
-}

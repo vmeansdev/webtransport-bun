@@ -54,6 +54,7 @@ pub mod session_registry;
 pub(crate) mod socket_witness;
 pub(crate) mod spawn_tracked;
 pub(crate) mod stream_fault;
+pub(crate) mod stream_open_wait;
 pub mod stream_sink;
 pub mod transport_memory;
 pub mod udp_send_batch;

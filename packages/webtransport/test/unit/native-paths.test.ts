@@ -42,13 +42,13 @@ test("discard distinguishes unsupported, closed, timeout parameter and unexpecte
 	expect(await runProbeOp(false, async () => 0, 3)).toBe(0);
 	for (const code of ["E_SESSION_CLOSED", "E_SESSION_IDLE_TIMEOUT"]) {
 		const end = async () => {
-			throw new Error(code);
+			throw nativeFailure(code);
 		};
 		expect(await runDiscardOp(false, end)).toBeNull();
 		expect(await runProbeOp(false, end, 3)).toBe(3);
 	}
 	const fail = async () => {
-		throw Error("E_INTERNAL: probe failure");
+		throw nativeFailure("E_INTERNAL: probe failure");
 	};
 	await expect(runDiscardOp(false, fail)).rejects.toMatchObject({
 		code: "E_INTERNAL",
@@ -107,7 +107,7 @@ test("reflector validation distinguishes invalid shapes, bounds and native refus
 	for (const kind of [RangeError, TypeError]) {
 		expect(() =>
 			datagramReflectorRuleChecked(() => {
-				throw Error("Error: " + kind.name + ": rejected");
+				throw new kind("rejected");
 			}, rule),
 		).toThrow(kind);
 	}

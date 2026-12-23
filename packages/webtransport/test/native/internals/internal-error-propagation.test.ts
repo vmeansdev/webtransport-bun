@@ -123,10 +123,10 @@ describe("internal TS error propagation", () => {
 	it("NativeClientSession.incomingDatagrams treats session-close batch-read errors as EOF", async () => {
 		const session = __TESTING__.createNativeClientSessionForTests({
 			readDatagram: async () => {
-				throw new Error(`${E_SESSION_CLOSED}: closed`);
+				throw nativeFailure(`${E_SESSION_CLOSED}: closed`);
 			},
 			readDatagramBatch: async () => {
-				throw new Error(`${E_SESSION_CLOSED}: closed`);
+				throw nativeFailure(`${E_SESSION_CLOSED}: closed`);
 			},
 			close: () => {},
 		});
@@ -266,7 +266,7 @@ const childWait = await import(${JSON.stringify(new URL("../../helpers/harness.t
 	it("NativeClientSession.incomingUnidirectionalStreams treats idle-timeout close as EOF", async () => {
 		const session = __TESTING__.createNativeClientSessionForTests({
 			acceptUniStream: async () => {
-				throw new Error(`${E_SESSION_IDLE_TIMEOUT}: idle timeout`);
+				throw nativeFailure(`${E_SESSION_IDLE_TIMEOUT}: idle timeout`);
 			},
 			close: () => {},
 		});
@@ -306,7 +306,7 @@ const childWait = await import(${JSON.stringify(new URL("../../helpers/harness.t
 		const readable = __TESTING__.createServerIncomingUniStreamsForTests(
 			{
 				acceptUniStream: async () => {
-					throw new Error(`${E_SESSION_CLOSED}: closed`);
+					throw nativeFailure(`${E_SESSION_CLOSED}: closed`);
 				},
 			},
 			() => false,
@@ -557,7 +557,7 @@ const childWait = await import(${JSON.stringify(new URL("../../helpers/harness.t
 		const duplex = new Duplex({
 			read() {},
 			write(_chunk, _encoding, callback) {
-				callback(new Error(`${E_STOP_SENDING}: peer stopped`));
+				callback(nativeFailure(`${E_STOP_SENDING}: peer stopped`));
 			},
 		});
 		const closed = new Promise<{ code?: number; reason?: string }>(() => {});

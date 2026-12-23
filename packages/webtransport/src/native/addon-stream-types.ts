@@ -37,3 +37,20 @@ export type NativeRecvStreamHandle = {
 	stopSending?: (code?: number) => void;
 	dispose?: () => void;
 };
+
+/** @internal The stream opens of a session's native handle. */
+export interface NativeStreamOpener {
+	createBidiStream(): Promise<NativeBidiStreamHandle | NativeFailure>;
+	createUniStream(): Promise<NativeSendStreamHandle | NativeFailure>;
+	/** Waits up to `ms` for a stream slot or the peer's credit.
+	 * `alreadyRefused` when this open was just refused at a limit of ours, so
+	 * `limitExceededCount` counts it once. */
+	openBidiStreamWithin(
+		ms: number,
+		alreadyRefused: boolean,
+	): Promise<NativeBidiStreamHandle | NativeFailure>;
+	openUniStreamWithin(
+		ms: number,
+		alreadyRefused: boolean,
+	): Promise<NativeSendStreamHandle | NativeFailure>;
+}

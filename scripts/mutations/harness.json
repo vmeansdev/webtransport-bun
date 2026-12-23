@@ -6776,36 +6776,36 @@
 		"uni refusal accounting"
 	],
 	"2876": [
-		"packages/webtransport/src/native/session/server-session-streams.ts",
-		"alreadyRefused = true;",
-		"alreadyRefused = false;",
-		"packages/webtransport/test/unit/coverage-boundaries.test.ts",
-		"native bidi retries account",
-		"record only the first local stream cap refusal"
+		"packages/webtransport/src/native/streams/stream-open.ts",
+		"if (!waitUntilAvailable || code !== E_LIMIT_EXCEEDED) throw err;",
+		"if (code !== E_LIMIT_EXCEEDED) throw err;",
+		"packages/webtransport/test/cross-engine/stream-open-options.test.ts",
+		"a refused open waits in the addon only when asked",
+		"E_LIMIT_EXCEEDED"
 	],
 	"2877": [
-		"packages/webtransport/src/native/session/server-session-streams.ts",
-		"code === E_LIMIT_EXCEEDED && !noPeerCredit",
-		"code === E_LIMIT_EXCEEDED",
-		"packages/webtransport/test/unit/coverage-boundaries.test.ts",
-		"native uni retries account",
-		"record only the first local stream cap refusal"
+		"packages/webtransport/src/native/streams/stream-open.ts",
+		"handle.openBidiStreamWithin(ms, !noPeerCredit)",
+		"handle.openBidiStreamWithin(ms, true)",
+		"packages/webtransport/test/cross-engine/stream-open-options.test.ts",
+		"a refused open waits in the addon only when asked",
+		"bidi within 50 false"
 	],
 	"2878": [
-		"packages/webtransport/src/native/session/server-session-streams.ts",
-		"this.nativeHandle.createBidiStream(alreadyRefused)",
-		"this.nativeHandle.createBidiStream(false)",
-		"packages/webtransport/test/native/internals/internal-wait-until-available.test.ts",
-		"native server bidi contention counts",
-		"one refusal per waiting server open"
+		"crates/core/src/stream_open_wait.rs",
+		"attempt = OpenAttempt::AfterRefusal;",
+		"attempt = OpenAttempt::First;",
+		"native",
+		"session::tests::a_waiting_server_open_takes_a_freed_slot_or_ends_with_its_session",
+		"one refusal per waiting open"
 	],
 	"2879": [
-		"packages/webtransport/src/native/session/server-session-streams.ts",
-		"this.nativeHandle.createUniStream(alreadyRefused)",
-		"this.nativeHandle.createUniStream(false)",
-		"packages/webtransport/test/native/internals/internal-wait-until-available.test.ts",
-		"native server uni contention counts",
-		"one refusal per waiting server open"
+		"packages/webtransport/src/native/streams/stream-open.ts",
+		"handle.openUniStreamWithin(ms, !noPeerCredit)",
+		"handle.openUniStreamWithin(ms, true)",
+		"packages/webtransport/test/cross-engine/stream-open-options.test.ts",
+		"a refused open waits in the addon only when asked",
+		"uni within 50 false"
 	],
 	"2881": [
 		"packages/webtransport/test/native/hardening/abuse.test.ts",
@@ -8257,16 +8257,16 @@
 	],
 	"3333": [
 		"crates/native/src/session_napi.rs",
-		"create_bidi_stream_for_session(sessions(), &id, OpenAttempt::from_js(already_refused))",
-		"create_bidi_stream_for_session(sessions(), &id,OpenAttempt::from_js(None))",
+		"create_bidi_stream_for_session(sessions(), &id, OpenAttempt::First)",
+		"create_bidi_stream_for_session(sessions(), &id, OpenAttempt::AfterRefusal)",
 		"native",
 		"session_napi::tests::session_promise_routes_follow_counted_helpers",
 		"create_bidi_stream: argument forwarding"
 	],
 	"3334": [
 		"crates/native/src/session_napi.rs",
-		"create_uni_stream_for_session(sessions(), &id, OpenAttempt::from_js(already_refused))",
-		"create_uni_stream_for_session(sessions(), &id,OpenAttempt::from_js(Some(true)))",
+		"create_uni_stream_for_session(sessions(), &id, OpenAttempt::First)",
+		"create_uni_stream_for_session(sessions(), &id, OpenAttempt::AfterRefusal)",
 		"native",
 		"session_napi::tests::session_promise_routes_follow_counted_helpers",
 		"create_uni_stream: argument forwarding"
@@ -18913,11 +18913,11 @@
 	],
 	"5672": [
 		"crates/native/src/session_napi.rs",
-		"wait_session_stream_capacity(sessions(), id, timeout_ms, StreamKind::Bidi).await",
-		"wait_session_stream_capacity(sessions(), id, timeout_ms, StreamKind::Uni).await",
+		"open_bidi_stream_within(sessions(), id, ms, OpenAttempt::after(refused))",
+		"open_uni_stream_within(sessions(), id, ms, OpenAttempt::after(refused))",
 		"native",
 		"session_napi::tests::session_promise_routes_follow_counted_helpers",
-		"wait_bidi_capacity"
+		"open_bidi_stream_within"
 	],
 	"5673": [
 		"crates/core/src/session_registry.rs",
@@ -19617,16 +19617,16 @@
 	],
 	"5760": [
 		"crates/core/src/session_registry.rs",
-		"            Some(true) => Self::AfterRefusal,",
-		"            Some(true) => Self::First,",
+		"        if already_refused {",
+		"        if !already_refused {",
 		"native",
 		"session::tests::stream_open_retries_count_only_the_first_local_cap_refusal",
 		"bidi refusal accounting"
 	],
 	"5761": [
 		"crates/native/src/session_napi.rs",
-		"            session_registry::ZeroRttState::new(session_registry::Arrival::Ordinary)",
-		"            session_registry::ZeroRttState::new(session_registry::Arrival::EarlyData)",
+		"ZeroRttState::new(Arrival::Ordinary)",
+		"ZeroRttState::new(Arrival::EarlyData)",
 		"native",
 		"session_napi::handle_tests::session_handle_exposes_constructor_identity",
 		"has_0rtt"

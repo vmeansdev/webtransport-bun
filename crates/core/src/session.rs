@@ -85,7 +85,7 @@ pub(crate) fn stream_kind_view_has_capacity(
     global_ok && kind_ok
 }
 
-/// Async wait loop shared by `wait_bidi_capacity` / `wait_uni_capacity`.
+/// Async wait loop shared by the bidi and uni opens that wait.
 /// `load` returns `None` when the session is gone (`E_SESSION_CLOSED`). It
 /// takes `load` as a trait object so the loop exists once, not once per
 /// caller's closure type.
@@ -205,10 +205,12 @@ use stream_discard::{
     discard_streams_for_session, drain_queued_discard_streams, finish_stream_discard,
     lock_with_deadline, wait_for_stream_discard,
 };
+#[cfg(test)]
+use streams::wait_session_stream_capacity;
 pub use streams::{
     accept_bidi_stream_for_session, accept_uni_stream_for_session, create_bidi_stream_for_session,
     create_uni_stream_for_session, handle_bidi_probe_for_session, handle_uni_probe_for_session,
-    wait_session_stream_capacity,
+    open_bidi_stream_within, open_uni_stream_within,
 };
 
 #[cfg(test)]

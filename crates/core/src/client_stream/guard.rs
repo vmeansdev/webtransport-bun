@@ -166,6 +166,7 @@ impl Drop for SlotRelease {
                     StreamKind::Uni => &metrics.streams_uni_active,
                 };
                 counter.fetch_sub(1, Ordering::AcqRel);
+                metrics.slot_freed.send_replace(());
             }
             StreamGuardAction::Server {
                 metrics,

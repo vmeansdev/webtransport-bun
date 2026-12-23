@@ -58,12 +58,12 @@ const SERVER: &[Contract] = &[
     ("discard_datagrams", "Promise<number | null>", "self.discard_count_impl", "Datagram { await discard_datagrams_for_session }"),
     ("discard_bidi_streams", "Promise<number | null>", "self.discard_count_impl", "Stream { await discard_bidi_streams_for_session }"),
     ("discard_uni_streams", "Promise<number | null>", "self.discard_count_impl", "Stream { await discard_uni_streams_for_session }"),
-    ("create_bidi_stream", "Promise<ClientBidiStreamHandle>", "self.spawn_on_runtime", "Stream { await create_bidi_stream_for_session from_js }"),
-    ("wait_bidi_capacity", "Promise<void>", "self.spawn_on_runtime", "Stream { await wait_session_stream_capacity Bidi }"),
+    ("create_bidi_stream", "Promise<ClientBidiStreamHandle>", "self.spawn_on_runtime", "Stream { await create_bidi_stream_for_session }"),
+    ("open_bidi_stream_within", "Promise<ClientBidiStreamHandle>", "self.spawn_on_runtime", "Stream { await open_bidi_stream_within after }"),
     ("accept_bidi_stream", "Promise<ClientBidiStreamHandle | null>", "self.spawn_on_runtime", "Stream { await accept_bidi_stream_for_session }"),
     ("handle_bidi_probe", "Promise<boolean>", "self.spawn_on_runtime", "Stream { await handle_bidi_probe_for_session }"),
-    ("create_uni_stream", "Promise<ClientUniSendHandle>", "self.spawn_on_runtime", "Stream { await create_uni_stream_for_session from_js }"),
-    ("wait_uni_capacity", "Promise<void>", "self.spawn_on_runtime", "Stream { await wait_session_stream_capacity Uni }"),
+    ("create_uni_stream", "Promise<ClientUniSendHandle>", "self.spawn_on_runtime", "Stream { await create_uni_stream_for_session }"),
+    ("open_uni_stream_within", "Promise<ClientUniSendHandle>", "self.spawn_on_runtime", "Stream { await open_uni_stream_within after }"),
     ("accept_uni_stream", "Promise<ClientUniRecvHandle | null>", "self.spawn_on_runtime", "Stream { await accept_uni_stream_for_session }"),
     ("handle_uni_probe", "Promise<number>", "self.spawn_on_runtime", "Stream { await handle_uni_probe_for_session }"),
 ];
@@ -82,7 +82,7 @@ const HELPERS: &[Contract] = &[
 
 #[rustfmt::skip]
 const CLIENT_DATAGRAMS: &[Contract] = &[
-    ("send_datagram", "Promise<string | null>", "self.send_datagram_inner", ""),
+    ("send_datagram", "Promise<Error | null>", "self.send_datagram_inner", ""),
     ("send_datagram_batch", "Promise<DatagramBatchResult>", "self.send_datagram_batch_inner", ""),
     ("read_datagram", "Promise<Uint8Array | null>", "self.read_datagram_inner", ""),
     ("read_datagram_batch", "Promise<Uint8Array[] | null>", "self.read_datagram_batch_inner", ""),
@@ -334,21 +334,21 @@ fn forwarding_contract_rejects_shadowed_or_substituted_inputs() {
     );
     let bidi = changed(
         API,
-        "create_bidi_stream_for_session(sessions(), &id, OpenAttempt::from_js(already_refused))",
-        "create_bidi_stream_for_session(sessions(), &id,OpenAttempt::from_js(None))",
+        "open_bidi_stream_within(sessions(), id, ms, OpenAttempt::after(refused))",
+        "open_bidi_stream_within(sessions(), id, ms, OpenAttempt::after(false))",
     );
     assert_eq!(
         routes::inspect(&bidi, SERVER, true, false),
-        Err("create_bidi_stream: argument forwarding".into())
+        Err("open_bidi_stream_within: argument forwarding".into())
     );
     let uni = changed(
         API,
-        "create_uni_stream_for_session(sessions(), &id, OpenAttempt::from_js(already_refused))",
-        "create_uni_stream_for_session(sessions(), &id,OpenAttempt::from_js(Some(true)))",
+        "open_uni_stream_within(sessions(), id, ms, OpenAttempt::after(refused))",
+        "open_uni_stream_within(sessions(), id, 0, OpenAttempt::after(refused))",
     );
     assert_eq!(
         routes::inspect(&uni, SERVER, true, false),
-        Err("create_uni_stream: argument forwarding".into())
+        Err("open_uni_stream_within: argument forwarding".into())
     );
     let batch = changed(
         API,

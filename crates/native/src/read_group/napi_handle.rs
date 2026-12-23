@@ -29,7 +29,7 @@ impl TypeName for GroupBatch {
 
 impl ToNapiValue for GroupBatch {
     /// A flat array `[key0, value0, key1, value1, ...]`: each value is the
-    /// batch's `Uint8Array`, `null` for EOF, or the error code string — the
+    /// batch's `Uint8Array`, `null` for EOF, or the failure as an `Error` — the
     /// same three shapes `readBatch` resolves with.
     ///
     /// Entries are taken off the queue **one at a time** and each payload is

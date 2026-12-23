@@ -15,6 +15,7 @@ mod options;
 mod qpack;
 mod resolver;
 mod session;
+mod session_open_wait;
 mod session_streams;
 mod session_task;
 mod session_transport;

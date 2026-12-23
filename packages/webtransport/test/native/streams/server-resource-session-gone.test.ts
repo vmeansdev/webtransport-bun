@@ -13,10 +13,13 @@ import { WebTransportError } from "../../../src/index.js";
 import { createServerBidiWebStreams } from "../../../src/native/streams/web-streams-server-bidi.js";
 import { createServerIncomingUniWebReadable } from "../../../src/native/streams/web-streams-server-uni.js";
 import { readWithTimeout, withTimeout } from "../../helpers/harness.js";
+import { nativeFailure } from "../../helpers/native-failure.js";
 
 const WAIT_MS = 2000;
 
-function recordingHandle(readResult: string, writeResult: string | null) {
+function recordingHandle(readCode: string, writeCode: string | null) {
+	const readResult = nativeFailure(readCode);
+	const writeResult = writeCode && nativeFailure(writeCode);
 	const calls: string[] = [];
 	const sends: string[] = [];
 	const handle = {
@@ -100,7 +103,7 @@ describe("a native server stream its session's end failed", () => {
 	test("a bidi write and a close send nothing", async () => {
 		for (const how of ["write", "close"] as const) {
 			const { calls, handle, sends } = recordingHandle("", "E_SESSION_CLOSED");
-			handle.read = () => new Promise<string>(() => {});
+			handle.read = () => new Promise<never>(() => {});
 			handle.readBatch = handle.read;
 			const { stream } = createServerBidiWebStreams(handle as never, () => {});
 			const writer = stream.writable.getWriter();

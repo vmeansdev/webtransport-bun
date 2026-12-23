@@ -1,6 +1,7 @@
 //! Server session stream creation, acceptance, and probe operations.
 
 use super::*;
+use crate::stream_open_wait::open_within;
 
 // The writer can observe session loss before the registry drops this
 // entry. Subscribe before checking the sticky flag, including while
@@ -196,7 +197,52 @@ pub async fn handle_uni_probe_for_session(sessions: &SessionRegistry, id: &str) 
     Ok(result)
 }
 
-pub async fn wait_session_stream_capacity(
+/// [`create_bidi_stream_for_session`], waiting for a stream slot or the
+/// peer's credit for up to `timeout_ms`.
+pub async fn open_bidi_stream_within(
+    sessions: &SessionRegistry,
+    id: Arc<str>,
+    timeout_ms: u32,
+    attempt: session_registry::OpenAttempt,
+) -> WtResult<BidiStream> {
+    open_within(
+        timeout_ms,
+        attempt,
+        |attempt| create_bidi_stream_for_session(sessions, &id, attempt),
+        || |deadline| wait_for_slot(sessions, &id, deadline, StreamKind::Bidi),
+    )
+    .await
+}
+
+/// [`create_uni_stream_for_session`], waiting as [`open_bidi_stream_within`]
+/// does.
+pub async fn open_uni_stream_within(
+    sessions: &SessionRegistry,
+    id: Arc<str>,
+    timeout_ms: u32,
+    attempt: session_registry::OpenAttempt,
+) -> WtResult<UniSendStream> {
+    open_within(
+        timeout_ms,
+        attempt,
+        |attempt| create_uni_stream_for_session(sessions, &id, attempt),
+        || |deadline| wait_for_slot(sessions, &id, deadline, StreamKind::Uni),
+    )
+    .await
+}
+
+async fn wait_for_slot(
+    sessions: &SessionRegistry,
+    id: &Arc<str>,
+    deadline: tokio::time::Instant,
+    kind: StreamKind,
+) -> WtResult<()> {
+    let left = deadline.saturating_duration_since(Instant::now());
+    let left_ms = u32::try_from(left.as_millis()).unwrap_or(u32::MAX);
+    wait_session_stream_capacity(sessions, Arc::clone(id), left_ms, kind).await
+}
+
+pub(super) async fn wait_session_stream_capacity(
     sessions: &SessionRegistry,
     id: std::sync::Arc<str>,
     timeout_ms: u32,

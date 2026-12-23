@@ -331,7 +331,7 @@ struct Forwarding {
 impl<'ast> Visit<'ast> for Forwarding {
     fn visit_pat_ident(&mut self, pat: &'ast syn::PatIdent) {
         match pat.ident.to_string().as_str() {
-            "max" | "already_refused" | "timeout_ms" | "elapsed_ms" => self.invalid = true,
+            "max" | "refused" | "ms" | "timeout_ms" | "elapsed_ms" => self.invalid = true,
             "timeout" => self.timeout_bindings += 1,
             "elapsed" => self.elapsed_bindings += 1,
             _ => {}
@@ -341,11 +341,11 @@ impl<'ast> Visit<'ast> for Forwarding {
 
     fn visit_local(&mut self, local: &'ast syn::Local) {
         if let syn::Pat::Ident(binding) = &local.pat {
-            if binding.ident == "timeout"
-                && Stmt::Local(local.clone())
-                    != parse_quote!(let timeout=timeout_ms.map(|ms| std::time::Duration::from_millis(ms.into()));)
-            {
-                self.invalid = true;
+            if binding.ident == "timeout" {
+                // Checked whole, so its closure's `ms` is not a shadowed input.
+                self.invalid |= Stmt::Local(local.clone())
+                    != parse_quote!(let timeout=timeout_ms.map(|ms| std::time::Duration::from_millis(ms.into())););
+                return self.visit_pat(&local.pat);
             }
             if binding.ident == "elapsed"
                 && Stmt::Local(local.clone())
@@ -373,13 +373,25 @@ impl<'ast> Visit<'ast> for Forwarding {
                         parse_quote!(create_bidi_stream_for_session(
                             sessions(),
                             &id,
-                            OpenAttempt::from_js(already_refused)
+                            OpenAttempt::First
                         ))
                     }
                     "create_uni_stream_for_session" => parse_quote!(create_uni_stream_for_session(
                         sessions(),
                         &id,
-                        OpenAttempt::from_js(already_refused)
+                        OpenAttempt::First
+                    )),
+                    "open_bidi_stream_within" => parse_quote!(open_bidi_stream_within(
+                        sessions(),
+                        id,
+                        ms,
+                        OpenAttempt::after(refused)
+                    )),
+                    "open_uni_stream_within" => parse_quote!(open_uni_stream_within(
+                        sessions(),
+                        id,
+                        ms,
+                        OpenAttempt::after(refused)
                     )),
                     "discard_datagram_for_session" => {
                         parse_quote!(discard_datagram_for_session(sessions(), &id, timeout))

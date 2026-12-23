@@ -1,23 +1,20 @@
 import {
-	createMonotonicDeadline,
-	sleep,
-	withDeadline,
-} from "../../shared/deadline.js";
-import {
-	E_BACKPRESSURE_TIMEOUT,
 	E_INVALID_ARGUMENT,
+	E_LIMIT_EXCEEDED,
 	E_SESSION_CLOSED,
 	WebTransportError,
 } from "../../shared/errors.js";
 import { assertKnownKeys, optionKeys } from "../../shared/options/options.js";
 import type { ErrorCode } from "../../shared/types.js";
 import { createW3CMappedError as createMappedError } from "../../shared/options/w3c-client-options.js";
-import {
-	shouldRetryStreamOpen,
-	toWebTransportError,
-} from "../error-helpers.js";
+import type {
+	NativeBidiStreamHandle,
+	NativeSendStreamHandle,
+	NativeStreamOpener,
+} from "../addon-types.js";
+import { type NativeFailure, unwrapNative } from "../native-failure.js";
+import type { SessionIdleStreams } from "../session/session-idle.js";
 import type { StreamOpenOptions } from "../types/types-session.js";
-import type { NativeFailure } from "../native-failure.js";
 
 const STREAM_OPEN_OPTION_KEYS = optionKeys<StreamOpenOptions>()([
 	"waitUntilAvailable",
@@ -56,74 +53,40 @@ export function sessionStreamOpenOptions(options?: {
 		: { waitUntilAvailable: options.waitUntilAvailable };
 }
 
-/** @internal */
-export function boundNativeCapacityWait(
-	handle: {
-		waitBidiCapacity?: (remainingMs: number) => Promise<void>;
-		waitUniCapacity?: (remainingMs: number) => Promise<void>;
-	},
+/**
+ * Opens a stream, and under `waitUntilAvailable` waits up to `timeoutMs` for
+ * one. The first try never waits, so that a refusal reaches the idle-stream
+ * warning at once.
+ *
+ * @internal
+ */
+export async function openNativeStream(
+	handle: NativeStreamOpener,
 	kind: "bidi" | "uni",
-): ((remainingMs: number) => Promise<void>) | undefined {
-	let fn: ((remainingMs: number) => Promise<void>) | undefined;
-	switch (kind) {
-		case "bidi":
-			fn = handle.waitBidiCapacity;
-			break;
-		case "uni":
-			fn = handle.waitUniCapacity;
-			break;
-		default: {
-			const _exhaustive: never = kind;
-			return _exhaustive;
-		}
-	}
-	if (typeof fn !== "function") return undefined;
-	return (remainingMs) => fn.call(handle, remainingMs);
-}
-
-/** @internal */
-export async function openStreamWithWait<T>(
-	openFn: () => Promise<T>,
 	options: StreamOpenOptions | undefined,
-	backpressureTimeoutMs: number,
-	isClosed: () => boolean,
-	waitForCapacity?: (remainingMs: number) => Promise<void>,
+	timeoutMs: number,
+	idle: Pick<SessionIdleStreams, "reportRefusals">,
 	strictW3CErrors?: boolean,
-): Promise<T> {
+): Promise<NativeBidiStreamHandle | NativeSendStreamHandle> {
 	const waitUntilAvailable = parseWaitUntilAvailable(options, strictW3CErrors);
-	if (!waitUntilAvailable) {
-		return openFn();
-	}
-	const waitForSlot = waitForCapacity ?? createPollingCapacityWaiter(isClosed);
-	// A local slot has a wakeup; the peer's stream credit has none, so a
-	// refusal for lack of it is retried with backoff.
-	const waitForPeerCredit = createPollingCapacityWaiter(isClosed);
-	const deadline = createMonotonicDeadline(backpressureTimeoutMs);
-	const timeoutMs = deadline.timeoutMs;
-	while (true) {
-		if (isClosed()) {
-			throw new WebTransportError(E_SESSION_CLOSED as ErrorCode);
-		}
-		try {
-			return await openFn();
-		} catch (err) {
-			if (!shouldRetryStreamOpen(err)) {
-				throw toWebTransportError(err, strictW3CErrors);
-			}
-			if (deadline.expired()) {
-				throw new WebTransportError(
-					E_BACKPRESSURE_TIMEOUT as ErrorCode,
-					`E_BACKPRESSURE_TIMEOUT: waitUntilAvailable timed out after ${timeoutMs}ms`,
-				);
-			}
-			const remaining = deadline.remainingMs();
-			const wait = (err as Partial<NativeFailure>).noPeerCredit
-				? waitForPeerCredit
-				: waitForSlot;
-			await withDeadline(wait(Math.max(1, remaining)), Math.max(1, remaining), {
-				timeoutMessage: `E_BACKPRESSURE_TIMEOUT: waitUntilAvailable timed out after ${timeoutMs}ms`,
-			});
-		}
+	const settle = (
+		opening: Promise<
+			NativeBidiStreamHandle | NativeSendStreamHandle | NativeFailure
+		>,
+	) => idle.reportRefusals(opening.then(unwrapNative));
+	try {
+		return await settle(
+			kind === "bidi" ? handle.createBidiStream() : handle.createUniStream(),
+		);
+	} catch (err) {
+		const { code, noPeerCredit } = err as Partial<NativeFailure>;
+		if (!waitUntilAvailable || code !== E_LIMIT_EXCEEDED) throw err;
+		const ms = Math.max(1, Math.floor(timeoutMs));
+		return settle(
+			kind === "bidi"
+				? handle.openBidiStreamWithin(ms, !noPeerCredit)
+				: handle.openUniStreamWithin(ms, !noPeerCredit),
+		);
 	}
 }
 
@@ -144,21 +107,6 @@ export function adoptOpenedStream<T>(
 	const stream = adopt();
 	if (isClosed()) throw new WebTransportError(E_SESSION_CLOSED as ErrorCode);
 	return stream;
-}
-
-/** @internal */
-export function createPollingCapacityWaiter(
-	isClosed: () => boolean,
-): (remainingMs: number) => Promise<void> {
-	let backoffMs = 2;
-	return async (remainingMs: number): Promise<void> => {
-		if (isClosed()) {
-			throw new WebTransportError(E_SESSION_CLOSED as ErrorCode);
-		}
-		const sleepMs = Math.max(1, Math.min(backoffMs, remainingMs));
-		backoffMs = Math.min(backoffMs * 2, 64);
-		await sleep(sleepMs);
-	};
 }
 
 /** @internal */

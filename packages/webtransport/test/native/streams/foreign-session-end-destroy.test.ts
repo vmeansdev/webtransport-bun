@@ -19,10 +19,12 @@ import {
 } from "../../../src/shared/errors.js";
 import type { ErrorCode } from "../../../src/shared/types.js";
 import { withTimeout } from "../../helpers/harness.js";
+import { nativeFailure } from "../../helpers/native-failure.js";
 
 const WAIT_MS = 2000;
 
-function recordingHandle(result: string | null = null) {
+function recordingHandle(failure?: string) {
+	const result = failure ? nativeFailure(failure) : null;
 	const calls: string[] = [];
 	const handle = {
 		read: async () => result,

@@ -91,7 +91,7 @@ const crossingBody = `
 		first: Array.from(first),
 		fallback: Array.from(fallback),
 		atEof,
-		failed,
+		failed: failed.code,
 		diag: __TESTING__.streamBatchDiagnosticsSnapshotForTests(),
 	});
 `;

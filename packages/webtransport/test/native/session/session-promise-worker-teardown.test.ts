@@ -1,7 +1,7 @@
 /**
  * A worker terminated while its native session has promise operations in
  * flight must leave the process running. The server session's operations
- * (datagram reads, sends and discards, stream accepts and capacity waits,
+ * (datagram reads, sends and discards, stream accepts and waiting opens,
  * the drain wait) and the client session's datagram and drain operations
  * settle through a threadsafe function the host finalizes at teardown, so a
  * settle after the worker is gone does nothing. They settled through
@@ -22,7 +22,7 @@ const PENDING = {
 		"discardDatagram",
 		"readDatagramBatch",
 		"sendDatagramBatch",
-		"waitBidiCapacity",
+		"openBidiStreamWithin",
 		"waitDraining",
 	],
 	client: ["readDatagramBatch", "sendDatagramBatch", "waitDraining"],

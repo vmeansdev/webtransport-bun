@@ -207,14 +207,14 @@ if (side === "client-streams") {
 		};
 	const handle = lastHandle as Record<
 		"createBidiStream" | "createUniStream" | "acceptUniStream",
-		() => Promise<Stream | string | null>
+		() => Promise<Stream | Error | null>
 	>;
 	if (!handle) throw new Error("no client session handle method ran");
 	const open = async (
 		how: "createBidiStream" | "createUniStream" | "acceptUniStream",
 	) => {
 		const stream = await withTimeout(handle[how](), 10_000, how);
-		if (!stream || typeof stream === "string")
+		if (!stream || stream instanceof Error)
 			throw new Error(`${how}: ${stream}`);
 		return stream;
 	};

@@ -5,6 +5,7 @@ use super::session_ops::UNSETTLED;
 use crate::client_stream::{ClientBidiStreamHandle, ClientUniRecvHandle, ClientUniSendHandle};
 use crate::napi_error::{Failure, NapiReturn};
 use crate::promise_napi::SpawnSettled;
+use crate::session_registry::OpenAttempt;
 use napi::bindgen_prelude::{Buffer, Either, Uint8Array};
 use napi::{Env, JsObject, Result};
 use napi_derive::napi;
@@ -153,6 +154,41 @@ impl ClientSessionHandle {
     #[napi(ts_return_type = "Promise<ClientUniSendHandle | Error>")]
     pub fn create_uni_stream(&self, env: Env) -> Result<JsObject> {
         let opened = self.session.create_uni_stream();
+        env.spawn_settled(UNSETTLED, async move {
+            Ok(match opened.await {
+                Ok(stream) => Either::A(ClientUniSendHandle::from(stream)),
+                Err(error) => Either::B(Failure(error)),
+            })
+        })
+    }
+
+    // Waiting opens; the server handle's methods say how.
+    #[napi(ts_return_type = "Promise<ClientBidiStreamHandle | Error>")]
+    pub fn open_bidi_stream_within(
+        &self,
+        env: Env,
+        timeout_ms: u32,
+        already_refused: bool,
+    ) -> Result<JsObject> {
+        let attempt = OpenAttempt::after(already_refused);
+        let opened = self.session.open_bidi_stream_within(timeout_ms, attempt);
+        env.spawn_settled(UNSETTLED, async move {
+            Ok(match opened.await {
+                Ok(stream) => Either::A(ClientBidiStreamHandle::from(stream)),
+                Err(error) => Either::B(Failure(error)),
+            })
+        })
+    }
+
+    #[napi(ts_return_type = "Promise<ClientUniSendHandle | Error>")]
+    pub fn open_uni_stream_within(
+        &self,
+        env: Env,
+        timeout_ms: u32,
+        already_refused: bool,
+    ) -> Result<JsObject> {
+        let attempt = OpenAttempt::after(already_refused);
+        let opened = self.session.open_uni_stream_within(timeout_ms, attempt);
         env.spawn_settled(UNSETTLED, async move {
             Ok(match opened.await {
                 Ok(stream) => Either::A(ClientUniSendHandle::from(stream)),
