@@ -48,7 +48,7 @@ def evaluate(code, output, pattern, message, rust, shell=False, diagnostics=""):
             if re.match(r"^\s*\d+ \||^\((?:pass|fail|skip)\)|^\s+at ", line):
                 active = False
             elif (rust and (" panicked at " in line or line.startswith("note: test did not panic as expected"))
-                  or (not rust and re.match(r"^(?:error|\w*Error):", line))):
+                  or (not rust and re.match(r"^(?:error|\w*Error|E_[A-Z_]+):", line))):
                 active = True
             if active:
                 diagnostic.append(line)

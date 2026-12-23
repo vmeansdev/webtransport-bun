@@ -31,11 +31,12 @@ def addon_report(text, name):
     passed = result[1] == "pass" and counts == [("1", "pass"), ("0", "fail")]
     failed = result[1] == "fail" and counts == [("0", "pass"), ("1", "fail")]
     # A nested Bun process can include its own frame in the outer error.
-    # Require all fragments in the same final emitted diagnostic block.
+    # Require all fragments in the same final emitted diagnostic block. Bun
+    # heads an uncaught error that has a `code` with that code.
     block = []
     active = False
     for line in text[:result.start()].splitlines():
-        if re.match(r"^(?:error|\w*Error):", line):
+        if re.match(r"^(?:error|\w*Error|E_[A-Z_]+):", line):
             block = [line]
             active = True
         elif re.match(r"^\s*\d+ \|", line):

@@ -155,7 +155,7 @@ ADDON = {
     5915: (TEARDOWN, "leaves the node process running (server session)", TEARDOWN_ABORT),
     5916: ("native/internals/native-promise-settle.test.ts",
            "resolves to the value its task returned, made on the JS thread",
-           ["error: E_INTERNAL: promise probe ended unsettled"]),
+           ["E_INTERNAL: promise probe ended unsettled"]),
     5917: (HANDLE_TEARDOWN, "leaves the node process running (client-streams)", TEARDOWN_ABORT),
     5918: (HANDLE_TEARDOWN, "leaves the node process running (client-streams)", TEARDOWN_ABORT),
     5919: (HANDLE_TEARDOWN, "leaves the node process running (client-streams)", TEARDOWN_ABORT),

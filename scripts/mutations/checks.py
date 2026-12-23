@@ -252,6 +252,7 @@ raise SystemExit(101)
         report = "(fail) suite > selected [1.50ms]\n 0 pass\n 1 fail\n"
         diagnostic = "error: intended\nExpected: 2\nReceived: 4\n"
         self.assertEqual(classify(diagnostic + report), "detected")
+        self.assertEqual(classify(diagnostic.replace("error", "E_INTERNAL") + report), "detected")
         self.assertEqual(classify("3 | // intended\nerror: unrelated\nReceived: 4\n" + report),
                          "wrong-failure")
         self.assertEqual(classify("error: unrelated\nReceived: 4\n    at intended\n" + report),
