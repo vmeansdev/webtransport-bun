@@ -60,14 +60,17 @@ export function connectWithNative(
 	return new Promise<ClientSession>((resolve, reject) => {
 		// The close and the connect result come on separate callbacks in no
 		// fixed order.
-		const closed = Promise.withResolvers<CloseInfo>();
+		let sessionClosed!: (info: CloseInfo) => void;
+		const closed = new Promise<CloseInfo>((settle) => {
+			sessionClosed = settle;
+		});
 		native.connect(
 			url,
 			optsJson,
 			(events: NativeClientSessionEvent[]) => {
 				for (const evt of events)
 					if (evt.name === "session_closed")
-						closed.resolve({ code: evt.code, reason: evt.reason });
+						sessionClosed({ code: evt.code, reason: evt.reason });
 			},
 			(err: unknown, handleId?: string) => {
 				if (err) {
@@ -92,7 +95,7 @@ export function connectWithNative(
 					new NativeClientSession(
 						handle as NativeSessionHandle,
 						Promise.resolve(),
-						closed.promise,
+						closed,
 						strictW3CErrors,
 						streamOpenWaitTimeoutMs,
 						idle,

@@ -5959,7 +5959,7 @@
     ]
   },
   "packages/webtransport/src/native/client/client-connect.ts": {
-    "sha256": "5911c7b37a1305917e34f8384673dff79ffb7ab18e0507122fa6f5dc45770592",
+    "sha256": "d10e6131478dda8a7c022afd38389e3318508e9f679e3ae3fd43b51d12eb8b56",
     "candidates": [
       "sessionCongestionControl.set(session, opts?.congestionControl ?? \"default\");"
     ]

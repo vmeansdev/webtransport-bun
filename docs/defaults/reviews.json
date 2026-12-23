@@ -3201,7 +3201,7 @@
   },
   "file/packages/webtransport/src/native/client/client-connect.ts": {
     "decision": "no-default",
-    "digest": "64f294ebbe6987021c0dd8cd2e460158182192141ee83c15d9d0e80c337bffdb",
+    "digest": "98f05f2c6b8b9f908e1a8e0392e499ca4522f2d2094d56808c3821f0aeeb4136",
     "reason": "packages/webtransport/src/native/client/client-connect.ts: names, visibility, errors or structure changed for the core that other languages share; its fallbacks keep the values they had — Move the connect deadline and the shared server close into the core; Give native failures fields a caller can decide by"
   },
   "file/packages/webtransport/src/native/datagrams/datagram-batch.ts": {
