@@ -24,6 +24,8 @@ mod session_task;
 mod session_transport;
 mod terminal;
 mod tls;
+#[cfg(all(target_vendor = "apple", not(target_os = "macos")))]
+mod tls_apple;
 mod tls_pinning;
 
 #[cfg(test)]

@@ -114,6 +114,10 @@ pub(crate) fn build_client_tls_parts(
     ca_pem: Option<&str>,
     pinned_hashes: &[[u8; 32]],
 ) -> std::result::Result<rustls::ClientConfig, String> {
+    #[cfg(all(target_vendor = "apple", not(target_os = "macos")))]
+    if !insecure_skip_verify && pinned_hashes.is_empty() {
+        return super::tls_apple::trusting_the_system(ca_pem);
+    }
     if insecure_skip_verify {
         build_client_tls_config(Arc::new(rustls::RootCertStore::empty()), true, &[])
     } else if ca_pem.is_some() || !pinned_hashes.is_empty() {

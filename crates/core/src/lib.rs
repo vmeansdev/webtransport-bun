@@ -71,9 +71,8 @@ pub use close_info::{
     LogEvent, SERVER_CLOSING_CLOSE_CODE, SERVER_CLOSING_CLOSE_REASON, SessionAccepted, SessionEvent,
 };
 pub(crate) use event_batcher::EventSink;
-pub(crate) use runtime_events::{
-    LogLevel, LogText, emit_log, report_channel_closed, report_channel_failure,
-};
+pub use runtime_events::LogLevel;
+pub(crate) use runtime_events::{LogText, emit_log, report_channel_closed, report_channel_failure};
 pub(crate) use server_accept::spawn_wtransport_server;
 pub use server_accept::{Refusal, RequestInfo, SessionRequest};
 

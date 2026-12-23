@@ -43,6 +43,10 @@ x509-parser = "0.18.1"
 [target.'cfg(unix)'.dependencies]
 libc = { workspace = true }
 
+# No program can list the authorities iOS trusts, so the system judges there.
+[target.'cfg(all(target_vendor = "apple", not(target_os = "macos")))'.dependencies]
+rustls-platform-verifier = "0.7"
+
 # Paused-clock unit tests for the handshake deadline. Adds no crate to the
 # lock: test-util only enables tokio::time::pause.
 [dev-dependencies]
