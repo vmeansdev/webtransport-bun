@@ -1127,11 +1127,20 @@ jobs:
       - name: Safe C over the headers and the example
         run: bun scripts/check-safe-c.ts
       - name: C program against the library
+        # This and the next are recorded as release evidence (c-api).
         env:
           ASAN_OPTIONS: detect_leaks=1
-        run: bun scripts/test-c-api.ts --sanitize=address,undefined
+        run: bun scripts/record-command.ts --out "$RUNNER_TEMP/release-evidence" --name c-api-memory -- bun scripts/test-c-api.ts --sanitize=address,undefined
       - name: Completion queue model
-        run: cargo test --locked -p webtransport-ffi --lib --features model model_tests
+        run: bun scripts/record-command.ts --out "$RUNNER_TEMP/release-evidence" --name c-api-queue-model -- cargo test --locked -p webtransport-ffi --lib --features model model_tests
+      - name: Upload release evidence command records
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4 resolved 2026-07-22
+        with:
+          name: release-evidence-c-api
+          path: ${{ runner.temp }}/release-evidence/
+          if-no-files-found: warn
+          retention-days: 90
 
   c-api-threads:
     name: C interface under the thread sanitizer
@@ -1162,14 +1171,23 @@ jobs:
         with:
           bun-version: "1.5.0"
       - name: C program under the thread sanitizer
+        # This and the next are recorded as release evidence (c-api-threads).
         run: |
           rustup component add rust-src
-          bun scripts/test-c-api.ts --sanitize=thread
+          bun scripts/record-command.ts --out "$RUNNER_TEMP/release-evidence" --name c-api-threads -- bun scripts/test-c-api.ts --sanitize=thread
       - name: C and the Bun package against each other
         run: |
           bun install --frozen-lockfile
           bun run build:native
-          bun scripts/test-c-api.ts --interop
+          bun scripts/record-command.ts --out "$RUNNER_TEMP/release-evidence" --name c-api-interop -- bun scripts/test-c-api.ts --interop
+      - name: Upload release evidence command records
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4 resolved 2026-07-22
+        with:
+          name: release-evidence-c-api-threads
+          path: ${{ runner.temp }}/release-evidence/
+          if-no-files-found: warn
+          retention-days: 90
 
   linux-rust-checks:
     name: Linux Rust fmt/clippy/test gates

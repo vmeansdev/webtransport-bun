@@ -6,6 +6,7 @@
  * at the end of a struct that carries its size are fine; nothing else changes.
  *
  * `--freeze` takes the current header as the promise, once the check passes.
+ * `--frozen` fails if there is no promise yet; a stable release asks for it.
  */
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
@@ -100,7 +101,10 @@ if (import.meta.main) {
 		for (const one of found) console.error(one);
 		if (found.length > 0) process.exit(1);
 		console.log(`C ABI kept: ${now.functions.size} functions`);
-	} else console.log("the C ABI is not frozen yet");
+	} else {
+		console.log("the C ABI is not frozen yet");
+		if (process.argv.includes("--frozen")) process.exit(1);
+	}
 	if (process.argv.includes("--freeze")) {
 		mkdirSync(dirname(path), { recursive: true });
 		writeFileSync(path, current);

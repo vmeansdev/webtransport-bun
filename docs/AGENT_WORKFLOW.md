@@ -49,7 +49,7 @@ On macOS, the mutation runner passes `-C strip=none` to the final disposable add
 ## Testing, coverage floors, and local proofs
 
 - Native Rust code must carry its own Rust unit-test coverage (`cargo test --workspace`), separate from TypeScript tests.
-- Keep floored Rust logic modules (`crates/native/src/{limits,server,session,spawn_tracked}.rs`, `crates/wasm/src/{governor,h3,endpoint,cert,verify}.rs`, and any extracted logic submodules) free of N-API `Env` wrappers. Place N-API bindings in `*_napi.rs` and spawn glue in `server_spawn.rs` so `scripts/check-llvm-cov-floors.py` (90% line / 90% function / 80% branch for Rust; 90% line / 90% function for floored Bun files) stays honest.
+- Keep floored Rust logic modules (`crates/core/src/{limits,server,session,spawn_tracked}.rs`, `crates/wasm/src/{governor,h3,endpoint,cert,verify}.rs`, and any extracted logic submodules) free of N-API `Env` wrappers. Place N-API bindings in `*_napi.rs` and spawn glue in `server_spawn.rs` so `scripts/check-llvm-cov-floors.py` (90% line / 90% function / 80% branch for Rust; 90% line / 90% function for floored Bun files) stays honest.
 - Tests must never use unbounded waits on async iterators or streams (`scripts/check-bounded-waits.ts`).
 - For real test listeners, bind port zero on the socket that will serve traffic. Pass its reported port to clients and child processes. Probing and releasing a port leaves a race between workers. Use `nextRelayPort` only for in-memory relays. The native `reusePort` tests require Python 3 on Linux and macOS to hold a temporary SO_REUSEPORT socket until the first server joins the group.
 - For the whole TypeScript suite locally use `bun run test:parallel` (`scripts/test-parallel.ts`: one test file per process in a worker pool, a first failure fails the gate and triggers an isolated diagnostic rerun); it takes about two minutes where `bun test packages/` in one process takes about fifteen. The CI test job runs the same pool, and so does the coverage job with `--coverage-dir` and `--together packages/webtransport/test/wasm`: line hits merge exactly, but Bun's LCOV has no per-function records, so the tests that carry the floored function coverage share one process.
@@ -82,7 +82,7 @@ Run `bun run check:rust` before reporting Rust work done: it runs fmt, strict cl
 
 ## Engine boundaries and runtime invariants
 
-- **Two engines:** Native (`crates/native/`, `napi-rs` + `wtransport` + Tokio) is the primary Bun/Node/Deno backend; WASM (`crates/wasm/`, sans-IO `quinn-proto` + H3/WT with JS-owned UDP I/O) is a separate engine.
+- **Two engines:** Native (`crates/core/`, `wtransport` + Tokio) is the primary backend. `crates/native/` puts it into Bun, Node and Deno with `napi-rs`, `crates/ffi/` into C. Behaviour goes into the core and is tested there; an adapter only converts, and uses only the core's public API; WASM (`crates/wasm/`, sans-IO `quinn-proto` + H3/WT with JS-owned UDP I/O) is a separate engine.
 - **WASM / IWA surface:** Browser WASM networking for 1.0 targets Chromium Isolated Web Apps (IWA) over Direct Sockets (`createServer` / `createIwaServer` from `@webtransport-bun/webtransport/wasm`, async—distinct from the root sync native `createServer`). IWA proof bundles (`origin.txt`, `.wbn`/`.swbn`) are generated locally and stay untracked (typically under `.release-evidence/iwa/`).
 - **Error and budget invariants:**
   - Invalid client `caPem` must map to `E_TLS` (never `E_INTERNAL`).

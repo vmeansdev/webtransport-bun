@@ -1267,6 +1267,9 @@ jobs:
           path: .release-evidence/npm-publish-input/
           if-no-files-found: error
           retention-days: 90
+      - name: The C header is frozen (stable tags)
+        if: ${{ !contains(github.ref_name, '-') }}
+        run: bun scripts/check-c-abi.ts --frozen
       - name: GA evidence gate (stable tags)
         # A stable tag publishes only a promoted candidate: the evidence record
         # on main must be ready, the GA tag must point at the candidate commit

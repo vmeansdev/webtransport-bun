@@ -14,6 +14,9 @@ The API provides:
 
 All streams must use standard Node stream backpressure semantics (write() returns false + 'drain').
 
+The same native engine is available to C and to languages that can call C, with its own contract:
+[C_API.md](C_API.md).
+
 ## Protocol posture
 
 Both backends speak the draft-02/07 wire format, because that is what Chromium
@@ -1884,6 +1887,7 @@ in the document named:
 ### Semver rules
 
 - **Stable surface**: Types and functions in this spec are the public API.
+- **C library**: `webtransport.h` keeps its promises within a major version of its own ABI number, `WT_ABI_VERSION`; `webtransport_experimental.h` promises nothing. See `docs/C_API.md`, "Compatibility".
 - **Semver**: Major (X.0.0) for breaking changes; minor (x.Y.0) for additive changes; patch (x.y.Z) for fixes.
 - **Error codes**: E_* codes are stable: none is removed or changes meaning
   outside a major release. The `ErrorCode` union is **open**: a minor release

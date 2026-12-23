@@ -100,7 +100,7 @@ export const targets: Target[] = [
 		match: /^crates\/ffi\/src\/ring_model_tests\.rs$/,
 		job: "c-api",
 		command:
-			"cargo test --locked -p webtransport-ffi --lib --features model model_tests",
+			'bun scripts/record-command.ts --out "$RUNNER_TEMP/release-evidence" --name c-api-queue-model -- cargo test --locked -p webtransport-ffi --lib --features model model_tests',
 	},
 	{
 		match: /^crates\/(core|ffi|native|adversary|reference)\//,

@@ -107,7 +107,7 @@ rc tag and the GA tag on the same candidate commit. Tracked files under
 
 ### Pending (block promote)
 
-Every `gaRequired: true` claim: `native-local-gates`, `wasm-local-gates`,
+Every `gaRequired: true` claim: `native-local-gates`, `c-api`, `c-api-threads`, `wasm-local-gates`,
 `wasm-facade-parity`, `wasm-dynamic-qpack`, `wasm-multi-session`, `wasm-0rtt`,
 `chromium-native-interop`, `chromium-wasm-interop`, `iwa-direct-sockets`,
 `runtime-consumers`, `cross-platform-matrix`, `fault-matrix`, `coverage-gates`,

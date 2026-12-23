@@ -484,7 +484,7 @@ coverage table has no gaps, and the maintainer signs off the stable header.
 | Step | Work |
 |---|---|
 | 6.1 | **Done.** `scripts/package-c-library.ts` also builds and runs the example against each archive. Windows has only its CI job so far. C archives with both headers, dynamic and static libraries, pkg-config and CMake files for macOS, Linux and Windows, built by the existing prebuild matrix. |
-| 6.2 | Add required release claims for the C ABI to `docs/release-claims.json`: conformance, sanitizers, ABI baseline, C artifacts. Update `docs/SPEC.md`, `docs/ARCHITECTURE.md`, `SECURITY.md` and `docs/CI.md`. |
+| 6.2 | **Done.** Add required release claims for the C ABI to `docs/release-claims.json`: conformance, sanitizers, ABI baseline, C artifacts. Update `docs/SPEC.md`, `docs/ARCHITECTURE.md`, `SECURITY.md` and `docs/CI.md`. |
 | 6.3 | C fuzz target for config parsing, handles and call order. |
 | 6.4 | Freeze a new candidate and produce all release evidence at it, including the full 24-hour and 72-hour soaks and the independent review. Evidence from earlier candidates does not count. |
 | 6.5 | Tag and publish npm and C artifacts from the same commit. |

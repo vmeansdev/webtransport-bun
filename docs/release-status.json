@@ -13,6 +13,20 @@
 			"gaRequired": true
 		},
 		{
+			"id": "c-api",
+			"surface": "native",
+			"status": "pending",
+			"evidenceIds": [],
+			"gaRequired": true
+		},
+		{
+			"id": "c-api-threads",
+			"surface": "native",
+			"status": "pending",
+			"evidenceIds": [],
+			"gaRequired": true
+		},
+		{
 			"id": "wasm-local-gates",
 			"surface": "wasm",
 			"status": "pending",
@@ -157,7 +171,12 @@
 	"surfaces": {
 		"native": {
 			"stability": "candidate",
-			"requiredClaims": ["native-local-gates", "chromium-native-interop"]
+			"requiredClaims": [
+				"native-local-gates",
+				"c-api",
+				"c-api-threads",
+				"chromium-native-interop"
+			]
 		},
 		"wasm": {
 			"stability": "candidate",
