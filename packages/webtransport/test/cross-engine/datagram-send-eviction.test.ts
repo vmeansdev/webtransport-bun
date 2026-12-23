@@ -8,12 +8,12 @@
  */
 import { describe, expect, it } from "bun:test";
 import {
-	connect,
 	type ClientSession,
+	connect,
 	type QuicConnectionStats,
 } from "../../src/index.js";
-import type { WasmServerSession } from "../../src/wasm/server/wasm-server-session.js";
 import { createServer } from "../../src/wasm/server/wasm-create-server.js";
+import type { WasmServerSession } from "../../src/wasm/server/wasm-server-session.js";
 import { BunUdpTransport } from "../../src/wasm/transport/bun-udp.js";
 import { nextWithTimeout, sleep, withTimeout } from "../helpers/harness.js";
 import { loadWasmModule, wasmAvailable } from "../helpers/wasm-availability.js";

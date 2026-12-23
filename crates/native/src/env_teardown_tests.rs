@@ -35,3 +35,26 @@ fn a_released_environment_is_hooked_again_when_its_key_returns() {
     register_once(&teardown.hooked, 7, install).unwrap();
     assert_eq!(installed.get(), 2, "a reused key is hooked again");
 }
+
+#[test]
+fn environment_registration_installs_once_and_retries_failed_hooks() {
+    let hooked = std::sync::Mutex::new(std::collections::HashSet::new());
+    let mut installed = Vec::new();
+    let mut install = |key| {
+        installed.push(key);
+        Ok::<_, &str>(())
+    };
+    for key in [7, 7, 8] {
+        assert_eq!(register_once(&hooked, key, &mut install), Ok(key));
+    }
+    assert_eq!(installed, [7, 8], "install once per distinct environment");
+
+    let failed = register_once(&hooked, 9, |_| Err::<(), _>("hook refused"));
+    assert_eq!(failed, Err("hook refused"));
+    register_once(&hooked, 9, |key| {
+        installed.push(key);
+        Ok::<_, &str>(())
+    })
+    .unwrap();
+    assert_eq!(installed, [7, 8, 9], "retry a failed hook installation");
+}

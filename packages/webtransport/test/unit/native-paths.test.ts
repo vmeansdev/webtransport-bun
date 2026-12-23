@@ -1,13 +1,11 @@
-import { withTimeout } from "../helpers/harness.js";
+import { expect, test } from "bun:test";
+import { resolve } from "node:path";
+import { Readable } from "node:stream";
+import { __TESTING__ } from "../../src/index.js";
 import {
 	buildNativeAddonLoadErrorMessage,
 	requireNativeAddon,
 } from "../../src/native/addon.js";
-import { resolve } from "node:path";
-import { expect, test } from "bun:test";
-import { isPeerStreamReset } from "../../src/shared/errors.js";
-import { __TESTING__ } from "../../src/index.js";
-import { Readable } from "node:stream";
 import { decodeMirrorAdmission } from "../../src/native/datagrams/datagram-mirror-paced.js";
 import {
 	datagramReflectorRuleChecked,
@@ -23,8 +21,11 @@ import {
 	readNativeIntoNode,
 	writeNodeChunk,
 } from "../../src/native/streams/stream-io.js";
+import { isPeerStreamReset } from "../../src/native/native-failure.js";
 import { isSocketAddress } from "../../src/wasm/client/connect-target.js";
 import { releaseSocketStream } from "../../src/wasm/transport/direct-sockets-socket.js";
+import { withTimeout } from "../helpers/harness.js";
+import { nativeFailure } from "../helpers/native-failure.js";
 
 test("discard distinguishes unsupported, closed, timeout parameter and unexpected failure", async () => {
 	const calls: (number | undefined)[] = [];
@@ -41,13 +42,13 @@ test("discard distinguishes unsupported, closed, timeout parameter and unexpecte
 	expect(await runProbeOp(false, async () => 0, 3)).toBe(0);
 	for (const code of ["E_SESSION_CLOSED", "E_SESSION_IDLE_TIMEOUT"]) {
 		const end = async () => {
-			throw new Error(code);
+			throw nativeFailure(code);
 		};
 		expect(await runDiscardOp(false, end)).toBeNull();
 		expect(await runProbeOp(false, end, 3)).toBe(3);
 	}
 	const fail = async () => {
-		throw Error("E_INTERNAL: probe failure");
+		throw nativeFailure("E_INTERNAL: probe failure");
 	};
 	await expect(runDiscardOp(false, fail)).rejects.toMatchObject({
 		code: "E_INTERNAL",
@@ -106,7 +107,7 @@ test("reflector validation distinguishes invalid shapes, bounds and native refus
 	for (const kind of [RangeError, TypeError]) {
 		expect(() =>
 			datagramReflectorRuleChecked(() => {
-				throw Error("Error: " + kind.name + ": rejected");
+				throw new kind("rejected");
 			}, rule),
 		).toThrow(kind);
 	}
@@ -273,7 +274,7 @@ test("a rejected native read preserves a reset unless the session ended in fligh
 			stream,
 			{
 				async read() {
-					throw new Error("E_STREAM_RESET: reset");
+					throw nativeFailure("E_STREAM_RESET: reset");
 				},
 			},
 			{
@@ -387,12 +388,18 @@ test("strict unhandled stream errors surface asynchronously only without an appl
 	}
 });
 
-test("peer reset identification accepts wire strings and Error objects but not lookalikes", () => {
+test("a peer reset is known by its fields, never by its text", () => {
 	const text = "E_STREAM_RESET: stream reset by peer (code 17)";
-	expect(isPeerStreamReset(text)).toBe(true);
-	expect(isPeerStreamReset(new Error(text))).toBe(true);
-	expect(isPeerStreamReset({ message: text })).toBe(false);
-	expect(isPeerStreamReset("E_STREAM_RESET: reset locally")).toBe(false);
+	expect(isPeerStreamReset(nativeFailure(text, { streamErrorCode: 0 }))).toBe(
+		true,
+	);
+	expect(isPeerStreamReset(nativeFailure(text))).toBe(false);
+	expect(
+		isPeerStreamReset(nativeFailure("E_STOP_SENDING", { streamErrorCode: 17 })),
+	).toBe(false);
+	expect(isPeerStreamReset(new Error(text))).toBe(false);
+	expect(isPeerStreamReset(text)).toBe(false);
+	expect(isPeerStreamReset(null)).toBe(false);
 });
 test("the built native addon provides separate closable read groups", () => {
 	const first = __TESTING__.createNativeReadGroupForTests();

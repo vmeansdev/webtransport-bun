@@ -100,169 +100,39 @@ pub(crate) mod alloc_counter {
     }
 }
 
-use once_cell::sync::Lazy;
-use tokio::runtime::Runtime;
-
-pub mod ack_cadence;
-pub mod async_ops;
 pub mod client;
-pub(crate) mod client_log;
-pub mod client_pool;
 pub mod client_stream;
-mod close_info;
-pub mod datagram_batch;
-mod datagram_driver;
-pub mod datagram_mirror;
-pub mod datagram_reflector;
-pub mod egress_pacer;
-mod endpoint_cut;
+pub mod datagram_batch_napi;
+pub mod datagram_mirror_napi;
+pub mod datagram_reflector_napi;
 mod env_teardown;
-pub mod error;
-mod event_batcher;
-pub mod histogram;
-pub mod limits;
-pub mod metrics;
+mod event_sink_napi;
+mod host;
+mod metrics_napi;
 mod napi_diagnostics;
+mod napi_error;
 pub mod native_memory;
-pub mod panic_guard;
+pub(crate) mod options_json;
 pub mod payload_buffer;
+pub mod prometheus_napi;
 mod promise_napi;
-pub mod quic_lb;
-pub mod quic_runtime;
-pub mod rate_limit;
 pub mod read_group;
-pub(crate) mod read_ownership;
-pub mod reuseport_steering;
-mod runtime_events;
-mod send_path_diagnostics;
-pub mod server;
-mod server_accept;
-mod server_bridges;
-pub mod server_metrics;
 pub mod server_napi;
-pub mod server_spawn;
-pub mod server_tls;
-pub mod session;
 pub mod session_napi;
-pub mod session_registry;
-pub mod socket_witness;
-pub mod spawn_tracked;
-pub(crate) mod stream_fault;
-pub mod stream_sink;
-pub mod transport_memory;
 mod tsfn_slot;
-pub mod udp_send_batch;
-pub mod zero_rtt;
+mod tsfn_status;
+pub mod zero_rtt_napi;
+
+// The core's modules, by the names they have there.
+use webtransport_core::{
+    ack_cadence, async_ops, client_log, close_info, datagram_batch, datagram_driver,
+    datagram_mirror, datagram_reflector, egress_pacer, engine, error, event_batcher, limits,
+    metrics, panic_guard, process, quic_lb, quic_runtime, rate_limit, reuseport_steering,
+    runtime_events, send_path_diagnostics, server, server_config, server_spawn, server_tls,
+    session, session_registry, stream_sink, transport_memory, udp_send_batch, zero_rtt,
+};
 
 #[cfg(test)]
-mod lib_tests;
+use webtransport_core::{server_metrics, test_support};
 
-pub(crate) use close_info::{IDLE_TIMEOUT_CLOSE_CODE, resolve_close_info};
-pub use close_info::{
-    LogEvent, SERVER_CLOSING_CLOSE_CODE, SERVER_CLOSING_CLOSE_REASON, SessionAccepted, SessionEvent,
-};
-pub(crate) use event_batcher::{
-    EventSink, TsfnSink, live_event_batchers, log_callback_bridge, spawn_event_batcher, tsfn_sink,
-};
 pub use napi_diagnostics::*;
-pub(crate) use runtime_events::{
-    LogLevel, LogText, emit_log, report_channel_closed, report_channel_failure, report_tsfn_status,
-    server_udp_send_buffer_bytes,
-};
-pub(crate) use server_accept::spawn_wtransport_server;
-
-#[cfg(test)]
-use runtime_events::{
-    CHANNEL_DELIVERY_FAILURE_COUNT, TSFN_DELIVERY_FAILURE_COUNT,
-    parse_server_udp_send_buffer_bytes, parse_stderr_warnings, send_startup_result,
-    tsfn_status_message,
-};
-#[cfg(test)]
-use server_accept::{DISCARD_DRAIN_CONCURRENCY, SessionCounters, run_bounded_discard};
-
-// ---------------------------------------------------------------------------
-// Global Tokio runtime singleton
-// ---------------------------------------------------------------------------
-
-/// Default server worker count. Every measured alternative was worse (macOS:
-/// 89k/s at two, 82k/s at four, 48k/s at ten), so two remains the default and
-/// nothing derives it from `available_parallelism()`.
-pub(crate) const DEFAULT_SERVER_WORKER_THREADS: usize = 2;
-
-/// Report an invalid value of an unsupported internal tuning knob.
-pub(crate) fn warn_invalid_knob(message: &str, default: &str) {
-    crate::runtime_events::report_stderr!(
-        "webtransport-native: warning: {message}; ignoring it and using the default ({default})"
-    );
-}
-
-/// Parse `WEBTRANSPORT_NATIVE_SERVER_WORKERS`. Unset is the measured default;
-/// a plain decimal integer in 1..=8 is honoured; everything else is an error
-/// the caller reports once and replaces with the default.
-fn parse_server_worker_threads(raw: Option<&str>) -> Result<usize, ()> {
-    let Some(raw) = raw else {
-        return Ok(DEFAULT_SERVER_WORKER_THREADS);
-    };
-    if raw.is_empty() || !raw.bytes().all(|b| b.is_ascii_digit()) {
-        return Err(());
-    }
-    match raw.parse::<usize>() {
-        Ok(n) if (1..=8).contains(&n) => Ok(n),
-        _ => Err(()),
-    }
-}
-
-/// Effective server worker count, resolved once per process.
-pub(crate) fn server_worker_threads() -> usize {
-    static RESOLVED: std::sync::OnceLock<usize> = std::sync::OnceLock::new();
-    *RESOLVED.get_or_init(|| {
-        let raw = std::env::var("WEBTRANSPORT_NATIVE_SERVER_WORKERS").ok();
-        match parse_server_worker_threads(raw.as_deref()) {
-            Ok(n) => n,
-            Err(()) => {
-                warn_invalid_knob(
-                    &format!(
-                        "WEBTRANSPORT_NATIVE_SERVER_WORKERS must be an integer 1..=8, got '{}'",
-                        raw.unwrap_or_default()
-                    ),
-                    "2",
-                );
-                DEFAULT_SERVER_WORKER_THREADS
-            }
-        }
-    })
-}
-
-/// Server runtime: drives the WebTransport server and all server-side stream bridges.
-/// `scripts/check-doc-truth.ts` pins the default and the resolver.
-pub(crate) static RUNTIME: Lazy<Runtime> = Lazy::new(|| {
-    tokio::runtime::Builder::new_multi_thread()
-        .worker_threads(server_worker_threads())
-        .enable_all()
-        .thread_name("wt-server")
-        .build()
-        .unwrap_or_else(|e| {
-            crate::runtime_events::report_stderr!(
-                "webtransport-native: FATAL E_INTERNAL: failed to create server Tokio runtime: {}",
-                e
-            );
-            std::process::abort();
-        })
-});
-
-/// Client runtime: drives client connections and client-side stream bridges.
-/// Isolated from server to avoid same-process deadlock when client+server share a process.
-pub(crate) static CLIENT_RUNTIME: Lazy<Runtime> = Lazy::new(|| {
-    tokio::runtime::Builder::new_multi_thread()
-        .worker_threads(1)
-        .enable_all()
-        .thread_name("wt-client")
-        .build()
-        .unwrap_or_else(|e| {
-            crate::runtime_events::report_stderr!(
-                "webtransport-native: FATAL E_INTERNAL: failed to create client Tokio runtime: {}",
-                e
-            );
-            std::process::abort();
-        })
-});

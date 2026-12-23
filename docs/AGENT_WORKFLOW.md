@@ -8,6 +8,23 @@ Durable engineering conventions for automated and human contributors working in 
 - Use Node only for an explicitly requested Node-compatibility check, and use the bundled Node installation—never a mise-managed Node installation.
 - Rust uses the version pinned in `rust-toolchain.toml` and `.github/release-toolchain.json`. If an exported `RUSTUP_TOOLCHAIN` overrides it, pass `cargo +<version>`.
 
+## Building Rust with Forge
+
+[Forge](https://github.com/0xtlt/forge) wraps Cargo and compiles with its own backend instead of LLVM. Use it for local builds and tests:
+
+```bash
+export CARGO_TARGET_DIR="$PWD/target/forge"
+rforge test --locked --workspace
+CARGO="$(command -v rforge)" bun run build:native
+```
+
+- **Always set a target directory of its own.** Cargo and Forge write the same file names, so sharing one can put Forge output into a Cargo build. The machine-local `.cargo/config.toml` may point every worktree at one shared directory.
+- Install a pinned release under the name `rforge`, because other tools are also called `forge`: download `install.sh` at the tag you want, read it, then run `FORGE_BIN_NAME=rforge sh install.sh --version v0.2.3`. Put `~/.forge/bin` on `PATH`. `rforge doctor` checks the setup. It must support the version in `rust-toolchain.toml`; v0.2.3 supports 1.100.1.
+- **Use plain Cargo (LLVM) for** released binaries, release evidence, coverage, sanitizers, fuzzing, Miri, mutation runs and any performance number you report. Forge has no sanitizers, and its Windows support is experimental.
+- Forge pays off for the addon: after a one-line edit a release rebuild took 6 s against 15 s with Cargo, and a clean build 15 s against 34 s (Apple Silicon, 10 cores, 2026-12-22). For Rust unit tests after a small edit the two are about equal, so either is fine.
+- [relax](https://github.com/makepad/relax), a Rust JIT, was tried the same day at `a1de1bdd` and not adopted. It refuses a `cdylib`-only crate, an edit plus the related tests took 8.6 s against 4 to 5 s, and about 40 of 1,087 `native` tests failed that pass with Cargo and Forge, mostly because its test runner rejects `--color`. It is worth another look once `crates/core` is a plain library.
+- CI builds with Cargo, so run `bun run check:rust` and `cargo test --workspace` before you push. If a test fails only under Forge, repeat it with Cargo before you look for a bug in our code.
+
 ## Mutation addon builds
 
 On macOS, the mutation runner passes `-C strip=none` to the final disposable addon crate. Rust's automatic debuginfo stripping can leave the Mach-O LINKEDIT string pool misaligned on macOS 27. The runner retains normal signing and loader validation. Other platforms, Rust test binaries, dependencies and production builds keep their usual build policies.
@@ -32,7 +49,7 @@ On macOS, the mutation runner passes `-C strip=none` to the final disposable add
 ## Testing, coverage floors, and local proofs
 
 - Native Rust code must carry its own Rust unit-test coverage (`cargo test --workspace`), separate from TypeScript tests.
-- Keep floored Rust logic modules (`crates/native/src/{limits,server,session,spawn_tracked}.rs`, `crates/wasm/src/{governor,h3,endpoint,cert,verify}.rs`, and any extracted logic submodules) free of N-API `Env` wrappers. Place N-API bindings in `*_napi.rs` and spawn glue in `server_spawn.rs` so `scripts/check-llvm-cov-floors.py` (90% line / 90% function / 80% branch for Rust; 90% line / 90% function for floored Bun files) stays honest.
+- Keep floored Rust logic modules (`crates/core/src/{limits,server,session,spawn_tracked}.rs`, `crates/wasm/src/{governor,h3,endpoint,cert,verify}.rs`, and any extracted logic submodules) free of N-API `Env` wrappers. Place N-API bindings in `*_napi.rs` and spawn glue in `server_spawn.rs` so `scripts/check-llvm-cov-floors.py` (90% line / 90% function / 80% branch for Rust; 90% line / 90% function for floored Bun files) stays honest.
 - Tests must never use unbounded waits on async iterators or streams (`scripts/check-bounded-waits.ts`).
 - For real test listeners, bind port zero on the socket that will serve traffic. Pass its reported port to clients and child processes. Probing and releasing a port leaves a race between workers. Use `nextRelayPort` only for in-memory relays. The native `reusePort` tests require Python 3 on Linux and macOS to hold a temporary SO_REUSEPORT socket until the first server joins the group.
 - For the whole TypeScript suite locally use `bun run test:parallel` (`scripts/test-parallel.ts`: one test file per process in a worker pool, a first failure fails the gate and triggers an isolated diagnostic rerun); it takes about two minutes where `bun test packages/` in one process takes about fifteen. The CI test job runs the same pool, and so does the coverage job with `--coverage-dir` and `--together packages/webtransport/test/wasm`: line hits merge exactly, but Bun's LCOV has no per-function records, so the tests that carry the floored function coverage share one process.
@@ -65,7 +82,7 @@ Run `bun run check:rust` before reporting Rust work done: it runs fmt, strict cl
 
 ## Engine boundaries and runtime invariants
 
-- **Two engines:** Native (`crates/native/`, `napi-rs` + `wtransport` + Tokio) is the primary Bun/Node/Deno backend; WASM (`crates/wasm/`, sans-IO `quinn-proto` + H3/WT with JS-owned UDP I/O) is a separate engine.
+- **Two engines:** Native (`crates/core/`, `wtransport` + Tokio) is the primary backend. `crates/native/` puts it into Bun, Node and Deno with `napi-rs`, `crates/ffi/` into C, `crates/uniffi/` into Swift and Python (`bindings/`). Behaviour goes into the core and is tested there; an adapter only converts, and uses only the core's public API; WASM (`crates/wasm/`, sans-IO `quinn-proto` + H3/WT with JS-owned UDP I/O) is a separate engine.
 - **WASM / IWA surface:** Browser WASM networking for 1.0 targets Chromium Isolated Web Apps (IWA) over Direct Sockets (`createServer` / `createIwaServer` from `@webtransport-bun/webtransport/wasm`, async—distinct from the root sync native `createServer`). IWA proof bundles (`origin.txt`, `.wbn`/`.swbn`) are generated locally and stay untracked (typically under `.release-evidence/iwa/`).
 - **Error and budget invariants:**
   - Invalid client `caPem` must map to `E_TLS` (never `E_INTERNAL`).

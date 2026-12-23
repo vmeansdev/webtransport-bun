@@ -52,6 +52,24 @@ jobs:
           (cd tools/fuzz && rustup run 1.100.1 cargo check --all-targets)
       - name: Scheduled fuzz smoke
         run: bun run fuzz:release-smoke
+      - name: Inputs of earlier runs of the C interface
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: .scratch/c-fuzz-corpus
+          key: c-fuzz-corpus-${{ github.run_id }}
+          restore-keys: c-fuzz-corpus-
+      - name: C interface
+        # Calls in any order with any values, under the address sanitizer.
+        run: bun scripts/fuzz-c-api.ts --seconds=300 --corpus=.scratch/c-fuzz-corpus
+      - name: Keep what failed the C interface
+        if: failure()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4 resolved 2026-07-22
+        with:
+          name: c-fuzz-findings
+          path: .scratch/c-fuzz/
+          include-hidden-files: true
+          if-no-files-found: ignore
+          retention-days: 30
       - name: Validate the public fuzz report
         run: bun scripts/release-evidence.ts scan --schema fuzz-release-smoke --input .release-evidence/fuzz/release-smoke.json
       - name: Upload fuzz evidence

@@ -156,8 +156,13 @@ function validateClientTls(
 	// In this ASCII subset URL normalization cannot change label lengths.
 	// Keep escaped and international names on the native normalization path.
 	if (typeof serverName === "string" && /^[a-zA-Z0-9._-]+$/.test(serverName)) {
-		const name = serverName.endsWith(".") ? serverName.slice(0, -1) : serverName;
-		if (name.length > 253 || name.split(".").some((label) => label.length > 63)) {
+		const name = serverName.endsWith(".")
+			? serverName.slice(0, -1)
+			: serverName;
+		if (
+			name.length > 253 ||
+			name.split(".").some((label) => label.length > 63)
+		) {
 			throw invalidClientOption(
 				`invalid serverName for SNI: ${serverName}`,
 				strictW3CErrors,

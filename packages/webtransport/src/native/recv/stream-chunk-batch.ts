@@ -17,6 +17,7 @@
  * amortize.
  */
 
+import { isNativeFailure, type NativeFailure } from "../native-failure.js";
 const STREAM_BATCH_ENV = "WEBTRANSPORT_STREAM_BATCH_BYTES";
 const STREAM_BATCH_DIAGNOSTICS_ENV = "WEBTRANSPORT_STREAM_BATCH_DIAGNOSTICS";
 
@@ -130,28 +131,28 @@ function recordCrossing(bytes: number, batched: boolean): void {
  * it is never called at all.
  */
 export type BatchableRecvHandle = {
-	read(): Promise<Uint8Array | string | null>;
-	readBatch?: (maxBytes: number) => Promise<Uint8Array | string | null>;
+	read(): Promise<Uint8Array | NativeFailure | null>;
+	readBatch?: (maxBytes: number) => Promise<Uint8Array | NativeFailure | null>;
 };
 
 /**
  * One receive-side crossing.
  *
  * Returns exactly what `read()` returns — payload, `null` for EOF, or the
- * never-reject error-code string — so every caller keeps its existing
+ * failure the call resolved with — so every caller keeps its existing
  * handling, including the Node adapter's `push()`/`push(null)` contract and
  * BYOB readers, which see a larger chunk and nothing else.
  */
 export async function readStreamChunk(
 	handle: BatchableRecvHandle,
-): Promise<Uint8Array | string | null> {
+): Promise<Uint8Array | NativeFailure | null> {
 	const batch = streamBatchBytes > 0 ? handle.readBatch : undefined;
 	const value = batch
 		? await batch.call(handle, streamBatchBytes)
 		: await handle.read();
 	if (streamBatchDiagnosticsEnabled) {
 		recordCrossing(
-			value !== null && typeof value !== "string" ? value.byteLength : 0,
+			value === null || isNativeFailure(value) ? 0 : value.byteLength,
 			batch !== undefined,
 		);
 	}

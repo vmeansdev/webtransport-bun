@@ -63,3 +63,10 @@ gate:
   scan the public report before uploading it.
 
 Artifacts default to `.release-evidence/fuzz/release-smoke.json`.
+
+## The C interface
+
+`bun scripts/fuzz-c-api.ts` builds `crates/ffi/fuzz/calls.c` with libFuzzer against an
+instrumented static library. It needs a clang with libFuzzer: Apple's has none, so on a Mac pass
+`CC=$(brew --prefix llvm)/bin/clang`. A failing input is kept in `.scratch/c-fuzz`; pass its path
+to run it alone.

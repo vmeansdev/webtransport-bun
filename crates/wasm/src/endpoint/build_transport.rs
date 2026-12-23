@@ -4,7 +4,7 @@
 use super::*;
 
 /// Native's per-session stream ceiling and the headroom it adds to the QUIC
-/// stream limit for HTTP/3's own streams (`crates/native/src/limits.rs`).
+/// stream limit for HTTP/3's own streams (`crates/core/src/limits.rs`).
 const QUIC_STREAMS_PER_SESSION_CEILING: u64 = 65_536;
 const QUIC_STREAM_HEADROOM: u64 = 16;
 

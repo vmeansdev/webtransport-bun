@@ -6,9 +6,9 @@ import { describe, expect, it } from "bun:test";
 import {
 	connect,
 	createServer,
+	E_LIMIT_EXCEEDED,
 	WebTransport,
 	WebTransportError,
-	E_LIMIT_EXCEEDED,
 } from "../../../src/index.js";
 import { readWithTimeout, withTimeout } from "../../helpers/harness.js";
 

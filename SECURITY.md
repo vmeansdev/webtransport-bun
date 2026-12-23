@@ -154,6 +154,15 @@ Any suppression needs a justification, exact scope and a revisit date. Track tem
 - `WEBTRANSPORT_SUPPRESS_LOG_CALLBACK_WARN=1`: suppresses the `log callback failed` warning printed when your `log` callback throws. Does not affect security enforcement.
 These variables control diagnostic verbosity only; they do not bypass rate limits, TLS verification, or resource caps.
 
+## The C library
+`libwebtransport` (docs/C_API.md) has the same engine and the same limits and rate limits, on by default. What differs:
+
+- It reads no environment variable, so none of the variables above applies.
+- A server without a certificate is an error. `self_signed` asks for a development certificate in so many words.
+- `WT_TRUST_INSECURE` is its `insecureSkipVerify`, and pinned certificates follow the same rules as `serverCertificateHashes`.
+- An early request says that it may be a replay (`wt_request_details.early_data`), and is shown before the handshake ends only with `WT_EARLY_DATA_IMMEDIATE`.
+- A panic in the library becomes `WT_E_INTERNAL` and does not unwind into C. Memory safety across the boundary is the caller's part: the header says who owns what, Safe C can check it, and CI runs the C program under the address, leak, undefined-behaviour and thread sanitizers.
+
 ## Native 0-RTT / early data (anti-replay)
 
 Off by default on both sides. A server opts in with `createServer({ enable0Rtt: true })`

@@ -1,7 +1,7 @@
 import { expect, test } from "bun:test";
 import {
-	WebTransportSendGroup,
 	type WebTransportDatagramHost,
+	WebTransportSendGroup,
 } from "../../src/native/facade/w3c-datagrams.js";
 import {
 	buildTransportConnectionStats,

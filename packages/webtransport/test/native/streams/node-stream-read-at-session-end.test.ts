@@ -8,9 +8,9 @@ import { afterAll, describe, expect, it } from "bun:test";
 import type { Duplex, Readable, Writable } from "node:stream";
 import {
 	connect,
-	WebTransportError,
 	createServer,
 	type ServerSession,
+	WebTransportError,
 } from "../../../src/index.js";
 import { generateLocalhostCert } from "../../helpers/certs.js";
 import {

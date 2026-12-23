@@ -59,7 +59,7 @@ opt-level = "s"
 unsafe_code = "forbid"
 unsafe_op_in_unsafe_fn = "deny"
 unused_must_use = "deny"
-unexpected_cfgs = { level = "warn", check-cfg = ['cfg(wt_ship_production)'] }
+unexpected_cfgs = { level = "deny", check-cfg = ['cfg(wt_ship_production)'] }
 
 [lints.clippy]
 all = { level = "deny", priority = -1 }

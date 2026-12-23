@@ -1,16 +1,13 @@
 import { toUint8Array } from "../../shared/buffer-source.js";
 import { sendDatagramBatchChunked } from "../datagrams/datagram-batch.js";
-import {
-	E_SESSION_CLOSED,
-	unwrapNativeVoid,
-	WebTransportError,
-} from "../../shared/errors.js";
+import { E_SESSION_CLOSED, WebTransportError } from "../../shared/errors.js";
 import type { CloseInfo, ErrorCode } from "../../shared/types.js";
 import { native } from "../addon.js";
 import type { NativeSessionHandle } from "../addon-types.js";
 import { sendDatagramWithoutPromise } from "../datagrams/datagrams.js";
 import { isSessionCloseError, toWebTransportError } from "../error-helpers.js";
 import type { BufferSource } from "../types/types-session.js";
+import { throwNativeCode } from "../native-failure.js";
 
 const CLIENT_CLOSE_FLUSH_ON_EXIT_MS = 250;
 let clientCloseFlushOnExitInstalled = false;
@@ -52,7 +49,7 @@ export async function sendNativeDatagram(
 	try {
 		const buf = Buffer.isBuffer(data) ? data : Buffer.from(bytes);
 		if (sendDatagramWithoutPromise(handle, buf)) return;
-		unwrapNativeVoid(await handle.sendDatagram(buf));
+		throwNativeCode(await handle.sendDatagram(buf));
 	} catch (err) {
 		throw toWebTransportError(err, strictW3CErrors);
 	}
@@ -72,7 +69,13 @@ export function sendNativeDatagramBatch(
 	).then(({ sent, code }) =>
 		code === undefined
 			? { sent }
-			: { sent, error: toWebTransportError(new Error(code), strictW3CErrors) },
+			: {
+					sent,
+					error: toWebTransportError(
+						new WebTransportError(code as ErrorCode),
+						strictW3CErrors,
+					),
+				},
 	);
 }
 

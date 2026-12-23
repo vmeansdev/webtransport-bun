@@ -319,19 +319,19 @@ describe("structural and modularity policy", () => {
 
 	it("blocks #[napi] and napi::Env bindings in floored native Rust logic modules", () => {
 		const badAttr = runStructure({
-			"crates/native/src/session.rs": "#[napi]\npub fn oops() {}\n",
+			"crates/core/src/session.rs": "#[napi]\npub fn oops() {}\n",
 		});
 		expect(badAttr.status).toBe(1);
 		expect(badAttr.stderr).toContain("floored native logic module");
 
 		const badEnv = runStructure({
-			"crates/native/src/server.rs": "pub fn oops(env: Env) { let _ = env; }\n",
+			"crates/core/src/server.rs": "pub fn oops(env: Env) { let _ = env; }\n",
 		});
 		expect(badEnv.status).toBe(1);
 		expect(badEnv.stderr).toContain("floored native logic module");
 
 		const commentOnly = runStructure({
-			"crates/native/src/server.rs":
+			"crates/core/src/server.rs":
 				"// Doc comment mentioning #[napi] and napi::Env is allowed.\npub fn ok() {}\n",
 		});
 		expect(commentOnly.status, commentOnly.stderr).toBe(0);
@@ -448,17 +448,17 @@ describe("resolved structural boundaries", () => {
 		["qualified macro", "#[napi_derive::napi] fn f() {}"],
 	] as const) {
 		it(`rejects ${label} in floored code`, () => {
-			const res = runStructure({ "crates/native/src/server.rs": code });
+			const res = runStructure({ "crates/core/src/server.rs": code });
 			expect(res.status, `floor violation ${label}`).toBe(1);
 			expect(res.stderr).toContain(
-				"crates/native/src/server.rs: floored native logic module",
+				"crates/core/src/server.rs: floored native logic module",
 			);
 		}, 25000);
 	}
 	it("allows locally declared Env and unrelated Rust imports", () => {
 		const res = runStructure({
-			"crates/native/src/server.rs":
-				"use napi::{Result, Error}; struct Env; fn f(env: Env) {}",
+			"crates/core/src/server.rs":
+				"use crate::error::{Result, Error}; struct Env; fn f(env: Env) {}",
 			"crates/wasm/src/bad.rs":
 				'use std::io as rt; const S: &str = "use tokio as rt;"; /* use napi; */',
 		});
@@ -531,4 +531,41 @@ describe("resolved structural boundaries", () => {
 			);
 		}, 25000);
 	}
+
+	describe("core boundary", () => {
+		const CORE = "crates/core/src/new.rs";
+
+		it("accepts test code, comments, strings and the host's own calls", () => {
+			const res = runStructure({
+				[CORE]: `// napi::Error
+pub const NAME: &str = "napi";
+#[cfg(test)]
+fn host() -> Option<String> { std::env::var("X").ok() }
+pub fn report() { crate::process::report!("line"); }
+#[tokio::test]
+async fn reads() { eprintln!("{:?}", std::env::var("X")); }
+`,
+				"crates/core/src/new_tests.rs": "use napi::Error;\n",
+				"crates/native/src/new.rs": "use napi::Error;\n",
+			});
+			expect(res.stderr).toBe("");
+			expect(res.status).toBe(0);
+		}, 25_000);
+
+		for (const [code, what] of [
+			["use napi::bindgen_prelude::*;", "names a language binding (napi)"],
+			["#[napi]\npub fn f() {}", "names a language binding (napi)"],
+			["pub fn f() -> uniffi::Error {}", "names a language binding (uniffi)"],
+			["#[cfg(test)]\nfn t() {}\nfn f() { std::env::var(K); }", "env::var"],
+			["fn f() { std::io::stderr().lock(); }", "stderr("],
+			["fn f() { eprintln!(); }", "eprintln!"],
+			["fn f() { std::process::abort(); }", "process::abort"],
+		] as const)
+			it(`refuses ${JSON.stringify(code)}`, () => {
+				const res = runStructure({ [CORE]: `${code}\n` });
+				expect(res.status).toBe(1);
+				expect(res.stderr).toContain(`${CORE}: `);
+				expect(res.stderr).toContain(what);
+			}, 25_000);
+	});
 });

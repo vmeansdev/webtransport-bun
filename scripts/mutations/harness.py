@@ -5,7 +5,10 @@ from pathlib import Path
 import re
 import sys
 
+from rust_tests import rust_test_kind
+
 CASES = {int(k): v for k, v in json.loads(Path(__file__).with_suffix(".json").read_text()).items()}
+RUST_PACKAGES = {"core": "webtransport-core", "native": "native"}
 PHASES = ("original", "inverted", "restored")
 
 
@@ -45,7 +48,7 @@ def evaluate(code, output, pattern, message, rust, shell=False, diagnostics=""):
             if re.match(r"^\s*\d+ \||^\((?:pass|fail|skip)\)|^\s+at ", line):
                 active = False
             elif (rust and (" panicked at " in line or line.startswith("note: test did not panic as expected"))
-                  or (not rust and re.match(r"^(?:error|\w*Error):", line))):
+                  or (not rust and re.match(r"^(?:error|\w*Error|E_[A-Z_]+):", line))):
                 active = True
             if active:
                 diagnostic.append(line)
@@ -79,7 +82,7 @@ def probe(number, work, output, revision, env, run):
     if original.count(before) != 1 or before == after:
         raise ValueError(f"{number}: missing or ambiguous mutation")
     rust = path.endswith(".rs")
-    command = (["cargo", "test", "--locked", "-p", *(["native", "--lib"] if suite == "native" else ["adversary", "--bin", "adversary"] if suite == "adversary" else ["reference", "--lib"] if suite == "reference" else ["reference", "--bin", suite]), "--", pattern, "--exact"]
+    command = (["cargo", "test", "--locked", "-p", *([RUST_PACKAGES[rust_test_kind(pattern)], "--lib"] if suite == "native" else ["adversary", "--bin", "adversary"] if suite == "adversary" else ["reference", "--lib"] if suite == "reference" else ["reference", "--bin", suite]), "--", pattern, "--exact"]
                if rust else ["bun", "test", "./" + suite, "-t", pattern])
     if suite in ("early-data", "wtransport-lib", "wtransport-drain", "wtransport-qpack", "wtransport-refuse"):
         target = {"early-data": ["--test", "zero_rtt"], "wtransport-lib": ["--lib"],

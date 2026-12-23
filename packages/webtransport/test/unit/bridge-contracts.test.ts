@@ -9,6 +9,7 @@ import {
 import { DirectSocketsUdpTransport } from "../../src/wasm/transport/direct-sockets.js";
 import { getUDPSocket } from "../../src/wasm/transport/direct-sockets-socket.js";
 import { readWithTimeout, withTimeout } from "../helpers/harness.js";
+import { nativeFailure } from "../helpers/native-failure.js";
 
 test("Node fallback forwards bytes, reports read sizes and closes at EOF", async () => {
 	const sizes: number[] = [];
@@ -35,7 +36,7 @@ test("Node fallback forwards bytes, reports read sizes and closes at EOF", async
 test("Node fallback forwards a stream read failure", async () => {
 	const source = new Readable({
 		read() {
-			this.destroy(Error("E_STREAM_RESET: reset"));
+			this.destroy(nativeFailure("E_STREAM_RESET: reset"));
 		},
 	});
 	const reader = nodeReadableToWebReadable(source).getReader();
@@ -72,7 +73,7 @@ for (const recorded of [true, false])
 			});
 			if (recorded)
 				Object.assign(target, {
-					[WT_WRITE_ERROR]: () => Error("E_SESSION_CLOSED"),
+					[WT_WRITE_ERROR]: () => nativeFailure("E_SESSION_CLOSED"),
 				});
 			const writer = nodeWritableToWebWritable(target).getWriter();
 			target.destroy();

@@ -3,7 +3,7 @@
  * client enforces them the way the server does. Local opens over the cap
  * reject with E_LIMIT_EXCEEDED; peer streams over the cap are refused (reset /
  * STOP_SENDING) rather than surfaced. The admission logic itself is unit-tested
- * in crates/native/src/client.rs.
+ * in crates/core/src/client.rs.
  */
 
 import { describe, expect, it } from "bun:test";

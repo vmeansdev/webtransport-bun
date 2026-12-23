@@ -204,6 +204,9 @@ export function createDocTruthRunner() {
 		const root = mkdtempSync(join(tmpdir(), "wt-doc-truth-"));
 		roots.push(root);
 		mkdirSync(join(root, "docs"), { recursive: true });
+		mkdirSync(join(root, "crates", "core", "src", "engine"), {
+			recursive: true,
+		});
 		mkdirSync(join(root, "crates", "native", "src"), { recursive: true });
 		mkdirSync(join(root, "packages", "webtransport"), { recursive: true });
 		mkdirSync(join(root, "tools", "load"), { recursive: true });
@@ -225,11 +228,15 @@ export function createDocTruthRunner() {
 			join(root, "docs", "ARCHITECTURE.md"),
 			[
 				"The server runtime uses `Builder::new_multi_thread().worker_threads(2)`.",
-				"WEBTRANSPORT_NATIVE_SERVER_WORKERS overrides the server count with 1..=8 for campaign A/B only.",
+				"WEBTRANSPORT_NATIVE_SERVER_WORKERS overrides the server count with 1..=1024.",
 				"The client runtime uses `Builder::new_multi_thread().worker_threads(1)`.",
-				"readDatagram, readDatagramBatch, sendDatagram, and discardDatagram run on the N-API runtime and must not be wrapped in `RUNTIME.spawn`.",
-				"Client single and batch reads stay on the N-API executor without `CLIENT_RUNTIME.spawn`.",
+				"readDatagram, readDatagramBatch, sendDatagram, and discardDatagram run on the N-API runtime and must not be wrapped in `server_runtime().spawn`.",
+				"Client single and batch reads stay on the N-API executor without `client_runtime().spawn`.",
 			].join("\n"),
+		);
+		writeFileSync(
+			join(root, "docs", "OPERATIONS.md"),
+			"## Native server threads\n\n`WEBTRANSPORT_NATIVE_SERVER_WORKERS`: 1 to 1024.\n\n## Unsupported tuning knobs\n",
 		);
 		writeFileSync(
 			join(root, "crates", "native", "src", "session_napi.rs"),
@@ -277,7 +284,7 @@ export function createDocTruthRunner() {
 			`impl ClientSessionHandle {
     pub(super) fn read_datagram_inner(&self, env: Env) -> Result<JsObject> {
         let state = self.datagram_read_state();
-        // CLIENT_RUNTIME.spawn would add an unnecessary hop.
+        // client_runtime().spawn would add an unnecessary hop.
         env.spawn_settled(UNSETTLED, async move { Ok(state.read_one().await) })
     }
     pub(super) fn read_datagram_batch_inner(&self, env: Env, max: u32) -> Result<JsObject> {
@@ -285,7 +292,7 @@ export function createDocTruthRunner() {
         env.spawn_settled(UNSETTLED, async move { Ok(state.read_batch(max).await) })
     }
     pub(super) fn wait_draining_inner(&self, env: Env) -> Result<JsObject> {
-        env.spawn_settled(UNSETTLED, async move { CLIENT_RUNTIME.spawn(drain()).await })
+        env.spawn_settled(UNSETTLED, async move { client_runtime().spawn(drain()).await })
     }
     pub(super) fn send_datagram_inner(&self, env: Env, data: Buffer) -> Result<JsObject> {
         env.spawn_settled(UNSETTLED, async move { send_one(data).await })
@@ -346,39 +353,39 @@ export function createDocTruthRunner() {
 			].join("\n"),
 		);
 		writeFileSync(
-			join(root, "crates", "native", "src", "lib.rs"),
+			join(root, "crates", "core", "src", "engine", "runtimes.rs"),
 			`pub(crate) const DEFAULT_SERVER_WORKER_THREADS: usize = 2;
 	fn parse_server_worker_threads(raw: Option<&str>) -> Result<usize, ()> {
 	  let Some(raw) = raw else {
 	    return Ok(DEFAULT_SERVER_WORKER_THREADS);
 	  };
 	  match raw.parse::<usize>() {
-	    Ok(n) if (1..=8).contains(&n) => Ok(n),
+	    Ok(n) if (1..=1024).contains(&n) => Ok(n),
 	    _ => Err(()),
 	  }
 	}
 	pub(crate) fn server_worker_threads() -> usize {
-	  let raw = std::env::var("WEBTRANSPORT_NATIVE_SERVER_WORKERS").ok();
+	  let raw = crate::process::knob("WEBTRANSPORT_NATIVE_SERVER_WORKERS");
 	  match parse_server_worker_threads(raw.as_deref()) {
 	    Ok(n) => n,
 	    Err(()) => {
-	      warn_invalid_knob("WEBTRANSPORT_NATIVE_SERVER_WORKERS must be an integer 1..=8", "2");
+	      warn_invalid_knob("WEBTRANSPORT_NATIVE_SERVER_WORKERS must be an integer 1..=1024", "2");
 	      DEFAULT_SERVER_WORKER_THREADS
 	    }
 	  }
 	}
-	pub(crate) static RUNTIME: Lazy<Runtime> = Lazy::new(|| {
+	fn build_server_runtime() -> std::io::Result<Runtime> {
 	  tokio::runtime::Builder::new_multi_thread()
-	    .worker_threads(server_worker_threads())
+	    .worker_threads(threads.unwrap_or_else(server_worker_threads))
 	    .thread_name("wt-server")
-	    .build().unwrap()
-	});
-	pub(crate) static CLIENT_RUNTIME: Lazy<Runtime> = Lazy::new(|| {
+	    .build()
+	}
+	fn build_client_runtime() -> std::io::Result<Runtime> {
 	  tokio::runtime::Builder::new_multi_thread()
 	    .worker_threads(1)
 	    .thread_name("wt-client")
-	    .build().unwrap()
-	});`,
+	    .build()
+	}`,
 		);
 		mutate?.(fixture, root);
 		const { manifest, registry, ...status } = fixture;

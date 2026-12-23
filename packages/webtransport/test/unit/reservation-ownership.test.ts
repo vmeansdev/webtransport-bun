@@ -3,6 +3,7 @@ import {
 	ManagerReservationBook,
 	type ReservationBookHost,
 } from "../../src/wasm/manager/manager-reservations.js";
+
 function fixture() {
 	let snapshot = "invalid";
 	const returned: number[] = [];

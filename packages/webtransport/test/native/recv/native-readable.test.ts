@@ -2,7 +2,7 @@
  * G11-T fixes B and A: the direct byte-stream readable every native-backed
  * incoming stream uses (native-readable.ts), and the default-on cross-stream
  * read group that feeds many of them through one crossing (read-group.ts,
- * crates/native/src/read_group.rs).
+ * crates/core/src/read_group.rs).
  *
  * The readable and the pump are driven against fake handles and a fake group
  * so the lifecycle assertions do not depend on network timing; the real
@@ -20,6 +20,7 @@ import {
 	tick,
 	within,
 } from "../../helpers/native-readable-setup.js";
+import { nativeFailure } from "../../helpers/native-failure.js";
 
 describe("direct native readable (fix B)", () => {
 	it("delivers each crossing as one chunk, in order, then closes on EOF", async () => {
@@ -138,7 +139,7 @@ describe("direct native readable (fix B)", () => {
 		expect(Array.from((await pending).value ?? [])).toEqual([9]);
 	});
 
-	it("errors the stream with the owner's mapping for an error-code result", async () => {
+	it("errors the stream with the owner's mapping for a failure it resolves with", async () => {
 		const h = scriptedHandle();
 		const o = ownerFor(h.handle);
 		const reader = __TESTING__
@@ -146,7 +147,7 @@ describe("direct native readable (fix B)", () => {
 			.getReader();
 		const pending = readWithTimeout(reader, READ_MS, "pending");
 		await tick();
-		h.settle("E_STREAM_RESET");
+		h.settle(nativeFailure("E_STREAM_RESET"));
 		await expect(pending).rejects.toThrow("mapped:E_STREAM_RESET");
 		expect(o.events).toEqual(["error:E_STREAM_RESET"]);
 	});

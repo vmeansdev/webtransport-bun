@@ -2,9 +2,9 @@ import { afterAll, beforeAll, describe, expect, it } from "bun:test";
 import type { Duplex, Writable } from "node:stream";
 import {
 	createServer,
-	WebTransportError,
 	type ServerSession,
 	type WebTransport,
+	WebTransportError,
 } from "../../../src/index.js";
 import {
 	type GeneratedCert,

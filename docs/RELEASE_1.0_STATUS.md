@@ -18,6 +18,12 @@ release date is set.
 `bun scripts/promote-release-status.ts` succeeds. `scale-10k-multisource` is
 `gaRequired: false`.
 
+## 1.0.0 is held for the generic core (2026-12-22)
+
+1.0.0 will ship on a language-neutral Rust core with a stable C ABI, so no candidate is frozen
+before phase 6 of [RFC_GENERIC_CORE.md](RFC_GENERIC_CORE.md). Release fixes still land on
+`development`, and the canary and nightly channels keep publishing from it.
+
 ## Current state on 2026-12-13
 
 `docs/release-status.json` is bound to no candidate (`candidate.commit: null`,
@@ -101,7 +107,7 @@ rc tag and the GA tag on the same candidate commit. Tracked files under
 
 ### Pending (block promote)
 
-Every `gaRequired: true` claim: `native-local-gates`, `wasm-local-gates`,
+Every `gaRequired: true` claim: `native-local-gates`, `c-api`, `c-api-threads`, `wasm-local-gates`,
 `wasm-facade-parity`, `wasm-dynamic-qpack`, `wasm-multi-session`, `wasm-0rtt`,
 `chromium-native-interop`, `chromium-wasm-interop`, `iwa-direct-sockets`,
 `runtime-consumers`, `cross-platform-matrix`, `fault-matrix`, `coverage-gates`,

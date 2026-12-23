@@ -13,8 +13,8 @@ import {
 	type WasmSession,
 	type WasmTransportManager,
 } from "../../../src/wasm/api.js";
-import { createDatagramReadable } from "../../../src/wasm/facade/wt-datagrams.js";
 import { WasmWebTransport } from "../../../src/wasm/facade/wasm-webtransport.js";
+import { createDatagramReadable } from "../../../src/wasm/facade/wt-datagrams.js";
 import { toWasmServerSession } from "../../../src/wasm/server/wasm-server-session.js";
 import { BunUdpTransport } from "../../../src/wasm/transport/bun-udp.js";
 import {

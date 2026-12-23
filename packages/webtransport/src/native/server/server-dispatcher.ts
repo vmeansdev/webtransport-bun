@@ -1,8 +1,4 @@
 import {
-	SERVER_CLOSING_CLOSE_CODE,
-	SERVER_CLOSING_CLOSE_REASON,
-} from "./server-close.js";
-import {
 	ONSESSION_FAILED_CLOSE_CODE,
 	ONSESSION_FAILED_CLOSE_REASON,
 	onSessionFailureEvent,
@@ -51,21 +47,6 @@ export function createServerSessionDispatcher(
 	ctx: ServerSessionDispatcherContext,
 ): (events: NativeServerSessionEvent[]) => void {
 	const { native, opts, backpressureTimeoutMs, idle, emitUserLog, state } = ctx;
-	const closeLateAcceptedSession = (
-		id: string,
-		peerIp: string,
-		peerPort: number,
-	): void => {
-		try {
-			new native.SessionHandle(id, peerIp, peerPort).close(
-				SERVER_CLOSING_CLOSE_CODE,
-				SERVER_CLOSING_CLOSE_REASON,
-			);
-		} catch {
-			// The native close already tore this session down; nothing is
-			// owed to anyone.
-		}
-	};
 	const failSession = (
 		session: NativeServerSession,
 		how: "threw" | "rejected",
@@ -94,9 +75,8 @@ export function createServerSessionDispatcher(
 					// TSFN batcher can flush an accept queued before the close.
 					// It must not reach onSession (no callback after close) and
 					// must not register a `closed` resolver the close sweep has
-					// already run past. Close it on the wire with the same pair
-					// every other session of a closing server gets.
-					closeLateAcceptedSession(evt.id, evt.peerIp, evt.peerPort);
+					// already run past. The addon's close ends it on the wire
+					// with every other session.
 					continue;
 				}
 				let closedResolve!: (info: CloseInfo) => void;
@@ -140,18 +120,7 @@ export function createServerSessionDispatcher(
 			} else if (evt.name === "session_closed" && evt.id != null) {
 				const resolve = state.closedResolvers.get(evt.id);
 				state.closedResolvers.delete(evt.id);
-				if (!resolve) continue;
-				// The shutdown sweep closes each connection locally, and a
-				// locally closed connection reports no code or reason. Report
-				// the pair the sweep put on the wire instead of 0 / "".
-				if (state.closing && evt.code == null && evt.reason == null) {
-					resolve({
-						code: SERVER_CLOSING_CLOSE_CODE,
-						reason: SERVER_CLOSING_CLOSE_REASON,
-					});
-				} else {
-					resolve({ code: evt.code, reason: evt.reason });
-				}
+				resolve?.({ code: evt.code, reason: evt.reason });
 			}
 		}
 	};

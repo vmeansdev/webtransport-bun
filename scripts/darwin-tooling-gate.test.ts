@@ -5,6 +5,7 @@ import {
 	testName,
 	validateResult,
 } from "./darwin-tooling-gate";
+
 const good = `(pass) soak campaign integrity > ${testName} [1.00ms]\n 1 pass\n 0 fail\n`;
 test("Darwin tooling exact selection", () => {
 	expect(testArgs).toEqual([
@@ -86,6 +87,7 @@ test("Darwin tooling bounds inherited pipes", async () => {
 });
 
 import { readFileSync } from "node:fs";
+
 const workflow = Bun.YAML.parse(
 	readFileSync(".github/workflows/test.yml", "utf8"),
 ) as {

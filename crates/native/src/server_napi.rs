@@ -1,23 +1,20 @@
-//! NAPI bindings for ServerHandle. Risk-module coverage floors target `server.rs` logic.
+//! NAPI bindings for ServerHandle.
+use crate::napi_error::{IntoNapi, NapiReturn};
 use napi::bindgen_prelude::Uint8Array;
 use napi::{Env, JsFunction, JsObject, Result};
 use napi_derive::napi;
 use std::future::Future;
-use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 
+use crate::datagram_reflector_napi::DatagramReflectorRuleInput;
 use crate::error::{WtResult, from_reason as wt_from_reason};
+use crate::options_json::{sni_certs_from_json, tls_update_from_json, unknown_sni_policy};
 use crate::panic_guard;
 use crate::server::{
-    CloseDrainTiming, ServerRuntimeState, parse_tls_resolver_config, remove_sni_cert_state,
-    replace_sni_certs_state, rotate_default_cert, rotate_tls_config, set_unknown_sni_policy_state,
-    tls_snapshot_from_state, upsert_sni_cert_state, wait_for_server_drain,
+    ServerRuntimeState, remove_sni_cert_state, replace_sni_certs_state, rotate_default_cert,
+    rotate_tls_config, set_unknown_sni_policy_state, tls_snapshot_from_state,
+    upsert_sni_cert_state,
 };
-use crate::server_metrics::ServerMetrics;
-use crate::server_spawn::spawn_server_instance;
-use crate::{LogEvent, SessionEvent};
-
-static SERVER_ID_COUNTER: AtomicU64 = AtomicU64::new(1);
 
 #[napi]
 pub struct ServerHandle {
@@ -27,7 +24,7 @@ pub struct ServerHandle {
 
 impl Drop for ServerHandle {
     fn drop(&mut self) {
-        teardown::forget(self.core.server_id);
+        teardown::forget(self.core.server.id);
     }
 }
 
@@ -77,14 +74,16 @@ impl ServerHandle {
 
     #[napi]
     pub fn server_udp_send_buffer_bytes(&self) -> u32 {
-        panic_guard::catch_panic(|| Ok(crate::server_udp_send_buffer_bytes().unwrap_or(0) as u32))
-            .unwrap_or(0)
+        panic_guard::catch_panic(|| {
+            Ok(crate::runtime_events::server_udp_send_buffer_bytes().unwrap_or(0) as u32)
+        })
+        .unwrap_or(0)
     }
 
     #[napi]
-    pub fn tls_snapshot(&self) -> WtResult<crate::metrics::ServerTlsSnapshot> {
-        self.with_state(|s| tls_snapshot_from_state(s))
-            .map_err(wt_from_reason)
+    pub fn tls_snapshot(&self) -> NapiReturn<crate::metrics_napi::ServerTlsSnapshot> {
+        self.with_state(|s| tls_snapshot_from_state(s).map(Into::into))
+            .into_napi()
     }
 
     #[napi(ts_return_type = "Promise<void>")]
@@ -97,27 +96,22 @@ impl ServerHandle {
         &self,
         targets: Vec<String>,
         payload: Uint8Array,
-    ) -> crate::datagram_mirror::DatagramMirrorResult {
+    ) -> crate::datagram_mirror_napi::DatagramMirrorResult {
         // One snapshot per call, shared by reference with every target: N
         // copies out of JavaScript become one, and a writer to a shared buffer
         // (a SharedArrayBuffer view from a Worker) cannot hand targets
         // different bytes. Keep the copy.
         let payload = payload.as_ref().to_vec();
-        crate::session::send_datagram_mirror_for_owner(
-            self.core.server_id,
-            &targets,
-            &payload,
-            &self.core.metrics,
-        )
-        .into_napi()
+        self.core.server.mirror_datagram(&targets, &payload).into()
     }
 
     #[napi(js_name = "setDatagramReflector")]
     pub fn set_datagram_reflector(
         &self,
-        rule: Option<crate::datagram_reflector::DatagramReflectorRuleInput>,
+        env: Env,
+        rule: Option<DatagramReflectorRuleInput>,
     ) -> Result<()> {
-        self.set_datagram_reflector_impl(rule)
+        self.set_datagram_reflector_impl(env, rule)
     }
 
     #[napi(js_name = "sendDatagramMirrorPaced")]
@@ -125,26 +119,27 @@ impl ServerHandle {
         &self,
         targets: Vec<String>,
         payload: Uint8Array,
-    ) -> crate::datagram_mirror::DatagramMirrorAdmission {
+    ) -> crate::datagram_mirror_napi::DatagramMirrorAdmission {
         crate::session::send_datagram_mirror_paced_for_owner(
-            self.core.server_id,
+            crate::host::engine(),
+            self.core.server.id,
             targets,
             payload.to_vec(),
-            &self.core.metrics,
+            &self.core.server.metrics,
         )
-        .map(crate::datagram_mirror::MirrorOutcome::into_admission_napi)
-        .unwrap_or_else(crate::datagram_mirror::DatagramMirrorAdmission::unpaced)
+        .map(Into::into)
+        .unwrap_or_else(crate::datagram_mirror_napi::DatagramMirrorAdmission::unpaced)
     }
 
     #[napi(js_name = "readMirrorReports")]
     pub fn read_mirror_reports(
         &self,
         max: Option<u32>,
-    ) -> Vec<crate::datagram_mirror::MirrorReportEntry> {
+    ) -> Vec<crate::datagram_mirror_napi::MirrorReportEntry> {
         let max = max.unwrap_or(u32::MAX) as usize;
-        crate::egress_pacer::drain_reports(self.core.server_id, max)
+        crate::egress_pacer::drain_reports(self.core.server.id, max)
             .into_iter()
-            .map(|(target, code)| crate::datagram_mirror::MirrorReportEntry { target, code })
+            .map(|(target, code)| crate::datagram_mirror_napi::MirrorReportEntry { target, code })
             .collect()
     }
 
@@ -155,7 +150,7 @@ impl ServerHandle {
 
     #[napi]
     pub fn server_worker_threads(&self) -> u32 {
-        panic_guard::catch_panic(|| Ok(crate::server_worker_threads() as u32)).unwrap_or(0)
+        panic_guard::catch_panic(|| Ok(crate::engine::server_worker_threads() as u32)).unwrap_or(0)
     }
 
     #[napi]
@@ -217,14 +212,12 @@ impl ServerHandle {
     }
 
     #[napi(js_name = "__sendPathDiagnostics")]
-    // Keep Result visible to the napi macro: an opaque type alias serializes
-    // Err as a returned JS Error value instead of throwing at this boundary.
-    pub fn send_path_diagnostics(&self, phase: Option<String>) -> napi::Result<String> {
-        panic_guard::catch_panic(|| send_path_diagnostics_control(phase.as_deref()))
+    pub fn send_path_diagnostics(&self, phase: Option<String>) -> Result<String> {
+        panic_guard::catch_panic(|| send_path_diagnostics_control(phase.as_deref())).into_napi()
     }
 
     #[napi]
-    pub fn metrics_snapshot(&self) -> WtResult<crate::metrics::ServerMetricsSnapshot> {
+    pub fn metrics_snapshot(&self) -> NapiReturn<crate::metrics_napi::ServerMetricsSnapshot> {
         self.metrics_snapshot_impl()
     }
 }
@@ -245,12 +238,19 @@ impl ServerHandle {
 
     #[napi(ts_return_type = "Promise<void>")]
     pub fn update_tls(&self, env: Env, tls_config_json: String) -> Result<JsObject> {
-        self.rotate(&env, move |s| rotate_tls_config(s, &tls_config_json))
+        self.rotate_parsed(
+            &env,
+            tls_config_json,
+            tls_update_from_json,
+            rotate_tls_config,
+        )
     }
 
     #[napi(ts_return_type = "Promise<void>")]
     pub fn replace_sni_certs(&self, env: Env, sni_json: String) -> Result<JsObject> {
-        self.rotate(&env, move |s| replace_sni_certs_state(s, &sni_json))
+        self.rotate_parsed(&env, sni_json, sni_certs_from_json, |s, certs| {
+            replace_sni_certs_state(s, &certs)
+        })
     }
 
     #[napi(ts_return_type = "Promise<void>")]
@@ -273,20 +273,17 @@ impl ServerHandle {
 
     #[napi(ts_return_type = "Promise<void>")]
     pub fn set_unknown_sni_policy(&self, env: Env, policy: String) -> Result<JsObject> {
-        self.rotate(&env, move |s| set_unknown_sni_policy_state(s, &policy))
+        self.rotate_parsed(&env, policy, unknown_sni_policy, |s, policy| {
+            set_unknown_sni_policy_state(s, policy)
+        })
     }
-}
-
-/// The control's errors are codeless text, so they take the code here, once.
-fn send_path_diagnostics_control(phase: Option<&str>) -> napi::Result<String> {
-    crate::send_path_diagnostics::control(phase)
-        .map_err(|message| crate::error::from_code(crate::error::WtCode::EInternal, message))
 }
 
 mod init;
 mod ops;
 mod teardown;
 
+use ops::send_path_diagnostics_control;
 use teardown::ServerCore;
 pub(crate) use teardown::unclosed_servers;
 

@@ -21,6 +21,6 @@ Track known wtransport issues that impact correctness during termination and loa
 
 ## Mitigations in this repo
 
-- Panic containment: all addon entrypoints wrapped in `catch_unwind` (see `crates/native/src/panic_guard.rs`).
+- Panic containment: all addon entrypoints wrapped in `catch_unwind` (see `crates/core/src/panic_guard.rs`).
 - Load client: run in separate process with `RUST_BACKTRACE=1`; stderr captured for CI artifacts.
 - Deterministic shutdown: `close_all` with bounded wait and hard-close fallback (see `session_registry.rs`).

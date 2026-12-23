@@ -13,9 +13,11 @@ use std::future::Future;
 use std::marker::PhantomData;
 use std::sync::{Arc, Mutex, PoisonError};
 
+use crate::error::{WtError, WtResult};
+use crate::napi_error::Failure;
 use napi::bindgen_prelude::ToNapiValue;
 use napi::sys::{napi_env, napi_threadsafe_function};
-use napi::{Env, JsError, JsObject, JsUnknown, NapiRaw, NapiValue, Result};
+use napi::{Env, JsObject, NapiValue, Result};
 
 /// Settles its promise once with a `T`, made into a JS value on the JS
 /// thread. Dropped unsettled, because the task holding it panicked or never
@@ -27,7 +29,7 @@ pub(crate) struct Settle<T: ToNapiValue + Send + 'static = ()> {
 }
 
 impl<T: ToNapiValue + Send + 'static> Settle<T> {
-    pub(crate) fn settle(mut self, outcome: Result<T>) {
+    pub(crate) fn settle(mut self, outcome: WtResult<T>) {
         self.send(outcome);
     }
 
@@ -41,7 +43,7 @@ impl<T: ToNapiValue + Send + 'static> Settle<T> {
         unsafe_code,
         reason = "calling and releasing a raw threadsafe function; each napi call is one block"
     )]
-    fn send(&mut self, outcome: Result<T>) {
+    fn send(&mut self, outcome: WtResult<T>) {
         let Some(settler) = self.settler.take() else {
             return;
         };
@@ -79,13 +81,13 @@ impl<T: ToNapiValue + Send + 'static> Settle<T> {
                 );
             }
         }
-        crate::report_tsfn_status("promise", status);
+        crate::tsfn_status::report_tsfn_status("promise", status);
     }
 }
 
 impl<T: ToNapiValue + Send + 'static> Drop for Settle<T> {
     fn drop(&mut self) {
-        self.send(Err(napi::Error::from_reason(self.unsettled)));
+        self.send(Err(WtError::exact(self.unsettled)));
     }
 }
 
@@ -113,14 +115,14 @@ pub(crate) trait SpawnSettled {
     fn spawn_settled<T, F>(&self, unsettled: &'static str, fut: F) -> Result<JsObject>
     where
         T: ToNapiValue + Send + 'static,
-        F: Future<Output = Result<T>> + Send + 'static;
+        F: Future<Output = WtResult<T>> + Send + 'static;
 }
 
 impl SpawnSettled for Env {
     fn spawn_settled<T, F>(&self, unsettled: &'static str, fut: F) -> Result<JsObject>
     where
         T: ToNapiValue + Send + 'static,
-        F: Future<Output = Result<T>> + Send + 'static,
+        F: Future<Output = WtResult<T>> + Send + 'static,
     {
         let (promise, settle) = promise(self, unsettled)?;
         if settle.is_live() {
@@ -163,7 +165,7 @@ pub(crate) fn promise<T: ToNapiValue + Send + 'static>(
         Err(err) => {
             // The callback holding the deferred never ran, so this is its
             // one settle.
-            settle_deferred::<T>(env, deferred, Err(err));
+            settle_deferred::<T>(env, deferred, Err(WtError::exact(err.reason)));
             None
         }
     };
@@ -250,7 +252,7 @@ unsafe extern "C" fn settle_on_js_thread<T: ToNapiValue>(
     data: *mut std::ffi::c_void,
 ) {
     // SAFETY: `data` is the box `send` handed to its one accepted call.
-    let outcome = unsafe { Box::from_raw(data.cast::<Result<T>>()) };
+    let outcome = unsafe { Box::from_raw(data.cast::<WtResult<T>>()) };
     if env.is_null() {
         return;
     }
@@ -266,26 +268,24 @@ unsafe extern "C" fn settle_on_js_thread<T: ToNapiValue>(
     unsafe_code,
     reason = "settling a raw deferred has no safe napi-rs call; each napi call is one block"
 )]
-fn settle_deferred<T: ToNapiValue>(env: &Env, deferred: Deferred, outcome: Result<T>) {
-    // SAFETY: `env` is the environment of this callback's scope, on its JS
-    // thread, where a JS value may be made.
-    let value = outcome.and_then(|value| unsafe { T::to_napi_value(env.raw(), value) });
+fn settle_deferred<T: ToNapiValue>(env: &Env, deferred: Deferred, outcome: WtResult<T>) {
+    let value = outcome.and_then(|value| {
+        // SAFETY: `env` is the environment of this callback's scope, on its
+        // JS thread, where a JS value may be made.
+        unsafe { T::to_napi_value(env.raw(), value) }.map_err(|err| WtError::exact(err.reason))
+    });
     match value {
         Ok(value) => {
             // SAFETY: the deferred is this environment's and settled once.
             let _ = unsafe { napi::sys::napi_resolve_deferred(env.raw(), deferred.0, value) };
         }
         Err(err) => {
-            // SAFETY: the value belongs to this callback's scope.
-            let error = unsafe { rejection(env, err).raw() };
+            // SAFETY: as above.
+            let Ok(error) = (unsafe { Failure::to_napi_value(env.raw(), Failure(err)) }) else {
+                return;
+            };
             // SAFETY: the deferred is this environment's and settled once.
             let _ = unsafe { napi::sys::napi_reject_deferred(env.raw(), deferred.0, error) };
         }
     }
-}
-
-/// The error an `async fn` method rejects with: napi-rs sets its `code` to the
-/// status, `"GenericFailure"` for a reason-only error, which callers may read.
-fn rejection(env: &Env, err: napi::Error) -> JsUnknown {
-    JsError::from(err).into_unknown(*env)
 }

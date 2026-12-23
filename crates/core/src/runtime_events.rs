@@ -1,0 +1,125 @@
+//! Runtime logging, startup reporting, and UDP buffer knob.
+
+use crate::process::warn_invalid_knob;
+use once_cell::sync::Lazy;
+use std::sync::atomic::AtomicU64;
+
+mod log;
+pub use log::LogLevel;
+#[cfg(test)]
+pub(crate) use log::parse_stderr_warnings;
+pub(crate) use log::{LogText, emit_log, renders_text};
+
+pub(crate) static SESSION_ID_COUNTER: AtomicU64 = AtomicU64::new(0);
+pub(crate) static SESSION_ID_SEED: Lazy<u64> = Lazy::new(|| {
+    use std::collections::hash_map::DefaultHasher;
+    use std::hash::{Hash, Hasher};
+    let mut h = DefaultHasher::new();
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_nanos()
+        .hash(&mut h);
+    std::process::id().hash(&mut h);
+    h.finish()
+});
+#[cfg(test)]
+pub(crate) static CHANNEL_DELIVERY_FAILURE_COUNT: std::sync::atomic::AtomicUsize =
+    std::sync::atomic::AtomicUsize::new(0);
+// Per-kind completion counters for the create_* response paths. A Release
+// increment happens only after the failure line's best-effort write has returned, so
+// an Acquire reader can treat a delta as proof the write attempt finished.
+#[cfg(test)]
+pub(crate) static CREATE_BIDI_RESPONSE_COMPLETIONS: std::sync::atomic::AtomicUsize =
+    std::sync::atomic::AtomicUsize::new(0);
+#[cfg(test)]
+pub(crate) static CREATE_UNI_RESPONSE_COMPLETIONS: std::sync::atomic::AtomicUsize =
+    std::sync::atomic::AtomicUsize::new(0);
+
+pub(crate) fn parse_server_udp_send_buffer_bytes(
+    raw: Option<&str>,
+) -> Result<Option<usize>, String> {
+    const NAME: &str = "WEBTRANSPORT_NATIVE_SERVER_UDP_SNDBUF_BYTES";
+    let Some(raw) = raw else {
+        return Ok(None);
+    };
+    if raw.is_empty() || raw == "0" {
+        return Ok(None);
+    }
+    if !raw.bytes().all(|b| b.is_ascii_digit()) {
+        return Err(format!(
+            "{NAME} must be unset, empty, 0, or an integer 65536..=67108864, got '{}'",
+            raw
+        ));
+    }
+    match raw.parse::<usize>() {
+        Ok(value) if (65_536..=67_108_864).contains(&value) => Ok(Some(value)),
+        _ => Err(format!(
+            "{NAME} must be unset, empty, 0, or an integer 65536..=67108864, got '{}'",
+            raw
+        )),
+    }
+}
+
+pub fn server_udp_send_buffer_bytes() -> Option<usize> {
+    static RESOLVED: std::sync::OnceLock<Option<usize>> = std::sync::OnceLock::new();
+    *RESOLVED.get_or_init(|| {
+        let raw = crate::process::knob("WEBTRANSPORT_NATIVE_SERVER_UDP_SNDBUF_BYTES");
+        // Like every other unsupported knob, a malformed value warns once
+        // and falls back to the default (the untouched bind path) instead
+        // of failing every createServer in the process. A valid value the
+        // OS will not honour is still a startup error, raised at bind.
+        parse_server_udp_send_buffer_bytes(raw.as_deref()).unwrap_or_else(|msg| {
+            warn_invalid_knob(&msg, "0, the default bind path");
+            None
+        })
+    })
+}
+
+// Exception (A5, 4.9 sibling): read by whichever thread failed to deliver
+// a callback, so it can race a JavaScript setenv. It runs only on that
+// failure path, and memoizing it would change when the knob takes effect.
+// Expiry: when the addon snapshots its environment knobs on the JavaScript
+// thread at module load.
+pub fn log_expected_closes() -> bool {
+    crate::process::knob("WEBTRANSPORT_LOG_EXPECTED_CHANNEL_CLOSES").as_deref() == Some("1")
+}
+
+pub(crate) fn report_channel_failure(context: &str) {
+    #[cfg(test)]
+    {
+        CHANNEL_DELIVERY_FAILURE_COUNT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    }
+    crate::process::report!("webtransport-native: {} channel delivery failed", context);
+    #[cfg(test)]
+    match context {
+        "create_bidi response" => {
+            CREATE_BIDI_RESPONSE_COMPLETIONS.fetch_add(1, std::sync::atomic::Ordering::Release)
+        }
+        "create_uni response" => {
+            CREATE_UNI_RESPONSE_COMPLETIONS.fetch_add(1, std::sync::atomic::Ordering::Release)
+        }
+        _ => 0,
+    };
+}
+
+pub(crate) fn report_channel_closed(context: &str) {
+    #[cfg(test)]
+    {
+        CHANNEL_DELIVERY_FAILURE_COUNT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    }
+    if log_expected_closes() {
+        crate::process::report!("webtransport-native: {} channel closed (expected)", context);
+    }
+}
+
+pub(crate) fn send_startup_result(
+    startup_tx: &mut Option<std::sync::mpsc::Sender<std::result::Result<u16, String>>>,
+    res: std::result::Result<u16, String>,
+) {
+    if let Some(tx) = startup_tx.take()
+        && tx.send(res).is_err()
+    {
+        report_channel_failure("startup result");
+    }
+}

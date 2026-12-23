@@ -12,16 +12,6 @@
 
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import {
-	connectWasm,
-	connectWasmUnified,
-	createUnifiedClient,
-	createWasmServer,
-	normalizeWasmEndpointOptions,
-	serveOverUdp,
-	type WasmClientArgs,
-} from "../../src/wasm/api.js";
-import type { WasmModule } from "../../src/wasm/endpoint/endpoint.js";
-import {
 	connect,
 	createServer,
 	E_INVALID_ARGUMENT,
@@ -30,8 +20,6 @@ import {
 	WebTransportError,
 	type WebTransportServer,
 } from "../../src/index.js";
-import { optionKeys } from "../../src/shared/options/options.js";
-import { SERVER_CERTIFICATE_HASH_KEYS } from "../../src/shared/options/server-certificate-hashes.js";
 import {
 	CERT_UPDATE_KEYS,
 	CLIENT_OPTION_KEYS,
@@ -46,12 +34,26 @@ import {
 	SNI_ENTRY_KEYS,
 } from "../../src/native/options/option-keys.js";
 import type { QuicLbOptions } from "../../src/native/options/quic-lb.js";
+import type { PortableCreateServerOptions } from "../../src/portable/portable-types.js";
+import { createServer as createPortableServer } from "../../src/portable.js";
+import { optionKeys } from "../../src/shared/options/options.js";
+import { SERVER_CERTIFICATE_HASH_KEYS } from "../../src/shared/options/server-certificate-hashes.js";
+import {
+	connectWasm,
+	connectWasmUnified,
+	createUnifiedClient,
+	createWasmServer,
+	normalizeWasmEndpointOptions,
+	serveOverUdp,
+	type WasmClientArgs,
+} from "../../src/wasm/api.js";
+import { WASM_CONNECT_OPTION_KEYS } from "../../src/wasm/client/connect-options.js";
+import type { WasmModule } from "../../src/wasm/endpoint/endpoint.js";
 import {
 	WASM_ENDPOINT_OPTION_KEYS,
 	WASM_LIMITS_OPTION_KEYS,
 	WASM_RATE_LIMIT_OPTION_KEYS,
 } from "../../src/wasm/options-defaults.js";
-import { WASM_CONNECT_OPTION_KEYS } from "../../src/wasm/client/connect-options.js";
 import {
 	SERVER_ONLY_REFUSED_KEYS,
 	WASM_CERT_UPDATE_KEYS,
@@ -60,11 +62,9 @@ import {
 	WASM_SNI_ENTRY_KEYS,
 	WASM_TLS_UPDATE_KEYS,
 } from "../../src/wasm/server/create-server-options.js";
-import { createServer as createPortableServer } from "../../src/portable.js";
-import type { PortableCreateServerOptions } from "../../src/portable/portable-types.js";
 import {
-	createServer as createWasmPlugServer,
 	createIwaServer,
+	createServer as createWasmPlugServer,
 } from "../../src/wasm/server/wasm-create-server.js";
 import { InMemoryRelay } from "../../src/wasm/transport/wasm-relay.js";
 import { generateLocalhostCert } from "../helpers/certs.js";

@@ -10,6 +10,7 @@ import {
 	WAIT_MS,
 	withRig,
 } from "../helpers/engine-parity-rig.js";
+import { nativeFailure } from "../helpers/native-failure.js";
 import { readWithTimeout, withTimeout } from "../helpers/harness.js";
 import { wasmAvailable } from "../helpers/wasm-availability.js";
 
@@ -186,7 +187,7 @@ for (const engine of ["native", "wasm"] as const) {
 }
 
 test("failed underlying writes never increment bytesWritten", async () => {
-	const failure = new Error("E_STREAM_RESET: refused write");
+	const failure = nativeFailure("E_STREAM_RESET: refused write");
 	for (const kind of ["native", "wasm"]) {
 		const calls: number[] = [];
 		const stream =

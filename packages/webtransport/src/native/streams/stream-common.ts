@@ -10,12 +10,12 @@
 
 import {
 	E_SESSION_CLOSED,
-	peerStreamErrorCode,
 	sendResetCode,
 	WebTransportError,
 } from "../../shared/errors.js";
 import type { NativeReadableOwner } from "../recv/native-readable.js";
 import type { ErrorCode } from "../../shared/types.js";
+import { isNativeFailure, type NativeFailure } from "../native-failure.js";
 
 /**
  * Symbol to call stream reset (abort receiving). Use on BidiStream, SendStream, RecvStream.
@@ -60,10 +60,7 @@ export const WT_ABORT_SEND: unique symbol = Symbol("WT_ABORT_SEND");
  */
 export const WT_SESSION_END: unique symbol = Symbol("WT_SESSION_END");
 
-/**
- * Internal: whether the stream ended with its session, so it left its native
- * handle for the session's end to dispose once the connection closed.
- */
+/** Internal: whether the stream ended with its session. */
 export const WT_ENDED_WITH_SESSION: unique symbol = Symbol(
 	"WT_ENDED_WITH_SESSION",
 );
@@ -78,7 +75,7 @@ export function sessionClosedError(): WebTransportError {
 	return new WebTransportError(E_SESSION_CLOSED as ErrorCode);
 }
 
-export type { NativeDisposable, StreamRegistry } from "./session-streams.js";
+export type { StreamRegistry } from "./session-streams.js";
 
 /** A Node stream whose sending half can be aborted on its own. */
 export type SendAbortable = { [WT_ABORT_SEND](code: number): void };
@@ -137,21 +134,19 @@ export function normalizeError(err: unknown): Error {
 	return err instanceof Error ? err : new Error(String(err));
 }
 
-const STREAM_ERROR_CODE_RE = /\bE_[A-Z0-9_]+/;
-
 /**
- * A stream failure that carries its stable E_* code on `.code`, as the
- * server's web streams and the open/connect paths already do. Native
- * stream calls report failures as `E_CODE[: detail]` strings.
+ * A stream failure that carries its stable `E_*` code on `.code`, as the
+ * server's web streams and the open/connect paths already do. `reason` is what
+ * the addon reported, or a bare code of our own.
  */
 export function streamError(reason: unknown): Error {
 	if (reason instanceof WebTransportError) return reason;
-	const message = reason instanceof Error ? reason.message : String(reason);
-	const code = STREAM_ERROR_CODE_RE.exec(message)?.[0];
-	if (!code) return normalizeError(reason);
-	return new WebTransportError(code as ErrorCode, message, {
-		cause: reason instanceof Error ? reason : undefined,
-		streamErrorCode: peerStreamErrorCode(message),
+	if (typeof reason === "string")
+		return new WebTransportError(reason as ErrorCode);
+	if (!isNativeFailure(reason)) return normalizeError(reason);
+	return new WebTransportError(reason.code as ErrorCode, reason.message, {
+		cause: reason,
+		streamErrorCode: reason.streamErrorCode ?? null,
 	});
 }
 
@@ -173,8 +168,8 @@ export function finishNativeSendHandle(
 		const ret = finishFn.call(h);
 		if (ret && typeof ret.then === "function") {
 			ret.then(
-				(code: string | null | undefined) =>
-					typeof code === "string" ? fail(code) : callback(),
+				(failure: NativeFailure | null | undefined) =>
+					failure ? fail(failure) : callback(),
 				fail,
 			);
 			return;
@@ -205,9 +200,17 @@ export function teardownNativeBidiHandle(
 			);
 		}
 	}
+	disposeHandle(nativeHandle);
+}
+
+/** A native stream handle as {@link SessionStreams} disposes it. */
+export type NativeDisposable = { dispose?(): unknown };
+
+/** @internal Best-effort: a stream's teardown reports nothing. */
+export function disposeHandle(handle: NativeDisposable | undefined): void {
 	try {
-		nativeHandle?.dispose?.();
+		handle?.dispose?.();
 	} catch {
-		// Resource disposal is best-effort during stream teardown.
+		// The stream is over either way.
 	}
 }

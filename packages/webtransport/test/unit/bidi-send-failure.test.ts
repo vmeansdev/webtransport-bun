@@ -1,7 +1,8 @@
 import { expect, test } from "bun:test";
-import { BidiStream } from "../../src/native/streams/stream-bidi.js";
 import { nodeReadableToWebReadable } from "../../src/native/facade/web-streams-node.js";
+import { BidiStream } from "../../src/native/streams/stream-bidi.js";
 import { readWithTimeout, withTimeout } from "../helpers/harness.js";
+
 test("a direct bidi send failure resets only the sender, except during session closure", async () => {
 	for (const code of ["E_STREAM_RESET", "E_SESSION_CLOSED"]) {
 		const resets: number[] = [];

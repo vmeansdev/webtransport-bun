@@ -14,6 +14,7 @@ import {
 	WT_STOP_SENDING,
 } from "../../../src/native/streams/streams.js";
 import { withTimeout } from "../../helpers/harness.js";
+import { nativeFailure } from "../../helpers/native-failure.js";
 
 describe("WT stream symbols", () => {
 	it("WT_RESET on BidiStream calls native reset and destroys stream", () => {
@@ -467,8 +468,8 @@ it("the facade half-close policy leaves the native send half usable", async () =
 });
 
 it("direct read failures distinguish peer reset, session end and local failure", () => {
-	for (const [text, expected] of [
-		["E_STREAM_RESET: stream reset by peer (code 7)", ["read end"]],
+	for (const [text, expected, streamErrorCode] of [
+		["E_STREAM_RESET: stream reset by peer (code 7)", ["read end"], 7],
 		["E_SESSION_CLOSED: peer closed", ["failed", "session end"]],
 		["E_INTERNAL: receive failed", ["failed", "destroy"]],
 	] as const) {
@@ -487,7 +488,10 @@ it("direct read failures distinguish peer reset, session end and local failure",
 			},
 			{ toError: (err) => err, destroyOnCancel: false },
 		);
-		const error = new Error(text);
+		const error = nativeFailure(
+			text,
+			streamErrorCode === undefined ? {} : { streamErrorCode },
+		);
 		expect(owner.onError(error)).toBe(error);
 		expect(events).toEqual([...expected]);
 	}

@@ -56,9 +56,13 @@ def classify(name, code, log):
     return "pass"
 
 
+def package(name):
+    return "native" if name.startswith("arm64_allocator::") else "webtransport-core"
+
+
 def run(out, name, mode, limit):
     cmd = ["cargo"] + (["miri"] if mode == "miri" else ["+1.100.1"])
-    cmd += ["test", "--locked", "-p", "native", "--lib", "--", "--exact", name]
+    cmd += ["test", "--locked", "-p", package(name), "--lib", "--", "--exact", name]
     # Keep isolation, leak detection and the original native timing assertions.
     flags = ""
     start = time.monotonic()

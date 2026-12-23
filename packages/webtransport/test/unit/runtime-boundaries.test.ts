@@ -14,9 +14,9 @@ import {
 	createServerSessionDispatcher,
 } from "../../src/native/server/server-dispatcher.js";
 import { SessionIdleStreams } from "../../src/native/session/session-idle.js";
-import { openStreamWithWait } from "../../src/native/streams/stream-open.js";
 import { createServer } from "../../src/portable.js";
 import { StreamActivity } from "../../src/shared/stream-idle.js";
+import { nativeFailure } from "../helpers/native-failure.js";
 import { drainEndpointTransmitsAndEvents } from "../../src/wasm/endpoint/endpoint-helpers.js";
 import { dispatchDecodedWasmEvent } from "../../src/wasm/endpoint/event-dispatch.js";
 import { ManagerStreamRegistry } from "../../src/wasm/manager/manager-streams.js";
@@ -222,13 +222,13 @@ test("idle native streams warn once for actual capacity refusals, never ordinary
 	activity.at = performance.now() - 501;
 	expect(watch.count()).toBe(1);
 	for (const cause of [
-		new Error("E_INTERNAL"),
-		new Error("E_LIMIT_EXCEEDED"),
-		new Error("E_LIMIT_EXCEEDED"),
+		nativeFailure("E_INTERNAL"),
+		nativeFailure("E_BACKPRESSURE_TIMEOUT"),
+		nativeFailure("E_LIMIT_EXCEEDED"),
 	]) {
-		await expect(
-			watch.reportRefusals(() => Promise.reject(cause))(),
-		).rejects.toBe(cause);
+		await expect(watch.reportRefusals(Promise.reject(cause))).rejects.toBe(
+			cause,
+		);
 		expect(warnings).toHaveLength(cause.message === "E_INTERNAL" ? 0 : 1);
 	}
 	expect(warnings[0]).toMatchObject({
@@ -236,27 +236,6 @@ test("idle native streams warn once for actual capacity refusals, never ordinary
 		msg: expect.stringContaining("500 ms"),
 	});
 	watch.end();
-});
-
-test("peer stream credit uses polling for strings and errors without waiting for local slots", async () => {
-	const detail = "E_LIMIT_EXCEEDED: no stream credit from the peer";
-	for (const cause of [detail, new Error(detail)]) {
-		let n = 0;
-		const result = await openStreamWithWait(
-			async () => {
-				if (!n++) throw cause;
-				return "opened";
-			},
-			{ waitUntilAvailable: true },
-			1000,
-			() => false,
-			async () => {
-				throw new Error("local waiter used");
-			},
-		);
-		expect(result).toBe("opened");
-		expect(n).toBe(2);
-	}
 });
 
 test("throwing receive callbacks return the exact host reservation only when present", () => {
@@ -405,14 +384,13 @@ test("portable server passes the requested module and maps WASM diagnostic detai
 	}
 });
 
-test("late native acceptance already removed by shutdown cannot register a session", () => {
+test("a native acceptance delivered after shutdown began cannot register a session", () => {
 	const state = createServerDispatchState();
 	state.closing = true;
 	const attempts: string[] = [];
 	class SessionHandle {
 		constructor(id: string) {
 			attempts.push(id);
-			throw new Error("session already gone");
 		}
 	}
 	const dispatch = createServerSessionDispatcher({
@@ -422,7 +400,7 @@ test("late native acceptance already removed by shutdown cannot register a sessi
 	dispatch([
 		{ name: "session", id: "late", peerIp: "127.0.0.1", peerPort: 4433 },
 	]);
-	expect(attempts).toEqual(["late"]);
+	expect(attempts, "the addon's close ends it").toEqual([]);
 	expect(state.closedResolvers.size).toBe(0);
 	expect(state.activeOnSessionCallbacks).toBe(0);
 });

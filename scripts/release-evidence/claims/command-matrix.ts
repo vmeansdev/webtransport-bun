@@ -57,6 +57,36 @@ const wasm = new Map([
 		),
 	],
 ]);
+const cApi = new Map([
+	[
+		"c-api",
+		[
+			linux(
+				"c-api-memory",
+				"bun",
+				"scripts/test-c-api.ts",
+				"--sanitize=address,undefined",
+			),
+			linux(
+				"c-api-queue-model",
+				...["cargo", "test", "--locked", "-p", "webtransport-ffi", "--lib"],
+				...["--features", "model", "model_tests"],
+			),
+		],
+	],
+	[
+		"c-api-threads",
+		[
+			linux(
+				"c-api-threads",
+				"bun",
+				"scripts/test-c-api.ts",
+				"--sanitize=thread",
+			),
+			linux("c-api-interop", "bun", "scripts/test-c-api.ts", "--interop"),
+		],
+	],
+]);
 
 export function checkMatrix(
 	id: string,
@@ -75,6 +105,8 @@ export function checkMatrix(
 				records.some((record) => record.doc.name === lane.name)
 			)
 				lanes.push(lane);
+	} else if (cApi.has(id)) {
+		lanes.push(...(cApi.get(id) ?? []));
 	} else if (id === "runtime-consumers") {
 		for (const [label, os] of Object.entries(platforms))
 			for (const version of ["18.20.4", "20.19.0", "22.23.1"])

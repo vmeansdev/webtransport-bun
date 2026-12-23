@@ -22,7 +22,6 @@ const PENDING: Record<Exclude<TeardownSide, "server" | "client">, string[]> = {
 	"client-streams": [
 		"acceptBidiStream",
 		"acceptUniStream",
-		"connectionClosed",
 		"createBidiStream",
 		"createUniStream",
 	],

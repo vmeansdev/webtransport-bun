@@ -508,7 +508,10 @@ describe("shared incoming-datagram generator", () => {
 			{
 				readDatagram: async () => null,
 				readDatagramBatch: async () => {
-					throw new Error("E_INTERNAL: synthetic batch failure");
+					throw Object.assign(
+						new Error("E_INTERNAL: synthetic batch failure"),
+						{ code: "E_INTERNAL" },
+					);
 				},
 			},
 			never,
@@ -525,7 +528,9 @@ describe("shared incoming-datagram generator", () => {
 			{
 				readDatagram: async () => null,
 				readDatagramBatch: async () => {
-					throw new Error("E_SESSION_CLOSED: closed");
+					throw Object.assign(new Error("E_SESSION_CLOSED: closed"), {
+						code: "E_SESSION_CLOSED",
+					});
 				},
 			},
 			never,

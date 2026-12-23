@@ -52,6 +52,11 @@
 		"bench:h7-e2e-probe": "bun tools/bench/datagram-batch-e2e-probe.ts",
 		"bench:regress": "bun tools/bench/bench-regress.ts",
 		"test:scripts": "bun test scripts/",
+		"test:c-api": "bun scripts/test-c-api.ts",
+		"package:c": "bun scripts/package-c-library.ts",
+		"test:c-interop": "bun run build:native && bun scripts/test-c-api.ts --interop",
+		"check:c-abi": "bun scripts/check-c-abi.ts",
+		"check:safe-c": "bun scripts/check-safe-c.ts",
 		"fuzz:release-smoke": "bun tools/fuzz/release-smoke.ts",
 		"release:npm": "node -e \"console.error('Direct npm publishing is disabled. Use the GitHub Actions publish workflow from a successful release run.'); process.exit(1)\""
 	},

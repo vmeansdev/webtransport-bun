@@ -5,16 +5,15 @@ use crate::server::{
     rotate_tls_config, set_unknown_sni_policy_state, upsert_sni_cert_state,
 };
 use crate::server_metrics::ServerMetrics;
-use crate::server_tls::build_default_dev_resolver;
+use crate::server_tls::{SniCertConfig, TlsUpdate, UnknownSniPolicy, build_default_dev_resolver};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use tokio::sync::watch;
 
 /// Closes as `close()` does, minus the promise.
 async fn close(handle: &ServerHandle) {
-    let drain = handle.begin_closing().expect("close");
-    let err = drain.await;
-    assert!(err.is_none(), "close: {err:?}");
+    let closed = handle.closing().await;
+    assert!(closed.is_ok(), "close: {closed:?}");
 }
 
 fn self_signed_pem() -> (String, String) {
@@ -54,22 +53,25 @@ async fn server_handle_for_test_covers_tls_close_and_snapshots() {
         })
         .await
         .expect("update_cert");
-    let tls_json = format!(
-        r#"{{"certPem":{},"keyPem":{},"sni":[],"unknownSniPolicy":"reject"}}"#,
-        serde_json::to_string(&cert_pem).unwrap(),
-        serde_json::to_string(&key_pem).unwrap()
-    );
+    let entry = |name: &str| SniCertConfig {
+        server_name: name.to_string(),
+        cert_pem: cert_pem.clone(),
+        key_pem: key_pem.clone(),
+    };
+    let update = TlsUpdate {
+        cert_pem: Some(cert_pem.clone()),
+        key_pem: Some(key_pem.clone()),
+        sni: Some(vec![]),
+        unknown_sni_policy: Some(UnknownSniPolicy::Reject),
+        ..Default::default()
+    };
     handle
-        .rotation(move |s| rotate_tls_config(s, &tls_json))
+        .rotation(move |s| rotate_tls_config(s, update))
         .await
         .expect("update_tls");
-    let sni_json = format!(
-        r#"[{{"serverName":"x.example","certPem":{},"keyPem":{}}}]"#,
-        serde_json::to_string(&cert_pem).unwrap(),
-        serde_json::to_string(&key_pem).unwrap()
-    );
+    let certs = [entry("x.example")];
     handle
-        .rotation(move |s| replace_sni_certs_state(s, &sni_json))
+        .rotation(move |s| replace_sni_certs_state(s, &certs))
         .await
         .expect("replace_sni");
     handle
@@ -80,7 +82,7 @@ async fn server_handle_for_test_covers_tls_close_and_snapshots() {
         .await
         .expect("upsert");
     handle
-        .rotation(|s| set_unknown_sni_policy_state(s, "default"))
+        .rotation(|s| set_unknown_sni_policy_state(s, UnknownSniPolicy::Default))
         .await
         .expect("policy");
     let snap = handle.tls_snapshot().expect("tls snap");
@@ -109,9 +111,9 @@ async fn server_handle_for_test_covers_tls_close_and_snapshots() {
         .await
         .expect_err("a closed server refuses rotation");
     assert!(
-        after_close.reason.starts_with("E_SESSION_CLOSED"),
+        after_close.to_string().starts_with("E_SESSION_CLOSED"),
         "a closed server refuses rotation: {}",
-        after_close.reason
+        after_close
     );
 }
 
@@ -123,7 +125,7 @@ async fn a_rotation_outlives_its_handle() {
     let (cert_pem, key_pem) = self_signed_pem();
     let (shutdown_tx, _shutdown_rx) = watch::channel(());
     let handle = ServerHandle::for_test(
-        u64::MAX - 33,
+        u64::MAX - 39,
         9,
         Arc::default(),
         ServerRuntimeState {
@@ -145,7 +147,7 @@ async fn a_rotation_outlives_its_handle() {
         .expect("the rotation runs after its handle is gone");
     assert!(core.upgrade().is_none(), "and lets the core go when done");
     let refused = ServerHandle::for_test(
-        u64::MAX - 34,
+        u64::MAX - 40,
         9,
         Arc::default(),
         ServerRuntimeState {
@@ -176,11 +178,11 @@ async fn close_still_stops_a_server_whose_locks_are_poisoned() {
             explicit_default_cert: true,
         },
     );
-    *handle.core.session_tx.lock().unwrap() = Some(session_tx);
-    *handle.core.log_tx.lock().unwrap() = Some(log_tx);
-    poison(&handle.core.state);
-    poison(&handle.core.session_tx);
-    poison(&handle.core.log_tx);
+    *handle.core.server.session_tx.lock().unwrap() = Some(session_tx);
+    *handle.core.server.log_tx.lock().unwrap() = Some(log_tx);
+    poison(&handle.core.server.state);
+    poison(&handle.core.server.session_tx);
+    poison(&handle.core.server.log_tx);
     close(&handle).await;
     assert!(shutdown_rx.changed().await.is_ok(), "the accept loop stops");
     assert!(sessions.recv().await.is_none(), "session events end");
@@ -188,57 +190,12 @@ async fn close_still_stops_a_server_whose_locks_are_poisoned() {
 }
 
 #[test]
-fn server_opts_congestion_control_maps_to_expected_controllers() {
-    use crate::client::{
-        CongestionControlMode, congestion_controller_label, parse_congestion_control,
-    };
-    use serde_json::json;
-
-    let cases = [
-        (json!({}), CongestionControlMode::Default, "cubic"),
-        (
-            json!({ "congestionControl": "default" }),
-            CongestionControlMode::Default,
-            "cubic",
-        ),
-        (
-            json!({ "congestionControl": "throughput" }),
-            CongestionControlMode::Throughput,
-            "bbr",
-        ),
-        (
-            json!({ "congestionControl": "low-latency" }),
-            CongestionControlMode::LowLatency,
-            "new_reno",
-        ),
-    ];
-    for (opts, expected_mode, expected_label) in cases {
-        let mode = parse_congestion_control(&opts).expect("server opts should parse");
-        assert_eq!(mode, expected_mode);
-        assert_eq!(congestion_controller_label(mode), expected_label);
-    }
-}
-
-#[test]
-fn server_opts_congestion_control_rejects_unknown_value() {
-    use crate::client::parse_congestion_control;
-    use serde_json::json;
-
-    let err = parse_congestion_control(&json!({ "congestionControl": "warp-speed" }))
-        .expect_err("unknown mode must be rejected");
-    assert_eq!(
-        err.to_string(),
-        "E_INVALID_ARGUMENT: congestionControl must be \"default\", \"throughput\", or \"low-latency\", got \"warp-speed\"",
-        "an unknown congestionControl is a malformed argument"
-    );
-}
-
-#[test]
 fn a_diagnostics_control_refusal_carries_one_internal_code() {
     let err = super::send_path_diagnostics_control(Some("no such phase"))
         .expect_err("an unknown phase is refused");
     assert_eq!(
-        err.reason, "E_INTERNAL: codeless: unknown native diagnostic phase",
+        err.to_string(),
+        "E_INTERNAL: codeless: unknown native diagnostic phase",
         "the refusal must carry exactly one code"
     );
 }
@@ -258,8 +215,8 @@ impl crate::tsfn_slot::Abandon for Callback {
 struct NotedServer {
     handle: ServerHandle,
     shutdown_rx: watch::Receiver<()>,
-    sessions: tokio::sync::mpsc::Receiver<crate::SessionEvent>,
-    logs: tokio::sync::mpsc::Receiver<crate::LogEvent>,
+    sessions: tokio::sync::mpsc::Receiver<crate::close_info::SessionEvent>,
+    logs: tokio::sync::mpsc::Receiver<crate::close_info::LogEvent>,
     callback: Arc<Callback>,
 }
 
@@ -271,18 +228,19 @@ fn noted_server(server_id: u64, env_key: usize, metrics: Arc<ServerMetrics>) -> 
     let handle = ServerHandle {
         port: 9,
         core: Arc::new(super::ServerCore {
-            server_id,
-            metrics,
-            session_tx: std::sync::Mutex::new(Some(session_tx)),
-            log_tx: std::sync::Mutex::new(Some(log_tx)),
-            state: std::sync::Mutex::new(ServerRuntimeState {
-                shutdown_tx: Some(shutdown_tx),
-                tls_resolver: build_default_dev_resolver().expect("resolver"),
-                explicit_default_cert: true,
-            }),
-            runtime: tokio::runtime::Handle::current(),
+            server: crate::server::Server::new(
+                crate::host::engine(),
+                server_id,
+                metrics,
+                Some(session_tx),
+                Some(log_tx),
+                ServerRuntimeState {
+                    shutdown_tx: Some(shutdown_tx),
+                    tls_resolver: build_default_dev_resolver().expect("resolver"),
+                    explicit_default_cert: true,
+                },
+            ),
             callbacks: vec![Arc::clone(&callback) as Arc<dyn crate::tsfn_slot::Abandon>],
-            closing: Default::default(),
         }),
     };
     super::teardown::note_open(&handle.core, env_key);
@@ -345,6 +303,7 @@ async fn an_environment_teardown_closes_the_servers_it_never_closed() {
         other_env
             .handle
             .core
+            .server
             .state
             .lock()
             .unwrap()
@@ -373,11 +332,18 @@ async fn a_closed_or_finalized_server_is_not_closed_again_at_teardown() {
 
     // Re-armed after its close: a second close would take this sender.
     let (session_tx, _sessions) = tokio::sync::mpsc::channel(1);
-    *closed.handle.core.session_tx.lock().unwrap() = Some(session_tx);
+    *closed.handle.core.server.session_tx.lock().unwrap() = Some(session_tx);
     super::teardown::release_env(env_key);
     tokio::time::sleep(std::time::Duration::from_millis(100)).await;
     assert!(
-        closed.handle.core.session_tx.lock().unwrap().is_some(),
+        closed
+            .handle
+            .core
+            .server
+            .session_tx
+            .lock()
+            .unwrap()
+            .is_some(),
         "the teardown closed a closed server again"
     );
 }
@@ -395,9 +361,9 @@ async fn close_takes_its_first_step_before_it_returns_and_outlives_its_handle() 
     let held_socket = Arc::new(());
     metrics.udp_socket.record_token(&held_socket);
     let mut server = noted_server(u64::MAX - 37, env_key, metrics);
-    let drain = server.handle.begin_closing().expect("close begins");
+    let drain = server.handle.closing();
     assert!(
-        server.handle.core.closing.load(Ordering::SeqCst),
+        server.handle.core.server.is_closing(),
         "marked closing when close() returns"
     );
     assert!(
@@ -419,7 +385,7 @@ async fn close_takes_its_first_step_before_it_returns_and_outlives_its_handle() 
     drop(held_socket);
     let bound = std::time::Duration::from_secs(5);
     let err = tokio::time::timeout(bound, drain).await;
-    assert!(matches!(err, Ok(None)), "the drain ends cleanly: {err:?}");
+    assert!(matches!(err, Ok(Ok(()))), "the drain ends cleanly: {err:?}");
     let logs = tokio::time::timeout(bound, server.logs.recv()).await;
     assert!(matches!(logs, Ok(None)), "log events end with the drain");
     super::teardown::release_env(env_key);
@@ -441,10 +407,10 @@ async fn a_teardown_takes_back_a_closing_servers_callbacks_without_closing_it_ag
     let held_socket = Arc::new(());
     metrics.udp_socket.record_token(&held_socket);
     let server = noted_server(u64::MAX - 38, env_key, metrics);
-    let drain = server.handle.begin_closing().expect("close begins");
+    let drain = server.handle.closing();
     // Re-armed after close's first step: a second close would take it.
     let (session_tx, _sessions) = tokio::sync::mpsc::channel(1);
-    *server.handle.core.session_tx.lock().unwrap() = Some(session_tx);
+    *server.handle.core.server.session_tx.lock().unwrap() = Some(session_tx);
 
     super::teardown::release_env(env_key);
 
@@ -455,54 +421,17 @@ async fn a_teardown_takes_back_a_closing_servers_callbacks_without_closing_it_ag
     );
     tokio::time::sleep(std::time::Duration::from_millis(100)).await;
     assert!(
-        server.handle.core.session_tx.lock().unwrap().is_some(),
+        server
+            .handle
+            .core
+            .server
+            .session_tx
+            .lock()
+            .unwrap()
+            .is_some(),
         "the teardown closed a closing server again"
     );
     drop(held_socket);
     let err = tokio::time::timeout(std::time::Duration::from_secs(5), drain).await;
-    assert!(matches!(err, Ok(None)), "its own close drains: {err:?}");
-}
-
-#[tokio::test]
-async fn failed_close_start_rejects_the_returned_promise() {
-    let (tx, rx) = tokio::sync::oneshot::channel();
-    let begun: napi::Result<std::future::Ready<Option<String>>> =
-        Err(napi::Error::from_reason("E_INTERNAL: begin failed"));
-    let promise = super::ops::finish_close(
-        &tokio::runtime::Handle::current(),
-        begun,
-        Ok((42, move |result: napi::Result<()>| tx.send(result).unwrap())),
-    )
-    .unwrap();
-    assert_eq!(promise, 42);
-    assert_eq!(
-        tokio::time::timeout(std::time::Duration::from_secs(2), rx)
-            .await
-            .unwrap()
-            .unwrap()
-            .unwrap_err()
-            .reason,
-        "E_INTERNAL: begin failed"
-    );
-}
-
-#[tokio::test]
-async fn failed_close_promise_still_runs_the_drain() {
-    let (tx, rx) = tokio::sync::oneshot::channel();
-    type Settle = fn(napi::Result<()>);
-    let made: napi::Result<((), Settle)> = Err(napi::Error::from_reason("promise unavailable"));
-    let error = super::ops::finish_close(
-        &tokio::runtime::Handle::current(),
-        Ok(async move {
-            tx.send(()).unwrap();
-            None
-        }),
-        made,
-    )
-    .unwrap_err();
-    assert_eq!(error.reason, "promise unavailable");
-    tokio::time::timeout(std::time::Duration::from_secs(2), rx)
-        .await
-        .unwrap()
-        .unwrap();
+    assert!(matches!(err, Ok(Ok(()))), "its own close drains: {err:?}");
 }

@@ -8,8 +8,14 @@
  * stream on truncated data.
  */
 import { describe, expect, test } from "bun:test";
-import { WebTransportError } from "../../../src/index.js";
 import { pipeline } from "node:stream";
+import { WebTransportError } from "../../../src/index.js";
+import {
+	nextWithTimeout,
+	readWithTimeout,
+	waitFor,
+	withTimeout,
+} from "../../helpers/harness.js";
 import {
 	type Loose,
 	openClient,
@@ -17,12 +23,6 @@ import {
 	startServer,
 	WAIT_MS,
 } from "../../helpers/session-end-writers.js";
-import {
-	nextWithTimeout,
-	waitFor,
-	readWithTimeout,
-	withTimeout,
-} from "../../helpers/harness.js";
 import { wasmAvailable } from "../../helpers/wasm-availability.js";
 
 async function relayRig(cleanups: (() => unknown)[]) {

@@ -1,7 +1,5 @@
-import fs from "node:fs";
 import { expect, spyOn, test } from "bun:test";
-import { wasmPoolKey } from "../../src/wasm/client/wasm-endpoint-pool.js";
-import {
+import fs, {
 	mkdirSync,
 	mkdtempSync,
 	readdirSync,
@@ -14,6 +12,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { buildServerConfig } from "../../src/native/server/server-config.js";
 import { FileTicketStoreHost } from "../../src/wasm/client/ticket-store-hosts.js";
+import { wasmPoolKey } from "../../src/wasm/client/wasm-endpoint-pool.js";
 
 test("server passes only specified pacer fields across the native boundary", () => {
 	for (const egressPacer of [

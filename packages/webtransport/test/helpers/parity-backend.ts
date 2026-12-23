@@ -36,6 +36,7 @@ import type { WasmModule } from "../../src/wasm/endpoint/endpoint.js";
 import type { WasmWebTransportOptions } from "../../src/wasm/facade/wasm-webtransport.js";
 import { InMemoryRelay } from "../../src/wasm/transport/wasm-relay.js";
 import { type GeneratedCert, generateLocalhostCert } from "./certs.js";
+import { nativeFailure } from "./native-failure.js";
 import { nextRelayPort, openWTWithRetry } from "./network.js";
 import { loadWasmModule, wasmAvailable } from "./wasm-availability.js";
 
@@ -237,7 +238,7 @@ async function createNativeHarness(
 					peerIp: "127.0.0.1",
 					peerPort: 1,
 					sendDatagram: async () => {
-						throw new Error("E_QUEUE_FULL: synthetic queue pressure");
+						throw nativeFailure("E_QUEUE_FULL: synthetic queue pressure");
 					},
 					close: () => {},
 				},

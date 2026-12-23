@@ -2,9 +2,8 @@
  * Server close and the session operations settle their promises through
  * promise_napi rather than a napi-rs `async fn` or `spawn_future`. The
  * diagnostic probe settles such a promise every way they can: it resolves to
- * undefined or to the value its task returned, rejects with the same error
- * shape an `async fn` method rejects with (`code: "GenericFailure"`, which
- * callers may read), rejects with E_INTERNAL rather than hangs when its
+ * undefined or to the value its task returned, rejects with an Error whose
+ * `code` is its E_* code, rejects with E_INTERNAL rather than hangs when its
  * settler is dropped unsettled, and rejects rather than throws when it fails
  * before returning.
  */
@@ -41,9 +40,9 @@ async function rejection(promise: Promise<unknown>, label: string) {
 	return outcome.error as Error & { code?: unknown };
 }
 
-/** What a napi-rs async fn rejects with: a rotation given a bad key, read
- * at the native boundary before the facade maps it. */
-async function asyncFnRejection() {
+/** What a rotation given a bad key rejects with, read at the native boundary
+ * before the facade maps it. */
+async function rotationRejection() {
 	const proto = getNativeOrThrow().ServerHandle.prototype;
 	const original = proto.updateCert;
 	let raw: Promise<void> | undefined;
@@ -80,20 +79,20 @@ describe("a promise settled as server close settles its own", () => {
 		);
 	});
 
-	it("rejects with the error an async fn method rejects with", async () => {
+	it("rejects with an Error carrying its code, as a TLS rotation does", async () => {
 		const error = await rejection(probe("reject"), "rejects");
 		expect(error).toBeInstanceOf(Error);
 		expect(error.message).toBe("E_INTERNAL: promise probe rejected");
-		expect(error.code).toBe("GenericFailure");
-		const asyncFn = await asyncFnRejection();
-		expect(error.code).toBe(asyncFn.code);
-		expect(error.constructor).toBe(asyncFn.constructor);
+		expect(error.code).toBe("E_INTERNAL");
+		const rotation = await rotationRejection();
+		expect(rotation).toBeInstanceOf(Error);
+		expect(rotation.code).toBe("E_TLS");
 	});
 
 	it("rejects when its settler is dropped unsettled", async () => {
 		const error = await rejection(probe("unsettled"), "unsettled rejects");
 		expect(error.message).toBe("E_INTERNAL: promise probe ended unsettled");
-		expect(error.code).toBe("GenericFailure");
+		expect(error.code).toBe("E_INTERNAL");
 	});
 
 	it("rejects rather than throws when it fails before returning", async () => {
@@ -106,7 +105,7 @@ describe("a promise settled as server close settles its own", () => {
 			"reject-now rejects",
 		);
 		expect(error.message).toBe("E_INTERNAL: promise probe rejected");
-		expect(error.code).toBe("GenericFailure");
+		expect(error.code).toBe("E_INTERNAL");
 	});
 });
 
@@ -121,6 +120,6 @@ describe("a promise settled as a session operation settles its own", () => {
 		const error = await rejection(probe("value-panics"), "unwound rejects");
 		expect(error).toBeInstanceOf(Error);
 		expect(error.message).toBe("E_INTERNAL: promise probe ended unsettled");
-		expect(error.code).toBe("GenericFailure");
+		expect(error.code).toBe("E_INTERNAL");
 	});
 });

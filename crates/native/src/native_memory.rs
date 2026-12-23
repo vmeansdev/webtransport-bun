@@ -31,30 +31,8 @@ pub fn release_on_this_thread() -> Relief {
 
 // Only the explicit caller visits the registries. Runtime workers collect
 // their own allocator caches without repeating this pass.
-pub(crate) fn release_requested_memory() -> Relief {
-    release_with(|| {
-        crate::session_registry::release_empty_shards();
-        crate::spawn_tracked::release_empty_shards();
-        crate::server_bridges::release_empty_shards();
-    })
-}
-
-pub(crate) fn release_empty_shards<K: Eq + std::hash::Hash, V>(
-    registry: &once_cell::sync::Lazy<dashmap::DashMap<K, V>>,
-) {
-    let Some(map) = once_cell::sync::Lazy::get(registry) else {
-        return;
-    };
-    for shard in map.shards() {
-        // Check and replace under the same guard. Skip busy shards even if
-        // the calling thread itself owns a read guard.
-        if let Some(mut table) = shard.try_write()
-            && table.is_empty()
-            && table.capacity() != 0
-        {
-            *table = Default::default();
-        }
-    }
+pub(crate) fn release_requested_memory(engine: &crate::engine::EngineState) -> Relief {
+    release_with(|| engine.release_empty_shards())
 }
 
 fn release_with(before_collect: impl FnOnce()) -> Relief {
@@ -63,7 +41,7 @@ fn release_with(before_collect: impl FnOnce()) -> Relief {
     // runs only on an explicit releaseNativeMemory() request, and memoizing it
     // would change when the knob takes effect. Expiry: when the addon snapshots
     // its environment knobs on the JavaScript thread at module load.
-    if std::env::var_os("WEBTRANSPORT_DISABLE_ALLOCATOR_RELIEF").is_some_and(|v| v == "1") {
+    if crate::process::knob("WEBTRANSPORT_DISABLE_ALLOCATOR_RELIEF").as_deref() == Some("1") {
         return Relief::Disabled;
     }
     before_collect();
@@ -102,7 +80,7 @@ fn apply_relief() {
     }
 }
 
-pub(crate) fn collection_target(rt: &tokio::runtime::Runtime) -> usize {
+pub(crate) fn collection_target(rt: &tokio::runtime::Handle) -> usize {
     // malloc_trim scans all arenas. Preserve the existing single dispatch.
     if cfg!(all(
         target_os = "linux",
@@ -118,7 +96,7 @@ pub(crate) fn collection_target(rt: &tokio::runtime::Runtime) -> usize {
 /// Mimalloc heaps belong to threads. An arbitrary spawn only collects one heap.
 /// Try bounded waves without making any runtime worker wait for another one.
 /// The caller counts only distinct workers which finished collecting.
-pub(crate) fn collect_workers(rt: &tokio::runtime::Runtime) -> usize {
+pub(crate) fn collect_workers(rt: &tokio::runtime::Handle) -> usize {
     use std::collections::HashSet;
     use std::sync::{Arc, Mutex, mpsc};
     use std::time::{Duration, Instant};
@@ -182,8 +160,8 @@ mod tests {
             .worker_threads(2)
             .build()
             .unwrap();
-        assert_eq!(collection_target(&rt), 1);
-        assert_eq!(collect_workers(&rt), 1);
+        assert_eq!(collection_target(rt.handle()), 1);
+        assert_eq!(collect_workers(rt.handle()), 1);
     }
 
     #[test]
@@ -193,13 +171,13 @@ mod tests {
             .build()
             .unwrap();
         std::thread::scope(|scope| {
-            let other = scope.spawn(|| collect_workers(&rt));
-            let first = collect_workers(&rt);
+            let other = scope.spawn(|| collect_workers(rt.handle()));
+            let first = collect_workers(rt.handle());
             let second = other.join().unwrap();
             // The scheduler need not use both workers in a bounded wave.
-            for count in [first, second, collect_workers(&rt)] {
+            for count in [first, second, collect_workers(rt.handle())] {
                 assert!(
-                    (1..=collection_target(&rt)).contains(&count),
+                    (1..=collection_target(rt.handle())).contains(&count),
                     "distinct completed workers: {count}"
                 );
             }
@@ -212,7 +190,7 @@ mod tests {
             .build()
             .unwrap();
         let start = std::time::Instant::now();
-        assert_eq!(collect_workers(&rt), 0);
+        assert_eq!(collect_workers(rt.handle()), 0);
         assert!(start.elapsed() < std::time::Duration::from_secs(3));
     }
 
@@ -248,7 +226,7 @@ mod tests {
                 command.env(DISABLE, "1");
             }
             // Keep both child reports visible to the platform mutation runner.
-            crate::lib_tests::run_exact_child_with_report(
+            crate::test_support::run_exact_child_with_report(
                 command,
                 std::thread::current().name().unwrap(),
                 std::time::Duration::from_secs(10),
@@ -258,7 +236,3 @@ mod tests {
         }
     }
 }
-
-#[cfg(test)]
-#[path = "registry_relief_tests.rs"]
-mod registry_relief_tests;

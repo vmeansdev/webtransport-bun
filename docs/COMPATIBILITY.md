@@ -32,6 +32,9 @@ the build if the addon needs any `GLIBC_` symbol version above
 Debian 12 base of the official `oven/bun` images), Ubuntu 20.04 and newer,
 RHEL / Rocky / AlmaLinux 8 and newer, Amazon Linux 2023.
 
+The C library ships for the same targets, as `webtransport-c-<target>.tar.gz` with
+`linux-x64` and the same floor ([C_API.md](C_API.md)).
+
 Not shipped in 1.0: musl (Alpine) and linux-arm64. Distributions older than
 glibc 2.28 (CentOS 7, Ubuntu 18.04) are unsupported.
 

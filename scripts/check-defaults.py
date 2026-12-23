@@ -18,7 +18,7 @@ INTRODUCTION = "98ff61046739da9a94cdb04fa8d529ae136a2291"
 ROOT = "docs/defaults/"
 GUARDS = {".github/workflows/test.yml", "scripts/check-defaults.py",
           "scripts/check-defaults.test.py"}
-ROOTS = ("crates/native/", "crates/wasm/", "packages/webtransport/src/",
+ROOTS = ("crates/core/", "crates/native/", "crates/wasm/", "packages/webtransport/src/",
          "vendor/", ".cargo/", "tools/load/", "tools/bench/",
          "crates/reference/", "scripts/bench/", ".github/actions/")
 MANIFESTS = {"Cargo.toml", "Cargo.lock", "package.json", "bun.lock",

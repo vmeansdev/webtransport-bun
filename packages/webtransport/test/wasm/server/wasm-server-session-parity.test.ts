@@ -5,8 +5,8 @@ import {
 	type WasmSession,
 } from "../../../src/wasm/api.js";
 import {
-	WasmServerSession,
 	toWasmServerSession,
+	WasmServerSession,
 } from "../../../src/wasm/server/wasm-server-session.js";
 import { InMemoryRelay } from "../../../src/wasm/transport/wasm-relay.js";
 import {

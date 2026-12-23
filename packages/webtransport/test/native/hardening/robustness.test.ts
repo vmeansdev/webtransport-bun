@@ -6,8 +6,8 @@ import { describe, expect, it } from "bun:test";
 import { createServer, WebTransportError } from "../../../src/index.js";
 import {
 	nextWithTimeout,
-	withTimeout,
 	waitFor,
+	withTimeout,
 } from "../../helpers/harness.js";
 import { connectWithRetry } from "../../helpers/network.js";
 

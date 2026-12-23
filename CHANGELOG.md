@@ -919,6 +919,17 @@ branch, relative to `v1.0.0-rc.5`.
 
 ### Added
 
+- **C library.** `libwebtransport` puts the whole native engine behind a C
+  interface, for C, C++ and any language that can call C: clients, servers that
+  see a request before they accept or reject it, datagrams, streams, limits,
+  0-RTT, QUIC-LB, statistics. Everything is asynchronous over completion
+  queues, without callbacks from foreign threads. Each release has archives for
+  macOS, Linux and Windows with CMake and pkg-config files. Experimental
+  features have a header of their own. See `docs/C_API.md`.
+- **Swift and Python packages, `0.x`.** `bindings/swift` (iOS 16, macOS 13) and
+  `bindings/python` (asyncio, Python 3.11) are thin layers over the same
+  engine, with their own versions and no promise of compatibility yet.
+
 - **Stream write counters: `streamWriteWaitCount` and
   `streamWriteTimeoutCount`.** Both engines, on the server `MetricsSnapshot`,
   every server and client `SessionMetricsSnapshot` and the `/portable` session
@@ -1112,6 +1123,12 @@ branch, relative to `v1.0.0-rc.5`.
 - The wasm backend rejects streams that never associate with a session using
   `WT_BUFFERED_STREAM_REJECTED`.
 
+- **The number of native server threads is a supported setting.**
+  `WEBTRANSPORT_NATIVE_SERVER_WORKERS` (1 to 1024, default 2) keeps its meaning across
+  1.x. Raise it when many busy Workers saturate the two threads all servers of
+  a process share. See `docs/OPERATIONS.md`, "Native server threads". In C, Python
+  and Swift each engine is made with its own count.
+
 ### Experimental
 
 - **Wasm engine internals on `/wasm`.** `/wasm` is under semver for its
@@ -1157,6 +1174,19 @@ branch, relative to `v1.0.0-rc.5`.
   stream. Terminal events are never merged and byte accounting is unchanged.
 
 ### Changed
+
+- **The native engine is a library of its own.** Sessions, streams, limits and
+  shutdown moved from the addon into `crates/core`, which knows no JavaScript,
+  and rules that TypeScript kept moved there too: connect and open deadlines,
+  how a stream ends, and the close of a session that came too late. The public
+  API is the same. What can be noticed:
+  - A connect that ran out of time always says
+    `E_HANDSHAKE_TIMEOUT: connect timed out after <n>ms`.
+  - A native runtime that cannot start is `E_INTERNAL`; it aborted the process.
+  - `updateTls` reports an unknown `unknownSniPolicy` before bad certificate
+    material.
+  - `server.close()` waits about 10 ms longer, for the operating system to let
+    go of the port.
 
 - **Native stream writes share send capacity in order, a step at a time.**
   While a stream write of a session waits for send bytes, later writes on
@@ -1284,7 +1314,8 @@ unstable `__TESTING__.serverInternals(server)` accessor (`docs/SPEC.md`,
 - **Campaign metrics:** `udpSendBatch*` (8), `datagramPumpsSpawned`,
   `datagramPumpsLive`, `quicSessions` and the six `quic*` loss-attribution
   sums. The public `metricsSnapshot()` strips them at runtime.
-- **Unsupported tuning knobs** (`WEBTRANSPORT_NATIVE_*`, `WTRANSPORT_DATAGRAM_PUMP`,
+- **Unsupported tuning knobs** (`WEBTRANSPORT_NATIVE_*` except the supported
+  `WEBTRANSPORT_NATIVE_SERVER_WORKERS`, `WTRANSPORT_DATAGRAM_PUMP`,
   `WEBTRANSPORT_DATAGRAM_BATCH_DIAGNOSTICS`, `WEBTRANSPORT_PACER_NICE` /
   `_SCHED`, `WEBTRANSPORT_PACER_PPS` / `_CLUMP` / `_QUEUE_MS`) are listed
   in `docs/OPERATIONS.md` as unsupported or fallback-only. A malformed or

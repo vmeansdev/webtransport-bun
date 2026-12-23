@@ -74,7 +74,7 @@ test("test-only Rust assertion helpers are indexed without a test attribute", ()
 	for (const alias of [
 		"rs/wasm/endpoint_tests/helpers",
 		"rs/wasm/endpoint_tests/session_lifecycle",
-		"rs/native/client_stream/send_admission",
+		"rs/core/client_stream/send_admission",
 	]) {
 		const path = suites.get(alias);
 		if (!path) throw Error(`Missing helper ${alias}`);
@@ -213,7 +213,7 @@ test("A10 standalone, generated, browser and fork suites resolve to CI commands"
 	expect(plans.size).toBe(9);
 });
 
-test("vendored fork and native cargo plans bind macOS execution to macos-rust-checks", () => {
+test("vendored fork and native cargo plans bind macOS and Windows execution to their Rust jobs", () => {
 	const forkPath = "vendor/wtransport-fork/wtransport/tests/session_close.rs";
 	const nativePath = "crates/reference/src/load_client/deadline_tests.rs";
 	const forkAlias = suiteAlias(forkPath);
@@ -237,20 +237,22 @@ test("vendored fork and native cargo plans bind macOS execution to macos-rust-ch
 	expect(plans.get(nativeAlias)?.map((row) => row.job)).toEqual([
 		"test",
 		"macos-rust-checks",
+		"windows-rust-checks",
 	]);
-	const withoutMacos = () => {
+	const without = (job: string) => () => {
 		const document = Bun.YAML.parse(
 			readFileSync(
 				resolve(import.meta.dir, "../.github/workflows/test.yml"),
 				"utf8",
 			),
 		) as { jobs: Record<string, unknown> };
-		delete document.jobs["macos-rust-checks"];
+		delete document.jobs[job];
 		return JSON.stringify(document);
 	};
-	expect(() => executionManifest(sample, rules, withoutMacos)).toThrow(
-		"Missing blocking execution in test/macos-rust-checks:",
-	);
+	for (const job of ["macos-rust-checks", "windows-rust-checks"])
+		expect(() => executionManifest(sample, rules, without(job))).toThrow(
+			`Missing blocking execution in test/${job}:`,
+		);
 });
 
 test("generator registration must survive for both server engines", () => {

@@ -1,0 +1,11 @@
+prefix=${pcfiledir}/../..
+libdir=${prefix}/lib
+includedir=${prefix}/include
+
+Name: webtransport
+Description: WebTransport client and server
+URL: https://github.com/vmeansdev/webtransport-bun
+Version: @VERSION@
+Cflags: -I${includedir}
+Libs: -L${libdir} -lwebtransport
+Libs.private: @NEEDS@

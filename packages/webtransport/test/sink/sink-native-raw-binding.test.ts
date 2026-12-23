@@ -19,7 +19,8 @@ import {
 } from "../helpers/harness.js";
 
 type RawHandle = SinkCapableNativeHandle & {
-	read(): Promise<Uint8Array | string | null>;
+	read(): Promise<Uint8Array | Error | null>;
+	feedReadGroup(id: number, key: number, max: number): Promise<Error | null>;
 };
 
 const addon = __TESTING__.nativeAddonForTests as unknown as {
@@ -39,7 +40,7 @@ const SINK_OPTIONS = {
 function boundedRead(
 	raw: RawHandle,
 	label: string,
-): Promise<Uint8Array | string | null> {
+): Promise<Uint8Array | Error | null> {
 	return readWithTimeout(raw as never, 5000, label) as Promise<never>;
 }
 
@@ -98,7 +99,6 @@ async function rawStreamPair(): Promise<Pair> {
 		capturing as never,
 		`https://127.0.0.1:${server.address.port}`,
 		optsJson,
-		5000,
 	);
 	const stream = await session.createBidirectionalStream();
 	// The server only sees a client stream once it carries a byte.
@@ -171,14 +171,26 @@ describe("native stream handle called directly", () => {
 				"sink bytes",
 			);
 			expect(stats?.bytesIn).toBe(5);
-			expect(await boundedRead(pair.raw, "sink-owned read")).toBe(
-				"E_SINK_ACTIVE",
-			);
+			expect(await boundedRead(pair.raw, "sink-owned read")).toMatchObject({
+				code: "E_SINK_ACTIVE",
+			});
 
 			pair.raw.sinkCloseBegin();
 			expect(await pair.raw.sinkWaitExit(5000)).toBe(true);
 			expect(pair.raw.sinkReleaseBuffer()).toBe(true);
 			expect(addon.sinkBufferRefsLiveForTests()).toBe(baseline);
+		} finally {
+			await pair.close();
+		}
+	}, 20_000);
+
+	it("feedReadGroup names an unknown group as an error with a code", async () => {
+		const pair = await rawStreamPair();
+		try {
+			const fed = pair.raw.feedReadGroup(0xffff_ffff, 1, 0);
+			const failure = await withTimeout(fed, 5000, "feeder");
+			expect(failure).toBeInstanceOf(Error);
+			expect(failure).toMatchObject({ code: "E_INVALID_ARGUMENT" });
 		} finally {
 			await pair.close();
 		}
@@ -200,7 +212,7 @@ describe("native stream handle called directly", () => {
 				5000,
 				"racing read",
 			);
-			expect(refused.value).toBe("E_SINK_READ_ACTIVE");
+			expect(refused.value).toMatchObject({ code: "E_SINK_READ_ACTIVE" });
 			const inFlight = reads[1 - refused.at] as Promise<unknown>;
 
 			// The read in flight is unaffected, and a later read is served.

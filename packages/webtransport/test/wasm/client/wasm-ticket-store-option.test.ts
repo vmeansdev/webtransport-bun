@@ -8,6 +8,10 @@
 
 import { describe, expect, test } from "bun:test";
 import {
+	E_INVALID_ARGUMENT,
+	WebTransportError,
+} from "../../../src/shared/errors.js";
+import {
 	connectWasm,
 	connectWasmUnified,
 	createUnifiedClient,
@@ -17,12 +21,8 @@ import {
 	serveOverUdp,
 	validateWasmConnectOptions,
 } from "../../../src/wasm/api.js";
-import { createServer as createWasmRootServer } from "../../../src/wasm/server/wasm-create-server.js";
 import type { WasmModule } from "../../../src/wasm/endpoint/endpoint.js";
-import {
-	E_INVALID_ARGUMENT,
-	WebTransportError,
-} from "../../../src/shared/errors.js";
+import { createServer as createWasmRootServer } from "../../../src/wasm/server/wasm-create-server.js";
 import { InMemoryRelay } from "../../../src/wasm/transport/wasm-relay.js";
 
 // Every case is refused before the module is touched.

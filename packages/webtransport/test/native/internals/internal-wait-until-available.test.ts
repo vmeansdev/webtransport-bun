@@ -1,3 +1,4 @@
+import type { Duplex, Writable } from "node:stream";
 import { describe, expect, it } from "bun:test";
 import {
 	connect,
@@ -7,135 +8,52 @@ import {
 } from "../../../src/index.js";
 import { __TESTING__ } from "../../../src/internal.js";
 import { waitFor, withTimeout } from "../../helpers/harness.js";
+import { nativeFailure } from "../../helpers/native-failure.js";
 
-describe("internal waitUntilAvailable native signaling", () => {
-	it("NativeServerSession.createBidirectionalStream uses native waitBidiCapacity when available", async () => {
-		let openAttempts = 0;
-		const waits: number[] = [];
-		const session = __TESTING__.createNativeServerSessionForTests({
-			createBidiStream: async () => {
-				openAttempts++;
-				if (openAttempts === 1) {
-					throw new Error("E_LIMIT_EXCEEDED");
-				}
-				return {
-					id: 42,
-					read: async () => null,
-					write: async () => {},
-					closeWrite: async () => {},
-					stopSending: async () => {},
-					reset: async () => {},
+describe("a refused waitUntilAvailable open", () => {
+	const makers = {
+		server: __TESTING__.createNativeServerSessionForTests,
+		client: __TESTING__.createNativeClientSessionForTests,
+	};
+	for (const side of ["server", "client"] as const) {
+		for (const kind of ["bidi", "uni"] as const) {
+			it(`waits in the addon (${side} ${kind})`, async () => {
+				const waits: [number, boolean][] = [];
+				const refuse = async () => nativeFailure("E_LIMIT_EXCEEDED");
+				const within = async (ms: number, alreadyRefused: boolean) => {
+					waits.push([ms, alreadyRefused]);
+					return {
+						id: 42,
+						read: async () => null,
+						write: async () => null,
+						finishWait: async () => null,
+						stopSending: () => {},
+						reset: () => {},
+						dispose: () => {},
+					};
 				};
-			},
-			waitBidiCapacity: async (remainingMs: number) => {
-				waits.push(remainingMs);
-			},
-			close: () => {},
-		});
-
-		const stream = await session.createBidirectionalStream({
-			waitUntilAvailable: true,
-		});
-		expect(stream).toBeDefined();
-		expect(openAttempts).toBe(2);
-		expect(waits.length).toBe(1);
-		expect(waits[0]).toBeGreaterThan(0);
-	});
-
-	it("NativeServerSession.createUnidirectionalStream uses native waitUniCapacity when available", async () => {
-		let openAttempts = 0;
-		const waits: number[] = [];
-		const session = __TESTING__.createNativeServerSessionForTests({
-			createUniStream: async () => {
-				openAttempts++;
-				if (openAttempts === 1) {
-					throw new Error("E_LIMIT_EXCEEDED");
-				}
-				return {
-					id: 7,
-					write: async () => {},
-					close: async () => {},
-					reset: async () => {},
-				};
-			},
-			waitUniCapacity: async (remainingMs: number) => {
-				waits.push(remainingMs);
-			},
-			close: () => {},
-		});
-
-		const stream = await session.createUnidirectionalStream({
-			waitUntilAvailable: true,
-		});
-		expect(stream).toBeDefined();
-		expect(openAttempts).toBe(2);
-		expect(waits.length).toBe(1);
-		expect(waits[0]).toBeGreaterThan(0);
-	});
-
-	it("NativeClientSession.createBidirectionalStream uses native waitBidiCapacity when available", async () => {
-		let openAttempts = 0;
-		const waits: number[] = [];
-		const session = __TESTING__.createNativeClientSessionForTests({
-			createBidiStream: async () => {
-				openAttempts++;
-				if (openAttempts === 1) {
-					throw new Error("E_LIMIT_EXCEEDED");
-				}
-				return {
-					id: 42,
-					read: async () => null,
-					write: async () => {},
-					closeWrite: async () => {},
-					stopSending: async () => {},
-					reset: async () => {},
-				};
-			},
-			waitBidiCapacity: async (remainingMs: number) => {
-				waits.push(remainingMs);
-			},
-			close: () => {},
-		});
-
-		const stream = await session.createBidirectionalStream({
-			waitUntilAvailable: true,
-		});
-		expect(stream).toBeDefined();
-		expect(openAttempts).toBe(2);
-		expect(waits.length).toBe(1);
-		expect(waits[0]).toBeGreaterThan(0);
-	});
-
-	it("NativeClientSession.createUnidirectionalStream uses native waitUniCapacity when available", async () => {
-		let openAttempts = 0;
-		const waits: number[] = [];
-		const session = __TESTING__.createNativeClientSessionForTests({
-			createUniStream: async () => {
-				openAttempts++;
-				if (openAttempts === 1) {
-					throw new Error("E_LIMIT_EXCEEDED");
-				}
-				return {
-					id: 7,
-					write: async () => {},
-					close: async () => {},
-					reset: async () => {},
-				};
-			},
-			waitUniCapacity: async (remainingMs: number) => {
-				waits.push(remainingMs);
-			},
-			close: () => {},
-		});
-
-		const stream = await session.createUnidirectionalStream({
-			waitUntilAvailable: true,
-		});
-		expect(stream).toBeDefined();
-		expect(openAttempts).toBe(2);
-		expect(waits.length).toBe(1);
-		expect(waits[0]).toBeGreaterThan(0);
-	});
+				const session = makers[side]({
+					createBidiStream: refuse,
+					createUniStream: refuse,
+					openBidiStreamWithin: kind === "bidi" ? within : refuse,
+					openUniStreamWithin: kind === "uni" ? within : refuse,
+					close: () => {},
+				});
+				const options = { waitUntilAvailable: true };
+				const stream = await withTimeout<Duplex | Writable>(
+					kind === "bidi"
+						? session.createBidirectionalStream(options)
+						: session.createUnidirectionalStream(options),
+					1000,
+					"waiting open",
+				);
+				stream.destroy();
+				expect(waits).toHaveLength(1);
+				expect(waits[0]?.[0]).toBeGreaterThan(0);
+				expect(waits[0]?.[1]).toBe(true);
+			});
+		}
+	}
 });
 
 for (const kind of ["bidi", "uni"] as const) {

@@ -44,10 +44,24 @@ fn annotation(method: &ImplItemFn, exported: bool) -> Result<Option<String>, Str
     Ok(promise)
 }
 
+/// The process's engine, or a part of it: reading one does nothing, and the
+/// method called on it carries its name.
+fn host_accessor(expr: &Expr) -> Option<String> {
+    let Expr::Call(call) = expr else { return None };
+    let Expr::Path(path) = call.func.as_ref() else {
+        return None;
+    };
+    let name = path.path.segments.last()?.ident.to_string();
+    let known = ["engine", "sessions", "server_runtime", "client_runtime"];
+    (call.args.is_empty() && known.contains(&name.as_str())).then(|| format!("{name}()"))
+}
+
 fn receiver_name(call: &ExprMethodCall) -> String {
     let receiver = match call.receiver.as_ref() {
         Expr::Path(p) => p.path.get_ident().map(ToString::to_string),
-        _ => None,
+        // The core session a client handle wraps.
+        field if field == &parse_quote!(self.session) => Some("self.session".to_string()),
+        accessor => host_accessor(accessor),
     };
     format!("{}.{}", receiver.as_deref().unwrap_or("?"), call.method)
 }
@@ -94,13 +108,14 @@ impl<'ast> Visit<'ast> for Body<'ast> {
                     _ => self.operations.push(receiver_name(call)),
                 }
             }
+            Expr::Call(_) if host_accessor(expr).is_some() => {}
             Expr::Call(call) => {
                 let name = match call.func.as_ref() {
                     Expr::Path(p) => p.path.segments.last().unwrap().ident.to_string(),
                     _ => "indirect".into(),
                 };
                 if name == "read_datagram_batch_for_session"
-                    && expr != &parse_quote!(read_datagram_batch_for_session(&id, max))
+                    && expr != &parse_quote!(read_datagram_batch_for_session(sessions(), &id, max))
                 {
                     self.operations.push("incorrect_batch_call".into());
                 }
@@ -264,7 +279,17 @@ pub(super) fn inspect(
     let file = syn::parse_file(source).map_err(|e| e.to_string())?;
     let mut impls = Impls::default();
     impls.visit_file(&file);
+    let wrap: syn::ItemImpl = parse_quote! {
+        impl From<ClientSession> for ClientSessionHandle {
+            fn from(session: ClientSession) -> Self {
+                Self { session }
+            }
+        }
+    };
     for block in impls.0 {
+        if client && *block == wrap {
+            continue;
+        }
         if *block.self_ty != handle || block.trait_.is_some() {
             return Err("missing method or changed impl receiver".into());
         }
@@ -306,7 +331,7 @@ struct Forwarding {
 impl<'ast> Visit<'ast> for Forwarding {
     fn visit_pat_ident(&mut self, pat: &'ast syn::PatIdent) {
         match pat.ident.to_string().as_str() {
-            "max" | "already_refused" | "timeout_ms" | "elapsed_ms" => self.invalid = true,
+            "max" | "refused" | "ms" | "timeout_ms" | "elapsed_ms" => self.invalid = true,
             "timeout" => self.timeout_bindings += 1,
             "elapsed" => self.elapsed_bindings += 1,
             _ => {}
@@ -316,11 +341,11 @@ impl<'ast> Visit<'ast> for Forwarding {
 
     fn visit_local(&mut self, local: &'ast syn::Local) {
         if let syn::Pat::Ident(binding) = &local.pat {
-            if binding.ident == "timeout"
-                && Stmt::Local(local.clone())
-                    != parse_quote!(let timeout=timeout_ms.map(|ms| std::time::Duration::from_millis(ms.into()));)
-            {
-                self.invalid = true;
+            if binding.ident == "timeout" {
+                // Checked whole, so its closure's `ms` is not a shadowed input.
+                self.invalid |= Stmt::Local(local.clone())
+                    != parse_quote!(let timeout=timeout_ms.map(|ms| std::time::Duration::from_millis(ms.into())););
+                return self.visit_pat(&local.pat);
             }
             if binding.ident == "elapsed"
                 && Stmt::Local(local.clone())
@@ -334,41 +359,58 @@ impl<'ast> Visit<'ast> for Forwarding {
 
     fn visit_expr_call(&mut self, call: &'ast syn::ExprCall) {
         if let Expr::Path(path) = call.func.as_ref() {
-            let expected: syn::ExprCall = match path
-                .path
-                .segments
-                .last()
-                .unwrap()
-                .ident
-                .to_string()
-                .as_str()
-            {
-                "create_bidi_stream_for_session" => parse_quote!(create_bidi_stream_for_session(
-                    &id,
-                    OpenAttempt::from_js(already_refused)
-                )),
-                "create_uni_stream_for_session" => parse_quote!(create_uni_stream_for_session(
-                    &id,
-                    OpenAttempt::from_js(already_refused)
-                )),
-                "discard_datagram_for_session" => {
-                    parse_quote!(discard_datagram_for_session(&id, timeout))
-                }
-                "discard_datagrams_for_session" => {
-                    parse_quote!(discard_datagrams_for_session(&id, t))
-                }
-                "discard_bidi_streams_for_session" => {
-                    parse_quote!(discard_bidi_streams_for_session(&id, t))
-                }
-                "discard_uni_streams_for_session" => {
-                    parse_quote!(discard_uni_streams_for_session(&id, t))
-                }
-                "send_datagram_batch_for_session" => parse_quote!(send_datagram_batch_for_session(
-                    &id, prepared, elapsed, place
-                )),
-                "op" => parse_quote!(op(id, timeout)),
-                _ => return visit::visit_expr_call(self, call),
-            };
+            let expected: syn::ExprCall =
+                match path
+                    .path
+                    .segments
+                    .last()
+                    .unwrap()
+                    .ident
+                    .to_string()
+                    .as_str()
+                {
+                    "create_bidi_stream_for_session" => {
+                        parse_quote!(create_bidi_stream_for_session(
+                            sessions(),
+                            &id,
+                            OpenAttempt::First
+                        ))
+                    }
+                    "create_uni_stream_for_session" => parse_quote!(create_uni_stream_for_session(
+                        sessions(),
+                        &id,
+                        OpenAttempt::First
+                    )),
+                    "open_bidi_stream_within" => parse_quote!(open_bidi_stream_within(
+                        sessions(),
+                        id,
+                        ms,
+                        OpenAttempt::after(refused)
+                    )),
+                    "open_uni_stream_within" => parse_quote!(open_uni_stream_within(
+                        sessions(),
+                        id,
+                        ms,
+                        OpenAttempt::after(refused)
+                    )),
+                    "discard_datagram_for_session" => {
+                        parse_quote!(discard_datagram_for_session(sessions(), &id, timeout))
+                    }
+                    "discard_datagrams_for_session" => {
+                        parse_quote!(discard_datagrams_for_session(sessions(), &id, t))
+                    }
+                    "discard_bidi_streams_for_session" => {
+                        parse_quote!(discard_bidi_streams_for_session(sessions(), &id, t))
+                    }
+                    "discard_uni_streams_for_session" => {
+                        parse_quote!(discard_uni_streams_for_session(sessions(), &id, t))
+                    }
+                    "send_datagram_batch_for_session" => parse_quote!(
+                        send_datagram_batch_for_session(sessions(), &id, prepared, elapsed, place)
+                    ),
+                    "op" => parse_quote!(op(id, timeout)),
+                    _ => return visit::visit_expr_call(self, call),
+                };
             self.invalid |= *call != expected;
         }
         visit::visit_expr_call(self, call)

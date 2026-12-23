@@ -127,10 +127,6 @@ export declare function teardownStreamErrorCode(reason: unknown): {
     code: number;
     error: WebTransportError | null;
 };
-export declare function peerStreamErrorCode(message: string): number | null;
-export declare function isPeerStreamReset(err: unknown): boolean;
-export declare function unwrapNativeValue<T>(result: T | string): T;
-export declare function unwrapNativeVoid(result: string | null | undefined): void;
 
 // shared/facade-streams.d.ts
 export interface WebTransportSendStreamStats {

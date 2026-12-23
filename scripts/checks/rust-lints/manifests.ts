@@ -18,6 +18,7 @@ const GUIDE_FLOOR: Record<string, string[]> = {
 		"unsafe_op_in_unsafe_fn",
 		"unused_must_use",
 		"unreachable_pub",
+		"unexpected_cfgs",
 	],
 	clippy: [
 		"all",

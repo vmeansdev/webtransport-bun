@@ -3,7 +3,7 @@
 use super::*;
 
 /// Normalizes a configured or requested SNI name exactly as the native server
-/// does (`normalize_server_name` in crates/native/src/server_tls.rs): trim,
+/// does (`normalize_server_name` in crates/core/src/server_tls.rs): trim,
 /// drop trailing dots, apply IDNA (punycode, lowercase), and accept
 /// `*.<two or more labels>` as the only wildcard shape. The error is the
 /// detail without a code; callers add `E_INVALID_ARGUMENT:`. The shared fixture

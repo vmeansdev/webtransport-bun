@@ -4,6 +4,8 @@
  * forwarder whose two directions can be cut and restored, and streams of each
  * kind opened by either side with a reader on the other.
  */
+
+import { readWithTimeout, withTimeout } from "./harness.js";
 import {
 	type Engine,
 	type Loose,
@@ -11,7 +13,6 @@ import {
 	startServer,
 	WAIT_MS,
 } from "./session-end-writers.js";
-import { readWithTimeout, withTimeout } from "./harness.js";
 
 export type Side = "client" | "server";
 export type Kind = "uni" | "bidi";

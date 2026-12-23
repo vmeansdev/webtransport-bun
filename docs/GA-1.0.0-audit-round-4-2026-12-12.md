@@ -46,7 +46,7 @@ Four parallel adversarial audits were executed against `development` at `ace1dc6
 ## P1 — High Severity
 
 ### P1-1. Native infinite 100%-CPU busy-loop on stream write when `maxQueuedBytesPerStream: 0`
-- **Files:** `crates/native/src/limits.rs:66`, `crates/native/src/client_stream/budget.rs:184-193`, `crates/native/src/client_stream/write_admit.rs:76-108, 156-168`
+- **Files:** `crates/core/src/limits.rs:66`, `crates/core/src/client_stream/budget.rs:184-193`, `crates/core/src/client_stream/write_admit.rs:76-108, 156-168`
 - **Root cause:** `limits.rs` allows `maxQueuedBytesPerStream: 0`, and `StreamBudget::max_reservation()` returns `0` (unlike `half()`, which floors session/global to `1`). For any non-empty write, `reserve_piece` reserves `0` bytes, enqueues an empty `SendChunk`, advances `offset += 0`, refreshes `next_deadline`, and loops forever in `while offset < len`.
 - **Fix:** Raise `maxQueuedBytesPerStream` floor to `1` in `limits.rs` (and guard `max_reservation() == 0` with `E_LIMIT_EXCEEDED` in `admit_pieces`).
 
@@ -87,8 +87,8 @@ Four parallel adversarial audits were executed against `development` at `ace1dc6
 ## P2 — Medium Severity
 
 ### Native & Vendored Forks
-- **P2-1 (`AGENTS.md` Invariant #2):** `send_ctrl_lossless` (`crates/native/src/client_stream.rs:118-131`) hardcodes `RUNTIME.spawn` instead of using the handle's `BridgeRuntime`, spilling client-stream `Finish` fallbacks onto `wt-server`.
-- **P2-2 (Production `.expect()` panics):** `udp_send_batch` (`crates/native/src/udp_send_batch/socket.rs:28-55`, `backpressure.rs:31`) and `datagram_reflector` (`crates/native/src/datagram_reflector/queue.rs:84`) use `.expect()` on `try_clone()`, `thread::Builder::spawn()`, and mutex locks instead of returning `E_INTERNAL` / recovering poison.
+- **P2-1 (`AGENTS.md` Invariant #2):** `send_ctrl_lossless` (`crates/core/src/client_stream.rs:118-131`) hardcodes `RUNTIME.spawn` instead of using the handle's `BridgeRuntime`, spilling client-stream `Finish` fallbacks onto `wt-server`.
+- **P2-2 (Production `.expect()` panics):** `udp_send_batch` (`crates/core/src/udp_send_batch/socket.rs:28-55`, `backpressure.rs:31`) and `datagram_reflector` (`crates/core/src/datagram_reflector/queue.rs:84`) use `.expect()` on `try_clone()`, `thread::Builder::spawn()`, and mutex locks instead of returning `E_INTERNAL` / recovering poison.
 
 ### WASM & TS Surface
 - **P2-3 (BYOB datagram corruption):** `packages/webtransport/src/native/facade/w3c-datagrams.ts:135-140` and `packages/webtransport/src/wasm/facade/wt-datagrams.ts:94-99` cast `byobRequest.view as Uint8Array` instead of wrapping `new Uint8Array(view.buffer, view.byteOffset, view.byteLength)`, crashing on `DataView` and corrupting multi-byte `TypedArray` views (`Uint32Array`).
@@ -112,7 +112,7 @@ Four parallel adversarial audits were executed against `development` at `ace1dc6
 
 ## P3 — Low Severity (12 items)
 
-- **Native:** `GlobalTier::attempt` second-chance retry skipping `step_aside` on `Err(Tier::Session)` (`crates/native/src/client_stream/send_admission_server.rs:156-166`); `enqueue_piece` not selecting on `state.ended.notified()` when the 256-slot channel is full (`crates/native/src/client_stream/write_admit.rs:114-133`); `share_connection_credit` counting stopped streams in `credit_holders` for one `max_data` round (`vendor/quinn-proto-fork/src/connection/streams/state.rs:928-942`).
+- **Native:** `GlobalTier::attempt` second-chance retry skipping `step_aside` on `Err(Tier::Session)` (`crates/core/src/client_stream/send_admission_server.rs:156-166`); `enqueue_piece` not selecting on `state.ended.notified()` when the 256-slot channel is full (`crates/core/src/client_stream/write_admit.rs:114-133`); `share_connection_credit` counting stopped streams in `credit_holders` for one `max_data` round (`vendor/quinn-proto-fork/src/connection/streams/state.rs:928-942`).
 - **WASM:** Secondary client CONNECT timeout not clearing `qpack_blocked_streams`/`pending_out` (`crates/wasm/src/endpoint/events.rs:193-196`); `WtEndpoint::open_stream` checking `u32::MAX` instead of `i32::MAX` before `handle as i32` (`crates/wasm/src/endpoint/stream_io.rs:61-65`); `recv_datagram`/`connect` not calling `retire_quinn_connection` if `register(handle)` fails (`crates/wasm/src/endpoint/ingress.rs:103-112`, `crates/wasm/src/endpoint/build.rs:181-195`); `wt-datagrams.ts` `onArrival` not setting `terminated = true` after `datagramsController.error()` (`packages/webtransport/src/wasm/facade/wt-datagrams.ts:160-166`).
 - **CI/Security:** `check-actions-pinned.ts` not scanning shorter `${{ inputs.* }}` interpolation (`scripts/checks/actions-pinned/scan-workflow.ts:112-121`); `.github/workflows/iwa.yml:81` installing `wbn@0.0.9 wbn-sign@0.3.1` without a lockfile.
 - **Docs/Tests:** `docs/ARCHITECTURE.md:200-209` & `docs/OPERATIONS.md:668-682` missing the 1,200 B floor & `connection_blocked_dry` note; stale path in `packages/webtransport/test/cross-engine/engine-parity-session.test.ts:778` & dead `todo` plumbing in `packages/webtransport/test/cross-engine/stream-send-fairness.test.ts:11-12`; Bun floor vs CI-tested version note in runtime tables.

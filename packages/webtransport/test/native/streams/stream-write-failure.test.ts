@@ -15,6 +15,8 @@ import {
 } from "../../helpers/certs.js";
 import { readWithTimeout } from "../../helpers/harness.js";
 import { openWTWithRetry } from "../../helpers/network.js";
+import { nativeFailure } from "../../helpers/native-failure.js";
+import type { NativeFailure } from "../../../src/native/native-failure.js";
 
 // A failed write (peer STOP_SENDING, or the peer not reading until
 // backpressureTimeoutMs) terminates the stream: the send half is reset, the
@@ -402,8 +404,11 @@ describe("a failed write terminates the stream", () => {
 });
 
 describe("the reset code of a failed write", () => {
-	const stopped = "E_STOP_SENDING: stream stopped by peer (code 7)";
-	function mockHandle(failWith: string) {
+	const stopped = nativeFailure(
+		"E_STOP_SENDING: stream stopped by peer (code 7)",
+		{ streamErrorCode: 7 },
+	);
+	function mockHandle(failWith: NativeFailure) {
 		const resets: number[] = [];
 		return {
 			resets,
@@ -442,7 +447,9 @@ describe("the reset code of a failed write", () => {
 	});
 
 	it("uses code 0 for a failure that carries no peer code, also on finish", async () => {
-		const { handle, resets } = mockHandle("E_BACKPRESSURE_TIMEOUT");
+		const { handle, resets } = mockHandle(
+			nativeFailure("E_BACKPRESSURE_TIMEOUT"),
+		);
 		const stream = new BidiStream({ handleId: 3, nativeHandle: handle });
 		stream.on("error", () => {});
 		const closedP = closed(stream);

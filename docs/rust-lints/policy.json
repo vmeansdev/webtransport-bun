@@ -7,7 +7,11 @@
 					"unsafe_code": "deny",
 					"unsafe_op_in_unsafe_fn": "deny",
 					"unused_must_use": "deny",
-					"unreachable_pub": "deny"
+					"unreachable_pub": "deny",
+					"unexpected_cfgs": {
+						"level": "deny",
+						"check-cfg": ["cfg(wt_ship_production)"]
+					}
 				},
 				"clippy": {
 					"all": {
@@ -44,12 +48,27 @@
 				"workspace": true
 			}
 		},
+		"crates/core/Cargo.toml": {
+			"lints": {
+				"workspace": true
+			}
+		},
+		"crates/ffi/Cargo.toml": {
+			"lints": {
+				"workspace": true
+			}
+		},
 		"crates/native/Cargo.toml": {
 			"lints": {
 				"workspace": true
 			}
 		},
 		"crates/reference/Cargo.toml": {
+			"lints": {
+				"workspace": true
+			}
+		},
+		"crates/uniffi/Cargo.toml": {
 			"lints": {
 				"workspace": true
 			}
@@ -61,7 +80,7 @@
 					"unsafe_op_in_unsafe_fn": "deny",
 					"unused_must_use": "deny",
 					"unexpected_cfgs": {
-						"level": "warn",
+						"level": "deny",
 						"check-cfg": ["cfg(wt_ship_production)"]
 					}
 				},
@@ -101,7 +120,8 @@
 					"unsafe_code": "forbid",
 					"unsafe_op_in_unsafe_fn": "deny",
 					"unused_must_use": "deny",
-					"unreachable_pub": "deny"
+					"unreachable_pub": "deny",
+					"unexpected_cfgs": "deny"
 				},
 				"clippy": {
 					"all": {
@@ -139,7 +159,8 @@
 					"unsafe_code": "forbid",
 					"unsafe_op_in_unsafe_fn": "deny",
 					"unused_must_use": "deny",
-					"unreachable_pub": "deny"
+					"unreachable_pub": "deny",
+					"unexpected_cfgs": "deny"
 				},
 				"clippy": {
 					"all": {
@@ -190,10 +211,13 @@
 	"insecureFeatures": {
 		"crates/wasm/Cargo.toml": {
 			"dev-insecure": "crates/wasm/src/lib.rs"
+		},
+		"crates/core/Cargo.toml": {
+			"test-seams": "crates/core/src/lib.rs"
 		}
 	},
 	"forbidUnsafeCode": [
 		"crates/adversary/src/main.rs",
-		"crates/native/src/stream_sink/geometry.rs"
+		"crates/core/src/stream_sink/geometry.rs"
 	]
 }

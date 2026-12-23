@@ -1,5 +1,6 @@
-import { test, expect } from "bun:test";
+import { expect, test } from "bun:test";
 import { runChild } from "../helpers/child.js";
+
 test("logger exceptions are isolated and warnings respect the import-time setting", async () => {
 	const url = new URL("../../src/shared/user-log.ts", import.meta.url).href;
 	for (const setting of ["0", "1"]) {

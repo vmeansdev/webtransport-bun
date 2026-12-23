@@ -41,7 +41,6 @@ describe("connect result and session close arriving in either order", () => {
 					fakeNative(order) as never,
 					"https://127.0.0.1:1",
 					"{}",
-					1000,
 				),
 				2000,
 				"connect",

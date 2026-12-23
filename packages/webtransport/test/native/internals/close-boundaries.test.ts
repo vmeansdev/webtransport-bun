@@ -10,6 +10,7 @@ import { NativeServerSession } from "../../../src/native/session/server-session.
 import { raceDrainingWithClosed } from "../../../src/native/session/session-common.js";
 import type { CloseInfo } from "../../../src/shared/types.js";
 import { nextWithTimeout, withTimeout } from "../../helpers/harness.js";
+import { nativeFailure } from "../../helpers/native-failure.js";
 
 test("server maps a synchronous TLS snapshot exception and drains an admitted callback", async () => {
 	const release = Promise.withResolvers<void>();
@@ -28,7 +29,7 @@ test("server maps a synchronous TLS snapshot exception and drains an admitted ca
 		let error: unknown;
 		try {
 			proto.tlsSnapshot = () => {
-				throw new Error("GenericFailure, E_TLS: snapshot failure");
+				throw nativeFailure("E_TLS: snapshot failure");
 			};
 			server.tlsSnapshot();
 		} catch (cause) {
@@ -93,7 +94,7 @@ test("rejected session closure still fulfills draining before a parked native wa
 test("a server datagram read failure preserves the native code instead of signaling EOF", async () => {
 	const closed = Promise.withResolvers<CloseInfo>();
 	const fail = async () => {
-		throw new Error("GenericFailure, E_INTERNAL: allocation failed");
+		throw nativeFailure("E_INTERNAL: allocation failed");
 	};
 	const session = new NativeServerSession(
 		{

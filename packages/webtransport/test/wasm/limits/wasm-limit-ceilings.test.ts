@@ -1,13 +1,13 @@
 import { describe, expect, test } from "bun:test";
+import { E_INVALID_ARGUMENT } from "../../../src/shared/errors.js";
 import {
 	connectWasm,
 	createWasmServer,
 	normalizeWasmEndpointOptions,
 	type WasmSession,
 } from "../../../src/wasm/api.js";
-import { withTimeout } from "../../helpers/harness.js";
-import { E_INVALID_ARGUMENT } from "../../../src/shared/errors.js";
 import { InMemoryRelay } from "../../../src/wasm/transport/wasm-relay.js";
+import { withTimeout } from "../../helpers/harness.js";
 import {
 	loadWasmModule,
 	wasmAvailable,

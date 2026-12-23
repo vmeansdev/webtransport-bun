@@ -14,13 +14,13 @@ use crate::env_teardown::EnvTeardown;
 use crate::tsfn_slot::Abandon;
 use once_cell::sync::Lazy;
 use std::sync::{Arc, Weak};
-use tokio::sync::watch;
+use webtransport_core::client::CloseSignal;
 
 /// What the teardown closes a session with and takes back from it.
 pub(super) struct SessionTeardown {
     /// The handle's close signal, held weakly: a handle JavaScript drops
     /// still closes its session when finalized.
-    pub(super) close: Weak<watch::Sender<(u32, String)>>,
+    pub(super) close: Weak<CloseSignal>,
     pub(super) callbacks: Vec<Arc<dyn Abandon>>,
 }
 
@@ -60,9 +60,9 @@ pub(super) fn release_env(env_key: usize) {
             report_client_registry_recovery("environment teardown", &id);
         }
         if let Some(handle) = removal.value {
-            handle.initiate_close(0, String::new());
+            handle.close(0, String::new());
         } else if let Some(close) = session.close.upgrade() {
-            let _ = close.send((0, String::new()));
+            close.ask(0, "");
         }
     }
 }

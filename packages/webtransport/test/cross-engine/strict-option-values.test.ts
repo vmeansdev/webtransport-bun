@@ -6,19 +6,6 @@
 
 import { afterAll, describe, expect, test } from "bun:test";
 import {
-	connectWasm,
-	createUnifiedClient,
-	createWasmServer,
-	normalizeWasmEndpointOptions,
-	serveOverUdp,
-} from "../../src/wasm/api.js";
-import type { WasmModule } from "../../src/wasm/endpoint/endpoint.js";
-import {
-	checkStreamErrorCode,
-	extractStreamErrorCode,
-	teardownStreamErrorCode,
-} from "../../src/shared/errors.js";
-import {
 	connect,
 	createServer,
 	E_INVALID_ARGUMENT,
@@ -29,6 +16,19 @@ import {
 	WebTransportError,
 } from "../../src/index.js";
 import { createServer as createPortableServer } from "../../src/portable.js";
+import {
+	checkStreamErrorCode,
+	extractStreamErrorCode,
+	teardownStreamErrorCode,
+} from "../../src/shared/errors.js";
+import {
+	connectWasm,
+	createUnifiedClient,
+	createWasmServer,
+	normalizeWasmEndpointOptions,
+	serveOverUdp,
+} from "../../src/wasm/api.js";
+import type { WasmModule } from "../../src/wasm/endpoint/endpoint.js";
 import { createServer as createWasmPlugServer } from "../../src/wasm/server/wasm-create-server.js";
 import { InMemoryRelay } from "../../src/wasm/transport/wasm-relay.js";
 import { generateLocalhostCert } from "../helpers/certs.js";

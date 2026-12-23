@@ -588,21 +588,21 @@ jobs:
           from pathlib import Path
 
           native_floors = {
-              "crates/native/src/limits.rs": (90.0, 90.0, 80.0),
+              "crates/core/src/limits.rs": (90.0, 90.0, 80.0),
               # Logic modules only — TLS rotation + close-drain in server.rs;
               # session capacity/datagram/stream helpers in session.rs.
               # Bind/retry spawn lives in server_spawn.rs (unit-tested, not floored).
               # NAPI/bindings live in *_napi.rs (not floored).
-              "crates/native/src/server.rs": (90.0, 90.0, 80.0),
-              "crates/native/src/server/drain.rs": (90.0, 90.0, 80.0),
-              "crates/native/src/server/tls_rotation.rs": (90.0, 90.0, 80.0),
-              "crates/native/src/session.rs": (90.0, 90.0, 80.0),
-              "crates/native/src/session/datagrams_park.rs": (90.0, 90.0, 80.0),
-              "crates/native/src/session/datagrams_recv.rs": (90.0, 90.0, 80.0),
-              "crates/native/src/session/datagrams_send.rs": (90.0, 90.0, 80.0),
-              "crates/native/src/session/stream_discard.rs": (90.0, 90.0, 80.0),
-              "crates/native/src/session/streams.rs": (90.0, 90.0, 80.0),
-              "crates/native/src/spawn_tracked.rs": (90.0, 90.0, 80.0),
+              "crates/core/src/server.rs": (90.0, 90.0, 80.0),
+              "crates/core/src/server/drain.rs": (90.0, 90.0, 80.0),
+              "crates/core/src/server/tls_rotation.rs": (90.0, 90.0, 80.0),
+              "crates/core/src/session.rs": (90.0, 90.0, 80.0),
+              "crates/core/src/session/datagrams_park.rs": (90.0, 90.0, 80.0),
+              "crates/core/src/session/datagrams_recv.rs": (90.0, 90.0, 80.0),
+              "crates/core/src/session/datagrams_send.rs": (90.0, 90.0, 80.0),
+              "crates/core/src/session/stream_discard.rs": (90.0, 90.0, 80.0),
+              "crates/core/src/session/streams.rs": (90.0, 90.0, 80.0),
+              "crates/core/src/spawn_tracked.rs": (90.0, 90.0, 80.0),
           }
           wasm_floors = {
               "crates/wasm/src/governor.rs": (90.0, 90.0, 80.0),
@@ -932,6 +932,7 @@ jobs:
       contents: read
     with:
       ref: ${{ github.sha }}
+      version: ${{ github.ref_type == 'tag' && github.ref_name || '' }}
 
   package-consumers:
     name: Exact package consumers (${{ matrix.os }} / Node ${{ matrix.node-version }})
@@ -1104,6 +1105,11 @@ jobs:
           merge-multiple: true
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         with:
+          pattern: c-library-*
+          path: c-library
+          merge-multiple: true
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
           name: interop-evidence
           path: interop-evidence
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
@@ -1169,6 +1175,18 @@ jobs:
           bun scripts/write-sha256sums.ts prebuilds
           cd prebuilds
           shasum -a 256 -c SHA256SUMS
+      - name: Checksums of the C library archives (all targets)
+        run: |
+          set -euo pipefail
+          cd c-library
+          for target in darwin-arm64 darwin-x64 linux-x64 win32-x64-msvc; do
+            test -f "webtransport-c-$target.tar.gz" || {
+              echo "::error::Missing C library archive for $target"
+              exit 1
+            }
+          done
+          shasum -a 256 webtransport-c-*.tar.gz > webtransport-c-SHA256SUMS
+          shasum -a 256 -c webtransport-c-SHA256SUMS
       - name: Build and smoke the exact npm package tarball
         env:
           WEBTRANSPORT_PACKAGE_MATRIX_NODE: "22.23.1"
@@ -1249,6 +1267,9 @@ jobs:
           path: .release-evidence/npm-publish-input/
           if-no-files-found: error
           retention-days: 90
+      - name: The C header is frozen (stable tags)
+        if: ${{ !contains(github.ref_name, '-') }}
+        run: bun scripts/check-c-abi.ts --frozen
       - name: GA evidence gate (stable tags)
         # A stable tag publishes only a promoted candidate: the evidence record
         # on main must be ready, the GA tag must point at the candidate commit
@@ -1278,6 +1299,7 @@ jobs:
         with:
           files: |
             prebuilds/*
+            c-library/*
             packages/webtransport/*.tgz
             interop-evidence/*
             parity-evidence/*

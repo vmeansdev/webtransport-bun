@@ -177,6 +177,17 @@ import type { WebTransport } from "../../index.js";
 import type { WebTransportLike } from "../../shared/shared.js";
 export declare function nativeToWebTransportLike(wt: WebTransport): WebTransportLike;
 
+// native/native-failure.d.ts
+export type NativeFailure = Error & {
+    readonly code: string;
+    readonly streamErrorCode?: number;
+    readonly noPeerCredit?: true;
+};
+export declare function isNativeFailure(value: unknown): value is NativeFailure;
+export declare function unwrapNative<T>(result: T | NativeFailure): T;
+export declare function throwNativeCode(code: string | null | undefined): void;
+export declare function isPeerStreamReset(err: unknown): boolean;
+
 // native/options/quic-lb.d.ts
 /** @experimental */
 export type QuicLbOptions = {
@@ -219,6 +230,7 @@ export declare function createNativeByteReadable(owner: NativeReadableOwner, sta
 export { type ByteController, closeByteStream };
 
 // native/recv/stream-chunk-batch.d.ts
+import { type NativeFailure } from "../native-failure.js";
 export declare function parseStreamBatchBytes(raw: string | undefined): number;
 export type StreamBatchDiagnostics = {
     dataCrossings: number;
@@ -233,10 +245,10 @@ export type StreamBatchDiagnostics = {
 export declare function streamBatchDiagnosticsSnapshot(): StreamBatchDiagnostics;
 export declare function resetStreamBatchDiagnostics(): void;
 export type BatchableRecvHandle = {
-    read(): Promise<Uint8Array | string | null>;
-    readBatch?: (maxBytes: number) => Promise<Uint8Array | string | null>;
+    read(): Promise<Uint8Array | NativeFailure | null>;
+    readBatch?: (maxBytes: number) => Promise<Uint8Array | NativeFailure | null>;
 };
-export declare function readStreamChunk(handle: BatchableRecvHandle): Promise<Uint8Array | string | null>;
+export declare function readStreamChunk(handle: BatchableRecvHandle): Promise<Uint8Array | NativeFailure | null>;
 export declare function streamBatchConfig(): Readonly<{
     batchBytes: number;
     diagnosticsEnabled: boolean;
@@ -254,16 +266,13 @@ export declare function createServer(opts: ServerOptions): WebTransportServer;
 
 // native/streams/session-streams.d.ts
 import type { Duplex, Readable, Writable } from "node:stream";
-import { type SessionEndable } from "./stream-common.js";
+import { type NativeDisposable, type SessionEndable } from "./stream-common.js";
 export declare class SessionStreams {
     #private;
     private readonly idle?;
     track<T extends SessionEndable & (Duplex | Writable | Readable)>(stream: T, nativeHandle?: NativeDisposable): T;
-    end(released?: Promise<unknown>): void;
+    end(): void;
 }
-export type NativeDisposable = {
-    dispose?(): unknown;
-};
 
 // native/streams/stream-bidi.d.ts
 import { Duplex, type DuplexOptions } from "node:stream";
@@ -308,7 +317,7 @@ export type SessionEndable = {
     [WT_ENDED_WITH_SESSION](): boolean;
 };
 export declare function sessionClosedError(): WebTransportError;
-export type { NativeDisposable, StreamRegistry } from "./session-streams.js";
+export type { StreamRegistry } from "./session-streams.js";
 export type SendAbortable = {
     [WT_ABORT_SEND](code: number): void;
 };
@@ -335,6 +344,9 @@ export declare function normalizeError(err: unknown): Error;
 export declare function streamError(reason: unknown): Error;
 export declare function finishNativeSendHandle(h: any, callback: (error?: Error | null) => void, fail: (reason: unknown) => void): void;
 export declare function teardownNativeBidiHandle(nativeHandle: any, shouldAbort: boolean, sendError: Error | null): void;
+export type NativeDisposable = {
+    dispose?(): unknown;
+};
 
 // native/streams/stream-recv.d.ts
 import { Readable, type ReadableOptions } from "node:stream";
@@ -685,10 +697,6 @@ export declare function teardownStreamErrorCode(reason: unknown): {
     code: number;
     error: WebTransportError | null;
 };
-export declare function peerStreamErrorCode(message: string): number | null;
-export declare function isPeerStreamReset(err: unknown): boolean;
-export declare function unwrapNativeValue<T>(result: T | string): T;
-export declare function unwrapNativeVoid(result: string | null | undefined): void;
 
 // shared/facade-streams.d.ts
 export interface WebTransportSendStreamStats {

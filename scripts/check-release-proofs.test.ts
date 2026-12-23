@@ -170,6 +170,29 @@ test("R5E3 WASM requires executable suite arguments", () => {
 	}
 });
 
+test("the C interface needs both of its lanes, with the sanitizers on", () => {
+	const program = ["bun", "scripts/test-c-api.ts"];
+	const model = ["cargo", "test", "--locked", "-p", "webtransport-ffi"];
+	model.push("--lib", "--features", "model", "model_tests");
+	const memory = [...program, "--sanitize=address,undefined"];
+	const thread = [...program, "--sanitize=thread"];
+	for (const [id, first, second] of [
+		["c-api", ["c-api-memory", memory], ["c-api-queue-model", model]],
+		[
+			"c-api-threads",
+			["c-api-threads", thread],
+			["c-api-interop", [...program, "--interop"]],
+		],
+	] as const) {
+		const one = lane(first[0], "linux", [...first[1]]);
+		const two = lane(second[0], "linux", [...second[1]]);
+		expect(commands(id, [one, two])).toBe("");
+		expect(commands(id, [one])).toContain("missing exact command lane");
+		const plain = lane(first[0], "linux", program);
+		expect(commands(id, [plain, two])).toContain("missing exact command lane");
+	}
+});
+
 test("R5E4 candidate tag controls the audited version", () => {
 	const install = lane("npm-install-published", "linux", [
 		"npm",

@@ -96,14 +96,26 @@ export const targets: Target[] = [
 		command: "node scripts/verify-stream-progress.mjs",
 	},
 	{
-		match: /^crates\/(native|adversary|reference)\//,
+		// Compiled only with the `model` feature.
+		match: /^crates\/ffi\/src\/ring_model_tests\.rs$/,
+		job: "c-api",
+		command:
+			'bun scripts/record-command.ts --out "$RUNNER_TEMP/release-evidence" --name c-api-queue-model -- cargo test --locked -p webtransport-ffi --lib --features model model_tests',
+	},
+	{
+		match: /^crates\/(core|ffi|uniffi|native|adversary|reference)\//,
 		job: "test",
-		condition: "runner.os != 'macOS'",
+		condition: linux,
 		command: `bun scripts/record-command.ts --out "$RUNNER_TEMP/release-evidence" --name "cargo-test-${runner}" -- cargo test --workspace`,
 	},
 	{
-		match: /^crates\/(native|adversary|reference)\//,
+		match: /^crates\/(core|ffi|uniffi|native|adversary|reference)\//,
 		job: "macos-rust-checks",
+		command: `bun scripts/record-command.ts --out "$RUNNER_TEMP/release-evidence" --name "cargo-test-${runner}" -- cargo test --workspace`,
+	},
+	{
+		match: /^crates\/(core|ffi|uniffi|native|adversary|reference)\//,
+		job: "windows-rust-checks",
 		command: `bun scripts/record-command.ts --out "$RUNNER_TEMP/release-evidence" --name "cargo-test-${runner}" -- cargo test --workspace`,
 	},
 	{

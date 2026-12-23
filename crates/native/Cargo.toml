@@ -10,6 +10,7 @@ crate-type = ["cdylib"]
 default = []
 
 [dependencies]
+webtransport-core = { path = "../core" }
 bytes = "1"
 dashmap = { version = "6", features = ["raw-api"] }
 napi = { version = "2", features = ["async", "tokio_rt"] }
@@ -58,6 +59,7 @@ napi-build = "2"
 # Paused-clock unit tests for the handshake deadline. Adds no crate to the
 # lock: test-util only enables tokio::time::pause.
 [dev-dependencies]
+webtransport-core = { path = "../core", features = ["test-seams"] }
 tokio = { workspace = true, features = ["test-util"] }
 syn = { version = "2", features = ["full", "visit", "extra-traits"] }
 

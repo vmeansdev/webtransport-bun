@@ -11,6 +11,9 @@
  * partial data.
  */
 import { describe, expect, test } from "bun:test";
+import { WebTransportError } from "../../src/index.js";
+import { readBytes } from "../helpers/engine-parity-rig.js";
+import { readWithTimeout, waitFor, withTimeout } from "../helpers/harness.js";
 import {
 	type Engine,
 	type Loose,
@@ -19,9 +22,6 @@ import {
 	startServer,
 	WAIT_MS,
 } from "../helpers/session-end-writers.js";
-import { readBytes } from "../helpers/engine-parity-rig.js";
-import { WebTransportError } from "../../src/index.js";
-import { readWithTimeout, withTimeout, waitFor } from "../helpers/harness.js";
 import { wasmAvailable } from "../helpers/wasm-availability.js";
 
 const ENGINES: Engine[] = ["native", "wasm"];

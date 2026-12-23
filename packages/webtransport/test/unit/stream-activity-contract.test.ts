@@ -1,5 +1,6 @@
-import { test, expect } from "bun:test";
+import { expect, test } from "bun:test";
 import { WasmStream } from "../../src/wasm/api.js";
+
 for (const wrapped of [false, true])
 	test(
 		"WASM data activity belongs to the application, wrapped=" + wrapped,
@@ -15,16 +16,18 @@ for (const wrapped of [false, true])
 			expect(stream._activity.at === -2).toBe(wrapped);
 		},
 	);
+
 import { Readable } from "node:stream";
-import { StreamActivity } from "../../src/shared/stream-idle.js";
-import { WT_DIRECT_READ_OWNER } from "../../src/native/streams/stream-common.js";
 import { nodeReadableToWebReadable } from "../../src/native/facade/web-streams-node.js";
+import { WT_DIRECT_READ_OWNER } from "../../src/native/streams/stream-common.js";
+import { StreamActivity } from "../../src/shared/stream-idle.js";
+import { readWithTimeout } from "../helpers/harness.js";
 import {
 	ownerFor,
 	scriptedHandle,
 	tick,
 } from "../helpers/native-readable-setup.js";
-import { readWithTimeout } from "../helpers/harness.js";
+
 test("direct application read stays engaged only while waiting", async () => {
 	const h = scriptedHandle();
 	const o = ownerFor(h.handle);

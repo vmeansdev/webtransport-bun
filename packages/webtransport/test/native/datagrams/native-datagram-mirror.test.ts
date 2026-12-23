@@ -215,7 +215,7 @@ describe("mirror send: the envelope", () => {
 		const rust = readFileSync(
 			fileURLToPath(
 				new URL(
-					"../../../../../crates/native/src/datagram_mirror.rs",
+					"../../../../../crates/core/src/datagram_mirror.rs",
 					import.meta.url,
 				),
 			),
@@ -402,7 +402,7 @@ describe("mirror send: the cap", () => {
 		const rust = readFileSync(
 			fileURLToPath(
 				new URL(
-					"../../../../../crates/native/src/datagram_mirror.rs",
+					"../../../../../crates/core/src/datagram_mirror.rs",
 					import.meta.url,
 				),
 			),
@@ -417,7 +417,7 @@ describe("mirror send: the cap", () => {
 			DATAGRAM_MIRROR_MAX,
 		);
 		const nativeSrc = fileURLToPath(
-			new URL("../../../../../crates/native/src/", import.meta.url),
+			new URL("../../../../../crates/core/src/", import.meta.url),
 		);
 		const definitions = readdirSync(nativeSrc, { recursive: true })
 			.map(String)

@@ -1,7 +1,20 @@
 # ARCHITECTURE.md
 
 ## Overview
-The addon is implemented in Rust using napi-rs. QUIC/HTTP3/WebTransport is implemented by wtransport. JS/TS code provides:
+The native engine is a Rust library without a host language, and thin adapters put it into one:
+
+| Crate | What it is |
+|---|---|
+| `crates/core` (`webtransport-core`) | Servers, clients, sessions, streams, budgets, limits and shutdown. It reads no environment variable, writes to no stream, never aborts and knows neither JavaScript nor C |
+| `crates/native` | The Node-API addon of the npm package. It parses options, settles Promises and hands events to JavaScript |
+| `crates/ffi` (`webtransport-ffi`) | The C library, `libwebtransport`. See [C_API.md](C_API.md) |
+| `crates/uniffi` (`webtransport-uniffi`) | The core for languages that UniFFI generates code for. `bindings/swift` and `bindings/python` are packages over it |
+
+An `Engine` owns the runtimes, sessions, pools and tables of one library user. The addon has one per
+process. A C program makes its own, and two do not see each other. `scripts/check-structure.ts` keeps
+Node-API out of the core. [RFC_GENERIC_CORE.md](RFC_GENERIC_CORE.md) has the reasons.
+
+QUIC/HTTP3/WebTransport is implemented by wtransport. JS/TS code provides:
 - ergonomic API
 - Node stream wrappers
 - error normalization
@@ -49,18 +62,19 @@ A disconnected flusher reports a broken pipe and clears a restored priority
 mark without waiting for capacity.
 
 ## Threading model
-- Two dedicated Tokio runtimes, each with an exact constructor contract:
-  - **RUNTIME** (`wt-server`), `Builder::new_multi_thread().worker_threads(2)`:
+- An `Engine` owns two dedicated Tokio runtimes, each started on first use
+  with an exact constructor contract. The addon keeps one engine per process:
+  - **Server runtime** (`wt-server`), `Builder::new_multi_thread().worker_threads(2)`:
     drives server accept loop, server-side sessions, and stream bridges. The
     count is resolved by `server_worker_threads()` rather than written as a
     literal: it is 2 unless `WEBTRANSPORT_NATIVE_SERVER_WORKERS` names another
-    integer in 1..=8; any other value logs one warning and falls back to 2.
-    That override is an unsupported internal knob for measurement-campaign A/B
-    runs only — 2 stays the shipped default, because every alternative
-    measured worse (macOS: 89k/s at two, 82k/s at four, 48k/s at ten). The
-    effective value is readable through the internal
+    integer in 1..=1024; any other value logs one warning and falls back to 2.
+    The override is supported (`docs/OPERATIONS.md`, "Native server threads").
+    A host that makes its own engines names the count per engine instead
+    (`EngineConfig`, for C, Python and Swift alike).
+    The effective value is readable through the internal
     `__TESTING__.serverInternals(server).serverWorkerThreads()`.
-  - **CLIENT_RUNTIME** (`wt-client`), `Builder::new_multi_thread().worker_threads(1)`:
+  - **Client runtime** (`wt-client`), `Builder::new_multi_thread().worker_threads(1)`:
     drives client connections and client-side stream bridges.
 - `new_multi_thread` is required for both. Synchronous N-API entry points call
   `Runtime::spawn` without a permanently driven `block_on`; replacing these
@@ -71,12 +85,11 @@ mark without waiting for capacity.
   independent headroom on top of the delivery-path fix described below. Two is
   not proven optimal, and higher is not better: on macOS, two workers delivered
   89,002/s, four delivered 81,682/s, and ten delivered 48,042/s. Nothing here
-  justifies `available_parallelism()`. The only Linux host available has 4 vCPU
-  and only the one- and two-worker arms were testable on it, so the count is not
-  calibrated to production hardware. The default is a constant, and the only
-  override is the unsupported `WEBTRANSPORT_NATIVE_SERVER_WORKERS` campaign
-  knob described above: every measured alternative was worse, so there is no
-  supported way to change it.
+  justifies `available_parallelism()`, so the default is a constant. On a
+  48-vCPU Linux host two workers were the cheapest per datagram and enough for
+  eight busy JavaScript Workers. Sixteen saturated them, and four workers
+  removed that queue. That case is why `WEBTRANSPORT_NATIVE_SERVER_WORKERS` is
+  a supported override.
 - The client runtime stays at one worker. Every delivery measurement covers the
   server receive path only; raising the client for symmetry would be an
   unmeasured change.
@@ -122,10 +135,10 @@ always present; the others exist only when their feature is in use:
 ### Datagram delivery must not hop between runtimes
 - `readDatagram`, `readDatagramBatch`, `sendDatagram`, and per-datagram
   `discardDatagram` run **directly on the N-API runtime** that
-  `Env::spawn_future` provides (`spawn_settled` spawns there). They must not be wrapped in `RUNTIME.spawn`,
-  and `scripts/check-doc-truth.ts` pins that. Client single and batch reads and sends stay on the N-API executor without `CLIENT_RUNTIME.spawn`. Reads await shared receive state directly. Sends reserve their place synchronously before awaiting backpressure. Waiting for connection drain remains a separate lifecycle operation.
-- Dispatching it as `env.spawn_future(async { RUNTIME.spawn(...).await })` was a
-  **root-cause availability defect**, not a performance nicety. `RUNTIME.spawn`
+  `Env::spawn_future` provides (`spawn_settled` spawns there). They must not be wrapped in `server_runtime().spawn`,
+  and `scripts/check-doc-truth.ts` pins that. Client single and batch reads and sends stay on the N-API executor without `client_runtime().spawn`. Reads await shared receive state directly. Sends reserve their place synchronously before awaiting backpressure. Waiting for connection drain remains a separate lifecycle operation.
+- Dispatching it as `env.spawn_future(async { server_runtime().spawn(...).await })` was a
+  **root-cause availability defect**, not a performance nicety. `server_runtime().spawn`
   called from the N-API runtime is a spawn from *outside* the server runtime, so
   every delivery landed in that runtime's **injection queue**. A worker reaches
   the injection queue either by running dry — which drains it in bulk — or on a
@@ -163,7 +176,7 @@ always present; the others exist only when their feature is in use:
 - `scripts/check-doc-truth.ts` source-policies both runtime declarations, their
   individual worker counts, and their dedicated thread names. It rejects a
   worker count derived from `available_parallelism()`, and pins the server
-  resolver's default of 2, its `1..=8` bound on the environment override and
+  resolver's default of 2, its `1..=1024` bound on the environment override and
   its warn-and-fall-back handling of a bad value, so the documented
   constructors and the implementation cannot drift silently.
 - Isolation prevents same-process deadlock when client and server share a process (e.g. tests).
@@ -205,7 +218,7 @@ Release reservation as bytes are handed off to wtransport (outgoing: the write b
 
 ### Native stream send admission
 Stream writes reserve send bytes stream first, then session, then global
-(`crates/native/src/client_stream/send_budget.rs`), so a narrower refusal
+(`crates/core/src/client_stream/send_budget.rs`), so a narrower refusal
 never touches the global counter. While nobody in the session waits and
 nobody waits in its server's line (below), a write reserves its piece
 directly. A write that cannot joins the session's
@@ -274,6 +287,19 @@ driver for a blocked write, so a stream queued with nothing in flight would
 otherwise sleep with the peer's window open. Without it the first woken
 stream took every increase, and admitted bytes of 64 streams waited up to
 10.7 s.
+
+## Delivery to C
+
+The C library calls nothing back. A caller submits an operation to a completion queue and takes its
+result from there:
+
+- Submitting reserves the operation's slot, or fails with `WT_E_QUEUE_FULL`. So the queue's capacity
+  bounds what is pending, and an accepted operation always has room to complete.
+- Each accepted operation completes exactly once. Cancelling, closing the queue and shutting the engine
+  down race with the result for that one completion. A `shuttle` model checks the races.
+- A received buffer is lent without a copy and keeps its receive-budget reservation until released.
+- Handles are numbers with a generation. A stale one is refused.
+- Every exported function catches panics, so none crosses into C.
 
 ## Event delivery batching (mandatory)
 Do not call into JS per packet/frame. The native side never calls into JS to
@@ -359,8 +385,8 @@ Streams are exposed as Node streams implemented in JS:
      finalizes at teardown, so a close still draining when its worker is
      terminated settles nothing: napi-rs's own `async fn` promises settle
      through a callback with no finalizer, and Node aborted the process when
-     one settled after the worker was gone. It rejects with the error an
-     `async fn` rejects with (`code` `"GenericFailure"`), and rejects rather
+     one settled after the worker was gone. It rejects with an `Error` whose
+     `code` is its `E_*` code (`napi_error::Failure`), and rejects rather
      than throws when its first step fails. The server session methods and
      the client session's datagram and drain methods settle the same way
      (`promise_napi::SpawnSettled`, run on the N-API runtime where

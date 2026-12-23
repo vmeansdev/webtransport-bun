@@ -1,8 +1,5 @@
 import { expect, test } from "bun:test";
-import { WebTransportError } from "../../src/shared/errors.js";
 import { sendDatagramMirrorChecked } from "../../src/native/datagrams/datagram-mirror-core.js";
-import { normalizeRingBytes } from "../../src/sink/sink.js";
-import { ServerBidiResource } from "../../src/native/streams/web-streams-server-resource.js";
 import {
 	decodeMirrorAdmission,
 	decodeMirrorReports,
@@ -22,7 +19,10 @@ import {
 	finishNativeSendHandle,
 	teardownNativeBidiHandle,
 } from "../../src/native/streams/stream-common.js";
+import { ServerBidiResource } from "../../src/native/streams/web-streams-server-resource.js";
 import { ServerIncomingUniResource } from "../../src/native/streams/web-streams-server-uni.js";
+import { WebTransportError } from "../../src/shared/errors.js";
+import { normalizeRingBytes } from "../../src/sink/sink.js";
 import { SinkReader } from "../../src/sink-reader.js";
 import { deliverQueued } from "../../src/wasm/manager/reservations.js";
 import { withTimeout } from "../helpers/harness.js";
@@ -317,6 +317,7 @@ import {
 	bindServerInternals,
 	sendServerMirrorPaced,
 } from "../../src/native/server/server-internals-binding.js";
+import { nativeFailure } from "../helpers/native-failure.js";
 
 test("group diagnostics distinguish native backlog, active feeders and held bytes", () => {
 	const group = {
@@ -421,7 +422,7 @@ function failingTeardown(events: string[]) {
 		{
 			id: 77,
 			read: async () => null,
-			write: async () => "E_STREAM_RESET",
+			write: async () => nativeFailure("E_STREAM_RESET"),
 			finish: async () => null,
 			stopSending: (code) => fail("stop:" + code),
 			reset: (code) => fail("reset:" + code),
@@ -447,23 +448,17 @@ test("failed bidi teardown steps do not suppress later steps or release twice", 
 	expect(resource.readOwner.current()).toBeNull();
 });
 
-test("disposing during a pending drain waits for the connection before touching the wire", async () => {
+test("disposing during a pending drain releases once and asks nothing of the ended session's peer", () => {
 	const events: string[] = [];
 	const resource = failingTeardown(events);
-	let finish!: () => void;
-	const closed = new Promise<void>((resolve) => {
-		finish = resolve;
-	});
 	resource.readOwner.released = () => true;
-	resource.endWithSession(closed);
+	resource.endWithSession();
 	expect(resource.readOwner.current()).toMatchObject({ id: 77 });
+	expect(events).toEqual([]);
 	resource.dispose();
-	expect(events).toEqual(["released"]);
 	expect(resource.readOwner.current()).toBeNull();
-	finish();
-	await closed;
 	resource.dispose();
-	expect(events).toEqual(["released", "stop:0", "reset:0", "dispose"]);
+	expect(events).toEqual(["dispose", "released"]);
 });
 
 test("a failed native reset does not obscure write failure or close the readable sibling", async () => {

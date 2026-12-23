@@ -1,12 +1,13 @@
-import { test, expect } from "bun:test";
+import { expect, test } from "bun:test";
 import { WasmSession } from "../../src/wasm/api.js";
-import { fakeManager } from "../helpers/wasm-limits-setup.js";
 import {
-	WasmClientLog,
 	bindSessionLog,
+	WasmClientLog,
 } from "../../src/wasm/client/client-log.js";
 import { buildManagerSessionEvents } from "../../src/wasm/manager/manager-events.js";
 import { sessionKey } from "../../src/wasm/manager/reservations.js";
+import { fakeManager } from "../helpers/wasm-limits-setup.js";
+
 test("retry after close reports the requested stream direction", () => {
 	const { manager } = fakeManager();
 	const s = new WasmSession(manager, 7, 11n, 4);

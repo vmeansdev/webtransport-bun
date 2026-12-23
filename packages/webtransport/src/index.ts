@@ -30,10 +30,7 @@ import {
 	MAX_DATAGRAM_BATCH,
 	parseDatagramBatchSize,
 } from "./native/datagrams/datagrams.js";
-import {
-	extractMessageErrorCode,
-	KNOWN_ERROR_CODES,
-} from "./native/error-helpers.js";
+import { KNOWN_ERROR_CODES } from "./native/error-helpers.js";
 import { pacerStatsForwards } from "./native/server/server-internals-binding.js";
 import { NativeServerSession } from "./native/session/server-session.js";
 import {
@@ -232,7 +229,6 @@ export const __TESTING__ = {
 	nativeUnclosedServersForTests: () => native?.nativeUnclosedServers?.(),
 	pacerStatsForwardsForTests: pacerStatsForwards,
 	nativeErrorCodes: KNOWN_ERROR_CODES,
-	extractMessageErrorCodeForTests: extractMessageErrorCode,
 	parseDatagramBatchSizeForTests: parseDatagramBatchSize,
 	datagramBatchConfigForTests: (): Readonly<{
 		batchSize: number;

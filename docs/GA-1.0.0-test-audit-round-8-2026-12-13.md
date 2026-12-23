@@ -6,7 +6,7 @@ This follows [round 7](GA-1.0.0-test-audit-round-7-2026-12-13.md) at PR #40 revi
 
 **The test assumed a stronger ordering than the API guarantees.** A native write succeeds when the writer admits all bytes locally. The receiver initiating close and the writer observing that close are separate events. The test treated one second without progress as proof that no write could finish between those events.
 
-Six 256 KiB stream caps total 1.5 MiB. The default 2 MiB session budget allocates 1 MiB to sends. A writer can wait for shared capacity with room in its own queue. In the native driver, `close_session` stops pending streams with WT_SESSION_GONE before issuing the session close command. When their bridges release reservations, other streams can admit more data. A stop on one stream does not close its siblings. The native write path checks the local lifecycle before and after reservation and after enqueue. See [driver](../vendor/wtransport-fork/wtransport/src/driver/mod.rs), [write admission](../crates/native/src/client_stream/write_admit.rs) and [the contract](SPEC.md).
+Six 256 KiB stream caps total 1.5 MiB. The default 2 MiB session budget allocates 1 MiB to sends. A writer can wait for shared capacity with room in its own queue. In the native driver, `close_session` stops pending streams with WT_SESSION_GONE before issuing the session close command. When their bridges release reservations, other streams can admit more data. A stop on one stream does not close its siblings. The native write path checks the local lifecycle before and after reservation and after enqueue. See [driver](../vendor/wtransport-fork/wtransport/src/driver/mod.rs), [write admission](../crates/core/src/client_stream/write_admit.rs) and [the contract](SPEC.md).
 
 ### Reproduction
 
@@ -21,7 +21,7 @@ In all 64 failing trials a pending stream stop preceded release, a new grant and
 
 ### Fix and falsification
 
-The new [Rust regression](../crates/native/src/client_stream/write_admit_tests.rs) parks a partially admitted write behind a sibling's reservation. It forces both orders without depending on network timing. Releasing capacity and awaiting admission before local close succeeds. Marking the local lifecycle closed before releasing capacity gives E_SESSION_CLOSED. Both paths drain their chunks and finish with an empty wait line and zero global and session send bytes. Reversing either setup independently failed the corresponding assertion.
+The new [Rust regression](../crates/core/src/client_stream/write_admit_tests.rs) parks a partially admitted write behind a sibling's reservation. It forces both orders without depending on network timing. Releasing capacity and awaiting admission before local close succeeds. Marking the local lifecycle closed before releasing capacity gives E_SESSION_CLOSED. Both paths drain their chunks and finish with an empty wait line and zero global and session send bytes. Reversing either setup independently failed the corresponding assertion.
 
 The [integration suite](../packages/webtransport/test/cross-engine/session-end-sends-no-stop.test.ts) retains default-budget 2 MiB stress writes. Dedicated 256 KiB tests in both directions give only the writer enough shared capacity for all six stream caps. Both passed 15 fresh runs each. Substituting a successful buffered bidi outcome or E_STOP_SENDING with stream code zero failed the new reverse check. Neither the transport nor any production limit changed.
 

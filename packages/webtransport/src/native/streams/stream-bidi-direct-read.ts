@@ -1,7 +1,4 @@
-import {
-	isPeerStreamReset,
-	teardownStreamErrorCode,
-} from "../../shared/errors.js";
+import { teardownStreamErrorCode } from "../../shared/errors.js";
 import type { NativeReadableOwner } from "../recv/native-readable.js";
 import {
 	type DirectReadMapping,
@@ -9,6 +6,7 @@ import {
 	normalizeError,
 	sessionClosedError,
 } from "./stream-common.js";
+import { isPeerStreamReset } from "../native-failure.js";
 
 /** The parts of a `BidiStream` its direct web readable drives. */
 export type BidiDirectReadHost = {

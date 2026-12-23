@@ -231,7 +231,7 @@ unblock is noise against the stall itself, and the poll costs nothing when the r
 
 ## 6. Native architecture
 
-New file `crates/native/src/stream_sink.rs` (the probe-branch `frame_sink.rs` remains a harness
+New file `crates/core/src/stream_sink.rs` (the probe-branch `frame_sink.rs` remains a harness
 artifact and is not merged). Surface methods on `ClientBidiStreamHandle` and
 `ClientUniRecvHandle` cover **both endpoints and both directions** — server sessions return the
 same handle types (session_napi.rs:384,406,451; client.rs:185–188). `ClientUniSendHandle` has no
@@ -395,7 +395,7 @@ production. **Shape parity, not latency parity.**
   adversary-binary path vs the shared cargo target-dir — fixed locally, flagged for a proper
   `cargo metadata` fix; one documented churn-burst flake, passing in isolation and in the other
   full run), `tsc` clean. Read-path contract unchanged.
-- **Phase 2 — ring core:** `crates/native/src/stream_sink.rs` (ring writer + deframer + property
+- **Phase 2 — ring core:** `crates/core/src/stream_sink.rs` (ring writer + deframer + property
   tests + golden-vector emitter).
 
   **Phase 2 RESULT (2026-08-26): COMPLETE** — commit 2db6ea64. `SinkRing` (LAYOUT_VERSION 1
