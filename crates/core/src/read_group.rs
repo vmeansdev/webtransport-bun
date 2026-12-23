@@ -80,7 +80,7 @@ impl FeedChunk {
 pub enum GroupPayload {
     Data(FeedChunk),
     End,
-    Error(String),
+    Error(crate::error::WtError),
 }
 
 /// One entry of a group: stream `key`'s next payload or its end.

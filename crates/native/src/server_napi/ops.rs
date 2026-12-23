@@ -1,7 +1,9 @@
 //! ServerHandle lifecycle, TLS rotation, metrics snapshot, and datagram reflector helpers.
 
 use super::*;
+use crate::datagram_reflector::RuleError;
 use crate::error::WtError;
+use crate::napi_error::throw;
 use crate::promise_napi::SpawnSettled;
 use crate::server::{ensure_server_open, map_tls_rotation_error};
 use crate::server_tls::TlsRefusal;
@@ -140,31 +142,32 @@ impl ServerHandle {
 impl ServerHandle {
     pub(super) fn set_datagram_reflector_impl(
         &self,
+        env: Env,
         rule: Option<crate::datagram_reflector_napi::DatagramReflectorRuleInput>,
     ) -> Result<()> {
         let compiled = match rule {
             None => None,
             Some(input) => match crate::datagram_reflector_napi::compile_input(input) {
                 Ok(rule) => Some(std::sync::Arc::new(rule)),
-                Err(crate::datagram_reflector::RuleError::Shape(message)) => {
+                Err(refusal) => {
+                    match refusal {
+                        RuleError::Shape(message) => env.throw_type_error(&message, None)?,
+                        RuleError::Range(message) => env.throw_range_error(&message, None)?,
+                    }
                     return Err(napi::Error::new(
-                        napi::Status::InvalidArg,
-                        format!("TypeError: {message}"),
-                    ));
-                }
-                Err(crate::datagram_reflector::RuleError::Range(message)) => {
-                    return Err(napi::Error::new(
-                        napi::Status::InvalidArg,
-                        format!("RangeError: {message}"),
+                        napi::Status::PendingException,
+                        String::new(),
                     ));
                 }
             },
         };
         crate::datagram_reflector::set_rule(self.core.server.id, compiled).map_err(|error| {
-            wt_from_reason(format!(
-                "E_INTERNAL: cannot start datagram reflector: {error}"
-            ))
-            .into_napi()
+            throw(
+                env,
+                wt_from_reason(format!(
+                    "E_INTERNAL: cannot start datagram reflector: {error}"
+                )),
+            )
         })
     }
 }

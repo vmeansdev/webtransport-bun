@@ -14,13 +14,14 @@ import {
 	WT_SESSION_END,
 } from "../../../src/native/streams/streams.js";
 import { withTimeout } from "../../helpers/harness.js";
+import { nativeFailure } from "../../helpers/native-failure.js";
 
 const WAIT_MS = 2000;
 
 function countingHandle() {
 	const handle = {
 		disposed: 0,
-		read: async () => "E_SESSION_CLOSED",
+		read: async () => nativeFailure("E_SESSION_CLOSED"),
 		write: async () => null,
 		reset: () => {},
 		stopSending: () => {},

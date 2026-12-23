@@ -6785,8 +6785,8 @@
 	],
 	"2877": [
 		"packages/webtransport/src/native/session/server-session-streams.ts",
-		"err.message === E_LIMIT_EXCEEDED",
-		"err.message.startsWith(E_LIMIT_EXCEEDED)",
+		"code === E_LIMIT_EXCEEDED && !noPeerCredit",
+		"code === E_LIMIT_EXCEEDED",
 		"packages/webtransport/test/unit/coverage-boundaries.test.ts",
 		"native uni retries account",
 		"record only the first local stream cap refusal"
@@ -18932,7 +18932,7 @@
 		"self.zero_rtt.get() != session_registry::ZeroRtt::Early",
 		"self.zero_rtt.get() == session_registry::ZeroRtt::Confirmed",
 		"native",
-		"session::tests::loopback_covers_datagram_stream_and_stats_paths",
+		"session_napi::handle_tests::session_handle_exposes_constructor_identity",
 		"handshake_confirmed"
 	],
 	"5675": [

@@ -17,6 +17,7 @@ import {
 	toWebTransportError,
 } from "../error-helpers.js";
 import type { StreamOpenOptions } from "../types/types-session.js";
+import type { NativeFailure } from "../native-failure.js";
 
 const STREAM_OPEN_OPTION_KEYS = optionKeys<StreamOpenOptions>()([
 	"waitUntilAvailable",
@@ -116,7 +117,7 @@ export async function openStreamWithWait<T>(
 				);
 			}
 			const remaining = deadline.remainingMs();
-			const wait = isPeerStreamCreditRefusal(err)
+			const wait = (err as Partial<NativeFailure>).noPeerCredit
 				? waitForPeerCredit
 				: waitForSlot;
 			await withDeadline(wait(Math.max(1, remaining)), Math.max(1, remaining), {
@@ -143,14 +144,6 @@ export function adoptOpenedStream<T>(
 	const stream = adopt();
 	if (isClosed()) throw new WebTransportError(E_SESSION_CLOSED as ErrorCode);
 	return stream;
-}
-
-/** Detail of the addon's refusal of an open the peer gave no stream credit for. */
-const PEER_STREAM_CREDIT_DETAIL = "no stream credit from the peer";
-
-function isPeerStreamCreditRefusal(err: unknown): boolean {
-	const message = err instanceof Error ? err.message : String(err);
-	return message.includes(PEER_STREAM_CREDIT_DETAIL);
 }
 
 /** @internal */

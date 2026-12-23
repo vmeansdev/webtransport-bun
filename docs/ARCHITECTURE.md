@@ -360,8 +360,8 @@ Streams are exposed as Node streams implemented in JS:
      finalizes at teardown, so a close still draining when its worker is
      terminated settles nothing: napi-rs's own `async fn` promises settle
      through a callback with no finalizer, and Node aborted the process when
-     one settled after the worker was gone. It rejects with the error an
-     `async fn` rejects with (`code` `"GenericFailure"`), and rejects rather
+     one settled after the worker was gone. It rejects with an `Error` whose
+     `code` is its `E_*` code (`napi_error::Failure`), and rejects rather
      than throws when its first step fails. The server session methods and
      the client session's datagram and drain methods settle the same way
      (`promise_napi::SpawnSettled`, run on the N-API runtime where

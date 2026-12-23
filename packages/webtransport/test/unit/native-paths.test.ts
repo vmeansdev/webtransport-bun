@@ -21,10 +21,11 @@ import {
 	readNativeIntoNode,
 	writeNodeChunk,
 } from "../../src/native/streams/stream-io.js";
-import { isPeerStreamReset } from "../../src/shared/errors.js";
+import { isPeerStreamReset } from "../../src/native/native-failure.js";
 import { isSocketAddress } from "../../src/wasm/client/connect-target.js";
 import { releaseSocketStream } from "../../src/wasm/transport/direct-sockets-socket.js";
 import { withTimeout } from "../helpers/harness.js";
+import { nativeFailure } from "../helpers/native-failure.js";
 
 test("discard distinguishes unsupported, closed, timeout parameter and unexpected failure", async () => {
 	const calls: (number | undefined)[] = [];
@@ -273,7 +274,7 @@ test("a rejected native read preserves a reset unless the session ended in fligh
 			stream,
 			{
 				async read() {
-					throw new Error("E_STREAM_RESET: reset");
+					throw nativeFailure("E_STREAM_RESET: reset");
 				},
 			},
 			{
@@ -387,12 +388,18 @@ test("strict unhandled stream errors surface asynchronously only without an appl
 	}
 });
 
-test("peer reset identification accepts wire strings and Error objects but not lookalikes", () => {
+test("a peer reset is known by its fields, never by its text", () => {
 	const text = "E_STREAM_RESET: stream reset by peer (code 17)";
-	expect(isPeerStreamReset(text)).toBe(true);
-	expect(isPeerStreamReset(new Error(text))).toBe(true);
-	expect(isPeerStreamReset({ message: text })).toBe(false);
-	expect(isPeerStreamReset("E_STREAM_RESET: reset locally")).toBe(false);
+	expect(isPeerStreamReset(nativeFailure(text, { streamErrorCode: 0 }))).toBe(
+		true,
+	);
+	expect(isPeerStreamReset(nativeFailure(text))).toBe(false);
+	expect(
+		isPeerStreamReset(nativeFailure("E_STOP_SENDING", { streamErrorCode: 17 })),
+	).toBe(false);
+	expect(isPeerStreamReset(new Error(text))).toBe(false);
+	expect(isPeerStreamReset(text)).toBe(false);
+	expect(isPeerStreamReset(null)).toBe(false);
 });
 test("the built native addon provides separate closable read groups", () => {
 	const first = __TESTING__.createNativeReadGroupForTests();

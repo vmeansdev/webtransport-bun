@@ -1,6 +1,9 @@
 //! Where the engine's errors become N-API ones. Nothing else converts them.
 
-use crate::error::{WtError, WtResult};
+use crate::error::{PeerCause, WtError, WtResult};
+use napi::bindgen_prelude::ToNapiValue;
+use napi::sys::{napi_env, napi_value};
+use napi::{Env, JsUnknown, NapiRaw, NapiValue};
 
 /// The same outcome as N-API reports it. The message crosses unchanged,
 /// because JS classifies errors by its leading `E_*` code.
@@ -24,6 +27,59 @@ impl<T> IntoNapi for WtResult<T> {
 
     fn into_napi(self) -> napi::Result<T> {
         self.map_err(WtError::into_napi)
+    }
+}
+
+/// A failure as JavaScript receives it: an `Error` with the wire message and,
+/// as properties, what callers decide by: `code`, `streamErrorCode` (the peer's
+/// reset or stop code) and `noPeerCredit` (it has room for no more streams).
+pub(crate) struct Failure(pub(crate) WtError);
+
+impl ToNapiValue for Failure {
+    #[expect(unsafe_code, reason = "the trait hands over a raw environment")]
+    unsafe fn to_napi_value(env: napi_env, failure: Self) -> napi::Result<napi_value> {
+        let Self(error) = failure;
+        // SAFETY: the caller's environment, live for this call.
+        let env = unsafe { Env::from_raw(env) };
+        let mut object = env.create_error(napi::Error::from_reason(error.to_string()))?;
+        object.set("code", error.visible_code())?;
+        if let Some(code) = error.stream_code() {
+            object.set("streamErrorCode", code)?;
+        }
+        if error.peer == Some(PeerCause::NoStreamCredit) {
+            object.set("noPeerCredit", true)?;
+        }
+        // SAFETY: `object` belongs to the caller's scope.
+        Ok(unsafe { object.raw() })
+    }
+}
+
+/// `error` as a [`Failure`] value, on the JS thread `env` belongs to.
+#[expect(unsafe_code, reason = "making a JS value from a raw one, in one scope")]
+pub(crate) fn failure_value(env: Env, error: WtError) -> napi::Result<JsUnknown> {
+    // SAFETY: `env` is live.
+    let value = unsafe { Failure::to_napi_value(env.raw(), Failure(error)) }?;
+    // SAFETY: the value was just made in this call's scope.
+    unsafe { JsUnknown::from_raw(env.raw(), value) }
+}
+
+/// Throws `error` as a [`Failure`]. A `#[napi]` function returns what this
+/// gives, which lets the exception through.
+pub(crate) fn throw(env: Env, error: WtError) -> napi::Error {
+    match failure_value(env, error).and_then(|value| env.throw(value)) {
+        Ok(()) => napi::Error::new(napi::Status::PendingException, String::new()),
+        Err(err) => err,
+    }
+}
+
+/// Throws a refusal as a [`Failure`]; see [`throw`].
+pub(crate) trait OrThrow<T> {
+    fn or_throw(self, env: Env) -> napi::Result<T>;
+}
+
+impl<T> OrThrow<T> for WtResult<T> {
+    fn or_throw(self, env: Env) -> napi::Result<T> {
+        self.map_err(|error| throw(env, error))
     }
 }
 

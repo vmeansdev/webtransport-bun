@@ -8,7 +8,7 @@ use super::{
 use crate::error::WtResult;
 use crate::host::client_runtime;
 use crate::limits::Limits;
-use crate::napi_error::IntoNapi;
+use crate::napi_error::OrThrow;
 use crate::options_json;
 use crate::tsfn_slot::{Abandon, TsfnSlot};
 use napi::threadsafe_function::{ErrorStrategy, ThreadsafeFunction, ThreadsafeFunctionCallMode};
@@ -57,11 +57,12 @@ pub fn connect(
     let mut env = env;
     let env_key = super::env_teardown::watch_env(&mut env)?;
     crate::napi_error::catch_panic(|| {
-        connect_inner(env_key, url, opts_json, on_closed, callback, log)
+        connect_inner(env, env_key, url, opts_json, on_closed, callback, log)
     })
 }
 
 fn connect_inner(
+    env: Env,
     env_key: usize,
     url: String,
     opts_json: String,
@@ -98,17 +99,16 @@ fn connect_inner(
     let callback_tsfn: ThreadsafeFunction<ConnectResult, ErrorStrategy::Fatal> = callback
         .create_threadsafe_function(
             0,
-            |ctx: napi::threadsafe_function::ThreadSafeCallContext<ConnectResult>| match &ctx.value
-            {
+            |ctx: napi::threadsafe_function::ThreadSafeCallContext<ConnectResult>| match ctx.value {
                 ConnectResult::Ok(handle_id) => {
                     let null = ctx.env.get_null()?.into_unknown();
-                    let id_val = ctx.env.create_string(handle_id)?.into_unknown();
+                    let id_val = ctx.env.create_string(&handle_id)?.into_unknown();
                     Ok(vec![null, id_val])
                 }
-                ConnectResult::Err(msg) => {
-                    let err_str = ctx.env.create_string(msg)?.into_unknown();
+                ConnectResult::Err(error) => {
+                    let failure = crate::napi_error::failure_value(ctx.env, error)?;
                     let undef = ctx.env.get_undefined()?.into_unknown();
-                    Ok(vec![err_str, undef])
+                    Ok(vec![failure, undef])
                 }
             },
         )?;
@@ -117,8 +117,8 @@ fn connect_inner(
         limits,
         debug,
         config,
-    } = parse_connect_request(&opts_json).into_napi()?;
-    crate::host::engine().start_client_runtime().into_napi()?;
+    } = parse_connect_request(&opts_json).or_throw(env)?;
+    crate::host::engine().start_client_runtime().or_throw(env)?;
     let on_closed = Arc::new(TsfnSlot::new(on_closed_tsfn));
     let mut callbacks: Vec<Arc<dyn Abandon>> = vec![Arc::clone(&on_closed) as Arc<dyn Abandon>];
     let log_channel = match log {
@@ -144,7 +144,7 @@ fn connect_inner(
             .await;
             let handle = match connected {
                 Ok(handle) => handle,
-                Err(error) => return ConnectResult::Err(error.to_string()),
+                Err(error) => return ConnectResult::Err(error),
             };
             let id = handle.id().to_string();
             let teardown = super::env_teardown::SessionTeardown {

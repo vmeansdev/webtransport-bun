@@ -78,8 +78,8 @@ const crossingBody = `
 	};
 	const eof = { read: async () => null, readBatch: async () => null };
 	const failing = {
-		read: async () => "E_STREAM_RESET",
-		readBatch: async () => "E_STREAM_RESET",
+		read: async () => Object.assign(new Error("E_STREAM_RESET"), { code: "E_STREAM_RESET" }),
+		readBatch: async () => Object.assign(new Error("E_STREAM_RESET"), { code: "E_STREAM_RESET" }),
 	};
 	const first = await readStreamChunk(handle);
 	const fallback = await readStreamChunk(legacyOnly);

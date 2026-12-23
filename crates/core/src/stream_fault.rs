@@ -4,8 +4,9 @@
 //! error code. Stream failures used to travel as bare `&'static str` codes, so
 //! the code was dropped at the first match arm and the JS layer reported
 //! `streamErrorCode: null`. A [`StreamFault`] keeps it until the failure is
-//! rendered into the wire message, which the TS layer parses back out.
+//! made into an error, which carries it as a field.
 
+use crate::error::{PeerCause, WtError};
 use wtransport::VarInt;
 use wtransport::error::{StreamReadError, StreamWriteError};
 use wtransport::proto::application_error;
@@ -93,8 +94,7 @@ impl StreamFault {
     }
 
     /// The wire message: the bare `E_CODE`, or `E_CODE: detail` for a peer
-    /// code, rendered exactly as the wasm backend renders it, so one TS parser
-    /// serves both backends.
+    /// code, rendered exactly as the wasm backend renders it.
     pub(crate) fn message(self) -> String {
         match self {
             Self::Code(code) => code.to_string(),
@@ -105,11 +105,14 @@ impl StreamFault {
         }
     }
 
-    pub(crate) fn into_error(self) -> crate::error::WtError {
+    pub(crate) fn into_error(self) -> WtError {
         match self {
             Self::Code(code) => crate::error::from_static_code(code),
-            Self::PeerReset(_) | Self::PeerStopped(_) => {
-                crate::error::WtError::exact(self.message())
+            Self::PeerReset(code) => {
+                WtError::exact(self.message()).caused_by(PeerCause::Reset(code))
+            }
+            Self::PeerStopped(code) => {
+                WtError::exact(self.message()).caused_by(PeerCause::Stopped(code))
             }
         }
     }

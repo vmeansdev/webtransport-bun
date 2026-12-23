@@ -17,7 +17,11 @@ import { WT_STOP_SENDING } from "./streams.js";
 import type { ErrorCode } from "../../shared/types.js";
 import type { NativeRecvStreamHandle } from "../addon-types.js";
 import { toWebTransportError } from "../error-helpers.js";
-import { endsWithSession, type StreamRegistry } from "./stream-common.js";
+import {
+	endsWithSession,
+	type StreamRegistry,
+	streamError,
+} from "./stream-common.js";
 import type { WebTransportReceiveStream } from "../types/types-session.js";
 import {
 	createServerIncomingStreamLoop,
@@ -151,8 +155,8 @@ export class ServerIncomingUniResource implements ServerStreamResource {
 	openReadSink(opts?: StreamSinkOptionsType): StreamSinkHandleType {
 		this.activity.touch();
 		const current = this.handle;
-		if (!current || this.disposed) throw new Error("E_STREAM_RESET");
-		if (this.didRead) throw new Error("E_SINK_READ_ACTIVE");
+		if (!current || this.disposed) throw streamError("E_STREAM_RESET");
+		if (this.didRead) throw streamError("E_SINK_READ_ACTIVE");
 		return this.activity.attachSink(
 			openReadSinkOnNativeHandle(
 				current as unknown as SinkCapableNativeHandle,

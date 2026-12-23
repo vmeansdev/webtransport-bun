@@ -317,6 +317,7 @@ import {
 	bindServerInternals,
 	sendServerMirrorPaced,
 } from "../../src/native/server/server-internals-binding.js";
+import { nativeFailure } from "../helpers/native-failure.js";
 
 test("group diagnostics distinguish native backlog, active feeders and held bytes", () => {
 	const group = {
@@ -421,7 +422,7 @@ function failingTeardown(events: string[]) {
 		{
 			id: 77,
 			read: async () => null,
-			write: async () => "E_STREAM_RESET",
+			write: async () => nativeFailure("E_STREAM_RESET"),
 			finish: async () => null,
 			stopSending: (code) => fail("stop:" + code),
 			reset: (code) => fail("reset:" + code),

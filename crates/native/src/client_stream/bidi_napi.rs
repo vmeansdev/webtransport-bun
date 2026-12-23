@@ -5,7 +5,7 @@ use super::sink_napi::{
 };
 use super::*;
 use crate::error::WtResult;
-use crate::napi_error::{IntoNapi, NapiReturn};
+use crate::napi_error::{Failure, IntoNapi, NapiReturn};
 use crate::payload_buffer::Delivered;
 use crate::promise_napi::SpawnSettled;
 use napi::bindgen_prelude::Either;
@@ -35,7 +35,7 @@ impl From<BidiStream> for ClientBidiStreamHandle {
 /// promise_napi, so a worker torn down with one in flight leaves both intact.
 #[napi]
 impl ClientBidiStreamHandle {
-    #[napi(ts_return_type = "Promise<Uint8Array | string | null>")]
+    #[napi(ts_return_type = "Promise<Uint8Array | Error | null>")]
     pub fn read(&self, env: Env) -> Result<JsObject> {
         let core = self.stream.core();
         env.spawn_settled(STREAM_UNSETTLED, async move {
@@ -43,7 +43,7 @@ impl ClientBidiStreamHandle {
         })
     }
 
-    #[napi(ts_return_type = "Promise<Uint8Array | string | null>")]
+    #[napi(ts_return_type = "Promise<Uint8Array | Error | null>")]
     pub fn read_batch(&self, env: Env, max_bytes: u32) -> Result<JsObject> {
         let core = self.stream.core();
         env.spawn_settled(STREAM_UNSETTLED, async move {
@@ -51,7 +51,7 @@ impl ClientBidiStreamHandle {
         })
     }
 
-    #[napi(ts_return_type = "Promise<string | null>")]
+    #[napi(ts_return_type = "Promise<Error | null>")]
     pub fn feed_read_group(
         &self,
         env: Env,
@@ -67,13 +67,13 @@ impl ClientBidiStreamHandle {
 
     #[napi(
         ts_args_type = "chunk: Buffer",
-        ts_return_type = "Promise<string | null>"
+        ts_return_type = "Promise<Error | null>"
     )]
     pub fn write(&self, env: Env, chunk: WriteChunk) -> Result<JsObject> {
         let core = self.stream.core();
         let bytes = chunk.into_vec();
         env.spawn_settled(STREAM_UNSETTLED, async move {
-            Ok(error_reason(core.write_bytes(bytes).await))
+            Ok(failure(core.write_bytes(bytes).await))
         })
     }
 
@@ -134,11 +134,11 @@ impl ClientBidiStreamHandle {
         self.stream.finish().into_napi()
     }
 
-    #[napi(ts_return_type = "Promise<string | null>")]
+    #[napi(ts_return_type = "Promise<Error | null>")]
     pub fn finish_wait(&self, env: Env) -> Result<JsObject> {
         let core = self.stream.core();
         env.spawn_settled(STREAM_UNSETTLED, async move {
-            Ok(error_reason(core.finish_wait_inner().await))
+            Ok(failure(core.finish_wait_inner().await))
         })
     }
 
@@ -149,19 +149,19 @@ impl ClientBidiStreamHandle {
     }
 }
 
-/// A read's resolve value: the payload, null at the end, or the error code.
+/// A read's resolve value: the payload, null at the end, or the error.
 /// Reads never reject.
 pub(super) fn read_outcome<T: Delivered>(
     result: WtResult<Option<T>>,
-) -> Option<Either<T::Payload, String>> {
+) -> Option<Either<T::Payload, Failure>> {
     match result {
         Ok(Some(value)) => Some(Either::A(value.into())),
         Ok(None) => None,
-        Err(error) => Some(Either::B(error.to_string())),
+        Err(error) => Some(Either::B(Failure(error))),
     }
 }
 
-/// A write's or finish's resolve value: null on success, else the error code.
-pub(super) fn error_reason(result: WtResult<()>) -> Option<String> {
-    result.err().map(|error| error.to_string())
+/// A write's or finish's resolve value: null on success, else the error.
+pub(super) fn failure(result: WtResult<()>) -> Option<Failure> {
+    result.err().map(Failure)
 }

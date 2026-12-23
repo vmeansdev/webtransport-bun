@@ -1,6 +1,6 @@
 //! Server-side outbound bidi and uni stream creation loops.
 
-use crate::error::stream_opening_error;
+use crate::error::{from_static_code, stream_opening_error};
 use crate::runtime_events::report_channel_failure;
 use crate::{client_stream, panic_guard, session_registry, spawn_tracked};
 use std::sync::Arc;
@@ -46,7 +46,10 @@ pub(super) fn spawn_create_bidi_loop(
                             .limit_exceeded_count
                             .fetch_add(1, Ordering::Relaxed);
                     }
-                    if resp_tx.send(Err("E_LIMIT_EXCEEDED".to_string())).is_err() {
+                    if resp_tx
+                        .send(Err(from_static_code("E_LIMIT_EXCEEDED")))
+                        .is_err()
+                    {
                         report_channel_failure("create_bidi response");
                     }
                     continue;
@@ -85,9 +88,9 @@ pub(super) fn spawn_create_bidi_loop(
                             )
                             .pending_delivery())
                         }
-                        Err(e) => Err(stream_opening_error(&e).to_string()),
+                        Err(e) => Err(stream_opening_error(&e)),
                     },
-                    Err(refusal) => Err(refusal.to_string()),
+                    Err(refusal) => Err(refusal),
                 };
                 if resp_tx.send(r).is_err() {
                     report_channel_failure("create_bidi response");
@@ -137,7 +140,10 @@ pub(super) fn spawn_create_uni_loop(
                             .limit_exceeded_count
                             .fetch_add(1, Ordering::Relaxed);
                     }
-                    if resp_tx.send(Err("E_LIMIT_EXCEEDED".to_string())).is_err() {
+                    if resp_tx
+                        .send(Err(from_static_code("E_LIMIT_EXCEEDED")))
+                        .is_err()
+                    {
                         report_channel_failure("create_uni response");
                     }
                     continue;
@@ -179,9 +185,9 @@ pub(super) fn spawn_create_uni_loop(
                             )
                             .watching_slot(slot_watch))
                         }
-                        Err(e) => Err(stream_opening_error(&e).to_string()),
+                        Err(e) => Err(stream_opening_error(&e)),
                     },
-                    Err(refusal) => Err(refusal.to_string()),
+                    Err(refusal) => Err(refusal),
                 };
                 if resp_tx.send(result).is_err() {
                     report_channel_failure("create_uni response");

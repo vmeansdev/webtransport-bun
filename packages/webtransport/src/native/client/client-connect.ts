@@ -1,5 +1,6 @@
 import {
 	E_HANDSHAKE_TIMEOUT,
+	E_INTERNAL,
 	E_UNSUPPORTED_ARGUMENT,
 	WebTransportError,
 } from "../../shared/errors.js";
@@ -128,8 +129,9 @@ export function connectWithNative(
 					handleId == null ? undefined : native.takeClientSession(handleId);
 				if (!handle) {
 					settleReject(
-						toWebTransportError(
-							new Error("E_INTERNAL: connect succeeded but no session handle"),
+						createMappedError(
+							E_INTERNAL as ErrorCode,
+							"E_INTERNAL: connect succeeded but no session handle",
 							strictW3CErrors,
 						),
 					);

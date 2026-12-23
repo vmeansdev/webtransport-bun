@@ -2,6 +2,8 @@
 
 use super::*;
 
+use crate::error::WtError;
+use crate::napi_error::{OrThrow, throw};
 use crate::options_json::{ServerArgs, invalid_argument, server_config};
 use crate::server::Server;
 use crate::server_config::ServerConfig;
@@ -45,7 +47,7 @@ impl ServerHandle {
         // Before the server exists, so a refused hook refuses the create.
         let env_key = super::teardown::watch_env(&mut env)?;
         crate::napi_error::catch_panic(|| {
-            crate::host::engine().start_server_runtime().into_napi()?;
+            crate::host::engine().start_server_runtime().or_throw(env)?;
             let session_sink = crate::event_sink_napi::session_callback_bridge(&on_session)?;
             let log_sink = crate::event_sink_napi::log_callback_bridge(&log_fn)?;
             let callbacks = vec![session_sink.abandon_handle(), log_sink.abandon_handle()];
@@ -75,18 +77,18 @@ impl ServerHandle {
                 rate_limits: &rate_limits_json,
                 tls: &tls_config_json,
             })
-            .into_napi()?;
+            .or_throw(env)?;
             // Committed only once the server exists, so a create that fails
             // cannot consume the one process-wide configuration.
             if let Some(pacer) = &config.egress_pacer {
                 crate::egress_pacer::check_config(pacer)
                     .map_err(invalid_argument)
-                    .into_napi()?;
+                    .or_throw(env)?;
             }
             crate::panic_guard::set_panic_log_verbose(config.debug);
             let tls_resolver = crate::server_tls::build_server_resolver(&config.tls)
                 .map_err(crate::error::WtError::from)
-                .into_napi()?;
+                .or_throw(env)?;
             let ServerConfig {
                 host,
                 port,
@@ -127,7 +129,10 @@ impl ServerHandle {
                     },
                 })
                 .map_err(|msg| {
-                    napi::Error::from_reason(format!("E_INTERNAL: server startup failed: {}", msg))
+                    throw(
+                        env,
+                        WtError::exact(format!("E_INTERNAL: server startup failed: {msg}")),
+                    )
                 })?;
             if let Some(cfg) = egress_pacer {
                 // The server is up; now the configuration is the process's.
@@ -136,7 +141,7 @@ impl ServerHandle {
                 // rather than left running without the pacer it asked for.
                 if let Err(msg) = crate::egress_pacer::install_config(cfg) {
                     let _ = shutdown_tx.send(());
-                    return Err(invalid_argument(msg).into_napi());
+                    return Err(throw(env, invalid_argument(msg)));
                 }
             }
 

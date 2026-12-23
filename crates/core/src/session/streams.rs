@@ -41,7 +41,7 @@ async fn request_stream<T>(
     if sm.lifecycle.is_closed() {
         return Err(closed());
     }
-    result.map_err(wt_from_upstream_error)
+    result
 }
 
 pub async fn create_bidi_stream_for_session(

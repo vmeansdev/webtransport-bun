@@ -2,9 +2,7 @@ import { toUint8Array } from "../../shared/buffer-source.js";
 import {
 	checkStreamErrorCode,
 	E_SESSION_CLOSED,
-	isPeerStreamReset,
 	teardownStreamErrorCode,
-	unwrapNativeVoid,
 	WebTransportError,
 } from "../../shared/errors.js";
 import {
@@ -22,7 +20,8 @@ import {
 import type { NativeBidiStreamHandle } from "../addon-types.js";
 import { toWebTransportError } from "../error-helpers.js";
 import type { NativeReadableOwner } from "../recv/native-readable.js";
-import { endsWithSession } from "./stream-common.js";
+import { endsWithSession, streamError } from "./stream-common.js";
+import { unwrapNative, isPeerStreamReset } from "../native-failure.js";
 
 /** @internal */
 export type ServerStreamResource = {
@@ -197,8 +196,8 @@ export class ServerBidiResource implements ServerStreamResource {
 	openReadSink(opts?: StreamSinkOptionsType): StreamSinkHandleType {
 		this.activity.touch();
 		const current = this.handle;
-		if (!current || this.disposed) throw new Error("E_STREAM_RESET");
-		if (this.didRead) throw new Error("E_SINK_READ_ACTIVE");
+		if (!current || this.disposed) throw streamError("E_STREAM_RESET");
+		if (this.didRead) throw streamError("E_SINK_READ_ACTIVE");
 		return this.activity.attachSink(
 			openReadSinkOnNativeHandle(
 				current as unknown as SinkCapableNativeHandle,
@@ -233,7 +232,7 @@ export class ServerBidiResource implements ServerStreamResource {
 		// stays as it was, as on wasm (the web writable is errored either way).
 		const bytes = toUint8Array(chunk);
 		try {
-			unwrapNativeVoid(await current.write(Buffer.from(bytes)));
+			unwrapNative(await current.write(Buffer.from(bytes)));
 		} catch (err) {
 			this.failSend(current, err);
 			throw toWebTransportError(err);
@@ -251,7 +250,7 @@ export class ServerBidiResource implements ServerStreamResource {
 		}
 		try {
 			const finish = current.finishWait ?? current.finish;
-			if (finish) unwrapNativeVoid((await finish.call(current)) ?? null);
+			if (finish) unwrapNative((await finish.call(current)) ?? null);
 			this.writableDone = true;
 			this.maybeRelease();
 		} catch (err) {

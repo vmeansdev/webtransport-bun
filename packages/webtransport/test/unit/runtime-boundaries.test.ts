@@ -17,6 +17,7 @@ import { SessionIdleStreams } from "../../src/native/session/session-idle.js";
 import { openStreamWithWait } from "../../src/native/streams/stream-open.js";
 import { createServer } from "../../src/portable.js";
 import { StreamActivity } from "../../src/shared/stream-idle.js";
+import { nativeFailure } from "../helpers/native-failure.js";
 import { drainEndpointTransmitsAndEvents } from "../../src/wasm/endpoint/endpoint-helpers.js";
 import { dispatchDecodedWasmEvent } from "../../src/wasm/endpoint/event-dispatch.js";
 import { ManagerStreamRegistry } from "../../src/wasm/manager/manager-streams.js";
@@ -222,9 +223,9 @@ test("idle native streams warn once for actual capacity refusals, never ordinary
 	activity.at = performance.now() - 501;
 	expect(watch.count()).toBe(1);
 	for (const cause of [
-		new Error("E_INTERNAL"),
-		new Error("E_LIMIT_EXCEEDED"),
-		new Error("E_LIMIT_EXCEEDED"),
+		nativeFailure("E_INTERNAL"),
+		nativeFailure("E_LIMIT_EXCEEDED"),
+		nativeFailure("E_LIMIT_EXCEEDED"),
 	]) {
 		await expect(
 			watch.reportRefusals(() => Promise.reject(cause))(),
@@ -238,25 +239,26 @@ test("idle native streams warn once for actual capacity refusals, never ordinary
 	watch.end();
 });
 
-test("peer stream credit uses polling for strings and errors without waiting for local slots", async () => {
-	const detail = "E_LIMIT_EXCEEDED: no stream credit from the peer";
-	for (const cause of [detail, new Error(detail)]) {
-		let n = 0;
-		const result = await openStreamWithWait(
-			async () => {
-				if (!n++) throw cause;
-				return "opened";
-			},
-			{ waitUntilAvailable: true },
-			1000,
-			() => false,
-			async () => {
-				throw new Error("local waiter used");
-			},
-		);
-		expect(result).toBe("opened");
-		expect(n).toBe(2);
-	}
+test("peer stream credit uses polling without waiting for local slots", async () => {
+	let n = 0;
+	const result = await openStreamWithWait(
+		async () => {
+			if (!n++)
+				throw nativeFailure(
+					"E_LIMIT_EXCEEDED: no stream credit from the peer",
+					{ noPeerCredit: true },
+				);
+			return "opened";
+		},
+		{ waitUntilAvailable: true },
+		1000,
+		() => false,
+		async () => {
+			throw new Error("local waiter used");
+		},
+	);
+	expect(result).toBe("opened");
+	expect(n).toBe(2);
 });
 
 test("throwing receive callbacks return the exact host reservation only when present", () => {

@@ -3,7 +3,7 @@
 use super::ClientSession;
 use super::session_ops::UNSETTLED;
 use crate::client_stream::{ClientBidiStreamHandle, ClientUniRecvHandle, ClientUniSendHandle};
-use crate::napi_error::NapiReturn;
+use crate::napi_error::{Failure, NapiReturn};
 use crate::promise_napi::SpawnSettled;
 use napi::bindgen_prelude::{Buffer, Either, Uint8Array};
 use napi::{Env, JsObject, Result};
@@ -80,7 +80,7 @@ impl ClientSessionHandle {
         Ok(self.session.path_max_datagram_size())
     }
 
-    #[napi(ts_return_type = "Promise<string | null>")]
+    #[napi(ts_return_type = "Promise<Error | null>")]
     pub fn send_datagram(&self, env: Env, data: Buffer) -> Result<JsObject> {
         self.send_datagram_inner(env, data)
     }
@@ -139,24 +139,24 @@ impl ClientSessionHandle {
         Ok(self.session.metrics_snapshot().into())
     }
 
-    #[napi(ts_return_type = "Promise<ClientBidiStreamHandle | string>")]
+    #[napi(ts_return_type = "Promise<ClientBidiStreamHandle | Error>")]
     pub fn create_bidi_stream(&self, env: Env) -> Result<JsObject> {
         let opened = self.session.create_bidi_stream();
         env.spawn_settled(UNSETTLED, async move {
             Ok(match opened.await {
                 Ok(stream) => Either::A(ClientBidiStreamHandle::from(stream)),
-                Err(error) => Either::B(error.to_string()),
+                Err(error) => Either::B(Failure(error)),
             })
         })
     }
 
-    #[napi(ts_return_type = "Promise<ClientUniSendHandle | string>")]
+    #[napi(ts_return_type = "Promise<ClientUniSendHandle | Error>")]
     pub fn create_uni_stream(&self, env: Env) -> Result<JsObject> {
         let opened = self.session.create_uni_stream();
         env.spawn_settled(UNSETTLED, async move {
             Ok(match opened.await {
                 Ok(stream) => Either::A(ClientUniSendHandle::from(stream)),
-                Err(error) => Either::B(error.to_string()),
+                Err(error) => Either::B(Failure(error)),
             })
         })
     }

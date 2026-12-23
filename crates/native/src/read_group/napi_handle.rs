@@ -5,6 +5,8 @@
 )]
 
 use super::*;
+use crate::error::WtError;
+use crate::napi_error::{Failure, throw};
 use crate::payload_buffer::{ChunksPayload, PayloadBuffer};
 use crate::promise_napi::SpawnSettled;
 use napi::bindgen_prelude::{Null, ToNapiValue, TypeName};
@@ -55,7 +57,9 @@ impl ToNapiValue for GroupBatch {
                 // SAFETY: as above.
                 GroupPayload::End => unsafe { Null::to_napi_value(env, Null)? },
                 // SAFETY: as above.
-                GroupPayload::Error(code) => unsafe { String::to_napi_value(env, code)? },
+                GroupPayload::Error(error) => unsafe {
+                    Failure::to_napi_value(env, Failure(error))?
+                },
             };
             let at = (index * 2) as u32;
             // SAFETY: as above; `array` and `key` belong to this scope.
@@ -96,10 +100,10 @@ impl StreamReadGroup {
     /// still live; a prepared key that is cancelled before its feeder starts
     /// is forgotten, and that feeder then ends without reading.
     #[napi]
-    pub fn prepare(&self, key: u32, credit: u32) -> Result<()> {
+    pub fn prepare(&self, env: Env, key: u32, credit: u32) -> Result<()> {
         self.group
             .prepare(key, credit)
-            .map_err(napi::Error::from_reason)
+            .map_err(|refusal| throw(env, WtError::exact(refusal)))
     }
 
     /// Keys prepared or feeding (diagnostics and tests).
@@ -119,7 +123,7 @@ impl StreamReadGroup {
     /// only if its task ends without settling it. The wait owns the group's
     /// shared state, never the handle, and settles through promise_napi, so
     /// a worker torn down with a `next()` pending leaves both intact.
-    #[napi(ts_return_type = "Promise<Array<number | Uint8Array | string | null> | null>")]
+    #[napi(ts_return_type = "Promise<Array<number | Uint8Array | Error | null> | null>")]
     pub fn next(&self, env: Env, max_entries: u32) -> Result<JsObject> {
         let batch = self.group.wait_next(max_entries as usize);
         env.spawn_settled(

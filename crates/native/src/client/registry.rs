@@ -11,7 +11,7 @@ pub(super) static CLIENT_HANDLE_REGISTRY: Lazy<Mutex<HashMap<String, ClientSessi
     Lazy::new(|| Mutex::new(HashMap::new()));
 pub(super) enum ConnectResult {
     Ok(String),
-    Err(String),
+    Err(crate::error::WtError),
 }
 
 pub(super) struct RegistryMutation<T> {
@@ -131,7 +131,7 @@ pub(super) async fn connect_outcome(
             handle.close(0, reason.clone());
         }
     }
-    ConnectResult::Err(reason)
+    ConnectResult::Err(crate::error::WtError::exact(reason))
 }
 
 pub(super) fn handle_connect_callback_status(success_id: Option<&str>, status: napi::Status) {

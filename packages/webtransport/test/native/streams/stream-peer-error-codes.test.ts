@@ -10,13 +10,13 @@ import {
 	WT_STOP_SENDING,
 } from "../../../src/index.js";
 import { RecvStream } from "../../../src/native/streams/streams.js";
-import { peerStreamErrorCode } from "../../../src/shared/errors.js";
 import {
 	type GeneratedCert,
 	generateCertForNames,
 } from "../../helpers/certs.js";
 import { readWithTimeout } from "../../helpers/harness.js";
 import { openWTWithRetry } from "../../helpers/network.js";
+import { nativeFailure } from "../../helpers/native-failure.js";
 
 // A peer's RESET_STREAM / STOP_SENDING carries an application error code. The
 // receiving side must see it on WebTransportError.streamErrorCode, on every
@@ -126,30 +126,15 @@ function expectPeerCode(err: unknown, code: string, streamErrorCode: number) {
 	expect(e.streamErrorCode).toBe(streamErrorCode);
 }
 
-describe("peer code in the failure message", () => {
-	it("is read from both peer-fault renderings and nothing else", () => {
-		expect(
-			peerStreamErrorCode("E_STREAM_RESET: stream reset by peer (code 42)"),
-		).toBe(42);
-		expect(
-			peerStreamErrorCode("E_STOP_SENDING: stream stopped by peer (code 0)"),
-		).toBe(0);
-		expect(
-			peerStreamErrorCode(
-				`GenericFailure, E_STOP_SENDING: stream stopped by peer (code ${2 ** 32 - 1})`,
-			),
-		).toBe(2 ** 32 - 1);
-		// A local reset or any other failure carries no peer code.
-		expect(peerStreamErrorCode("E_STREAM_RESET: E_STREAM_RESET")).toBeNull();
-		expect(peerStreamErrorCode("E_STREAM_RESET")).toBeNull();
-		expect(peerStreamErrorCode("E_INTERNAL: (code 9)")).toBeNull();
-	});
-
+describe("peer code in a native failure", () => {
 	it("reaches a Node stream's error without a live connection", async () => {
 		const stream = new RecvStream({
 			handleId: 1,
 			nativeHandle: {
-				read: async () => "E_STREAM_RESET: stream reset by peer (code 42)",
+				read: async () =>
+					nativeFailure("E_STREAM_RESET: stream reset by peer (code 42)", {
+						streamErrorCode: 42,
+					}),
 				stopSending: () => {},
 			},
 		});

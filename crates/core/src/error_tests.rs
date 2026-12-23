@@ -158,3 +158,35 @@ fn an_exact_message_prints_unchanged() {
         assert_eq!(error.code, code, "{text}");
     }
 }
+
+#[test]
+fn a_caller_decides_by_fields_not_by_the_message() {
+    let reset = WtError::exact("E_STREAM_RESET: stream reset by peer (code 7)")
+        .caused_by(PeerCause::Reset(7));
+    assert_eq!(reset.visible_code(), "E_STREAM_RESET");
+    assert_eq!(reset.stream_code(), Some(7));
+    let stopped = WtError::bare(WtCode::EStopSending).caused_by(PeerCause::Stopped(0));
+    assert_eq!(stopped.stream_code(), Some(0));
+    let no_credit = WtError::bare(WtCode::ELimitExceeded).caused_by(PeerCause::NoStreamCredit);
+    assert_eq!(no_credit.visible_code(), "E_LIMIT_EXCEEDED");
+    assert_eq!(no_credit.stream_code(), None);
+    // A code in the text alone is not the peer's.
+    let local = WtError::exact("E_STREAM_RESET: closed locally (code 7)");
+    assert_eq!(local.stream_code(), None);
+}
+
+#[test]
+fn the_visible_code_is_the_cause_inside_a_wrapper() {
+    for (text, code) in [
+        (
+            "E_SESSION_CLOSED: connection closed by peer: E_LIMIT_EXCEEDED (code 3992)",
+            "E_LIMIT_EXCEEDED",
+        ),
+        ("E_RATE_LIMITED: E_INTERNAL", "E_RATE_LIMITED"),
+        ("E_HANDSHAKE_TIMEOUTX: not a code", "E_INTERNAL"),
+        ("E_SINK_ACTIVE", "E_SINK_ACTIVE"),
+        ("E_SINK_BAD_OPTIONS: ringBytes", "E_SINK_BAD_OPTIONS"),
+    ] {
+        assert_eq!(WtError::exact(text).visible_code(), code, "{text}");
+    }
+}

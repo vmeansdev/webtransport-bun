@@ -10,7 +10,6 @@ use tokio::sync::Notify;
 use tokio::time::{Duration, Instant};
 
 use crate::client_stream::{BidiStream, UniRecvStream, UniSendStream};
-use crate::error::from_upstream_error as wt_from_upstream_error;
 use crate::session_registry;
 use crate::session_registry::{SessionMetrics, SessionRegistry};
 

@@ -71,7 +71,7 @@ async fn feeder_forwards_the_error_code_and_stops() {
     assert_eq!(calls, 1);
     let mut queue = shared.queue.lock().unwrap();
     match &queue.pop_front().unwrap().payload {
-        GroupPayload::Error(code) => assert_eq!(code, "E_STREAM_RESET"),
+        GroupPayload::Error(error) => assert_eq!(error.to_string(), "E_STREAM_RESET"),
         _ => panic!("expected the error entry"),
     }
 }
@@ -531,13 +531,13 @@ fn a_purge_keeps_both_the_purged_and_the_kept_entries_in_queue_order() {
     for (key, tag) in tagged {
         queue.push_back(GroupEntry {
             key,
-            payload: GroupPayload::Error(tag.into()),
+            payload: GroupPayload::Error(crate::error::WtError::exact(tag)),
         });
     }
     let tags = |entries: &mut dyn Iterator<Item = &GroupEntry>| -> Vec<String> {
         entries
             .map(|e| match &e.payload {
-                GroupPayload::Error(tag) => tag.clone(),
+                GroupPayload::Error(tag) => tag.to_string(),
                 _ => unreachable!("every entry is tagged"),
             })
             .collect()

@@ -1,3 +1,4 @@
+import type { NativeFailure } from "../native-failure.js";
 /**
  * Cross-stream batched receive delivery, the JavaScript half (the native half
  * and the reasoning are in crates/core/src/read_group.rs).
@@ -80,7 +81,7 @@ export type NativeReadGroup = {
 	readonly id: number;
 	next(
 		maxEntries: number,
-	): Promise<Array<number | Uint8Array | string | null> | null>;
+	): Promise<Array<number | Uint8Array | NativeFailure | null> | null>;
 	/** Create `key`'s native credit before its feeder is started; throws if
 	 * the key is still live. */
 	prepare(key: number, credit: number): void;
@@ -105,7 +106,7 @@ export type GroupFeedableHandle = {
 		groupId: number,
 		key: number,
 		maxBytes: number,
-	) => Promise<string | null | undefined>;
+	) => Promise<NativeFailure | null | undefined>;
 };
 
 /**

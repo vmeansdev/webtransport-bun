@@ -1,7 +1,6 @@
 import {
 	E_LIMIT_EXCEEDED,
 	E_SESSION_CLOSED,
-	unwrapNativeValue,
 	WebTransportError,
 } from "../../shared/errors.js";
 import type { ErrorCode } from "../../shared/types.js";
@@ -30,6 +29,7 @@ import {
 import type { ServerStreamResource } from "../streams/web-streams-server-resource.js";
 import type { StreamOpenOptions } from "../types/types-session.js";
 import type { SessionIdleStreams } from "./session-idle.js";
+import { unwrapNative, type NativeFailure } from "../native-failure.js";
 
 /**
  * The streams a server session opens itself, held until they finish or the
@@ -78,11 +78,14 @@ export class ServerSessionStreams {
 					kind === "bidi"
 						? await this.nativeHandle.createBidiStream(alreadyRefused)
 						: await this.nativeHandle.createUniStream(alreadyRefused);
-				return unwrapNativeValue(result);
+				return unwrapNative<NativeBidiStreamHandle | NativeSendStreamHandle>(
+					result,
+				);
 			} catch (err) {
-				// Only the bare native cap error charged this counter. A
-				// peer-credit refusal carries detail and is not a local refusal.
-				if (err instanceof Error && err.message === E_LIMIT_EXCEEDED) {
+				// Only a refusal at our own cap charged this counter; one for
+				// want of peer credit is not a local refusal.
+				const { code, noPeerCredit } = err as Partial<NativeFailure>;
+				if (code === E_LIMIT_EXCEEDED && !noPeerCredit) {
 					alreadyRefused = true;
 				}
 				throw err;

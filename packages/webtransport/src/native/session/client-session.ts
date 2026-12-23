@@ -3,11 +3,7 @@ import {
 	normalizeCloseInfo,
 	validateCloseInfo,
 } from "../../shared/options/close-info.js";
-import {
-	E_SESSION_CLOSED,
-	unwrapNativeValue,
-	WebTransportError,
-} from "../../shared/errors.js";
+import { E_SESSION_CLOSED, WebTransportError } from "../../shared/errors.js";
 import {
 	BidiStream,
 	RecvStream,
@@ -52,6 +48,7 @@ import type {
 	ClientSession,
 	StreamOpenOptions,
 } from "../types/types-session.js";
+import { unwrapNative } from "../native-failure.js";
 
 /** @internal */
 export class NativeClientSession implements ClientSession {
@@ -219,7 +216,7 @@ export class NativeClientSession implements ClientSession {
 			>(
 				this.#idle.reportRefusals(() =>
 					(kind === "bidi" ? h.createBidiStream() : h.createUniStream()).then(
-						unwrapNativeValue,
+						unwrapNative,
 					),
 				),
 				options,

@@ -13,6 +13,7 @@ import { openStreamWithWait } from "../../src/wasm/facade/wt-open.js";
 import { mapStreamWriteError } from "../../src/wasm/manager/manager-ops.js";
 import { sessionKey } from "../../src/wasm/manager/reservations.js";
 import { readWithTimeout, withTimeout } from "../helpers/harness.js";
+import { nativeFailure } from "../helpers/native-failure.js";
 
 test("raw session open pumps once after allocation and returns the actual stream ID or null", () => {
 	for (const id of [0n, 0x100000004n, null]) {
@@ -110,7 +111,7 @@ test("direct bidi reset throwing during teardown preserves the write error and r
 		handleId: 7,
 		nativeHandle: {
 			read: async () => null,
-			write: async () => "E_STREAM_RESET",
+			write: async () => nativeFailure("E_STREAM_RESET"),
 			reset: (code: number) => {
 				attempts.push(code);
 				throw new Error("already closed");
@@ -171,10 +172,10 @@ test("an untyped backpressure timeout waits for credit but an unrelated error do
 			() => false,
 			false,
 		);
-	expect(await attempt(new Error("E_BACKPRESSURE_TIMEOUT: busy"))).toBe(
+	expect(await attempt(nativeFailure("E_BACKPRESSURE_TIMEOUT: busy"))).toBe(
 		"retry",
 	);
-	const other = new Error("E_INTERNAL");
+	const other = nativeFailure("E_INTERNAL");
 	await expect(attempt(other)).rejects.toBe(other);
 });
 
@@ -186,11 +187,14 @@ for (const kind of ["bidi", "uni"] as const) {
 			retries.push(alreadyRefused);
 			switch (retries.length) {
 				case 1:
-					throw new Error("E_LIMIT_EXCEEDED: no stream credit from the peer");
+					throw nativeFailure(
+						"E_LIMIT_EXCEEDED: no stream credit from the peer",
+						{ noPeerCredit: true },
+					);
 				case 2:
-					throw new Error("E_LIMIT_EXCEEDED");
+					throw nativeFailure("E_LIMIT_EXCEEDED");
 				case 3:
-					return "E_LIMIT_EXCEEDED";
+					return nativeFailure("E_LIMIT_EXCEEDED");
 				default:
 					return stream;
 			}

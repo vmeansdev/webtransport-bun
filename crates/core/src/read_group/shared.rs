@@ -283,7 +283,7 @@ where
                 break;
             }
             Err(error) => {
-                group.push_fed(key, &credit, GroupPayload::Error(error.to_string()));
+                group.push_fed(key, &credit, GroupPayload::Error(error));
                 break;
             }
         }

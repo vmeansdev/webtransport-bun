@@ -10,12 +10,12 @@
 
 import {
 	E_SESSION_CLOSED,
-	peerStreamErrorCode,
 	sendResetCode,
 	WebTransportError,
 } from "../../shared/errors.js";
 import type { NativeReadableOwner } from "../recv/native-readable.js";
 import type { ErrorCode } from "../../shared/types.js";
+import { isNativeFailure, type NativeFailure } from "../native-failure.js";
 
 /**
  * Symbol to call stream reset (abort receiving). Use on BidiStream, SendStream, RecvStream.
@@ -137,21 +137,19 @@ export function normalizeError(err: unknown): Error {
 	return err instanceof Error ? err : new Error(String(err));
 }
 
-const STREAM_ERROR_CODE_RE = /\bE_[A-Z0-9_]+/;
-
 /**
- * A stream failure that carries its stable E_* code on `.code`, as the
- * server's web streams and the open/connect paths already do. Native
- * stream calls report failures as `E_CODE[: detail]` strings.
+ * A stream failure that carries its stable `E_*` code on `.code`, as the
+ * server's web streams and the open/connect paths already do. `reason` is what
+ * the addon reported, or a bare code of our own.
  */
 export function streamError(reason: unknown): Error {
 	if (reason instanceof WebTransportError) return reason;
-	const message = reason instanceof Error ? reason.message : String(reason);
-	const code = STREAM_ERROR_CODE_RE.exec(message)?.[0];
-	if (!code) return normalizeError(reason);
-	return new WebTransportError(code as ErrorCode, message, {
-		cause: reason instanceof Error ? reason : undefined,
-		streamErrorCode: peerStreamErrorCode(message),
+	if (typeof reason === "string")
+		return new WebTransportError(reason as ErrorCode);
+	if (!isNativeFailure(reason)) return normalizeError(reason);
+	return new WebTransportError(reason.code as ErrorCode, reason.message, {
+		cause: reason,
+		streamErrorCode: reason.streamErrorCode ?? null,
 	});
 }
 
@@ -173,8 +171,8 @@ export function finishNativeSendHandle(
 		const ret = finishFn.call(h);
 		if (ret && typeof ret.then === "function") {
 			ret.then(
-				(code: string | null | undefined) =>
-					typeof code === "string" ? fail(code) : callback(),
+				(failure: NativeFailure | null | undefined) =>
+					failure ? fail(failure) : callback(),
 				fail,
 			);
 			return;

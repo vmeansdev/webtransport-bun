@@ -6,6 +6,7 @@ import {
 } from "../../../src/index.js";
 import { __TESTING__ as INTERNAL_TESTING } from "../../../src/internal.js";
 import { withTimeout } from "../../helpers/harness.js";
+import { nativeFailure } from "../../helpers/native-failure.js";
 
 describe("internal connect race handling", () => {
 	it("times out and closes late session handle from native callback", async () => {
@@ -228,8 +229,8 @@ it("the first connect error settles once even if the native callback repeats", a
 			_closed: unknown,
 			cb: (err: Error) => void,
 		) => {
-			cb(new Error("E_INTERNAL: original"));
-			cb(new Error("E_TLS: late"));
+			cb(nativeFailure("E_INTERNAL: original"));
+			cb(nativeFailure("E_TLS: late"));
 		},
 		takeClientSession: () => {
 			throw new Error("failed connect must not take a session");

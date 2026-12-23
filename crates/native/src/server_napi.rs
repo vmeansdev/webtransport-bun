@@ -1,4 +1,4 @@
-//! NAPI bindings for ServerHandle. Risk-module coverage floors target `server.rs` logic.
+//! NAPI bindings for ServerHandle.
 use crate::napi_error::{IntoNapi, NapiReturn};
 use napi::bindgen_prelude::Uint8Array;
 use napi::{Env, JsFunction, JsObject, Result};
@@ -6,6 +6,7 @@ use napi_derive::napi;
 use std::future::Future;
 use std::sync::Arc;
 
+use crate::datagram_reflector_napi::DatagramReflectorRuleInput;
 use crate::error::{WtResult, from_reason as wt_from_reason};
 use crate::options_json::{sni_certs_from_json, tls_update_from_json, unknown_sni_policy};
 use crate::panic_guard;
@@ -115,9 +116,10 @@ impl ServerHandle {
     #[napi(js_name = "setDatagramReflector")]
     pub fn set_datagram_reflector(
         &self,
-        rule: Option<crate::datagram_reflector_napi::DatagramReflectorRuleInput>,
+        env: Env,
+        rule: Option<DatagramReflectorRuleInput>,
     ) -> Result<()> {
-        self.set_datagram_reflector_impl(rule)
+        self.set_datagram_reflector_impl(env, rule)
     }
 
     #[napi(js_name = "sendDatagramMirrorPaced")]
@@ -218,9 +220,7 @@ impl ServerHandle {
     }
 
     #[napi(js_name = "__sendPathDiagnostics")]
-    // Keep Result visible to the napi macro: an opaque type alias serializes
-    // Err as a returned JS Error value instead of throwing at this boundary.
-    pub fn send_path_diagnostics(&self, phase: Option<String>) -> napi::Result<String> {
+    pub fn send_path_diagnostics(&self, phase: Option<String>) -> Result<String> {
         panic_guard::catch_panic(|| send_path_diagnostics_control(phase.as_deref())).into_napi()
     }
 

@@ -3873,7 +3873,7 @@ async fn stream_open_rechecks_session_after_receiving_a_created_handle() {
         assert!(
             uni_request
                 .reply
-                .send(Err("E_LIMIT_EXCEEDED".into()))
+                .send(Err(WtError::exact("E_LIMIT_EXCEEDED")))
                 .is_ok()
         );
         sm.lifecycle.close();

@@ -84,7 +84,7 @@ impl OpenAttempt {
 }
 
 pub struct CreateRequest<T> {
-    pub reply: oneshot::Sender<std::result::Result<T, String>>,
+    pub reply: oneshot::Sender<crate::error::WtResult<T>>,
     pub attempt: OpenAttempt,
 }
 pub type CreateBiReq = CreateRequest<BidiStream>;

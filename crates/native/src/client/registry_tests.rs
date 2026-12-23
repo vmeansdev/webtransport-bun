@@ -267,6 +267,7 @@ async fn a_connect_that_panics_after_registering_takes_its_session_back() {
     let ConnectResult::Err(message) = outcome else {
         panic!("a panicked connect must not succeed");
     };
+    let message = message.to_string();
     assert_eq!(message, "E_INTERNAL: connect task panicked");
     assert!(!is_registered(id), "nobody can ever take this session");
     assert!(peer.is_closed(), "the session is closed");

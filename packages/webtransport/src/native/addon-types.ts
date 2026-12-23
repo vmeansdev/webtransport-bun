@@ -15,6 +15,7 @@ import type {
 	SessionMetricsSnapshot,
 } from "./types/types-metrics.js";
 import type { ServerTlsSnapshot } from "./types/types-tls.js";
+import type { NativeFailure } from "./native-failure.js";
 
 /** @internal */
 export type RequireLike = (id: string) => unknown;
@@ -102,10 +103,10 @@ export interface NativeSessionHandle {
 	enableUniDiscard?: () => void;
 	createBidiStream(
 		alreadyRefused?: boolean,
-	): Promise<NativeBidiStreamHandle | string>;
+	): Promise<NativeBidiStreamHandle | NativeFailure>;
 	createUniStream(
 		alreadyRefused?: boolean,
-	): Promise<NativeSendStreamHandle | string>;
+	): Promise<NativeSendStreamHandle | NativeFailure>;
 	waitBidiCapacity?: (remainingMs: number) => Promise<void>;
 	waitUniCapacity?: (remainingMs: number) => Promise<void>;
 	acceptBidiStream(): Promise<NativeBidiStreamHandle | null>;

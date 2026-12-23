@@ -3,34 +3,18 @@
 use std::fmt;
 
 mod code;
+mod visible;
 
 pub use code::WtCode;
-
-/// The code the TypeScript layer assigns a mapped message
-/// (`extractMessageErrorCode`): the leading code, unless that is a wrapper
-/// (`E_SESSION_CLOSED`, `E_INTERNAL`) around a more specific code later in
-/// the message, as in `E_SESSION_CLOSED: connection closed by peer:
-/// E_LIMIT_EXCEEDED (code 3992)`.
-pub(crate) fn caller_visible_code(message: &str) -> &'static str {
-    let tokens: Vec<WtCode> = message
-        .split(|c: char| !(c.is_ascii_alphanumeric() || c == '_'))
-        .filter_map(|token| WtCode::ALL.into_iter().find(|c| c.as_str() == token))
-        .collect();
-    let causal = tokens.iter().rev().copied().find(|c| !c.is_wrapper());
-    let code = match WtCode::parse(message) {
-        Some(start) if start.is_wrapper() => causal.unwrap_or(start),
-        Some(start) => start,
-        None => causal
-            .or_else(|| tokens.first().copied())
-            .unwrap_or(WtCode::EInternal),
-    };
-    code.as_str()
-}
+pub use visible::PeerCause;
+pub(crate) use visible::caller_visible_code;
 
 #[derive(Debug, Clone)]
 pub struct WtError {
     pub code: WtCode,
     pub detail: String,
+    /// What the peer did to cause this, when it is known.
+    pub peer: Option<PeerCause>,
     /// The detail is the whole message; see [`Self::exact`].
     exact: bool,
 }
@@ -42,6 +26,7 @@ impl WtError {
         Self {
             code,
             detail,
+            peer: None,
             exact: false,
         }
     }
@@ -89,6 +74,7 @@ impl WtError {
         Self {
             code: WtCode::parse(&text).unwrap_or(WtCode::EInternal),
             detail: text,
+            peer: None,
             exact: true,
         }
     }
@@ -251,7 +237,7 @@ pub fn stream_opening_error(err: &wtransport::error::StreamOpeningError) -> WtEr
 }
 
 /// Detail of the refusal of a stream open the peer has given no QUIC stream
-/// credit for. JS reads it to wait for the peer rather than for a local slot.
+/// credit for.
 pub const PEER_STREAM_CREDIT_DETAIL: &str = "no stream credit from the peer";
 
 /// A stream open refused for lack of peer stream credit.
@@ -260,6 +246,7 @@ pub fn peer_stream_credit_error() -> WtError {
         WtCode::ELimitExceeded,
         PEER_STREAM_CREDIT_DETAIL.to_string(),
     )
+    .caused_by(PeerCause::NoStreamCredit)
 }
 
 #[cfg(test)]

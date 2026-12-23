@@ -29,7 +29,7 @@ impl From<UniRecvStream> for ClientUniRecvHandle {
 /// See `ClientBidiStreamHandle`'s methods.
 #[napi]
 impl ClientUniRecvHandle {
-    #[napi(ts_return_type = "Promise<Uint8Array | string | null>")]
+    #[napi(ts_return_type = "Promise<Uint8Array | Error | null>")]
     pub fn read(&self, env: Env) -> Result<JsObject> {
         let core = self.stream.core();
         env.spawn_settled(STREAM_UNSETTLED, async move {
@@ -37,7 +37,7 @@ impl ClientUniRecvHandle {
         })
     }
 
-    #[napi(ts_return_type = "Promise<Uint8Array | string | null>")]
+    #[napi(ts_return_type = "Promise<Uint8Array | Error | null>")]
     pub fn read_batch(&self, env: Env, max_bytes: u32) -> Result<JsObject> {
         let core = self.stream.core();
         env.spawn_settled(STREAM_UNSETTLED, async move {
@@ -45,7 +45,7 @@ impl ClientUniRecvHandle {
         })
     }
 
-    #[napi(ts_return_type = "Promise<string | null>")]
+    #[napi(ts_return_type = "Promise<Error | null>")]
     pub fn feed_read_group(
         &self,
         env: Env,

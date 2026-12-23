@@ -34,6 +34,7 @@ import {
 	type BatchableRecvHandle,
 	readStreamChunk,
 } from "./stream-chunk-batch.js";
+import { isNativeFailure } from "../native-failure.js";
 
 export type NativeReadableOwner = {
 	/** The live handle, or null once the owner released it. A read that
@@ -153,11 +154,9 @@ function readOnce(
 				if (live === null) settleReleased(owner, controller);
 				return undefined;
 			}
-			// Never-reject sentinel: a string result IS an error code (see
-			// unwrapNativeValue) and is never deliverable as payload.
-			if (typeof value === "string") {
+			if (isNativeFailure(value)) {
 				state.ended = true;
-				controller.error(owner.onError(new Error(value)));
+				controller.error(owner.onError(value));
 				return undefined;
 			}
 			if (value === null) {

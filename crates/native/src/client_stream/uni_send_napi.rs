@@ -1,6 +1,6 @@
 //! The N-API class over [`UniSendStream`]: method bodies settle promises and hand over payloads.
 
-use super::bidi_napi::{STREAM_UNSETTLED, error_reason};
+use super::bidi_napi::{STREAM_UNSETTLED, failure};
 use super::*;
 use crate::napi_error::NapiReturn;
 use crate::promise_napi::SpawnSettled;
@@ -25,13 +25,13 @@ impl ClientUniSendHandle {
     /// string on failure.
     #[napi(
         ts_args_type = "chunk: Buffer",
-        ts_return_type = "Promise<string | null>"
+        ts_return_type = "Promise<Error | null>"
     )]
     pub fn write(&self, env: Env, chunk: WriteChunk) -> Result<JsObject> {
         let core = self.stream.core();
         let bytes = chunk.into_vec();
         env.spawn_settled(STREAM_UNSETTLED, async move {
-            Ok(error_reason(core.write_bytes(bytes).await))
+            Ok(failure(core.write_bytes(bytes).await))
         })
     }
 
@@ -49,11 +49,11 @@ impl ClientUniSendHandle {
 
     /// Never rejects (see read): resolves null on success, the error code
     /// string on failure.
-    #[napi(ts_return_type = "Promise<string | null>")]
+    #[napi(ts_return_type = "Promise<Error | null>")]
     pub fn finish_wait(&self, env: Env) -> Result<JsObject> {
         let core = self.stream.core();
         env.spawn_settled(STREAM_UNSETTLED, async move {
-            Ok(error_reason(core.finish_wait_inner().await))
+            Ok(failure(core.finish_wait_inner().await))
         })
     }
 

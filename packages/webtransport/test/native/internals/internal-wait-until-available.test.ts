@@ -7,6 +7,7 @@ import {
 } from "../../../src/index.js";
 import { __TESTING__ } from "../../../src/internal.js";
 import { waitFor, withTimeout } from "../../helpers/harness.js";
+import { nativeFailure } from "../../helpers/native-failure.js";
 
 describe("internal waitUntilAvailable native signaling", () => {
 	it("NativeServerSession.createBidirectionalStream uses native waitBidiCapacity when available", async () => {
@@ -16,7 +17,7 @@ describe("internal waitUntilAvailable native signaling", () => {
 			createBidiStream: async () => {
 				openAttempts++;
 				if (openAttempts === 1) {
-					throw new Error("E_LIMIT_EXCEEDED");
+					throw nativeFailure("E_LIMIT_EXCEEDED");
 				}
 				return {
 					id: 42,
@@ -49,7 +50,7 @@ describe("internal waitUntilAvailable native signaling", () => {
 			createUniStream: async () => {
 				openAttempts++;
 				if (openAttempts === 1) {
-					throw new Error("E_LIMIT_EXCEEDED");
+					throw nativeFailure("E_LIMIT_EXCEEDED");
 				}
 				return {
 					id: 7,
@@ -80,7 +81,7 @@ describe("internal waitUntilAvailable native signaling", () => {
 			createBidiStream: async () => {
 				openAttempts++;
 				if (openAttempts === 1) {
-					throw new Error("E_LIMIT_EXCEEDED");
+					throw nativeFailure("E_LIMIT_EXCEEDED");
 				}
 				return {
 					id: 42,
@@ -113,7 +114,7 @@ describe("internal waitUntilAvailable native signaling", () => {
 			createUniStream: async () => {
 				openAttempts++;
 				if (openAttempts === 1) {
-					throw new Error("E_LIMIT_EXCEEDED");
+					throw nativeFailure("E_LIMIT_EXCEEDED");
 				}
 				return {
 					id: 7,

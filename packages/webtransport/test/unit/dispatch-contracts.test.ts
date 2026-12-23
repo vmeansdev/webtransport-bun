@@ -19,6 +19,7 @@ import {
 } from "../../src/wasm/manager/reservations.js";
 import { createWasmServer } from "../../src/wasm/server/server.js";
 import { SessionInboundQueues } from "../../src/wasm/session/session-inbound.js";
+import { nativeFailure } from "../helpers/native-failure.js";
 
 test("split header waits for its last byte before decoding length", () => {
 	const cutter = new FrameCutter({
@@ -63,7 +64,7 @@ test("native session differentiates missing and available transport sizes", () =
 test("stream credit refusals prefer structured codes and actual error messages", async () => {
 	expect(isStreamCapRefusal({ code: "E_LIMIT_EXCEEDED" })).toBe(true);
 	expect(isStreamCapRefusal("E_QUEUE_FULL")).toBe(false);
-	const refusal = Object.assign(new Error("E_LIMIT_EXCEEDED"), {
+	const refusal = Object.assign(nativeFailure("E_LIMIT_EXCEEDED"), {
 		toString: () => "other",
 	});
 	expect(isStreamCapRefusal(refusal)).toBe(true);

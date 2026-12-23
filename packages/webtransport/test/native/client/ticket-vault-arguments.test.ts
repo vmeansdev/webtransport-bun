@@ -15,6 +15,7 @@ import {
 	WebTransportError,
 } from "../../../src/index.js";
 import { getNativeOrThrow } from "../../../src/native/addon.js";
+import { nativeFailure } from "../../helpers/native-failure.js";
 
 function refusal(call: () => unknown): unknown {
 	try {
@@ -106,7 +107,7 @@ describe("ticket vault identity options", () => {
 	test("importTicketVault maps an addon refusal to WebTransportError", () => {
 		const addon = getNativeOrThrow();
 		const stub = spyOn(addon, "importZeroRttVault").mockImplementation(() => {
-			throw new Error("E_INVALID_ARGUMENT: invalid identity");
+			throw nativeFailure("E_INVALID_ARGUMENT: invalid identity");
 		});
 		try {
 			expect(refusal(() => importTicketVault("token"))).toEqual(
