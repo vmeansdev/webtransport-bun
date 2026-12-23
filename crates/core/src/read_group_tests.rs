@@ -49,7 +49,7 @@ async fn feeder_delivers_batches_then_eof_in_order() {
         async move { next }
     })
     .await;
-    assert!(out.is_none());
+    assert!(out.is_ok());
     assert_eq!(
         drain(&shared),
         vec![(3, "data", 10), (3, "data", 20), (3, "end", 0)]
@@ -98,7 +98,7 @@ async fn one_byte_of_credit_admits_exactly_one_read() {
     tokio::task::yield_now().await;
     assert_eq!(reads.load(Ordering::SeqCst), 2, "no read without demand");
     shared.cancel(9);
-    assert!(bounded(task).await.unwrap().is_none());
+    assert!(bounded(task).await.unwrap().is_ok());
     assert!(shared.credit(9).is_none());
 }
 
@@ -116,7 +116,7 @@ async fn an_empty_read_does_not_spend_the_demand() {
     wait_for_queue(&shared, 2).await;
     assert_eq!(reads.load(Ordering::SeqCst), 2);
     shared.cancel(4);
-    assert!(bounded(task).await.unwrap().is_none());
+    assert!(bounded(task).await.unwrap().is_ok());
 }
 
 #[tokio::test]
@@ -125,7 +125,7 @@ async fn closing_the_group_stops_feeders_and_drops_entries() {
     let task = tokio::spawn(run_feeder(shared.clone(), 2, || async { data(10) }));
     wait_for_queue(&shared, 1).await;
     shared.close();
-    assert!(bounded(task).await.unwrap().is_none());
+    assert!(bounded(task).await.unwrap().is_ok());
     shared.push(2, GroupPayload::End);
     assert!(drain(&shared).is_empty(), "a closed group queues nothing");
 }
@@ -138,7 +138,10 @@ async fn a_key_cannot_be_prepared_or_fed_twice_and_credit_must_be_positive() {
         panic!("first claim must feed");
     };
     let dup = run_feeder(shared.clone(), 5, || async { data(1) }).await;
-    assert!(dup.unwrap().contains("already fed"));
+    assert_eq!(
+        dup.unwrap_err().to_string(),
+        "E_INVALID_ARGUMENT: read group key already fed"
+    );
     assert!(shared.prepare(6, 0).unwrap_err().contains("positive"));
 }
 
@@ -157,7 +160,7 @@ async fn a_cancel_before_the_feeder_starts_ends_it_unread() {
         async { data(1) }
     })
     .await;
-    assert!(out.is_none());
+    assert!(out.is_ok());
     assert_eq!(reads, 0, "a pre-cancelled feeder reads nothing");
     assert!(drain(&shared).is_empty());
 }
@@ -182,7 +185,7 @@ async fn cancels_are_never_lost_however_many_feeders_are_pending() {
             async { data(1) }
         })
         .await;
-        assert!(out.is_none());
+        assert!(out.is_ok());
     }
     assert_eq!(reads.load(Ordering::SeqCst), 0);
     assert_eq!(shared.live_keys(), 0);
@@ -196,7 +199,7 @@ async fn late_cancels_of_finished_feeders_leave_nothing_behind() {
         assert!(
             run_feeder(shared.clone(), key, || async { Ok(None) })
                 .await
-                .is_none()
+                .is_ok()
         );
         assert_eq!(shared.live_keys(), 0);
         shared.cancel(key);
@@ -292,7 +295,7 @@ async fn a_read_that_completes_after_the_cancel_is_dropped_with_its_budget() {
     bounded(started.notified()).await;
     shared.cancel(7);
     gate.notify_one();
-    assert!(bounded(task).await.unwrap().is_none());
+    assert!(bounded(task).await.unwrap().is_ok());
     assert_eq!(shared.data_entries.load(Ordering::Relaxed), 1);
     assert_eq!(shared.queued(), 0);
     assert_eq!(shared.queued_bytes(), 0);
@@ -507,7 +510,7 @@ fn feeder_reads_only_with_positive_credit_and_wakes_on_grant_or_cancel() {
 
     group.cancel(9);
     assert!(observed.take(), "cancel must wake the parked feeder");
-    assert_eq!(feeder.as_mut().poll(&mut cx), Poll::Ready(None));
+    assert!(matches!(feeder.as_mut().poll(&mut cx), Poll::Ready(Ok(()))));
     assert_eq!(reads.get(), 2, "cancellation must end the feeder unread");
     assert_eq!(group.live_keys(), 0);
     assert!(

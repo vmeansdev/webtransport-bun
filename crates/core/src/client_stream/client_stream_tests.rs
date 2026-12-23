@@ -2698,7 +2698,7 @@ async fn read_group_selects_the_requested_read_and_forwards_the_batch_budget() {
         let result = tokio::time::timeout(Duration::from_secs(3), feed)
             .await
             .expect("EOF must terminate the feeder");
-        assert_eq!(result, None, "budget {budget}");
+        assert!(result.is_ok(), "budget {budget}: {result:?}");
         assert_eq!(single_calls.get(), singles, "budget {budget}");
         assert_eq!(batch_calls.into_inner(), batches, "budget {budget}");
         assert_eq!(group.live_keys(), 0, "budget {budget}");

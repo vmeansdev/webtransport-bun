@@ -1,6 +1,6 @@
 //! The N-API class over [`UniRecvStream`]: method bodies settle promises and hand over payloads.
 
-use super::bidi_napi::{STREAM_UNSETTLED, read_outcome};
+use super::bidi_napi::{STREAM_UNSETTLED, failure, read_outcome};
 use super::sink_napi::{
     NativeStreamSinkOptions, SinkPin, StreamSinkOpenInfo, StreamSinkStatsSnapshot,
 };
@@ -55,7 +55,9 @@ impl ClientUniRecvHandle {
     ) -> Result<JsObject> {
         let core = self.stream.core();
         env.spawn_settled(STREAM_UNSETTLED, async move {
-            Ok(core.feed_read_group_inner(group_id, key, max_bytes).await)
+            Ok(failure(
+                core.feed_read_group_inner(group_id, key, max_bytes).await,
+            ))
         })
     }
 

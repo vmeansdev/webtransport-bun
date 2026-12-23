@@ -20,6 +20,7 @@ import {
 
 type RawHandle = SinkCapableNativeHandle & {
 	read(): Promise<Uint8Array | Error | null>;
+	feedReadGroup(id: number, key: number, max: number): Promise<Error | null>;
 };
 
 const addon = __TESTING__.nativeAddonForTests as unknown as {
@@ -178,6 +179,18 @@ describe("native stream handle called directly", () => {
 			expect(await pair.raw.sinkWaitExit(5000)).toBe(true);
 			expect(pair.raw.sinkReleaseBuffer()).toBe(true);
 			expect(addon.sinkBufferRefsLiveForTests()).toBe(baseline);
+		} finally {
+			await pair.close();
+		}
+	}, 20_000);
+
+	it("feedReadGroup names an unknown group as an error with a code", async () => {
+		const pair = await rawStreamPair();
+		try {
+			const fed = pair.raw.feedReadGroup(0xffff_ffff, 1, 0);
+			const failure = await withTimeout(fed, 5000, "feeder");
+			expect(failure).toBeInstanceOf(Error);
+			expect(failure).toMatchObject({ code: "E_INVALID_ARGUMENT" });
 		} finally {
 			await pair.close();
 		}

@@ -61,7 +61,7 @@ impl UniRecvCore {
         group_id: u32,
         key: u32,
         max_bytes: u32,
-    ) -> Option<String> {
+    ) -> WtResult<()> {
         read_single::feed_read_group(
             group_id,
             key,

@@ -1,6 +1,7 @@
 //! GroupShared queue, credit accounting, and feeder loop.
 
 use super::*;
+use crate::error::{WtError, WtResult};
 
 impl GroupShared {
     pub(super) fn new() -> Self {
@@ -240,17 +241,19 @@ pub(crate) async fn run_feeder<F, Fut>(
     group: Arc<GroupShared>,
     key: u32,
     mut read: F,
-) -> Option<String>
+) -> WtResult<()>
 where
     F: FnMut() -> Fut,
-    Fut: std::future::Future<Output = crate::error::WtResult<Option<FeedChunk>>>,
+    Fut: std::future::Future<Output = WtResult<Option<FeedChunk>>>,
 {
     let credit = match group.claim(key) {
         Registration::Fed(credit) => credit,
         // Cancelled before the feeder started: end unread.
-        Registration::NotPrepared => return None,
+        Registration::NotPrepared => return Ok(()),
         Registration::Duplicate => {
-            return Some("E_INVALID_ARGUMENT: read group key already fed".to_string());
+            return Err(WtError::exact(
+                "E_INVALID_ARGUMENT: read group key already fed",
+            ));
         }
     };
     loop {
@@ -260,7 +263,7 @@ where
         loop {
             if group.is_closed() || credit.cancelled.load(Ordering::Acquire) {
                 group.unregister(key, &credit);
-                return None;
+                return Ok(());
             }
             if credit.available.load(Ordering::Acquire) > 0 {
                 break;
@@ -289,5 +292,5 @@ where
         }
     }
     group.unregister(key, &credit);
-    None
+    Ok(())
 }

@@ -171,7 +171,7 @@ pub(super) async fn feed_read_group<R, RF, B, BF>(
     max_bytes: u32,
     read: R,
     read_batch: B,
-) -> Option<String>
+) -> WtResult<()>
 where
     R: Fn() -> RF,
     RF: Future<Output = WtResult<Option<Bytes>>>,
@@ -179,7 +179,7 @@ where
     BF: Future<Output = WtResult<Option<CoalescedChunks>>>,
 {
     let Some(group) = crate::read_group::lookup_group(group_id) else {
-        return Some("E_INVALID_ARGUMENT: unknown read group".to_string());
+        return Err(WtError::exact("E_INVALID_ARGUMENT: unknown read group"));
     };
     let (read, read_batch) = (&read, &read_batch);
     crate::read_group::run_feeder(group, key, || async move {

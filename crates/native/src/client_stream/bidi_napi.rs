@@ -61,7 +61,9 @@ impl ClientBidiStreamHandle {
     ) -> Result<JsObject> {
         let core = self.stream.core();
         env.spawn_settled(STREAM_UNSETTLED, async move {
-            Ok(core.feed_read_group_inner(group_id, key, max_bytes).await)
+            Ok(failure(
+                core.feed_read_group_inner(group_id, key, max_bytes).await,
+            ))
         })
     }
 
