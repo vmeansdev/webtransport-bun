@@ -1,42 +1,61 @@
-import { existsSync, readFileSync } from "node:fs";
-import { relative, resolve } from "node:path";
+import { readFileSync } from "node:fs";
+import { basename, relative, resolve } from "node:path";
 import { isTestOnlySource, listFiles, toPosix } from "./files.ts";
 import { report } from "./report.ts";
-import { ROOT, rootOverride } from "./root.ts";
+import { ROOT } from "./root.ts";
 import { stripRustCommentsAndStrings } from "./rust-boundaries.ts";
 
-export const NAPI_FILES_LIST = "scripts/checks/structure/napi-files.json";
+// The generic core (docs/RFC_GENERIC_CORE.md) serves every language, so it
+// knows none of them, and it leaves the process it runs in alone: its host
+// supplies knobs and a report writer through process::configure.
+// scripts/check-core-deps.ts checks what it links.
+const FORBIDDEN: [RegExp, string][] = [
+	[/\b(?:napi|napi_derive|uniffi)\b/, "names a language binding"],
+	[/\benv::(?:var|vars|set_var|remove_var)(?:_os)?\b/, "uses the environment"],
+	[
+		/\b(?:stdout|stderr)\s*\(|\be?print(?:ln)?!/,
+		"writes to the process's output",
+	],
+	[/\bprocess::(?:abort|exit)\b/, "ends the process"],
+];
 
-// The generic core (docs/RFC_GENERIC_CORE.md) must not know about N-API. Until
-// it is a crate of its own, this list holds every production file that still
-// references napi. It only shrinks: a new file fails, and so does a listed file
-// that no longer needs its entry.
-export function checkCoreBoundary(): void {
-	const listPath = resolve(ROOT, NAPI_FILES_LIST);
-	if (!existsSync(listPath)) {
-		// Fixture trees in the gate's own tests do not all carry the list.
-		if (rootOverride === undefined) report(NAPI_FILES_LIST, "is missing");
-		return;
-	}
-	const allowed = new Set(
-		JSON.parse(readFileSync(listPath, "utf8")) as string[],
-	);
-	for (const path of listFiles(resolve(ROOT, "crates/native/src"), ".rs")) {
-		const file = toPosix(relative(ROOT, path));
-		if (isTestOnlySource(file)) continue;
-		const code = stripRustCommentsAndStrings(readFileSync(path, "utf8"));
-		if (!/\bnapi(?:_derive)?\b/.test(code)) continue;
-		if (!allowed.delete(file)) {
-			report(
-				file,
-				`references napi but is not in ${NAPI_FILES_LIST}. Keep N-API types in the adapter files; the core returns its own types.`,
-			);
+const TEST_ITEM = /#\[(?:cfg\(test\)|(?:tokio::)?test\b[^\]]*)\]/;
+
+/** `code`, free of comments and strings, without its test-only items. */
+function withoutTestItems(code: string): string {
+	let out = "";
+	let rest = code;
+	for (;;) {
+		const at = rest.search(TEST_ITEM);
+		if (at < 0) return out + rest;
+		out += rest.slice(0, at);
+		let i = at;
+		let depth = 0;
+		for (; i < rest.length; i++) {
+			const ch = rest[i] as string;
+			if ("([{".includes(ch)) depth++;
+			else if (")]}".includes(ch) && --depth === 0 && ch === "}") break;
+			else if (ch === ";" && depth === 0) break;
 		}
+		rest = rest.slice(i + 1);
 	}
-	for (const file of allowed) {
-		report(
-			file,
-			`no longer references napi (or is gone). Remove it from ${NAPI_FILES_LIST}.`,
+}
+
+export function checkCoreBoundary(): void {
+	for (const path of listFiles(resolve(ROOT, "crates/core/src"), ".rs")) {
+		const file = toPosix(relative(ROOT, path));
+		if (isTestOnlySource(file) || basename(file) === "test_support.rs")
+			continue;
+		const code = withoutTestItems(
+			stripRustCommentsAndStrings(readFileSync(path, "utf8")),
 		);
+		for (const [pattern, what] of FORBIDDEN) {
+			const found = code.match(pattern)?.[0];
+			if (found)
+				report(
+					file,
+					`${what} (${found}). That belongs in an adapter such as crates/native; the core takes it from its host.`,
+				);
+		}
 	}
 }

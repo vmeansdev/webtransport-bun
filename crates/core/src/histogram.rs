@@ -28,7 +28,7 @@ const NS: [u64; 22] = [
 ];
 
 /// Inclusive upper bounds in seconds. The exporter appends +Inf.
-pub const BUCKETS: [f64; NS.len()] = {
+pub(crate) const BUCKETS: [f64; NS.len()] = {
     let mut bounds = [0.0; NS.len()];
     let mut i = 0;
     while i < NS.len() {

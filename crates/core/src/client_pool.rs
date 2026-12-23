@@ -76,7 +76,7 @@ impl EndpointShape {
     }
 }
 
-pub fn ca_pem_fingerprint(ca_pem: Option<&str>) -> Option<[u8; 32]> {
+pub(crate) fn ca_pem_fingerprint(ca_pem: Option<&str>) -> Option<[u8; 32]> {
     ca_pem.map(|pem| Sha256::digest(pem.as_bytes()).into())
 }
 
@@ -136,7 +136,7 @@ pub struct PoolMetricsSnapshot {
 }
 
 mod manager;
-pub use manager::ClientPoolManager;
+pub(crate) use manager::ClientPoolManager;
 
 #[cfg(test)]
 #[path = "client_pool_tests.rs"]

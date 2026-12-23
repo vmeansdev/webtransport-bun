@@ -7,12 +7,12 @@
  *  2. TypeScript engine-isolation and facade layering rules in
  *     packages/webtransport/src (WASM vs native separation; no value back-edges
  *     into index.ts outside explicit entrypoints).
- *  3. Rust floored-logic vs N-API Env boundary in crates/native/src (floored
+ *  3. Rust floored-logic vs N-API Env boundary in crates/core/src (floored
  *     modules stay free of #[napi] and napi::Env bindings).
  *  4. WASM sans-IO crate purity in crates/wasm/src (no napi/tokio/wtransport)
  *     and wasm32 portability (no std clocks or threads outside test sources).
- *  5. No new N-API reference in crates/native/src: files that still have one are
- *     listed in checks/structure/napi-files.json, and the list only shrinks.
+ *  5. The generic core in crates/core/src names no language binding, reads no
+ *     environment, writes no stdout or stderr and never ends the process.
  *  6. No runtime (value) import cycles among packages/webtransport/src modules.
  */
 import { resolve } from "node:path";

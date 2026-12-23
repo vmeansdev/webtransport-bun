@@ -31,6 +31,7 @@ step cargo clippy --locked "${WASM[@]}" --all-targets -- -D warnings
 step cargo clippy --locked "${WASM[@]}" --all-targets --all-features -- -D warnings
 step cargo clippy --locked "${WASM[@]}" --lib --target wasm32-unknown-unknown -- -D warnings
 step bun scripts/check-structure.ts
+step bun scripts/check-core-deps.ts
 step bun scripts/check-bounded-waits.ts
 step bun scripts/check-doc-truth.ts
 step bun scripts/check-test-contracts.ts

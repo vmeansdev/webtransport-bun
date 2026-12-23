@@ -458,7 +458,7 @@ describe("resolved structural boundaries", () => {
 	it("allows locally declared Env and unrelated Rust imports", () => {
 		const res = runStructure({
 			"crates/core/src/server.rs":
-				"use napi::{Result, Error}; struct Env; fn f(env: Env) {}",
+				"use crate::error::{Result, Error}; struct Env; fn f(env: Env) {}",
 			"crates/wasm/src/bad.rs":
 				'use std::io as rt; const S: &str = "use tokio as rt;"; /* use napi; */',
 		});
@@ -532,44 +532,40 @@ describe("resolved structural boundaries", () => {
 		}, 25000);
 	}
 
-	describe("N-API file list", () => {
-		const LIST = "scripts/checks/structure/napi-files.json";
-		const LISTED = "crates/native/src/listed.rs";
-		const NEW = "crates/native/src/new.rs";
-		const usesNapi = "pub fn f() -> napi::Result<()> { Ok(()) }\n";
+	describe("core boundary", () => {
+		const CORE = "crates/core/src/new.rs";
 
-		it("accepts listed files, and mentions in comments, strings and tests", () => {
+		it("accepts test code, comments, strings and the host's own calls", () => {
 			const res = runStructure({
-				[LIST]: JSON.stringify([LISTED]),
-				[LISTED]: usesNapi,
-				[NEW]: '// napi::Error\npub const NAME: &str = "napi";\n',
-				"crates/native/src/new_tests.rs": usesNapi,
+				[CORE]: `// napi::Error
+pub const NAME: &str = "napi";
+#[cfg(test)]
+fn host() -> Option<String> { std::env::var("X").ok() }
+pub fn report() { crate::process::report!("line"); }
+#[tokio::test]
+async fn reads() { eprintln!("{:?}", std::env::var("X")); }
+`,
+				"crates/core/src/new_tests.rs": "use napi::Error;\n",
+				"crates/native/src/new.rs": "use napi::Error;\n",
 			});
 			expect(res.stderr).toBe("");
 			expect(res.status).toBe(0);
 		}, 25_000);
 
-		it("rejects an unlisted file for every form of reference", () => {
-			for (const code of [
-				usesNapi,
-				"use napi::bindgen_prelude::*;\n",
-				"use napi_derive::napi as export;\n",
-				"#[napi]\npub fn f() {}\n",
-			]) {
-				const res = runStructure({ [LIST]: "[]", [NEW]: code });
-				expect(res.status, code).toBe(1);
-				expect(res.stderr, code).toContain(`${NEW}: references napi`);
-			}
-		}, 100_000);
-
-		it("rejects entries that are no longer needed", () => {
-			const res = runStructure({
-				[LIST]: JSON.stringify([LISTED, "crates/native/src/gone.rs"]),
-				[LISTED]: "pub fn f() {}\n",
-			});
-			expect(res.status).toBe(1);
-			expect(res.stderr).toContain(`${LISTED}: no longer references napi`);
-			expect(res.stderr).toContain("gone.rs: no longer references napi");
-		}, 25_000);
+		for (const [code, what] of [
+			["use napi::bindgen_prelude::*;", "names a language binding (napi)"],
+			["#[napi]\npub fn f() {}", "names a language binding (napi)"],
+			["pub fn f() -> uniffi::Error {}", "names a language binding (uniffi)"],
+			["#[cfg(test)]\nfn t() {}\nfn f() { std::env::var(K); }", "env::var"],
+			["fn f() { std::io::stderr().lock(); }", "stderr("],
+			["fn f() { eprintln!(); }", "eprintln!"],
+			["fn f() { std::process::abort(); }", "process::abort"],
+		] as const)
+			it(`refuses ${JSON.stringify(code)}`, () => {
+				const res = runStructure({ [CORE]: `${code}\n` });
+				expect(res.status).toBe(1);
+				expect(res.stderr).toContain(`${CORE}: `);
+				expect(res.stderr).toContain(what);
+			}, 25_000);
 	});
 });

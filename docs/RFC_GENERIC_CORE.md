@@ -365,7 +365,7 @@ Exit: two engines in one process are isolated, and destroying one leaves nothing
 |---|---|
 | 3.1 | Replace the `cfg(test)` seams that adapter tests rely on with a `test-seams` cargo feature. `cfg(test)` is off in a dependency, so those tests would otherwise silently use production paths. CI builds the shipped artifact without the feature and checks that. |
 | 3.2 | Create the crate and move the files with one script: `git mv` plus path updates in coverage floors, mutation cases, structure checks, lints and CodeQL findings. No other edits in this commit. |
-| 3.3 | Tighten visibility, then document the public API. |
+| 3.3 | Tighten visibility. The adapter-facing API stays unpublished; what `crates/ffi` exposes is documented as phase 5 freezes it. |
 | 3.4 | Extend the boundary check to `cargo tree`: N-API must be absent from the core. |
 
 The crate split can stop inlining on hot paths. If `bench:regress` shows it, enable thin LTO for

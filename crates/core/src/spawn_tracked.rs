@@ -14,7 +14,7 @@ static TRACKED_TASK_IDS: std::sync::atomic::AtomicU64 = std::sync::atomic::Atomi
 
 /// The abort handles of one engine's running tasks, by server and task id.
 #[derive(Default)]
-pub struct TrackedTasks {
+pub(crate) struct TrackedTasks {
     aborts: DashMap<(u64, u64), AbortHandle>,
 }
 
@@ -24,7 +24,7 @@ static STALL_NEXT_EXIT: std::sync::Mutex<std::collections::BTreeSet<u64>> =
     std::sync::Mutex::new(std::collections::BTreeSet::new());
 
 #[derive(Clone, Copy)]
-pub enum TaskKind {
+pub(crate) enum TaskKind {
     Session,
     Stream,
     /// The server's endpoint accept loop. Tracked and abortable like any other
@@ -36,7 +36,7 @@ pub enum TaskKind {
 /// Spawn a future on the runtime with tracked gauges.
 /// Decrements on completion (including panic path via spawn_quic_task_scoped).
 /// `scope` bounds panic teardown to the owning session/server.
-pub fn spawn_tracked<F>(
+pub(crate) fn spawn_tracked<F>(
     engine: EngineRef,
     metrics: Arc<ServerMetrics>,
     owner_server_id: u64,
@@ -168,7 +168,7 @@ impl TrackedTasks {
         crate::engine::release_empty_shards(&self.aborts);
     }
 
-    pub fn abort_server_tasks(&self, server_id: u64) -> usize {
+    pub(crate) fn abort_server_tasks(&self, server_id: u64) -> usize {
         let keys_and_handles: Vec<((u64, u64), AbortHandle)> = self
             .aborts
             .iter()
@@ -182,7 +182,7 @@ impl TrackedTasks {
         keys_and_handles.len()
     }
 
-    pub fn server_task_count(&self, server_id: u64) -> usize {
+    pub(crate) fn server_task_count(&self, server_id: u64) -> usize {
         self.aborts
             .iter()
             .filter(|entry| entry.key().0 == server_id)
