@@ -70,7 +70,7 @@ pub enum FeedChunk {
 impl FeedChunk {
     fn len(&self) -> usize {
         match self {
-            FeedChunk::Batch(batch) => batch.len(),
+            FeedChunk::Batch(batch) => batch.total_bytes(),
             FeedChunk::Single(payload) => payload.len(),
         }
     }

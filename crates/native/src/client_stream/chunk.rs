@@ -171,7 +171,7 @@ pub struct CoalescedChunks {
 
 impl CoalescedChunks {
     /// Total payload bytes across the chunks.
-    pub(crate) fn len(&self) -> usize {
+    pub(crate) fn total_bytes(&self) -> usize {
         self.len
     }
 

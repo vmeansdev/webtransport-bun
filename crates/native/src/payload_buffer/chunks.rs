@@ -31,7 +31,7 @@ impl TypeName for ChunksPayload {
 impl ToNapiValue for ChunksPayload {
     unsafe fn to_napi_value(env: sys::napi_env, val: Self) -> Result<sys::napi_value> {
         let val = val.0;
-        let len = val.len();
+        let len = val.total_bytes();
         match plan_delivery(len, payload_delivery_mode()) {
             // SAFETY: napi calls `to_napi_value` with a live `env` on the JS thread.
             PayloadDeliveryPlan::Empty => unsafe { empty_payload_value(env) },
