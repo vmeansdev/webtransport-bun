@@ -29,6 +29,7 @@ import {
 	WasmCertRotator,
 } from "../../src/wasm/server/wasm-cert.js";
 import { readWithTimeout, withTimeout } from "../helpers/harness.js";
+import { nativeFailure } from "../helpers/native-failure.js";
 
 test("missing and non-Error wasm artifacts preserve loader diagnostics and cause", async () => {
 	const root = mkdtempSync(join(tmpdir(), "wt-load-error-"));
@@ -297,10 +298,16 @@ test("a disposal failure cannot suppress subsequent handles at a session's end",
 test("strict and ordinary native handshake timeout names preserve the same code", async () => {
 	for (const strict of [true, false]) {
 		const pending = connectWithNative(
-			{ connect() {} } as never,
+			{
+				connect: (
+					_url: string,
+					_opts: string,
+					_closed: unknown,
+					cb: (err: Error) => void,
+				) => cb(nativeFailure("E_HANDSHAKE_TIMEOUT: connect timed out")),
+			} as never,
 			"https://127.0.0.1:1",
 			"{}",
-			1,
 			strict,
 		);
 		await expect(

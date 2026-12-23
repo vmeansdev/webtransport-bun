@@ -79,7 +79,7 @@ async fn every_connect_failure_keeps_its_wire_message() {
             "handshake timeout",
             &silent_url,
             quick(),
-            "E_HANDSHAKE_TIMEOUT",
+            "E_HANDSHAKE_TIMEOUT: connect timed out after 100ms",
         ),
         (
             "pooled handshake timeout",
@@ -88,7 +88,7 @@ async fn every_connect_failure_keeps_its_wire_message() {
                 allow_pooling: true,
                 ..quick()
             },
-            "E_HANDSHAKE_TIMEOUT",
+            "E_HANDSHAKE_TIMEOUT: connect timed out after 100ms",
         ),
         (
             "0-RTT handshake timeout",
@@ -97,7 +97,7 @@ async fn every_connect_failure_keeps_its_wire_message() {
                 enable_0rtt: true,
                 ..quick()
             },
-            "E_HANDSHAKE_TIMEOUT",
+            "E_HANDSHAKE_TIMEOUT: connect timed out after 100ms",
         ),
     ];
     for (branch, url, config, expected) in options {

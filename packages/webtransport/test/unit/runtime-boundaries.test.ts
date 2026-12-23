@@ -384,14 +384,13 @@ test("portable server passes the requested module and maps WASM diagnostic detai
 	}
 });
 
-test("late native acceptance already removed by shutdown cannot register a session", () => {
+test("a native acceptance delivered after shutdown began cannot register a session", () => {
 	const state = createServerDispatchState();
 	state.closing = true;
 	const attempts: string[] = [];
 	class SessionHandle {
 		constructor(id: string) {
 			attempts.push(id);
-			throw new Error("session already gone");
 		}
 	}
 	const dispatch = createServerSessionDispatcher({
@@ -401,7 +400,7 @@ test("late native acceptance already removed by shutdown cannot register a sessi
 	dispatch([
 		{ name: "session", id: "late", peerIp: "127.0.0.1", peerPort: 4433 },
 	]);
-	expect(attempts).toEqual(["late"]);
+	expect(attempts, "the addon's close ends it").toEqual([]);
 	expect(state.closedResolvers.size).toBe(0);
 	expect(state.activeOnSessionCallbacks).toBe(0);
 });

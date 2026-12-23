@@ -1,6 +1,7 @@
 //! Pooled QUIC client endpoint manager and idle eviction.
 
 use super::*;
+use crate::client::ConnectDeadline;
 use crate::error::{WtCode, WtError};
 use std::sync::MutexGuard;
 
@@ -35,11 +36,11 @@ impl ClientPoolManager {
 
     /// Acquire a connection from the pool, or create a new endpoint and connect.
     /// Returns (Connection, PoolReleaseGuard) when pooling; guard must be held until session closes.
-    pub async fn acquire_connect(
+    pub(crate) async fn acquire_connect(
         self: &Arc<Self>,
         key: PoolKey,
         connect_url: &str,
-        handshake_timeout_ms: u64,
+        deadline: &ConnectDeadline,
         create_endpoint: impl FnOnce() -> std::result::Result<
             wtransport::Endpoint<wtransport::endpoint::endpoint_side::Client>,
             WtError,
@@ -113,11 +114,7 @@ impl ClientPoolManager {
         } else {
             self.counters.misses.fetch_add(1, Ordering::Relaxed);
         }
-        let connect_result = tokio::time::timeout(
-            tokio::time::Duration::from_millis(handshake_timeout_ms),
-            entry.endpoint.connect(connect_url),
-        )
-        .await;
+        let connect_result = deadline.bound(entry.endpoint.connect(connect_url)).await;
 
         let conn = match connect_result {
             Ok(Ok(conn)) => conn,
@@ -126,10 +123,10 @@ impl ClientPoolManager {
                 self.release_failed_entry(&key, &entry);
                 return Err(map_connecting_error(err));
             }
-            Err(_elapsed) => {
+            Err(elapsed) => {
                 release_guard.armed = false;
                 self.release_failed_entry(&key, &entry);
-                return Err(WtError::bare(WtCode::EHandshakeTimeout));
+                return Err(deadline.expired(elapsed));
             }
         };
 

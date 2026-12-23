@@ -216,9 +216,12 @@ async fn pool_admission_respects_both_caps_and_evicts_only_the_failed_identity()
         }
     }
     let refusal = pool
-        .acquire_connect(base.clone(), "invalid", 500, || {
-            panic!("must refuse before allocation")
-        })
+        .acquire_connect(
+            base.clone(),
+            "invalid",
+            &crate::client::ConnectDeadline::start(500),
+            || panic!("must refuse before allocation"),
+        )
         .await
         .err()
         .unwrap();
@@ -228,7 +231,12 @@ async fn pool_admission_respects_both_caps_and_evicts_only_the_failed_identity()
     );
     let known = PoolKey { port: 1, ..base };
     let capped = pool
-        .acquire_connect(known.clone(), "invalid", 500, || panic!("must reuse"))
+        .acquire_connect(
+            known.clone(),
+            "invalid",
+            &crate::client::ConnectDeadline::start(500),
+            || panic!("must reuse"),
+        )
         .await
         .err()
         .unwrap();
@@ -241,7 +249,12 @@ async fn pool_admission_respects_both_caps_and_evicts_only_the_failed_identity()
     // A malformed URL fails locally after acquisition, with no network I/O.
     let before = pool.metrics();
     let failure = pool
-        .acquire_connect(known.clone(), "invalid", 500, || panic!("must hit"))
+        .acquire_connect(
+            known.clone(),
+            "invalid",
+            &crate::client::ConnectDeadline::start(500),
+            || panic!("must hit"),
+        )
         .await
         .err()
         .unwrap();
@@ -256,7 +269,12 @@ async fn pool_admission_respects_both_caps_and_evicts_only_the_failed_identity()
     assert_eq!(occupied.active_refs.load(Ordering::SeqCst), 499);
     assert!(!pool.entries.lock().unwrap().contains_key(&known));
     let miss_failure = pool
-        .acquire_connect(known.clone(), "invalid", 500, || Ok(make_endpoint()))
+        .acquire_connect(
+            known.clone(),
+            "invalid",
+            &crate::client::ConnectDeadline::start(500),
+            || Ok(make_endpoint()),
+        )
         .await
         .err()
         .expect("invalid URL must fail after creating endpoint");
@@ -298,7 +316,8 @@ async fn a_pooled_connect_that_is_dropped_releases_its_reference() {
     // Bound and silent, so the handshake cannot finish.
     let silent = std::net::UdpSocket::bind("127.0.0.1:0").unwrap();
     let url = format!("https://{}/", silent.local_addr().unwrap());
-    let connect = pool.acquire_connect(key.clone(), &url, 60_000, || {
+    let deadline = crate::client::ConnectDeadline::start(60_000);
+    let connect = pool.acquire_connect(key.clone(), &url, &deadline, || {
         let config = crate::client::insecure_loopback_client_config()?;
         wtransport::Endpoint::client(config)
             .map_err(|e| crate::error::WtError::foreign(e.to_string()))
@@ -315,9 +334,12 @@ async fn a_poisoned_pool_still_connects() {
     let pool = std::sync::Arc::new(super::ClientPoolManager::new());
     crate::panic_guard::poison(&pool.entries);
     let refused = pool
-        .acquire_connect(key(None, false, true), "https://127.0.0.1:1/", 50, || {
-            Err(crate::error::WtError::foreign("endpoint probe".to_string()))
-        })
+        .acquire_connect(
+            key(None, false, true),
+            "https://127.0.0.1:1/",
+            &crate::client::ConnectDeadline::start(50),
+            || Err(crate::error::WtError::foreign("endpoint probe".to_string())),
+        )
         .await;
     let error = refused.err().expect("the probe endpoint fails").to_string();
     assert_eq!(error, "E_INTERNAL: codeless: endpoint probe");

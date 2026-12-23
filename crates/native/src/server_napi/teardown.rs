@@ -15,15 +15,11 @@ use crate::server::Server;
 use crate::tsfn_slot::Abandon;
 use once_cell::sync::Lazy;
 use std::sync::Weak;
-use std::sync::atomic::Ordering;
 
 /// A server and what its environment's teardown takes back, shared by its
 /// handle, the close in flight and that teardown.
 pub(super) struct ServerCore {
     pub(super) server: Arc<Server>,
-    /// The runtime the drain runs on, taken at create: neither close nor the
-    /// teardown hook starts one.
-    pub(super) runtime: tokio::runtime::Handle,
     pub(super) callbacks: Vec<Arc<dyn Abandon>>,
 }
 
@@ -72,16 +68,15 @@ pub(super) fn release_env(env_key: usize) {
             for callback in &core.callbacks {
                 callback.abandon();
             }
-            // Its own close is draining: a second would only race it.
-            if core.server.closing.swap(true, Ordering::AcqRel) {
+            // Its own close is draining, and reports for itself.
+            if core.server.is_closing() {
                 continue;
             }
-            let log = core.server.begin_close();
-            let runtime = core.runtime.clone();
-            runtime.spawn(async move {
-                if let Some(msg) = core.server.drain(log, CloseDrainTiming::production()).await {
+            let closed = core.server.close();
+            core.server.runtime().spawn(async move {
+                if let Err(error) = closed.await {
                     crate::process::report!(
-                        "webtransport-native: server close at environment teardown: {msg}"
+                        "webtransport-native: server close at environment teardown: {error}"
                     );
                 }
             });

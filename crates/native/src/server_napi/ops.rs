@@ -7,7 +7,6 @@ use crate::napi_error::throw;
 use crate::promise_napi::SpawnSettled;
 use crate::server::{ensure_server_open, map_tls_rotation_error};
 use crate::server_tls::TlsRefusal;
-use std::sync::atomic::Ordering;
 
 /// What a TLS rotation's promise rejects with when its task ends without
 /// settling it.
@@ -77,41 +76,24 @@ impl ServerHandle {
         async move { with_core_state(&core, f) }
     }
 
-    /// Close's first step, on the JS thread before `close()` returns, and the
-    /// drain still to run. The server is marked closing first, so the
-    /// environment's teardown never closes it a second time once its close
-    /// has begun; it stays noted until the drain ends, so that teardown still
-    /// takes its event callbacks back. The drain owns the core: a handle
-    /// finalized while it runs (a worker torn down mid-close) leaves what it
-    /// reads intact.
-    pub(super) fn begin_closing(
-        &self,
-    ) -> WtResult<impl Future<Output = Option<String>> + Send + 'static> {
-        self.core.server.closing.store(true, Ordering::Release);
-        let close_log = panic_guard::catch_panic(|| Ok(self.core.server.begin_close()))?;
-        let core = Arc::clone(&self.core);
-        Ok(async move {
-            let outcome = core
-                .server
-                .drain(close_log, CloseDrainTiming::production())
-                .await;
-            teardown::forget(core.server.id);
+    /// The core's shared close, begun on the JS thread before `close()`
+    /// returns. The server stays noted until the drain ends, so the
+    /// environment's teardown still takes its event callbacks back.
+    pub(super) fn closing(&self) -> impl Future<Output = WtResult<()>> + Send + use<> {
+        let closed = self.core.server.close();
+        let id = self.core.server.id;
+        async move {
+            let outcome = closed.await;
+            teardown::forget(id);
             outcome
-        })
+        }
     }
 
-    /// The promise settles through a callback the environment's teardown
-    /// finalizes, so a close still draining when its worker is terminated
-    /// settles nothing rather than touching a freed function. A failure
-    /// rejects the promise, as it did when close was an `async fn`; only an
-    /// environment that cannot make a promise at all makes close() throw, and
-    /// the close it asked for still runs.
+    /// A failure rejects the promise; only an environment that cannot make a
+    /// promise at all makes close() throw, and the close it asked for still
+    /// runs.
     pub(super) fn close_impl(&self, env: &Env) -> Result<JsObject> {
-        let begun = self.begin_closing();
-        let made =
-            crate::promise_napi::promise::<()>(env, "E_INTERNAL: server close ended unsettled")
-                .map(|(promise, settle)| (promise, move |result| settle.settle(result)));
-        finish_close(&self.core.runtime, begun, made)
+        env.spawn_settled("E_INTERNAL: server close ended unsettled", self.closing())
     }
 
     pub(super) fn metrics_snapshot_impl(
@@ -170,36 +152,6 @@ impl ServerHandle {
             )
         })
     }
-}
-
-/// Keep the drain alive even if the caller cannot receive a promise.
-pub(super) fn finish_close<P>(
-    runtime: &tokio::runtime::Handle,
-    begun: WtResult<impl Future<Output = Option<String>> + Send + 'static>,
-    made: Result<(P, impl FnOnce(WtResult<()>) + Send + 'static)>,
-) -> Result<P> {
-    let (promise, settle) = match made {
-        Ok(made) => made,
-        Err(err) => {
-            if let Ok(drain) = begun {
-                runtime.spawn(drain);
-            }
-            return Err(err);
-        }
-    };
-    match begun {
-        Ok(drain) => {
-            runtime.spawn(async move {
-                settle(
-                    drain
-                        .await
-                        .map_or(Ok(()), |reason| Err(WtError::exact(reason))),
-                );
-            });
-        }
-        Err(err) => settle(Err(err)),
-    }
-    Ok(promise)
 }
 
 /// The control's errors are codeless text, so they take the code here, once.

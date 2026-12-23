@@ -4,11 +4,10 @@ use super::*;
 use crate::engine::EngineRef;
 use crate::{LogEvent, SessionEvent};
 use std::sync::Mutex;
-use std::sync::atomic::AtomicBool;
 use tokio::sync::mpsc;
 
-/// Dropping it stops the server from accepting; [`Self::begin_close`] and
-/// [`Self::drain`] close it in order. Its engine closes it at shutdown.
+/// Dropping it stops the server from accepting; [`Self::close`] ends it in
+/// order. Its engine closes it at shutdown.
 pub struct Server {
     pub(crate) engine: EngineRef,
     pub id: u64,
@@ -16,8 +15,9 @@ pub struct Server {
     pub session_tx: Mutex<Option<mpsc::Sender<SessionEvent>>>,
     pub log_tx: Mutex<Option<mpsc::Sender<LogEvent>>>,
     pub state: Mutex<ServerRuntimeState>,
-    /// Set by whoever begins the close, so nobody begins a second one.
-    pub closing: AtomicBool,
+    pub(super) close: super::close::ServerClose,
+    /// The runtime it was started on, which its drain runs on too.
+    pub(super) runtime: tokio::runtime::Handle,
 }
 
 impl Server {
@@ -36,10 +36,15 @@ impl Server {
             session_tx: Mutex::new(session_tx),
             log_tx: Mutex::new(log_tx),
             state: Mutex::new(state),
-            closing: AtomicBool::new(false),
+            close: Default::default(),
+            runtime: engine.server_runtime().clone(),
         });
         engine.open.note_server(&server);
         server
+    }
+
+    pub fn runtime(&self) -> &tokio::runtime::Handle {
+        &self.runtime
     }
 
     /// Close's first step, which never waits: stops accepting, closes every
@@ -49,7 +54,7 @@ impl Server {
     /// Locks poisoned by an earlier panic are used as they are: the flag, the
     /// shutdown sender and the event senders are each set in one step, and a
     /// server that refused to close could never be stopped.
-    pub fn begin_close(&self) -> Option<mpsc::Sender<LogEvent>> {
+    pub(super) fn begin_close(&self) -> Option<mpsc::Sender<LogEvent>> {
         let mut state = self.state.lock().unwrap_or_else(|e| e.into_inner());
         if let Some(tx) = state.shutdown_tx.take() {
             let _ = tx.send(());
@@ -70,7 +75,7 @@ impl Server {
 
     /// Waits for the server's tasks, sessions and promises to end, aborting
     /// them past the grace period; the log channel closes before it returns.
-    pub async fn drain(
+    pub(super) async fn drain(
         &self,
         log: Option<mpsc::Sender<LogEvent>>,
         timing: CloseDrainTiming,

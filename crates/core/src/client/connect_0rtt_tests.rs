@@ -39,7 +39,7 @@ async fn connect(port: u16) -> RunConnectResult {
         Some(dial),
         None,
         &options,
-        10_000,
+        &super::ConnectDeadline::start(10_000),
     )
     .await
     .expect("connect")

@@ -1,19 +1,11 @@
-import {
-	E_HANDSHAKE_TIMEOUT,
-	E_INTERNAL,
-	E_UNSUPPORTED_ARGUMENT,
-	WebTransportError,
-} from "../../shared/errors.js";
+import { E_INTERNAL, E_UNSUPPORTED_ARGUMENT } from "../../shared/errors.js";
 import type {
 	CloseInfo,
 	ErrorCode,
 	WebTransportCongestionControl,
 } from "../../shared/types.js";
 import { callUserLog } from "../../shared/user-log.js";
-import {
-	createW3CMappedError as createMappedError,
-	normalizeW3CBrowserName as normalizeToBrowserName,
-} from "../../shared/options/w3c-client-options.js";
+import { createW3CMappedError as createMappedError } from "../../shared/options/w3c-client-options.js";
 import { getNativeOrThrow } from "../addon.js";
 import type {
 	NativeClientSessionEvent,
@@ -50,77 +42,36 @@ import {
 	validateQpackOptions,
 } from "../options/validate-limits.js";
 
-/** @internal */
+/**
+ * One addon connect. The addon ends it at `limits.handshakeTimeoutMs` and
+ * closes a session nobody took, so nothing here keeps time.
+ *
+ * @internal
+ */
 export function connectWithNative(
 	native: NativeConnectOnlyAddon,
 	url: string,
 	optsJson: string,
-	handshakeTimeout: number,
 	strictW3CErrors?: boolean,
 	streamOpenWaitTimeoutMs = DEFAULT_LIMITS.backpressureTimeoutMs,
-	setTimer: (cb: () => void, ms: number) => any = (cb, ms) =>
-		setTimeout(cb, ms),
-	clearTimer: (handle: any) => void = (handle) => clearTimeout(handle),
 	onLog?: (events: NativeLogEvent[]) => void,
 	idle?: SessionIdleOptions,
 ): Promise<ClientSession> {
 	return new Promise<ClientSession>((resolve, reject) => {
-		const closedResolvers = new Map<string, (info: CloseInfo) => void>();
 		// The close and the connect result come on separate callbacks in no
-		// fixed order; a close that arrives first waits here for its session.
-		const earlyCloses = new Map<string, CloseInfo>();
-		let settled = false;
-		let timeoutHandle: any;
-
-		const settleResolve = (session: ClientSession): void => {
-			if (settled) return;
-			settled = true;
-			clearTimer(timeoutHandle);
-			resolve(session);
-		};
-
-		const settleReject = (err: unknown): void => {
-			if (settled) return;
-			settled = true;
-			clearTimer(timeoutHandle);
-			reject(err);
-		};
-
-		const onClosed = (events: NativeClientSessionEvent[]) => {
-			for (const evt of events) {
-				if (evt.name === "session_closed" && evt.id != null) {
-					const resolveClosed = closedResolvers.get(evt.id);
-					closedResolvers.delete(evt.id);
-					if (resolveClosed)
-						resolveClosed({ code: evt.code, reason: evt.reason });
-					else earlyCloses.set(evt.id, { code: evt.code, reason: evt.reason });
-				}
-			}
-		};
-
-		timeoutHandle = setTimer(() => {
-			const msg = `E_HANDSHAKE_TIMEOUT: connect timed out after ${handshakeTimeout}ms`;
-			const browserName =
-				strictW3CErrors === true
-					? (normalizeToBrowserName(E_HANDSHAKE_TIMEOUT as ErrorCode) ??
-						undefined)
-					: undefined;
-			settleReject(
-				new WebTransportError(
-					E_HANDSHAKE_TIMEOUT as ErrorCode,
-					msg,
-					browserName ? { browserName } : undefined,
-				),
-			);
-		}, handshakeTimeout);
-
+		// fixed order.
+		const closed = Promise.withResolvers<CloseInfo>();
 		native.connect(
 			url,
 			optsJson,
-			onClosed,
+			(events: NativeClientSessionEvent[]) => {
+				for (const evt of events)
+					if (evt.name === "session_closed")
+						closed.resolve({ code: evt.code, reason: evt.reason });
+			},
 			(err: unknown, handleId?: string) => {
 				if (err) {
-					settleReject(toWebTransportError(err, strictW3CErrors));
+					reject(toWebTransportError(err, strictW3CErrors));
 					return;
 				}
 				// The addon keeps an established session's handle until it is
@@ -128,7 +79,7 @@ export function connectWithNative(
 				const handle =
 					handleId == null ? undefined : native.takeClientSession(handleId);
 				if (!handle) {
-					settleReject(
+					reject(
 						createMappedError(
 							E_INTERNAL as ErrorCode,
 							"E_INTERNAL: connect succeeded but no session handle",
@@ -137,28 +88,11 @@ export function connectWithNative(
 					);
 					return;
 				}
-				if (settled) {
-					try {
-						handle.close?.(0, "late connect completion after timeout");
-					} catch (closeErr) {
-						const msg =
-							closeErr instanceof Error ? closeErr.message : String(closeErr);
-						console.warn(
-							`[webtransport] late connect orphan cleanup failed: ${msg}`,
-						);
-					}
-					return;
-				}
-				const earlyClose = earlyCloses.get(handle.id);
-				earlyCloses.delete(handle.id);
-				const closedPromise = earlyClose
-					? Promise.resolve(earlyClose)
-					: new Promise<CloseInfo>((r) => closedResolvers.set(handle.id, r));
-				settleResolve(
+				resolve(
 					new NativeClientSession(
 						handle as NativeSessionHandle,
 						Promise.resolve(),
-						closedPromise,
+						closed.promise,
 						strictW3CErrors,
 						streamOpenWaitTimeoutMs,
 						idle,
@@ -256,16 +190,12 @@ export async function connectNativeClient(
 		debug: opts?.debug === true,
 	});
 
-	const handshakeTimeout = mergedLimits.handshakeTimeoutMs;
 	const session = await connectWithNative(
 		native,
 		url,
 		optsJson,
-		handshakeTimeout,
 		opts?.strictW3CErrors,
 		mergedLimits.backpressureTimeoutMs,
-		undefined,
-		undefined,
 		userLog ? nativeLogForwarder(userLog) : undefined,
 		sessionIdleOptions(mergedLimits, userLog, opts?.debug === true),
 	);

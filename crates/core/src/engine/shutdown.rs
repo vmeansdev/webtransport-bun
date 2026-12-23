@@ -3,9 +3,8 @@
 
 use super::{EngineRef, EngineState};
 use crate::error::{WtCode, WtError, WtResult};
-use crate::server::{CloseDrainTiming, Server};
+use crate::server::Server;
 use std::collections::HashMap;
-use std::sync::atomic::Ordering;
 use std::sync::{Arc, Mutex, MutexGuard, Weak};
 use std::time::Duration;
 use tokio::sync::{Notify, watch};
@@ -141,26 +140,25 @@ impl Engine {
             close.send_replace(stopping());
         }
         drop(clients);
-        let mut drains = tokio::task::JoinSet::new();
+        let mut closes = tokio::task::JoinSet::new();
         for server in servers {
-            server.closing.store(true, Ordering::Release);
-            let log = server.begin_close();
-            drains.spawn(async move { server.drain(log, CloseDrainTiming::production()).await });
+            closes.spawn(server.close());
         }
         let closed = tokio::time::timeout(grace, async {
             let mut fault = None;
-            while let Some(drain) = drains.join_next().await {
-                fault = fault.or_else(|| drain.unwrap_or_else(|e| Some(e.to_string())));
+            while let Some(closed) = closes.join_next().await {
+                let closed = closed.unwrap_or_else(|e| Err(WtError::exact(e.to_string())));
+                fault = fault.or_else(|| closed.err());
             }
             engine.open.clients_ended().await;
             fault
         })
         .await;
-        drains.shutdown().await;
+        closes.shutdown().await;
         self.0.stop_runtimes(RUNTIME_STOP).await;
         match closed {
             Ok(None) => Ok(()),
-            Ok(Some(fault)) => Err(WtError::exact(fault)),
+            Ok(Some(fault)) => Err(fault),
             Err(_) => Err(WtError::new(
                 WtCode::EBackpressureTimeout,
                 format!("engine shutdown cut short after {} ms", grace.as_millis()),

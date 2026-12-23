@@ -17,6 +17,8 @@ pub(super) struct SessionEnd {
     counters: SessionCounters,
     session_metrics: Arc<session_registry::SessionMetrics>,
     events: Option<tokio::sync::mpsc::Sender<SessionEvent>>,
+    /// Signalled, or its sender gone, once the server began to close.
+    shutdown: tokio::sync::watch::Receiver<()>,
     /// JavaScript was told about this session.
     announced: bool,
     state: EndState,
@@ -40,6 +42,7 @@ impl SessionEnd {
         counters: SessionCounters,
         session_metrics: Arc<session_registry::SessionMetrics>,
         events: Option<tokio::sync::mpsc::Sender<SessionEvent>>,
+        shutdown: tokio::sync::watch::Receiver<()>,
     ) -> Self {
         Self {
             conn,
@@ -47,6 +50,7 @@ impl SessionEnd {
             counters,
             session_metrics,
             events,
+            shutdown,
             announced: false,
             state: EndState::Open,
         }
@@ -57,6 +61,23 @@ impl SessionEnd {
     pub(super) fn announce(&mut self) -> Option<&tokio::sync::mpsc::Sender<SessionEvent>> {
         self.announced = self.events.is_some();
         self.events.as_ref()
+    }
+
+    /// The `Closed` event. The server's close ends each connection locally,
+    /// and a locally closed connection reports no code or reason: the event
+    /// then carries the pair the peer was sent.
+    fn closed_event(&self, code: Option<u32>, reason: Option<String>) -> SessionEvent {
+        let id = self.counters.id.to_string();
+        let swept =
+            code.is_none() && reason.is_none() && self.shutdown.has_changed().unwrap_or(true);
+        if !swept {
+            return SessionEvent::Closed { id, code, reason };
+        }
+        SessionEvent::Closed {
+            id,
+            code: Some(crate::SERVER_CLOSING_CLOSE_CODE),
+            reason: Some(crate::SERVER_CLOSING_CLOSE_REASON.to_string()),
+        }
     }
 
     fn settle(&mut self, code: Option<u32>) {
@@ -115,19 +136,14 @@ impl SessionEnd {
 
     pub(super) async fn finish(&mut self, code: Option<u32>, reason: Option<String>, label: &str) {
         self.settle(code);
-        if let Some(tx) = &self.events {
-            let id = self.counters.id.to_string();
-            if tx
-                .send(SessionEvent::Closed { id, code, reason })
-                .await
-                .is_err()
-            {
-                crate::process::report!(
-                    "webtransport-native: {} event dropped for id={} (listener gone)",
-                    label,
-                    self.counters.id
-                );
-            }
+        if let Some(tx) = &self.events
+            && tx.send(self.closed_event(code, reason)).await.is_err()
+        {
+            crate::process::report!(
+                "webtransport-native: {} event dropped for id={} (listener gone)",
+                label,
+                self.counters.id
+            );
         }
         self.state = EndState::Finished;
     }
@@ -150,11 +166,7 @@ impl Drop for SessionEnd {
         let Some(tx) = self.events.take().filter(|_| self.announced) else {
             return;
         };
-        let event = SessionEvent::Closed {
-            id: self.counters.id.to_string(),
-            code: None,
-            reason: None,
-        };
+        let event = self.closed_event(None, None);
         // A full channel is a slow listener, which still gets the event.
         if let Err(tokio::sync::mpsc::error::TrySendError::Full(event)) = tx.try_send(event)
             && let Ok(runtime) = tokio::runtime::Handle::try_current()

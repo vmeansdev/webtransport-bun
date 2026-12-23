@@ -13,7 +13,7 @@ use crate::client::map_connecting_error;
 
 /// Pool compatibility key.
 #[derive(Clone, Debug, Hash, Eq, PartialEq)]
-pub struct PoolKey {
+pub(crate) struct PoolKey {
     pub scheme: String,
     pub host: String,
     pub port: u16,
@@ -33,7 +33,7 @@ pub struct PoolKey {
 /// connect (handshake timeout, per-session byte budgets, `max_datagram_size`
 /// beyond its effect on the datagram buffers below) stay out of the key.
 #[derive(Clone, Debug, Hash, Eq, PartialEq)]
-pub struct EndpointShape {
+pub(crate) struct EndpointShape {
     pub idle_timeout_ms: u64,
     /// Keep-alive actually applied: 0 when idle is unbounded or the clamped
     /// value is 0.
@@ -50,7 +50,7 @@ pub struct EndpointShape {
 }
 
 impl EndpointShape {
-    pub fn new(
+    pub(crate) fn new(
         idle_timeout_ms: u64,
         keep_alive_interval_ms: u64,
         qpack_max_table_capacity: u64,

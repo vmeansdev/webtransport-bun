@@ -19248,9 +19248,9 @@
 		"session rejected"
 	],
 	"5714": [
-		"crates/core/src/client/connect.rs",
-		"    .map_err(|_| WtError::bare(WtCode::EHandshakeTimeout))?",
-		"    .map_err(|_| WtError::new(WtCode::EInternal, \"E_HANDSHAKE_TIMEOUT\".to_string()))?",
+		"crates/core/src/client/deadline.rs",
+		"            WtCode::EHandshakeTimeout,\n",
+		"            WtCode::EInternal,\n",
 		"native",
 		"client::connect_error_tests::every_connect_failure_keeps_its_wire_message",
 		"handshake timeout"
@@ -20672,17 +20672,17 @@
 		"the accept loop stops"
 	],
 	"5896": [
-		"crates/native/src/server_napi/teardown.rs",
-		"            runtime.spawn(async move {\n                if let Some(msg) = core.server.drain(log, CloseDrainTiming::production()).await {\n                    crate::process::report!(\n                        \"webtransport-native: server close at environment teardown: {msg}\"\n                    );\n                }\n            });",
-		"            drop((runtime, log));",
+		"crates/core/src/server/close.rs",
+		"                    let drained = server.drain(log, timing).await;\n",
+		"                    drop((server, log, timing));\n                    let drained = None::<String>;\n",
 		"native",
 		"server_napi::tests::an_environment_teardown_closes_the_servers_it_never_closed",
 		"the drain ran and noted the held socket"
 	],
 	"5897": [
 		"crates/native/src/server_napi/ops.rs",
-		"            teardown::forget(core.server.id);\n",
-		"",
+		"            teardown::forget(id);\n",
+		"            let _ = id;\n",
 		"native",
 		"server_napi::tests::a_closed_or_finalized_server_is_not_closed_again_at_teardown",
 		"close forgets it once drained"
@@ -20712,20 +20712,20 @@
 		"a reused key is hooked again"
 	],
 	"5901": [
-		"crates/native/src/server_napi/ops.rs",
-		"        self.core.server.closing.store(true, Ordering::Release);\n",
-		"",
+		"crates/core/src/server/close.rs",
+		".filter(|outcome| !failed(outcome))",
+		".filter(|_| false)",
 		"native",
-		"server_napi::tests::a_teardown_takes_back_a_closing_servers_callbacks_without_closing_it_again",
-		"the teardown closed a closing server again"
+		"server::close::tests::calls_share_one_close_and_its_result",
+		"closed once"
 	],
 	"5902": [
-		"crates/native/src/server_napi/ops.rs",
-		"        let close_log = panic_guard::catch_panic(|| Ok(self.core.server.begin_close()))?;\n        let core = Arc::clone(&self.core);\n        Ok(async move {\n            let outcome = core\n                .server\n                .drain(close_log, CloseDrainTiming::production())\n                .await;",
-		"        let core = Arc::clone(&self.core);\n        Ok(async move {\n            let close_log = core.server.begin_close();\n            let outcome = core.server.drain(close_log, CloseDrainTiming::production()).await;",
+		"crates/core/src/server/close.rs",
+		"        let mut outcome = self.join_close(timing);\n        async move {\n",
+		"        let server = Arc::clone(self);\n        async move {\n            let mut outcome = server.join_close(timing);\n",
 		"native",
 		"server_napi::tests::close_takes_its_first_step_before_it_returns_and_outlives_its_handle",
-		"the accept loop is told to stop when close() returns"
+		"marked closing when close() returns"
 	],
 	"5903": [
 		"crates/native/src/server_napi/teardown.rs",
@@ -20777,8 +20777,8 @@
 	],
 	"5910": [
 		"crates/native/src/server_napi/teardown.rs",
-		"            for callback in &core.callbacks {\n                callback.abandon();\n            }\n            // Its own close is draining: a second would only race it.\n            if core.server.closing.swap(true, Ordering::AcqRel) {\n                continue;\n            }\n",
-		"            // Its own close is draining: a second would only race it.\n            if core.server.closing.swap(true, Ordering::AcqRel) {\n                continue;\n            }\n            for callback in &core.callbacks {\n                callback.abandon();\n            }\n",
+		"            for callback in &core.callbacks {\n                callback.abandon();\n            }\n            // Its own close is draining, and reports for itself.\n            if core.server.is_closing() {\n                continue;\n            }\n",
+		"            // Its own close is draining, and reports for itself.\n            if core.server.is_closing() {\n                continue;\n            }\n            for callback in &core.callbacks {\n                callback.abandon();\n            }\n",
 		"native",
 		"server_napi::tests::a_teardown_takes_back_a_closing_servers_callbacks_without_closing_it_again",
 		"a closing server's callbacks are taken back at teardown"
@@ -21049,8 +21049,8 @@
 	],
 	"5964": [
 		"crates/core/src/client/connect.rs",
-		"    // Before the trust store: its first read can outlast a short handshake\n    // timeout, which would then hide an invalid URL or serverName.\n    let target =\n        connect_url_and_resolver(url, o.server_name.as_deref()).map_err(WtError::from_wire)?;\n    super::tls::preload_platform_roots(o.trust.insecure_skip_verify())\n        .await\n        .map_err(|e| WtError::foreign(e.to_string()))?;\n\n",
-		"    super::tls::preload_platform_roots(o.trust.insecure_skip_verify())\n        .await\n        .map_err(|e| WtError::foreign(e.to_string()))?;\n    // Before the trust store: its first read can outlast a short handshake\n    // timeout, which would then hide an invalid URL or serverName.\n    let target =\n        connect_url_and_resolver(url, o.server_name.as_deref()).map_err(WtError::from_wire)?;\n\n",
+		"    // Before the trust store: its first read can outlast a short handshake\n    // timeout, which would then hide an invalid URL or serverName.\n    let target =\n        connect_url_and_resolver(url, o.server_name.as_deref()).map_err(WtError::from_wire)?;\n    deadline\n        .bound(super::tls::preload_platform_roots(\n            o.trust.insecure_skip_verify(),\n        ))\n        .await\n        .map_err(|elapsed| deadline.expired(elapsed))?\n        .map_err(|e| WtError::foreign(e.to_string()))?;\n\n",
+		"    deadline\n        .bound(super::tls::preload_platform_roots(\n            o.trust.insecure_skip_verify(),\n        ))\n        .await\n        .map_err(|elapsed| deadline.expired(elapsed))?\n        .map_err(|e| WtError::foreign(e.to_string()))?;\n    // Before the trust store: its first read can outlast a short handshake\n    // timeout, which would then hide an invalid URL or serverName.\n    let target =\n        connect_url_and_resolver(url, o.server_name.as_deref()).map_err(WtError::from_wire)?;\n\n",
 		"native",
 		"client::connect_error_tests::an_invalid_server_name_is_refused_before_the_trust_store_is_read",
 		"the refusal waited for the trust store"

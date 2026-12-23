@@ -51,6 +51,7 @@ pub(super) async fn drive_accepted_session(
         session_counters,
         Arc::clone(&session_metrics),
         stx,
+        shutdown.clone(),
     );
 
     // Registered after `server.close()` swept the registry: close it as the

@@ -22,7 +22,6 @@ impl ServerHandle {
             port,
             core: Arc::new(ServerCore {
                 server: Server::new(crate::host::engine(), server_id, metrics, None, None, state),
-                runtime: tokio::runtime::Handle::current(),
                 callbacks: Vec::new(),
             }),
         }
@@ -158,7 +157,6 @@ impl ServerHandle {
                         explicit_default_cert: !tls.self_signed,
                     },
                 ),
-                runtime: crate::host::server_runtime().clone(),
                 callbacks,
             });
             super::teardown::note_open(&core, env_key);

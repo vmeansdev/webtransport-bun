@@ -12,9 +12,8 @@ use tokio::sync::watch;
 
 /// Closes as `close()` does, minus the promise.
 async fn close(handle: &ServerHandle) {
-    let drain = handle.begin_closing().expect("close");
-    let err = drain.await;
-    assert!(err.is_none(), "close: {err:?}");
+    let closed = handle.closing().await;
+    assert!(closed.is_ok(), "close: {closed:?}");
 }
 
 fn self_signed_pem() -> (String, String) {
@@ -241,7 +240,6 @@ fn noted_server(server_id: u64, env_key: usize, metrics: Arc<ServerMetrics>) -> 
                     explicit_default_cert: true,
                 },
             ),
-            runtime: tokio::runtime::Handle::current(),
             callbacks: vec![Arc::clone(&callback) as Arc<dyn crate::tsfn_slot::Abandon>],
         }),
     };
@@ -363,9 +361,9 @@ async fn close_takes_its_first_step_before_it_returns_and_outlives_its_handle() 
     let held_socket = Arc::new(());
     metrics.udp_socket.record_token(&held_socket);
     let mut server = noted_server(u64::MAX - 37, env_key, metrics);
-    let drain = server.handle.begin_closing().expect("close begins");
+    let drain = server.handle.closing();
     assert!(
-        server.handle.core.server.closing.load(Ordering::SeqCst),
+        server.handle.core.server.is_closing(),
         "marked closing when close() returns"
     );
     assert!(
@@ -387,7 +385,7 @@ async fn close_takes_its_first_step_before_it_returns_and_outlives_its_handle() 
     drop(held_socket);
     let bound = std::time::Duration::from_secs(5);
     let err = tokio::time::timeout(bound, drain).await;
-    assert!(matches!(err, Ok(None)), "the drain ends cleanly: {err:?}");
+    assert!(matches!(err, Ok(Ok(()))), "the drain ends cleanly: {err:?}");
     let logs = tokio::time::timeout(bound, server.logs.recv()).await;
     assert!(matches!(logs, Ok(None)), "log events end with the drain");
     super::teardown::release_env(env_key);
@@ -409,7 +407,7 @@ async fn a_teardown_takes_back_a_closing_servers_callbacks_without_closing_it_ag
     let held_socket = Arc::new(());
     metrics.udp_socket.record_token(&held_socket);
     let server = noted_server(u64::MAX - 38, env_key, metrics);
-    let drain = server.handle.begin_closing().expect("close begins");
+    let drain = server.handle.closing();
     // Re-armed after close's first step: a second close would take it.
     let (session_tx, _sessions) = tokio::sync::mpsc::channel(1);
     *server.handle.core.server.session_tx.lock().unwrap() = Some(session_tx);
@@ -435,51 +433,5 @@ async fn a_teardown_takes_back_a_closing_servers_callbacks_without_closing_it_ag
     );
     drop(held_socket);
     let err = tokio::time::timeout(std::time::Duration::from_secs(5), drain).await;
-    assert!(matches!(err, Ok(None)), "its own close drains: {err:?}");
-}
-
-#[tokio::test]
-async fn failed_close_start_rejects_the_returned_promise() {
-    let (tx, rx) = tokio::sync::oneshot::channel();
-    let begun: crate::error::WtResult<std::future::Ready<Option<String>>> =
-        Err(crate::error::WtError::exact("E_INTERNAL: begin failed"));
-    let promise = super::ops::finish_close(
-        &tokio::runtime::Handle::current(),
-        begun,
-        Ok((42, move |result: crate::error::WtResult<()>| {
-            tx.send(result).unwrap()
-        })),
-    )
-    .unwrap();
-    assert_eq!(promise, 42);
-    assert_eq!(
-        tokio::time::timeout(std::time::Duration::from_secs(2), rx)
-            .await
-            .unwrap()
-            .unwrap()
-            .unwrap_err()
-            .to_string(),
-        "E_INTERNAL: begin failed"
-    );
-}
-
-#[tokio::test]
-async fn failed_close_promise_still_runs_the_drain() {
-    let (tx, rx) = tokio::sync::oneshot::channel();
-    type Settle = fn(crate::error::WtResult<()>);
-    let made: napi::Result<((), Settle)> = Err(napi::Error::from_reason("promise unavailable"));
-    let error = super::ops::finish_close(
-        &tokio::runtime::Handle::current(),
-        Ok(async move {
-            tx.send(()).unwrap();
-            None
-        }),
-        made,
-    )
-    .unwrap_err();
-    assert_eq!(error.reason, "promise unavailable");
-    tokio::time::timeout(std::time::Duration::from_secs(2), rx)
-        .await
-        .unwrap()
-        .unwrap();
+    assert!(matches!(err, Ok(Ok(()))), "its own close drains: {err:?}");
 }

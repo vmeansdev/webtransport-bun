@@ -8,6 +8,7 @@ mod connect_error;
 mod datagram_line;
 mod datagram_read;
 mod datagrams;
+mod deadline;
 #[cfg(any(test, feature = "test-seams"))]
 pub mod detached;
 mod metrics;
@@ -28,6 +29,8 @@ mod client_tests;
 #[cfg(test)]
 #[path = "client/connect_0rtt_tests.rs"]
 mod connect_0rtt_tests;
+#[cfg(test)]
+mod connect_cancel_tests;
 #[cfg(test)]
 #[path = "client/connect_error_tests.rs"]
 mod connect_error_tests;
@@ -53,6 +56,7 @@ pub(crate) use datagrams::CLIENT_DATAGRAM_RECV_CAPACITY;
 pub use datagrams::client_datagram_retain_enabled;
 #[cfg(any(test, feature = "test-seams"))]
 pub use datagrams::retain_knob_resolved;
+pub(crate) use deadline::ConnectDeadline;
 pub use metrics::{ClientMetrics, ClientSessionClosed};
 pub use options::ClientConfig;
 pub use options::ClientTimeouts;

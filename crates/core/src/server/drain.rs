@@ -41,6 +41,10 @@ impl HandshakeDeadline {
             .map_err(|_| HandshakeTimedOut)
     }
 
+    pub(crate) fn at(&self) -> tokio::time::Instant {
+        self.deadline
+    }
+
     /// Time since the connection attempt arrived: the handshake latency once
     /// the CONNECT request has been accepted.
     pub(crate) fn elapsed(&self) -> Duration {

@@ -1,11 +1,12 @@
 //! Client 0-RTT early-data connect driver.
 
+use super::deadline::ConnectDeadline;
 use super::resolver::StaticSocketResolver;
 use super::{
     RunConnectResult, build_quic_transport_config, client_bind_config, map_connecting_error,
 };
 use crate::engine::EngineRef;
-use crate::error::{WtCode, WtError};
+use crate::error::WtError;
 use std::sync::Arc;
 
 /// 0-RTT connect path. Differs from the plain path in exactly two ways bound
@@ -27,7 +28,7 @@ pub(super) async fn run_connect_0rtt(
     custom_resolver: Option<StaticSocketResolver>,
     destination_ip: Option<std::net::IpAddr>,
     options: &super::config::ClientTransportOptions<'_>,
-    handshake_timeout_ms: u64,
+    deadline: &ConnectDeadline,
 ) -> std::result::Result<RunConnectResult, WtError> {
     let super::config::ClientTransportOptions {
         insecure_skip_verify,
@@ -63,13 +64,11 @@ pub(super) async fn run_connect_0rtt(
 
     let endpoint = wtransport::Endpoint::client(config)
         .map_err(|error| WtError::foreign(error.to_string()))?;
-    let conn = tokio::time::timeout(
-        tokio::time::Duration::from_millis(handshake_timeout_ms),
-        endpoint.connect_0rtt(connect_url),
-    )
-    .await
-    .map_err(|_| WtError::bare(WtCode::EHandshakeTimeout))?
-    .map_err(map_connecting_error)?;
+    let conn = deadline
+        .bound(endpoint.connect_0rtt(connect_url))
+        .await
+        .map_err(|elapsed| deadline.expired(elapsed))?
+        .map_err(map_connecting_error)?;
     let has_0rtt = tickets.offered_early_data();
 
     let accepted: Arc<std::sync::OnceLock<bool>> = Arc::new(std::sync::OnceLock::new());

@@ -98,7 +98,6 @@ async function rawStreamPair(): Promise<Pair> {
 		capturing as never,
 		`https://127.0.0.1:${server.address.port}`,
 		optsJson,
-		5000,
 	);
 	const stream = await session.createBidirectionalStream();
 	// The server only sees a client stream once it carries a byte.

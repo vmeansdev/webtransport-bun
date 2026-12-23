@@ -11,8 +11,8 @@ use crate::error::{WtResult, from_reason as wt_from_reason};
 use crate::options_json::{sni_certs_from_json, tls_update_from_json, unknown_sni_policy};
 use crate::panic_guard;
 use crate::server::{
-    CloseDrainTiming, ServerRuntimeState, remove_sni_cert_state, replace_sni_certs_state,
-    rotate_default_cert, rotate_tls_config, set_unknown_sni_policy_state, tls_snapshot_from_state,
+    ServerRuntimeState, remove_sni_cert_state, replace_sni_certs_state, rotate_default_cert,
+    rotate_tls_config, set_unknown_sni_policy_state, tls_snapshot_from_state,
     upsert_sni_cert_state,
 };
 use crate::server_metrics::ServerMetrics;

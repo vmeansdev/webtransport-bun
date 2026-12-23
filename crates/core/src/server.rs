@@ -91,6 +91,7 @@ pub(super) fn build_sni_certs(
     Ok(certs_by_name)
 }
 
+mod close;
 mod drain;
 mod instance;
 mod tls_rotation;

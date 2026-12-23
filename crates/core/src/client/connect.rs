@@ -1,5 +1,6 @@
 //! Client connect orchestration, pooling compatibility, and 1-RTT connection driver.
 
+use super::deadline::ConnectDeadline;
 use super::{
     ClientConfig, ClientSession, ClientSessionClosed, build_wtransport_client_config,
     connect_url_and_resolver, map_connecting_error, run_connect_0rtt,
@@ -7,7 +8,7 @@ use super::{
 use crate::client_log::{ClientLogChannel, ClientLogEvent, connect_target};
 use crate::client_pool::{self, PoolKey, PoolReleaseGuard};
 use crate::engine::EngineRef;
-use crate::error::{WtCode, WtError, WtResult};
+use crate::error::{WtError, WtResult};
 use once_cell::sync::Lazy;
 use std::sync::atomic::{AtomicU64, Ordering};
 
@@ -70,6 +71,7 @@ async fn connect_pooled(
     id: String,
     o: &ClientConfig,
     target: super::resolver::ConnectTarget,
+    deadline: &ConnectDeadline,
 ) -> ConnectResult<RunConnectResult> {
     let pool_key = pool_key(&target.url, o);
     let super::resolver::ConnectTarget {
@@ -91,12 +93,7 @@ async fn connect_pooled(
 
     let (conn, release_guard, _was_hit) = engine
         .client_pool
-        .acquire_connect(
-            pool_key,
-            &connect_url,
-            o.timeouts.handshake_ms,
-            create_endpoint,
-        )
+        .acquire_connect(pool_key, &connect_url, deadline, create_endpoint)
         .await?;
 
     let addr = conn.remote_address();
@@ -119,12 +116,17 @@ pub(super) async fn run_connect(
     o: &ClientConfig,
 ) -> ConnectResult<RunConnectResult> {
     o.validate()?;
+    let deadline = ConnectDeadline::start(o.timeouts.handshake_ms);
     // Before the trust store: its first read can outlast a short handshake
     // timeout, which would then hide an invalid URL or serverName.
     let target =
         connect_url_and_resolver(url, o.server_name.as_deref()).map_err(WtError::from_wire)?;
-    super::tls::preload_platform_roots(o.trust.insecure_skip_verify())
+    deadline
+        .bound(super::tls::preload_platform_roots(
+            o.trust.insecure_skip_verify(),
+        ))
         .await
+        .map_err(|elapsed| deadline.expired(elapsed))?
         .map_err(|e| WtError::foreign(e.to_string()))?;
 
     let id = format!(
@@ -133,7 +135,7 @@ pub(super) async fn run_connect(
     );
 
     if o.allow_pooling {
-        return connect_pooled(engine, id, o, target).await;
+        return connect_pooled(engine, id, o, target, &deadline).await;
     }
     let super::resolver::ConnectTarget {
         connect_url,
@@ -150,7 +152,7 @@ pub(super) async fn run_connect(
             custom_resolver,
             destination_ip,
             &o.transport(),
-            o.timeouts.handshake_ms,
+            &deadline,
         )
         .await;
     }
@@ -163,13 +165,11 @@ pub(super) async fn run_connect(
 
     let endpoint =
         wtransport::Endpoint::client(config).map_err(|e| WtError::foreign(e.to_string()))?;
-    let conn = tokio::time::timeout(
-        tokio::time::Duration::from_millis(o.timeouts.handshake_ms),
-        endpoint.connect(&connect_url),
-    )
-    .await
-    .map_err(|_| WtError::bare(WtCode::EHandshakeTimeout))?
-    .map_err(map_connecting_error)?;
+    let conn = deadline
+        .bound(endpoint.connect(&connect_url))
+        .await
+        .map_err(|elapsed| deadline.expired(elapsed))?
+        .map_err(map_connecting_error)?;
 
     let addr = conn.remote_address();
     let peer_ip = addr.ip().to_string();
@@ -189,6 +189,11 @@ pub(super) async fn run_connect(
 impl ClientSession {
     /// Connect and start the session. `on_closed` runs once, when the session
     /// ends. The log hears of a connect that failed.
+    ///
+    /// Fails by itself once the handshake timeout has passed. Dropping it at
+    /// any point cancels the connect: a connection still being made goes, and
+    /// a session already made closes with code 0, like any session whose last
+    /// handle is dropped.
     pub async fn connect(
         engine: &EngineRef,
         url: &str,
