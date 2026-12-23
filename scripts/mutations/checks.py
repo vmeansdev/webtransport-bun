@@ -70,6 +70,13 @@ class RunnerChecks(unittest.TestCase):
         self.assertEqual(set(covered) | CASES.keys(), REQUIRED)
         self.assertEqual(anchor_failures(ROOT), [])
 
+    def test_alternatives_replace_expressions_and_not_statements(self):
+        """`(if probe { other } else { this; })` is no statement of its own."""
+        from build import ALTERNATE, TARGETS
+        for number, other in ALTERNATE.items():
+            for text in (TARGETS[number][2], other):
+                self.assertFalse(not text.strip() or text.rstrip().endswith(";"), number)
+
     def test_anchor_gate_refuses_missing_and_duplicated_anchors(self):
         from harness import CASES
         from targets import TARGETS
