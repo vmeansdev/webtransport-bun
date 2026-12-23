@@ -1,0 +1,26 @@
+[build-system]
+requires = ["hatchling==1.29.0"]
+build-backend = "hatchling.build"
+
+[project]
+name = "webtransport-native"
+version = "0.1.0"
+description = "WebTransport over HTTP/3 for asyncio, servers and clients, on a Rust core"
+readme = "README.md"
+requires-python = ">=3.11"
+license = "MIT"
+classifiers = [
+    "Framework :: AsyncIO",
+    "Programming Language :: Python :: 3",
+    "Topic :: Internet :: WWW/HTTP",
+    "Typing :: Typed",
+]
+
+[project.urls]
+Repository = "https://github.com/vmeansdev/webtransport-bun"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/webtransport_native"]
+
+# hatch_build.py adds what scripts/build-python-package.ts made.
+[tool.hatch.build.targets.wheel.hooks.custom]
