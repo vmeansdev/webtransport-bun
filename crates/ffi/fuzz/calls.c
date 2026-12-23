@@ -85,11 +85,12 @@ static wt_status known(wt_status status) {
     return status;
 }
 
-/* What every submit is followed by. */
-static void submitted(world *w, int queue, wt_status status, wt_op op) {
+/* What every submit is followed by. Takes the place of `op`: its value, next to
+ * the submit that writes it, may be read before that. */
+static void submitted(world *w, int queue, wt_status status, const wt_op *op) {
     if (known(status) == WT_OK) {
         w->pending[queue]++;
-        w->ops[w->next_op++ % 8] = op;
+        w->ops[w->next_op++ % 8] = *op;
     }
 }
 
@@ -199,7 +200,7 @@ static void connecting(world *w, input *in) {
     wt_status status = wt_client_connect(w->p.engine, w->p.cq, (const uint8_t *)url,
                                          (size_t)start + path.len, &config, 0, &op, &error);
     CHECK(error.code == status);
-    submitted(w, 0, status, op);
+    submitted(w, 0, status, &op);
 }
 
 static void listening(world *w, input *in) {
@@ -261,7 +262,7 @@ static void listening(world *w, input *in) {
         status = wt_server_listen(w->p.engine, w->p.cq, &config, 0, &op, &error);
     }
     CHECK(error.code == status);
-    submitted(w, 0, status, op);
+    submitted(w, 0, status, &op);
 }
 
 static void updating(world *w, input *in) {
@@ -395,7 +396,7 @@ static void sending(world *w, input *in) {
     if (known(wt_session_try_send_datagrams(session, items, count, &sent)) == WT_OK) {
         CHECK(sent <= count);
     }
-    submitted(w, 0, wt_session_send_datagrams(session, w->p.cq, items, count, 0, &op), op);
+    submitted(w, 0, wt_session_send_datagrams(session, w->p.cq, items, count, 0, &op), &op);
     gave(wt_session_try_read_datagrams(session, (uint32_t)number(in), &error));
     known(error.code);
     wt_session targets[2] = {session, handle(w, in)};
@@ -467,35 +468,35 @@ static void step(world *w, input *in) {
         releasing(w, in);
         break;
     case 10:
-        submitted(w, 0, wt_server_accept(of, cq, n, &op), op);
+        submitted(w, 0, wt_server_accept(of, cq, n, &op), &op);
         break;
     case 11:
-        submitted(w, 0, wt_request_accept(of, cq, n, &op), op);
+        submitted(w, 0, wt_request_accept(of, cq, n, &op), &op);
         break;
     case 12:
         known(wt_request_reject(of, n % 2 ? 403 + n % 3 : n));
         break;
     case 13:
-        submitted(w, 0, wt_session_open_bidi(of, cq, n, 0, &op), op);
+        submitted(w, 0, wt_session_open_bidi(of, cq, n, 0, &op), &op);
         break;
     case 14:
-        submitted(w, 0, wt_session_open_uni(of, cq, n, 0, &op), op);
+        submitted(w, 0, wt_session_open_uni(of, cq, n, 0, &op), &op);
         break;
     case 15:
-        submitted(w, 0, wt_session_accept_bidi(of, cq, n, &op), op);
+        submitted(w, 0, wt_session_accept_bidi(of, cq, n, &op), &op);
         break;
     case 16:
-        submitted(w, 0, wt_session_accept_uni(of, cq, n, &op), op);
+        submitted(w, 0, wt_session_accept_uni(of, cq, n, &op), &op);
         break;
     case 17:
-        submitted(w, 0, wt_stream_read(of, cq, n, 0, &op), op);
+        submitted(w, 0, wt_stream_read(of, cq, n, 0, &op), &op);
         break;
     case 18:
         some = text(in, 200);
-        submitted(w, 0, wt_stream_write(of, cq, some.data, some.len, n, &op), op);
+        submitted(w, 0, wt_stream_write(of, cq, some.data, some.len, n, &op), &op);
         break;
     case 19:
-        submitted(w, 0, wt_stream_finish(of, cq, n, &op), op);
+        submitted(w, 0, wt_stream_finish(of, cq, n, &op), &op);
         break;
     case 20:
         known(wt_stream_reset(of, n));
@@ -504,27 +505,27 @@ static void step(world *w, input *in) {
         known(wt_stream_stop_sending(of, n));
         break;
     case 22:
-        submitted(w, 0, wt_session_read_datagrams(of, cq, n, 0, &op), op);
+        submitted(w, 0, wt_session_read_datagrams(of, cq, n, 0, &op), &op);
         break;
     case 23:
         some = text(in, 100);
         known(wt_session_close(of, n, some.data, some.len));
         break;
     case 24:
-        submitted(w, 0, wt_server_close(of, cq, n, &op), op);
+        submitted(w, 0, wt_server_close(of, cq, n, &op), &op);
         break;
     case 25:
         known(wt_session_drain(of));
         known(wt_session_go_away(of));
         break;
     case 26:
-        submitted(w, 0, wt_session_closed(of, cq, 0, &op), op);
+        submitted(w, 0, wt_session_closed(of, cq, 0, &op), &op);
         break;
     case 27:
-        submitted(w, 0, wt_session_draining(of, cq, 0, &op), op);
+        submitted(w, 0, wt_session_draining(of, cq, 0, &op), &op);
         break;
     case 28:
-        submitted(w, 0, wt_engine_read_log(w->p.engine, cq, 0, &op), op);
+        submitted(w, 0, wt_engine_read_log(w->p.engine, cq, 0, &op), &op);
         break;
     case 29:
         known(wt_op_cancel(cq, w->ops[byte(in) % 8]));
@@ -564,7 +565,7 @@ int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size) {
 
     /* However it went, the engine ends, and everything pending with it. */
     wt_op op = 0;
-    submitted(&w, 1, wt_engine_shutdown(w.p.engine, w.spare, 2000, 0, &op), op);
+    submitted(&w, 1, wt_engine_shutdown(w.p.engine, w.spare, 2000, 0, &op), &op);
     CHECK(w.pending[1] == 1);
     for (int tries = 0; w.pending[1] > 0 && tries < 10; tries++) {
         collect(&w, 1, 1000);

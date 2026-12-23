@@ -133,19 +133,20 @@ static void idle(void) {
     teardown(&p);
 }
 
-/* Ends one operation that waits for what never comes. */
-static void ended(pair *p, wt_status submitted, wt_op op) {
+/* Ends one operation that waits for what never comes. Takes the place of `op`:
+ * its value, next to the submit that writes it, may be read before that. */
+static void ended(pair *p, wt_status submitted, const wt_op *op) {
     OK(submitted);
-    OK(wt_op_cancel(p->cq, op));
-    done(p->cq, op, WT_E_CANCELLED, WT_RESULT_NONE);
+    OK(wt_op_cancel(p->cq, *op));
+    done(p->cq, *op, WT_E_CANCELLED, WT_RESULT_NONE);
 }
 
 /* Cancels one that may be over already, and releases what it gave. */
-static void either(pair *p, wt_status submitted, wt_op op, wt_status (*release)(uint64_t)) {
+static void either(pair *p, wt_status submitted, const wt_op *op, wt_status (*release)(uint64_t)) {
     OK(submitted);
-    OK(wt_op_cancel(p->cq, op));
+    OK(wt_op_cancel(p->cq, *op));
     wt_completion one = next(p->cq);
-    CHECK(one.op == op);
+    CHECK(one.op == *op);
     CHECK(one.error.code == WT_OK || one.error.code == WT_E_CANCELLED);
     if (one.kind == WT_RESULT_HANDLE) {
         CHECK(release != NULL);
@@ -161,32 +162,32 @@ static void every_operation_can_be_cancelled(void) {
     wt_server_config server;
     wt_client_config client;
     establish(&p);
-    ended(&p, wt_server_accept(p.server, p.cq, 0, &op), op);
-    ended(&p, wt_session_closed(p.client, p.cq, 0, &op), op);
-    ended(&p, wt_session_draining(p.client, p.cq, 0, &op), op);
-    ended(&p, wt_session_read_datagrams(p.peer, p.cq, 1, 0, &op), op);
-    ended(&p, wt_session_accept_bidi(p.peer, p.cq, 0, &op), op);
-    ended(&p, wt_session_accept_uni(p.peer, p.cq, 0, &op), op);
-    ended(&p, wt_engine_read_log(p.engine, p.cq, 0, &op), op);
+    ended(&p, wt_server_accept(p.server, p.cq, 0, &op), &op);
+    ended(&p, wt_session_closed(p.client, p.cq, 0, &op), &op);
+    ended(&p, wt_session_draining(p.client, p.cq, 0, &op), &op);
+    ended(&p, wt_session_read_datagrams(p.peer, p.cq, 1, 0, &op), &op);
+    ended(&p, wt_session_accept_bidi(p.peer, p.cq, 0, &op), &op);
+    ended(&p, wt_session_accept_uni(p.peer, p.cq, 0, &op), &op);
+    ended(&p, wt_engine_read_log(p.engine, p.cq, 0, &op), &op);
 
-    either(&p, wt_session_send_datagrams(p.client, p.cq, &item, 1, 0, &op), op, NULL);
-    either(&p, wt_session_open_bidi(p.client, p.cq, 1000, 0, &op), op, wt_stream_release);
-    either(&p, wt_session_open_uni(p.client, p.cq, 1000, 0, &op), op, wt_stream_release);
+    either(&p, wt_session_send_datagrams(p.client, p.cq, &item, 1, 0, &op), &op, NULL);
+    either(&p, wt_session_open_bidi(p.client, p.cq, 1000, 0, &op), &op, wt_stream_release);
+    either(&p, wt_session_open_uni(p.client, p.cq, 1000, 0, &op), &op, wt_stream_release);
     OK(wt_session_open_bidi(p.client, p.cq, LIMIT_MS, 1, NULL));
     wt_stream stream = done_with(p.cq, 1, WT_OK, WT_RESULT_HANDLE).handle;
-    ended(&p, wt_stream_read(stream, p.cq, 1, 0, &op), op);
+    ended(&p, wt_stream_read(stream, p.cq, 1, 0, &op), &op);
     OK(wt_stream_write(stream, p.cq, TEXT("x"), 1, NULL));
     done_with(p.cq, 1, WT_OK, WT_RESULT_NONE);
-    either(&p, wt_stream_finish(stream, p.cq, 0, &op), op, NULL);
+    either(&p, wt_stream_finish(stream, p.cq, 0, &op), &op, NULL);
     OK(wt_stream_release(stream));
     OK(wt_session_open_uni(p.client, p.cq, LIMIT_MS, 1, NULL));
     stream = done_with(p.cq, 1, WT_OK, WT_RESULT_HANDLE).handle;
-    either(&p, wt_stream_write(stream, p.cq, big, sizeof big, 0, &op), op, NULL);
+    either(&p, wt_stream_write(stream, p.cq, big, sizeof big, 0, &op), &op, NULL);
     OK(wt_stream_release(stream));
 
     development(&server);
     insecure(&client);
-    either(&p, wt_server_listen(p.engine, p.cq, &server, 0, &op, NULL), op, wt_server_release);
+    either(&p, wt_server_listen(p.engine, p.cq, &server, 0, &op, NULL), &op, wt_server_release);
     OK(wt_server_accept(p.server, p.cq, 1, NULL));
     connect_to(&p, p.server, "/", &client, 2);
     wt_request request = done_with(p.cq, 1, WT_OK, WT_RESULT_HANDLE).handle;
@@ -200,7 +201,7 @@ static void every_operation_can_be_cancelled(void) {
         }
     }
     OK(wt_request_release(request));
-    either(&p, wt_server_close(p.server, p.cq, 0, &op), op, NULL);
+    either(&p, wt_server_close(p.server, p.cq, 0, &op), &op, NULL);
     teardown(&p);
 }
 
