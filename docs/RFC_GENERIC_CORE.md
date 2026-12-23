@@ -507,6 +507,11 @@ Starts after the freeze review and does not block 1.0.0.
 Exit: both wrappers pass the conformance scenarios, and the Swift client works on a simulator
 and one physical device.
 
+Python runs every scenario of section 9 that it exposes. Swift runs those for sessions, streams,
+datagrams, requests and trust; limits, server names, idle ends and QUIC-LB go through the same
+crate and are tested from Python. Neither package has sinks or the other experimental features.
+Reuse-port and steering are tested from C.
+
 **What the spike found.**
 
 - UniFFI turns a result into the foreign language's value as soon as it is ready. A Python or
