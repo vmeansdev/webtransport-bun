@@ -128,11 +128,11 @@ use webtransport_core::{
     ack_cadence, async_ops, client_log, close_info, datagram_batch, datagram_driver,
     datagram_mirror, datagram_reflector, egress_pacer, engine, error, event_batcher, limits,
     metrics, panic_guard, process, quic_lb, quic_runtime, rate_limit, reuseport_steering,
-    runtime_events, send_path_diagnostics, server, server_config, server_metrics, server_spawn,
-    server_tls, session, session_registry, stream_sink, transport_memory, udp_send_batch, zero_rtt,
+    runtime_events, send_path_diagnostics, server, server_config, server_spawn, server_tls,
+    session, session_registry, stream_sink, transport_memory, udp_send_batch, zero_rtt,
 };
 
 #[cfg(test)]
-use webtransport_core::test_support;
+use webtransport_core::{server_metrics, test_support};
 
 pub use napi_diagnostics::*;

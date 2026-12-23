@@ -226,7 +226,7 @@ pub use datagram_slot::{DatagramReservation, DatagramSlot};
 #[cfg(test)]
 use datagram_slot::{TRANSPORT_DATAGRAM_BACKING_ESTIMATE, retains_transport_buffer};
 pub use discard::StreamDiscardState;
-pub use lifecycle::SessionLifecycle;
+pub use lifecycle::{ClosedWith, SessionLifecycle};
 pub use ops::{
     DatagramReadState, DatagramSendState, InsertedSession, SessionHandles, StreamAcceptState,
 };

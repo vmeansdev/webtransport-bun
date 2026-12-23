@@ -90,8 +90,8 @@ const CLIENT_DATAGRAMS: &[Contract] = &[
 
 #[rustfmt::skip]
 const CLIENT_HELPERS: &[Contract] = &[
-    ("send_datagram_inner", OBJECT, "env.spawn_settled", "self.session.datagram_send_state Err Err state.try_send_one join_charged data.len Err Err Err { return settled.err refusal.code now ?.err await state.send_one }"),
-    ("send_datagram_batch_inner", OBJECT, "env.spawn_settled", "self.session.datagram_send_state Err E_SESSION_CLOSED join_charged batch_charge data.iter item.len prepare_batch Err E_QUEUE_FULL { return new now ?.saturating_sub await send_prepared { await state.send_one } }"),
+    ("send_datagram_inner", OBJECT, "env.spawn_settled", "self.session.begin_datagram_send { ?.err await send.finish }"),
+    ("send_datagram_batch_inner", OBJECT, "env.spawn_settled", "self.session.begin_datagram_batch { await batch.finish new refusal.code }"),
     ("read_datagram_inner", OBJECT, "env.spawn_settled", "self.session.datagram_read_state { await state.read_one }"),
     ("read_datagram_batch_inner", OBJECT, "env.spawn_settled", "self.session.datagram_read_state { await state.read_batch }"),
 ];
@@ -288,8 +288,8 @@ fn client_single_and_batch_reject_nested_dispatch_independently() {
     );
     #[rustfmt::skip]
     let cases = [
-        ("let (state, place, bytes) = match parked", "client_runtime().spawn(async {}).await.unwrap(); let (state, place, bytes) = match parked", "send_datagram_inner: body"),
-        ("let (state, place, prepared) = match admitted", "tokio::spawn(async {}).await.unwrap(); let (state, place, prepared) = match admitted", "send_datagram_batch_inner: body"),
+        ("Ok(send.finish()", "client_runtime().spawn(async {}).await.unwrap(); Ok(send.finish()", "send_datagram_inner: body"),
+        ("let outcome = match batch", "tokio::spawn(async {}).await.unwrap(); let outcome = match batch", "send_datagram_batch_inner: body"),
         (".read_one()", ".read_one().map(|v| client_runtime().spawn(v))", "read_datagram_inner: body"),
         ("state.read_batch(max)", "client_runtime().spawn(state.read_batch(max))", "read_datagram_batch_inner: body"),
         ("state.read_batch(max)", "tokio::spawn(state.read_batch(max))", "read_datagram_batch_inner: body"),

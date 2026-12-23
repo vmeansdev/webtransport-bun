@@ -2,6 +2,7 @@
 
 use super::session_counters::SessionCounters;
 use crate::close_info::SessionEvent;
+use crate::session_registry::ClosedWith;
 use crate::{panic_guard, session_registry};
 use std::sync::Arc;
 
@@ -63,25 +64,31 @@ impl SessionEnd {
         self.events.as_ref()
     }
 
-    /// The `Closed` event. The server's close ends each connection locally,
-    /// and a locally closed connection reports no code or reason: the event
-    /// then carries the pair the peer was sent.
-    fn closed_event(&self, code: Option<u32>, reason: Option<String>) -> SessionEvent {
-        let id = self.counters.id.to_string();
+    /// How the session closed. The server's close ends each connection
+    /// locally, and a locally closed connection reports no code or reason:
+    /// that session then closed with the pair the peer was sent.
+    fn closed_with(&self, code: Option<u32>, reason: Option<String>) -> ClosedWith {
         let swept =
             code.is_none() && reason.is_none() && self.shutdown.has_changed().unwrap_or(true);
         if !swept {
-            return SessionEvent::Closed { id, code, reason };
+            return ClosedWith { code, reason };
         }
-        SessionEvent::Closed {
-            id,
+        ClosedWith {
             code: Some(crate::SERVER_CLOSING_CLOSE_CODE),
             reason: Some(crate::SERVER_CLOSING_CLOSE_REASON.to_string()),
         }
     }
 
-    fn settle(&mut self, code: Option<u32>) {
-        self.settle_with(code, |conn| {
+    fn closed_event(&self, closed: ClosedWith) -> SessionEvent {
+        SessionEvent::Closed {
+            id: self.counters.id.to_string(),
+            code: closed.code,
+            reason: closed.reason,
+        }
+    }
+
+    fn settle(&mut self, code: Option<u32>, closed: ClosedWith) {
+        self.settle_with(code, closed, |conn| {
             Some(conn.quic_connection().stats().datagrams_dropped)
         });
     }
@@ -91,6 +98,7 @@ impl SessionEnd {
     fn settle_with(
         &mut self,
         code: Option<u32>,
+        closed: ClosedWith,
         dropped: impl FnOnce(&wtransport::Connection) -> Option<u64>,
     ) {
         if self.state != EndState::Open {
@@ -107,6 +115,7 @@ impl SessionEnd {
             );
         }
         metrics.record_session_close(code);
+        self.session_metrics.lifecycle.note_closed_with(closed);
         self.session_metrics.lifecycle.mark_connection_gone();
         self.counters.release();
     }
@@ -125,7 +134,8 @@ impl SessionEnd {
             panic_guard::panic_point(owner, "teardown close");
             conn.close(wtransport::VarInt::from_u32(0), b"panic teardown");
         }));
-        self.settle_with(None, |conn| {
+        let closed = self.closed_with(None, None);
+        self.settle_with(None, closed, |conn| {
             catch_unwind(AssertUnwindSafe(|| {
                 panic_guard::panic_point(owner, "teardown stats");
                 conn.quic_connection().stats().datagrams_dropped
@@ -135,9 +145,10 @@ impl SessionEnd {
     }
 
     pub(super) async fn finish(&mut self, code: Option<u32>, reason: Option<String>, label: &str) {
-        self.settle(code);
+        let closed = self.closed_with(code, reason);
+        self.settle(code, closed.clone());
         if let Some(tx) = &self.events
-            && tx.send(self.closed_event(code, reason)).await.is_err()
+            && tx.send(self.closed_event(closed)).await.is_err()
         {
             crate::process::report!(
                 "webtransport-native: {} event dropped for id={} (listener gone)",
@@ -159,14 +170,15 @@ impl Drop for SessionEnd {
                 wtransport::VarInt::from_u32(crate::SERVER_CLOSING_CLOSE_CODE),
                 crate::SERVER_CLOSING_CLOSE_REASON.as_bytes(),
             );
-            self.settle(None);
+            let closed = self.closed_with(None, None);
+            self.settle(None, closed);
             return;
         }
         self.settle_after_panic();
         let Some(tx) = self.events.take().filter(|_| self.announced) else {
             return;
         };
-        let event = self.closed_event(None, None);
+        let event = self.closed_event(self.closed_with(None, None));
         // A full channel is a slow listener, which still gets the event.
         if let Err(tokio::sync::mpsc::error::TrySendError::Full(event)) = tx.try_send(event)
             && let Ok(runtime) = tokio::runtime::Handle::try_current()

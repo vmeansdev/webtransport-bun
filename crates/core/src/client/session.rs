@@ -60,6 +60,11 @@ impl ClientSession {
         }
     }
 
+    /// Its counters, and the one lifecycle everything on it watches.
+    pub(crate) fn stream_budget(&self) -> Arc<crate::session_registry::SessionMetrics> {
+        Arc::clone(&self.client_metrics.stream_budget)
+    }
+
     pub fn id(&self) -> &str {
         &self.id
     }

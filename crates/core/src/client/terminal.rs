@@ -7,6 +7,7 @@ use super::{
 };
 use crate::client_stream::CONNECTION_GONE_WAIT;
 use crate::panic_guard::{panic_owner, panic_point};
+use crate::session_registry::ClosedWith;
 use std::sync::Arc;
 use std::sync::atomic::AtomicBool;
 use tokio::sync::{Mutex as TokioMutex, Notify, mpsc, oneshot, watch};
@@ -38,6 +39,7 @@ impl<F: FnOnce(ClientSessionClosed)> ClientTerminal<F> {
             on_closed,
             ..
         } = self;
+        let lifecycle = &self.metrics.stream_budget.lifecycle;
         settle_client_receive_accounting_after_close(
             &self.datagrams,
             &self.metrics,
@@ -45,8 +47,12 @@ impl<F: FnOnce(ClientSessionClosed)> ClientTerminal<F> {
             &self.lifecycle_notify,
             forwarder_exited,
             || {
+                let (code, reason) = close.take().unwrap_or_default();
+                lifecycle.note_closed_with(ClosedWith {
+                    code,
+                    reason: reason.clone(),
+                });
                 if let Some(on_closed) = on_closed.take() {
-                    let (code, reason) = close.take().unwrap_or_default();
                     on_closed(ClientSessionClosed {
                         id: std::mem::take(id),
                         code,

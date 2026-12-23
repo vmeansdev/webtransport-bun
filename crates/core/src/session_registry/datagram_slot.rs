@@ -120,6 +120,13 @@ impl DatagramSlot {
         }
     }
 
+    pub(crate) fn as_bytes(&self) -> &[u8] {
+        match &self.data {
+            DatagramPayload::Owned(data) => data,
+            DatagramPayload::Transport(data) => data,
+        }
+    }
+
     /// Consume the slot without materializing a payload for a black-hole
     /// consumer. Dropping the slot still releases the reserved byte budget.
     pub fn discard(self) {}

@@ -83,6 +83,20 @@ impl ClientDatagramReadState {
     /// then take whatever else is already queued. Never yields an empty batch —
     /// the result is a non-empty batch or `None` for EOF/close.
     pub async fn read_batch(&self, max: u32) -> Option<Vec<bytes::Bytes>> {
+        self.read_batch_as(max, |bytes| {
+            self.refund(&bytes);
+            bytes
+        })
+        .await
+    }
+
+    /// [`Self::read_batch`], each datagram as `take` makes it. The bytes stay
+    /// reserved until `take` or what it returns gives them back.
+    pub(crate) async fn read_batch_as<T>(
+        &self,
+        max: u32,
+        mut take: impl FnMut(bytes::Bytes) -> T,
+    ) -> Option<Vec<T>> {
         let cap = clamp_client_batch_max(max);
         let mut rx = self.rx.lock().await;
 
@@ -98,14 +112,12 @@ impl ClientDatagramReadState {
         };
 
         let mut batch = Vec::with_capacity(cap);
-        self.refund(&first);
-        batch.push(first);
+        batch.push(take(first));
         while batch.len() < cap {
             let Ok(bytes) = rx.try_recv() else {
                 break;
             };
-            self.refund(&bytes);
-            batch.push(bytes);
+            batch.push(take(bytes));
         }
         Some(batch)
     }
@@ -114,6 +126,10 @@ impl ClientDatagramReadState {
     /// the same routine so both lanes share one close and accounting path.
     pub async fn read_one(&self) -> Option<bytes::Bytes> {
         self.read_batch(1).await?.into_iter().next()
+    }
+
+    pub(crate) fn metrics(&self) -> &Arc<ClientMetrics> {
+        &self.metrics
     }
 
     fn refund(&self, bytes: &[u8]) {

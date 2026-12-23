@@ -14,6 +14,16 @@ pub struct SessionLifecycle {
     notify: Arc<Notify>,
     /// Set after `closed`, once the session's QUIC connection has closed.
     connection_gone: tokio::sync::watch::Sender<bool>,
+    /// How the session closed; the first to know says it.
+    closed_with: tokio::sync::watch::Sender<Option<ClosedWith>>,
+}
+
+/// The code and reason a session closed with. Neither for a connection lost
+/// without one.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct ClosedWith {
+    pub code: Option<u32>,
+    pub reason: Option<String>,
 }
 
 impl Default for SessionLifecycle {
@@ -22,6 +32,7 @@ impl Default for SessionLifecycle {
             closed: Arc::default(),
             notify: Arc::default(),
             connection_gone: tokio::sync::watch::channel(false).0,
+            closed_with: tokio::sync::watch::channel(None).0,
         }
     }
 }
@@ -46,6 +57,27 @@ impl SessionLifecycle {
     /// that: nothing a stream lets go of reaches the wire any more.
     pub(crate) fn mark_connection_gone(&self) {
         self.connection_gone.send_replace(true);
+    }
+
+    pub(crate) fn note_closed_with(&self, closed: ClosedWith) {
+        self.closed_with.send_if_modified(|known| {
+            let first = known.is_none();
+            if first {
+                *known = Some(closed);
+            }
+            first
+        });
+    }
+
+    /// Resolves once the session has closed.
+    pub(crate) async fn closed_with(&self) -> ClosedWith {
+        let mut known = self.closed_with.subscribe();
+        let closed = known.wait_for(Option::is_some).await;
+        closed
+            .map(|known| known.clone())
+            .ok()
+            .flatten()
+            .unwrap_or_default()
     }
 
     pub(crate) fn connection_is_gone(&self) -> bool {

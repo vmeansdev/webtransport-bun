@@ -32,6 +32,24 @@ pub struct ServerConfig {
 }
 
 impl ServerConfig {
+    /// A server with every option at its default.
+    pub fn new(host: String, port: u16, tls: ResolverConfig) -> Self {
+        Self {
+            host,
+            port,
+            tls,
+            limits: Limits::default(),
+            rate_limits: RateLimits::default(),
+            congestion_control: CongestionControlMode::Default,
+            early_data: EarlyData::default(),
+            qpack_max_table_capacity: 0,
+            sharing: PortSharing::default(),
+            quic_lb: None,
+            egress_pacer: None,
+            debug: false,
+        }
+    }
+
     pub fn validate(&self) -> WtResult<()> {
         self.validate_sharing()?;
         self.limits.validate()?;

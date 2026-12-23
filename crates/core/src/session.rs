@@ -188,6 +188,7 @@ pub use datagrams_recv::discard_datagram_for_session;
 pub use datagrams_recv::discard_datagrams_for_session;
 pub use datagrams_recv::read_datagram_batch_for_session;
 pub use datagrams_recv::read_datagram_for_session;
+pub(crate) use datagrams_recv::read_datagrams_held;
 #[cfg(test)]
 use datagrams_recv::{clamp_batch_max, read_datagram_batch_from_state};
 pub use datagrams_send::SendRefusal;

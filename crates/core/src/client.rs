@@ -5,6 +5,7 @@ mod config;
 mod connect;
 mod connect_0rtt;
 mod connect_error;
+mod datagram_begin;
 mod datagram_line;
 mod datagram_read;
 mod datagrams;
@@ -76,6 +77,7 @@ use config::{
     effective_max_datagram_size,
 };
 use connect_0rtt::run_connect_0rtt;
+pub use datagram_begin::{ClientDatagramBatch, ClientDatagramSend};
 pub use datagram_line::ClientLinePlace;
 pub use datagram_line::ClientSendLine;
 use datagram_read::{

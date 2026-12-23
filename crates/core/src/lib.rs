@@ -50,6 +50,7 @@ pub mod server_metrics;
 pub mod server_spawn;
 pub mod server_tls;
 pub mod session;
+pub mod session_handle;
 pub mod session_registry;
 pub(crate) mod socket_witness;
 pub(crate) mod spawn_tracked;

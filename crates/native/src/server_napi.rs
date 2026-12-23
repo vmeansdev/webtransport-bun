@@ -15,7 +15,6 @@ use crate::server::{
     rotate_tls_config, set_unknown_sni_policy_state, tls_snapshot_from_state,
     upsert_sni_cert_state,
 };
-use crate::server_metrics::ServerMetrics;
 
 #[napi]
 pub struct ServerHandle {

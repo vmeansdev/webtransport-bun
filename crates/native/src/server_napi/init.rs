@@ -2,12 +2,9 @@
 
 use super::*;
 
-use crate::error::WtError;
-use crate::napi_error::{OrThrow, throw};
-use crate::options_json::{ServerArgs, invalid_argument, server_config};
-use crate::server::Server;
-use crate::server_config::ServerConfig;
-use crate::server_spawn::spawn_server_instance;
+use crate::napi_error::OrThrow;
+use crate::options_json::{ServerArgs, server_config};
+use crate::server::{Server, ServerEvents};
 
 impl ServerHandle {
     /// Test-only constructor that skips NAPI Env / JS callbacks.
@@ -15,7 +12,7 @@ impl ServerHandle {
     pub(crate) fn for_test(
         server_id: u64,
         port: u32,
-        metrics: Arc<ServerMetrics>,
+        metrics: Arc<crate::server_metrics::ServerMetrics>,
         state: ServerRuntimeState,
     ) -> Self {
         Self {
@@ -66,7 +63,6 @@ impl ServerHandle {
                 log_sink,
             ));
 
-            let metrics = Arc::new(ServerMetrics::default());
             let config = server_config(ServerArgs {
                 host: &host,
                 port,
@@ -77,89 +73,15 @@ impl ServerHandle {
                 tls: &tls_config_json,
             })
             .or_throw(env)?;
-            // Committed only once the server exists, so a create that fails
-            // cannot consume the one process-wide configuration.
-            if let Some(pacer) = &config.egress_pacer {
-                crate::egress_pacer::check_config(pacer)
-                    .map_err(invalid_argument)
-                    .or_throw(env)?;
-            }
             crate::panic_guard::set_panic_log_verbose(config.debug);
-            let tls_resolver = crate::server_tls::build_server_resolver(&config.tls)
-                .map_err(crate::error::WtError::from)
-                .or_throw(env)?;
-            let ServerConfig {
-                host,
-                port,
-                tls,
-                limits,
-                rate_limits,
-                congestion_control,
-                early_data,
-                qpack_max_table_capacity,
-                sharing,
-                quic_lb,
-                egress_pacer,
-                debug,
-            } = config;
-
-            let server_id = crate::engine::next_server_id();
-            let (shutdown_tx, bound_port) =
-                spawn_server_instance(crate::server_spawn::ServerSpawn {
-                    engine: Arc::clone(crate::host::engine()),
-                    server_id,
-                    metrics: Arc::clone(&metrics),
-                    limits,
-                    rate_limits,
-                    host,
-                    port,
-                    session_tx: session_tx.clone(),
-                    request_tx: None,
-                    log_tx: log_tx.clone(),
-                    tls_resolver: Arc::clone(&tls_resolver),
-                    congestion_control,
-                    debug,
-                    early_data,
-                    qpack_max_table_capacity,
-                    bind: crate::server_spawn::BindOptions {
-                        sharing,
-                        quic_lb,
-                        udp_send_buffer_bytes: crate::runtime_events::server_udp_send_buffer_bytes(
-                        ),
-                    },
-                })
-                .map_err(|msg| {
-                    throw(
-                        env,
-                        WtError::exact(format!("E_INTERNAL: server startup failed: {msg}")),
-                    )
-                })?;
-            if let Some(cfg) = egress_pacer {
-                // The server is up; now the configuration is the process's.
-                // Only a concurrent create from another JS thread can make this
-                // fail after the pre-flight, and then this server is torn down
-                // rather than left running without the pacer it asked for.
-                if let Err(msg) = crate::egress_pacer::install_config(cfg) {
-                    let _ = shutdown_tx.send(());
-                    return Err(throw(env, invalid_argument(msg)));
-                }
-            }
-
-            let core = Arc::new(ServerCore {
-                server: Server::new(
-                    crate::host::engine(),
-                    server_id,
-                    metrics,
-                    session_tx,
-                    log_tx,
-                    ServerRuntimeState {
-                        shutdown_tx: Some(shutdown_tx),
-                        tls_resolver,
-                        explicit_default_cert: !tls.self_signed,
-                    },
-                ),
-                callbacks,
-            });
+            let events = ServerEvents {
+                sessions: session_tx,
+                requests: None,
+                log: log_tx,
+            };
+            let (server, bound_port) =
+                Server::start(crate::host::engine(), config, events).or_throw(env)?;
+            let core = Arc::new(ServerCore { server, callbacks });
             super::teardown::note_open(&core, env_key);
             Ok(Self {
                 // Prefer OS-reported bind port so port:0 surfaces a real listen port to JS.

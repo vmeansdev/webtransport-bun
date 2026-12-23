@@ -94,6 +94,7 @@ pub(super) fn build_sni_certs(
 mod close;
 mod drain;
 mod instance;
+mod start;
 mod tls_rotation;
 
 pub use drain::CloseDrainTiming;
@@ -102,6 +103,7 @@ pub use drain::SOCKET_HELD_LOG;
 pub(crate) use drain::{ENDPOINT_LINGER, server_runtime_is_idle};
 pub(crate) use drain::{HandshakeDeadline, HandshakeTimedOut, wait_for_server_drain};
 pub use instance::Server;
+pub use start::ServerEvents;
 pub use tls_rotation::remove_sni_cert_state;
 pub use tls_rotation::replace_sni_certs_state;
 pub use tls_rotation::rotate_default_cert;

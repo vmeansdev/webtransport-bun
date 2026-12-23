@@ -17,8 +17,8 @@ TARGETS = {
            "std::ptr::write_bytes(base, 0, DATA_OFFSET); "),
     1503: (SRC + "spawn_tracked.rs", "if let Some(f) = self.f.take()",
            'if self.f.is_none() { eprintln!("unexpected empty drop"); } '),
-    1504: (ADAPTER + "client/session_ops.rs", "let (state, place, bytes) = match parked", HOP),
-    1505: (ADAPTER + "client/session_ops.rs", "let (state, place, prepared) = match admitted", HOP),
+    1504: (ADAPTER + "client/session_ops.rs", "Ok(send.finish()", HOP),
+    1505: (ADAPTER + "client/session_ops.rs", "let outcome = match batch", HOP),
 }
 RUST = {
     1501: (GEOMETRY, ["geometry must contain only numeric checks and success"]),

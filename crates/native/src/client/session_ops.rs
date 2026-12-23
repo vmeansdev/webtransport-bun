@@ -1,6 +1,6 @@
 //! The datagram and drain promises of [`ClientSessionHandle`].
 
-use super::{ClientSendLine, ClientSessionHandle};
+use super::ClientSessionHandle;
 use crate::datagram_batch::BatchOutcome;
 use crate::datagram_batch_napi::DatagramBatchResult;
 use crate::error::from_upstream_error as wt_from_upstream_error;
@@ -15,38 +15,11 @@ pub(super) const UNSETTLED: &str = "E_INTERNAL: client session operation ended u
 
 impl ClientSessionHandle {
     pub(super) fn send_datagram_inner(&self, env: Env, data: Buffer) -> Result<JsObject> {
-        // Settled or in line before this returns, on the JS thread: a send
-        // that has to wait takes its place now, so waiting sends keep the
-        // order they were made in, and one that need not wait goes at once.
-        let parked = match self.session.datagram_send_state() {
-            None => Err(Err(crate::session::SendRefusal::SessionClosed)),
-            Some(state) => match state.try_send_one(data.as_ref()) {
-                // Charged before the copy; over the cap it is refused as the
-                // server refuses a send over its budget.
-                Err(crate::session::SendRefusal::WouldBlock) => match ClientSendLine::join_charged(
-                    &state.line,
-                    data.len() as u64,
-                    state.datagram_budget_bytes,
-                    false,
-                ) {
-                    Some(place) => Ok((state, place, data.to_vec())),
-                    None => Err(Err(crate::session::SendRefusal::QueueFull)),
-                },
-                settled => Err(settled),
-            },
-        };
+        // Settled or in line before this returns, on the JS thread, so waiting
+        // sends keep the order they were made in.
+        let send = self.session.begin_datagram_send(data.as_ref());
         env.spawn_settled(UNSETTLED, async move {
-            let (state, place, bytes) = match parked {
-                Ok(parked) => parked,
-                Err(settled) => return Ok(settled.err().map(|refusal| refusal.code().to_string())),
-            };
-            let deadline = tokio::time::Instant::now()
-                + tokio::time::Duration::from_millis(state.backpressure_timeout_ms);
-            Ok(state
-                .send_one(bytes, deadline, Some(&place))
-                .await
-                .err()
-                .map(|error| error.to_string()))
+            Ok(send.finish().await.err().map(|error| error.to_string()))
         })
     }
 
@@ -56,48 +29,14 @@ impl ClientSessionHandle {
         data: Vec<Uint8Array>,
         elapsed_ms: Option<u32>,
     ) -> Result<JsObject> {
-        // The batch's place in line, taken at the call and charged with what
-        // it will copy before copying; its elements go out from the front of
-        // the line, in order.
-        let admitted = match self.session.datagram_send_state() {
-            None => Err("E_SESSION_CLOSED"),
-            Some(state) => match ClientSendLine::join_charged(
-                &state.line,
-                crate::datagram_batch::batch_charge(data.iter().map(|item| item.len())),
-                state.datagram_budget_bytes,
-                true,
-            ) {
-                Some(place) => Ok((state, place, crate::datagram_batch::prepare_batch(&data))),
-                None => Err("E_QUEUE_FULL"),
-            },
-        };
         let elapsed = u64::from(elapsed_ms.unwrap_or(0));
+        let batch = self.session.begin_datagram_batch(&data, elapsed);
         env.spawn_settled(UNSETTLED, async move {
-            let (state, place, prepared) = match admitted {
-                Ok(admitted) => admitted,
-                Err(code) => {
-                    return Ok(DatagramBatchResult::from(BatchOutcome::new(
-                        0,
-                        Some(code.to_string()),
-                    )));
-                }
+            let outcome = match batch {
+                Ok(batch) => batch.finish().await,
+                Err(refusal) => BatchOutcome::new(0, Some(refusal.code().to_string())),
             };
-            let deadline = tokio::time::Instant::now()
-                + tokio::time::Duration::from_millis(
-                    state.backpressure_timeout_ms.saturating_sub(elapsed),
-                );
-            let place = Some(&place);
-            let outcome = crate::datagram_batch::send_prepared(prepared, |bytes| {
-                let state = &state;
-                async move {
-                    state
-                        .send_one(bytes, deadline, place)
-                        .await
-                        .map_err(|err| err.to_string())
-                }
-            })
-            .await;
-            Ok(outcome.into())
+            Ok(DatagramBatchResult::from(outcome))
         })
     }
 

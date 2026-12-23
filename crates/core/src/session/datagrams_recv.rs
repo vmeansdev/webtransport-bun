@@ -61,23 +61,37 @@ async fn recv_datagram_slot(
 /// Read up to `max` datagrams with one blocking wait: park for the first, then
 /// take whatever else is already queued. Never yields an empty batch — the
 /// result is a non-empty batch or `None` for EOF/close.
+#[cfg(test)]
 pub(super) async fn read_datagram_batch_from_state(
     dgram_rx: &tokio::sync::Mutex<tokio::sync::mpsc::Receiver<session_registry::DatagramSlot>>,
     lifecycle_closed: &std::sync::atomic::AtomicBool,
     lifecycle_notify: &Notify,
     max: u32,
 ) -> Option<Vec<bytes::Bytes>> {
+    let take = session_registry::DatagramSlot::take;
+    read_datagram_batch_as(dgram_rx, lifecycle_closed, lifecycle_notify, max, take).await
+}
+
+/// [`read_datagram_batch_from_state`], each datagram as `take` makes it. A
+/// slot kept whole keeps its bytes reserved.
+async fn read_datagram_batch_as<T>(
+    dgram_rx: &tokio::sync::Mutex<tokio::sync::mpsc::Receiver<session_registry::DatagramSlot>>,
+    lifecycle_closed: &std::sync::atomic::AtomicBool,
+    lifecycle_notify: &Notify,
+    max: u32,
+    mut take: impl FnMut(session_registry::DatagramSlot) -> T,
+) -> Option<Vec<T>> {
     let cap = clamp_batch_max(max);
     let mut rx = dgram_rx.lock().await;
     let first = recv_datagram_slot(&mut rx, lifecycle_closed, lifecycle_notify).await?;
 
     let mut batch = Vec::with_capacity(cap);
-    batch.push(first.take());
+    batch.push(take(first));
     while batch.len() < cap {
         let Ok(slot) = rx.try_recv() else {
             break;
         };
-        batch.push(slot.take());
+        batch.push(take(slot));
     }
     Some(batch)
 }
@@ -87,15 +101,19 @@ pub async fn read_datagram_batch_for_session(
     id: &str,
     max: u32,
 ) -> WtResult<Option<Vec<bytes::Bytes>>> {
-    let Some(session_registry::DatagramReadState {
-        rx: dgram_rx,
-        closed: lifecycle_closed,
-        closed_notify: lifecycle_notify,
-    }) = sessions.get_datagram_read_state(id)
-    else {
-        return Ok(None);
-    };
-    Ok(read_datagram_batch_from_state(&dgram_rx, &lifecycle_closed, &lifecycle_notify, max).await)
+    Ok(read_datagrams_held(sessions, id, max, session_registry::DatagramSlot::take).await)
+}
+
+/// [`read_datagram_batch_for_session`] with each datagram still reserved when
+/// `hold` gets it.
+pub(crate) async fn read_datagrams_held<T>(
+    sessions: &SessionRegistry,
+    id: &str,
+    max: u32,
+    hold: impl FnMut(session_registry::DatagramSlot) -> T,
+) -> Option<Vec<T>> {
+    let state = sessions.get_datagram_read_state(id)?;
+    read_datagram_batch_as(&state.rx, &state.closed, &state.closed_notify, max, hold).await
 }
 
 /// The one-datagram lane: the batch read with `max = 1`, without the batch's

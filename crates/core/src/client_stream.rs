@@ -58,7 +58,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use tokio::runtime::Handle;
 
-pub use bidi_handle::BidiStream;
+pub use bidi_handle::{BidiStream, BidiStreamCore};
 pub(crate) use bridges_write::{spawn_uni_send_bridge, spawn_uni_send_bridge_on};
 pub use budget::{BudgetDirection, BudgetSlot, DeferredStreamBudgetConfig, StreamBudget};
 #[cfg(test)]
@@ -81,10 +81,9 @@ pub use sink_open::sink_stats_of;
 pub use sink_ref::ActiveSink;
 pub(crate) use state::StreamCmd;
 pub use state::WriteState;
-pub use uni_recv_handle::UniRecvStream;
-pub use uni_send_handle::UniSendStream;
+pub use uni_recv_handle::{UniRecvCore, UniRecvStream};
+pub use uni_send_handle::{UniSendCore, UniSendStream};
 
-use bidi_handle::BidiStreamCore;
 use bridges_read::{bridge_claim_refused, spawn_recv_bridge_on_with_permit};
 use bridges_write::spawn_bidi_write_bridge_on;
 use budget::{RecvReserveOutcome, reserve_for_recv};
@@ -107,7 +106,6 @@ use state::{
     LazySend, ReadBridgeParts, ReadErrorSlot, SendSlot, WriteErrorSlot, abortable,
     admission_deadline, ended_half_error, enqueue_before, release_send_slot,
 };
-use uni_recv_handle::UniRecvCore;
 use write_admit::{WriteTarget, admit_write};
 
 #[cfg(test)]
