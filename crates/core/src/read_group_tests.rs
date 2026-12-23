@@ -67,7 +67,8 @@ async fn feeder_forwards_the_error_code_and_stops() {
         calls += 1;
         async { Err(crate::error::WtError::exact("E_STREAM_RESET")) }
     })
-    .await;
+    .await
+    .unwrap();
     assert_eq!(calls, 1);
     let mut queue = shared.queue.lock().unwrap();
     match &queue.pop_front().unwrap().payload {
@@ -210,7 +211,9 @@ async fn late_cancels_of_finished_feeders_leave_nothing_behind() {
 #[tokio::test]
 async fn a_cancel_after_the_feeder_ended_does_not_touch_a_reprepared_key() {
     let shared = prepared(8, 1);
-    run_feeder(shared.clone(), 8, || async { Ok(None) }).await;
+    run_feeder(shared.clone(), 8, || async { Ok(None) })
+        .await
+        .unwrap();
     shared.cancel(8);
     shared.prepare(8, 1).unwrap();
     let Registration::Fed(credit) = shared.claim(8) else {
@@ -372,7 +375,8 @@ async fn data_and_batched_counts_are_kept_side_by_side() {
         let next = script.next().unwrap();
         async move { next }
     })
-    .await;
+    .await
+    .unwrap();
     assert_eq!(shared.data_entries.load(Ordering::Relaxed), 2);
     assert_eq!(shared.batched_entries.load(Ordering::Relaxed), 1);
 }

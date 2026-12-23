@@ -636,8 +636,8 @@ failure fails the suite.
 | 2724–2742 | Check assembled byte contents, offsets, overlap and actual ordered and unordered delivery. |
 | 2881–2890 | Check exact admission, denial, delivery, callback and terminal behavior under hardening workloads. |
 | 2743–2749 | Check actual datagram eviction and encoded QUIC close packet fields including mandatory padding. |
-| 2874–2877 | Count one local refusal per waiting server open, preserving peer credit distinction and admission on every retry. |
-| 2878–2879 | Observe both retry flags crossing the native boundary under contention. |
+| 2874–2877 | Count one local refusal per waiting server open, and wait in the addon only when the caller asked to. |
+| 2878–2879 | Count a waiting open's refusal once in the core, and pass a one-way open's bound to the addon. |
 | 2911–2930 | Reject incomplete or malformed sink comparisons and invalid benchmark inputs. |
 | 2931–2933 | Require positive proof of process disappearance and bound cleanup by monotonic time. |
 | 3101–3129 | Fail incomplete benchmark traffic, unconfirmed shutdown and missing lifecycle evidence. |
