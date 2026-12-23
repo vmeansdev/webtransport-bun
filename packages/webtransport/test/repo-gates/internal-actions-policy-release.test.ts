@@ -1282,6 +1282,7 @@ describe("GitHub Actions release policy", () => {
 		expect(collector?.needs).toEqual([
 			"test",
 			"macos-rust-checks",
+			"c-api",
 			"linux-rust-checks",
 			"windows-forks",
 			"wasm",

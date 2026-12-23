@@ -96,13 +96,20 @@ export const targets: Target[] = [
 		command: "node scripts/verify-stream-progress.mjs",
 	},
 	{
-		match: /^crates\/(core|native|adversary|reference)\//,
+		// Compiled only with the `model` feature.
+		match: /^crates\/ffi\/src\/ring_model_tests\.rs$/,
+		job: "c-api",
+		command:
+			"cargo test --locked -p webtransport-ffi --lib --features model model_tests",
+	},
+	{
+		match: /^crates\/(core|ffi|native|adversary|reference)\//,
 		job: "test",
 		condition: "runner.os != 'macOS'",
 		command: `bun scripts/record-command.ts --out "$RUNNER_TEMP/release-evidence" --name "cargo-test-${runner}" -- cargo test --workspace`,
 	},
 	{
-		match: /^crates\/(core|native|adversary|reference)\//,
+		match: /^crates\/(core|ffi|native|adversary|reference)\//,
 		job: "macos-rust-checks",
 		command: `bun scripts/record-command.ts --out "$RUNNER_TEMP/release-evidence" --name "cargo-test-${runner}" -- cargo test --workspace`,
 	},

@@ -53,6 +53,11 @@
 				"workspace": true
 			}
 		},
+		"crates/ffi/Cargo.toml": {
+			"lints": {
+				"workspace": true
+			}
+		},
 		"crates/native/Cargo.toml": {
 			"lints": {
 				"workspace": true
