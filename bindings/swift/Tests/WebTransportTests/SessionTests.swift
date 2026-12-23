@@ -97,38 +97,37 @@ final class SessionTests: XCTestCase {
         }
     }
 
+    /// Half of the reads have nothing to wait for, so how many are cancelled
+    /// does not hang on how fast the machine is.
     func testCancelledReadsLoseNothing() async throws {
         try await withPair { pair in
-            let data = Data((0..<30_000).map { UInt8($0 % 251) })
+            let piece = 60
+            let data = Data((0..<150 * piece).map { UInt8($0 % 251) })
             let stream = try await pair.client.openUniStream()
-            let sending = Task {
-                for at in stride(from: 0, to: data.count, by: 100) {
-                    try await stream.write(data[at..<at + 100])
-                    try await Task.sleep(for: .milliseconds(2))
-                }
-                try await stream.finish()
-            }
+            try await stream.write(data[0..<piece])
             let received = try await unwrapped(pair.peer.acceptUniStream())
             var got = Data()
             var cancelled = 0
-            while true {
-                let reading = Task { try await received.read(max: 77) }
-                try await Task.sleep(for: .microseconds(got.count % 7 * 100))
+            for round in 2..<300 {
+                let reading = Task { try await received.read(max: round % 5 == 0 ? 33 : 77) }
+                if round % 2 == 0 {
+                    let at = round / 2 * piece
+                    try await stream.write(data[at..<at + piece])
+                }
+                try await Task.sleep(for: .microseconds(round % 7 * 100))
                 reading.cancel()
-                let part: Data?
                 do {
-                    part = try await reading.value
+                    got.append(try await unwrapped(reading.value))
                 } catch is CancellationError {
                     cancelled += 1
-                    if cancelled % 5 != 0 { continue }
-                    part = try await received.read(max: 33)
                 }
-                guard let part else { break }
+            }
+            XCTAssertGreaterThan(cancelled, 50)
+            try await stream.finish()
+            while let part = try await received.read(max: 33) {
                 got.append(part)
             }
             XCTAssertTrue(got == data)
-            XCTAssertGreaterThan(cancelled, 50)
-            try await sending.value
         }
     }
 
