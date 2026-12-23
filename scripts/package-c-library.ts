@@ -97,13 +97,17 @@ function build(): { files: string[]; needs: string[] } {
 		linux: [`-Clink-arg=-Wl,-soname,${shared}`],
 		windows: [],
 	}[system];
-	const { out, err } = run([
-		...[process.env.CARGO ?? "cargo", "rustc", "--locked", "--release"],
-		...["-p", "webtransport-ffi", "--crate-type", "cdylib,staticlib"],
-		...(options.target ? ["--target", target] : []),
-		"--message-format=json-render-diagnostics",
-		...["--", ...link, "-Cstrip=debuginfo", "--print=native-static-libs"],
-	]);
+	const { out, err } = run(
+		[
+			...[process.env.CARGO ?? "cargo", "rustc", "--locked", "--release"],
+			...["-p", "webtransport-ffi", "--crate-type", "cdylib,staticlib"],
+			...(options.target ? ["--target", target] : []),
+			"--message-format=json-render-diagnostics",
+			...["--", ...link, "-Cstrip=debuginfo", "--print=native-static-libs"],
+		],
+		// A colour code would end up in the name of the last library.
+		{ CARGO_TERM_COLOR: "never" },
+	);
 	const files = out
 		.split("\n")
 		.filter((line) => line.startsWith("{"))
