@@ -18749,7 +18749,7 @@
     "let mut state = self.state.lock().expect(\"state\");",
     "native",
     "server_napi::tests::close_still_stops_a_server_whose_locks_are_poisoned",
-    "close: Error"
+    "close: WtError"
   ],
   "5651": [
     "crates/native/src/server_tls.rs",

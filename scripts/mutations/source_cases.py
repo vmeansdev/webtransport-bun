@@ -23,8 +23,8 @@ RUST = {
     1501: (GEOMETRY, ["geometry must contain only numeric checks and success"]),
     1502: (GEOMETRY, ["init must validate before accessing memory"]),
     1503: (DROP + "drop_guard_only_calls_the_installed_callback", ["DropGuard must have no other drop effects"]),
-    1504: (SEND, ["send_datagram_inner: body", "?.spawn client_runtime"]),
-    1505: (SEND, ["send_datagram_batch_inner: body", "?.spawn client_runtime"]),
+    1504: (SEND, ["send_datagram_inner: body", "await client_runtime().spawn borrowed"]),
+    1505: (SEND, ["send_datagram_batch_inner: body", "await client_runtime().spawn borrowed"]),
 }
 
 
