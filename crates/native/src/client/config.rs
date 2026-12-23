@@ -187,6 +187,7 @@ pub(super) fn build_wtransport_client_config(
 
 /// Insecure client config for Rust loopback coverage tests only.
 #[cfg(any(test, feature = "test-seams"))]
+#[expect(clippy::expect_used, reason = "a failing test is the report")]
 pub(crate) fn insecure_loopback_client_config()
 -> std::result::Result<wtransport::ClientConfig, crate::error::WtError> {
     build_wtransport_client_config(

@@ -97,16 +97,16 @@ impl RuntimeSlot {
     pub(super) fn start(&self) -> WtResult<&Handle> {
         // Held while building, so two first users share one runtime.
         let mut owned = self.owned.lock().unwrap_or_else(|e| e.into_inner());
-        if self.handle.get().is_none() {
-            let runtime = (self.build)().map_err(|e| {
-                let detail = format!("failed to start the {} runtime: {e}", self.name);
-                WtError::new(WtCode::EInternal, detail)
-            })?;
-            let _ = self.handle.set(runtime.handle().clone());
-            *owned = Some(runtime);
+        if let Some(handle) = self.handle.get() {
+            return Ok(handle);
         }
-        drop(owned);
-        Ok(self.handle())
+        let runtime = (self.build)().map_err(|e| {
+            let detail = format!("failed to start the {} runtime: {e}", self.name);
+            WtError::new(WtCode::EInternal, detail)
+        })?;
+        let handle = self.handle.get_or_init(|| runtime.handle().clone());
+        *owned = Some(runtime);
+        Ok(handle)
     }
 
     /// Gives up the runtime, if it was started. Tasks keep running until the
@@ -118,13 +118,15 @@ impl RuntimeSlot {
 
     /// The runtime, started on first use. Panics if it cannot start; an entry
     /// point that can refuse calls [`Self::start`] first.
+    #[expect(
+        clippy::panic,
+        reason = "servers and connects start their runtime first and refuse when it cannot run"
+    )]
     pub(super) fn handle(&self) -> &Handle {
-        if self.handle.get().is_none()
-            && let Err(error) = self.start()
-        {
-            panic!("{error}");
+        if let Some(handle) = self.handle.get() {
+            return handle;
         }
-        self.handle.get().expect("started above")
+        self.start().unwrap_or_else(|error| panic!("{error}"))
     }
 }
 

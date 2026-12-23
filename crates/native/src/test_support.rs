@@ -1,6 +1,13 @@
 //! Runs one test of this binary alone in a child process, for the tests whose
 //! subject is process-wide or is what the process prints.
 
+#![expect(
+    clippy::unwrap_used,
+    clippy::expect_used,
+    clippy::panic,
+    reason = "a failing test is the report"
+)]
+
 use std::sync::atomic::Ordering;
 use std::time::Duration;
 

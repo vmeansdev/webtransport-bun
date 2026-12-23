@@ -62,6 +62,7 @@ pub(crate) async fn catch_task_panic<T>(
 
 /// Poisons `lock` the way a panic under its guard does.
 #[cfg(any(test, feature = "test-seams"))]
+#[expect(clippy::panic, reason = "a failing test is the report")]
 pub(crate) fn poison<T>(lock: &std::sync::Mutex<T>) {
     let hold = std::panic::AssertUnwindSafe(|| {
         let _guard = lock.lock();

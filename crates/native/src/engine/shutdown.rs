@@ -150,7 +150,7 @@ impl Engine {
         let closed = tokio::time::timeout(grace, async {
             let mut fault = None;
             while let Some(drain) = drains.join_next().await {
-                fault = fault.or(drain.unwrap_or_else(|e| Some(e.to_string())));
+                fault = fault.or_else(|| drain.unwrap_or_else(|e| Some(e.to_string())));
             }
             engine.open.clients_ended().await;
             fault

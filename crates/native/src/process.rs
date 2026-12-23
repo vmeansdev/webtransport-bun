@@ -6,14 +6,17 @@
 use std::fmt;
 use std::sync::OnceLock;
 
+type Knob = Box<dyn Fn(&str) -> Option<String> + Send + Sync>;
+type Report = Box<dyn Fn(fmt::Arguments<'_>) + Send + Sync>;
+
 pub struct ProcessConfig {
     /// The raw value of a knob, by its `WEBTRANSPORT_*` name. Most knobs are
     /// asked for once and remembered; the ones documented as read again are
     /// asked for each time, from any thread.
-    pub knob: Box<dyn Fn(&str) -> Option<String> + Send + Sync>,
+    pub knob: Knob,
     /// Writes one line, without its line ending. Called from any thread,
     /// panic handlers included, so it must not panic.
-    pub report: Box<dyn Fn(fmt::Arguments<'_>) + Send + Sync>,
+    pub report: Report,
 }
 
 static CONFIG: OnceLock<ProcessConfig> = OnceLock::new();

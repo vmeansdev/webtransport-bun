@@ -193,9 +193,9 @@ fn a_connect_and_the_vault_refuse_mixed_trust() {
     let expected = "E_INVALID_ARGUMENT: serverCertificateHashes and tls.insecureSkipVerify are mutually exclusive";
     let connect = client_config(&opts).expect_err("a connect refuses mixed trust");
     assert_eq!(connect.to_string(), expected);
-    let vault = client_trust(&opts)
-        .err()
-        .expect("the vault refuses mixed trust");
+    let Err(vault) = client_trust(&opts) else {
+        panic!("the vault refuses mixed trust");
+    };
     assert_eq!(vault.to_string(), expected);
 }
 
