@@ -1071,7 +1071,7 @@
     ]
   },
   "crates/core/src/engine.rs": {
-    "sha256": "0d8a6feb246613ae34a30956a1099c5c349a37e6ffa36c4f30253bcd6e74fb64",
+    "sha256": "609636d4e01c59b53079510ee108c0d4fee976b0859774a6bdde74144c671173",
     "candidates": [
       "sessions: SessionRegistry::default(),",
       "tasks: TrackedTasks::default(),",
@@ -1084,14 +1084,16 @@
     ]
   },
   "crates/core/src/engine/runtimes.rs": {
-    "sha256": "1d84d47e16985099d7b3be625e58d0f8f188e6e8a3d16c12bb9af3cf61279fed",
+    "sha256": "8aaf3b53d711958717003c9772f7d8941a224b25d4bb6d7a9dbc8fd6129536cb",
     "candidates": [
       "pub(crate) const DEFAULT_SERVER_WORKER_THREADS: usize = 2;",
       "raw.unwrap_or_default()",
       ".worker_threads(threads.unwrap_or_else(server_worker_threads))",
       ".worker_threads(1)",
+      "running: Running::default(),",
       "let mut owned = self.owned.lock().unwrap_or_else(|e| e.into_inner());",
       "let mut owned = self.owned.lock().unwrap_or_else(|e| e.into_inner());",
+      "tasks.unwrap_or(0) == 0 && self.running.0.load(Ordering::Acquire) == 0",
       "self.start().unwrap_or_else(|error| panic!(\"{error}\"))"
     ]
   },
@@ -1115,14 +1117,15 @@
     ]
   },
   "crates/core/src/engine/shutdown_tests.rs": {
-    "sha256": "3446d5e82bc81aa84974a5e5f3288f36127197c23114e6795c3e734a3840c963",
+    "sha256": "9916efe0a99d7b74e3583f4b211ff028a386cbab31cd6f65ab7263fa84d0e4af",
     "candidates": [
       "const SOON: Duration = Duration::from_secs(10);",
       ".unwrap_or_else(|_| panic!(\"{what} took longer than {SOON:?}\"))",
       "let metrics = Arc::default();",
       "explicit_default_cert: false,",
       "..ClientConfig::default()",
-      "Limits::default(),"
+      "Limits::default(),",
+      "let (held, dropped) = tokio::sync::oneshot::channel();"
     ]
   },
   "crates/core/src/error.rs": {
@@ -7542,7 +7545,7 @@
       "candidate: externalCandidate ?? head,",
       "const shuffleSeed = Number(process.env.H7_FLOOR_SEED ?? \"20260815\");",
       "summarizeArm(arm.name, arm.batchSize, samples.get(arm.name) ?? []),",
-      "`\u2014 measured ${condition.measured ?? \"nothing\"}`,"
+      "`— measured ${condition.measured ?? \"nothing\"}`,"
     ]
   },
   "tools/bench/datagram-throughput.ts": {
@@ -8762,7 +8765,7 @@
     "candidates": [
       "const SUB_BITS = 8;",
       "const SUB = 1 << SUB_BITS; // 256",
-      "const MAX_OCTAVE = 45; // 2^45 ns \u2248 9.8 hours",
+      "const MAX_OCTAVE = 45; // 2^45 ns ≈ 9.8 hours",
       "const BUCKETS = (MAX_OCTAVE - SUB_BITS + 1) * SUB + SUB;",
       "version: 2;",
       "this.counts[i] = (this.counts[i] ?? 0) + 1;",

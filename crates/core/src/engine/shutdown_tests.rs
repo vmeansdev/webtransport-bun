@@ -205,6 +205,46 @@ async fn a_shutdown_cut_short_says_so_and_still_leaves_nothing() {
     gone(&state).await;
 }
 
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn runtimes_stop_when_the_system_has_no_thread_left_to_wait_on_them() {
+    struct Held(Option<tokio::sync::oneshot::Sender<()>>);
+    impl Drop for Held {
+        fn drop(&mut self) {
+            // Longer than the stop's first look at the runtime.
+            std::thread::sleep(Duration::from_millis(50));
+            let _ = self.0.take().map(|dropped| dropped.send(()));
+        }
+    }
+    let engine = Engine::new();
+    let state = Arc::downgrade(engine.state());
+    let runtimes = [
+        engine.state().server_runtime().clone(),
+        engine.state().client_runtime().clone(),
+    ];
+    let mut tasks = Vec::new();
+    for runtime in &runtimes {
+        let (held, dropped) = tokio::sync::oneshot::channel();
+        let held = Held(Some(held));
+        runtime.spawn(async move {
+            let _held = held;
+            std::future::pending::<()>().await;
+        });
+        tasks.push(dropped);
+    }
+    let refuse = |_| Err(std::io::Error::from(std::io::ErrorKind::WouldBlock));
+
+    soon("the stop", engine.state().stop_runtimes_on(SOON, refuse)).await;
+
+    for mut dropped in tasks {
+        dropped.try_recv().expect("no task outlives the stop");
+    }
+    soon("shutdown", engine.shutdown(SOON))
+        .await
+        .expect("a later shutdown finds nothing left to stop");
+    drop(engine);
+    gone(&state).await;
+}
+
 #[test]
 fn each_engine_has_the_server_threads_it_was_made_with() {
     let with = |n| {

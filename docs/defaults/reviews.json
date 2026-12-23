@@ -2856,13 +2856,13 @@
   },
   "file/crates/core/src/engine.rs": {
     "decision": "no-default",
-    "digest": "3f6f274ddc91b26412d2f9927ccf82d718081096ed6e27c72d4179a6ddedd342",
-    "reason": "crates/core/src/engine.rs: names, visibility, errors or structure changed for the core that other languages share; its fallbacks keep the values they had — Move the core out of the N-API adapter into its own crate; an engine is made with a config that may name its server thread count; without one nothing changes"
+    "digest": "a1ec6a8eca30d56b2e306b6a1180c21c33e3f98518b0c8b40c9adffae2ba7000",
+    "reason": "crates/core/src/engine.rs: names, visibility, errors or structure changed for the core that other languages share; its fallbacks keep the values they had — Move the core out of the N-API adapter into its own crate; an engine is made with a config that may name its server thread count; without one nothing changes; an engine whose runtimes cannot get a thread to be waited on stops them without one; no value changed"
   },
   "file/crates/core/src/engine/runtimes.rs": {
     "decision": "registered",
-    "digest": "06d7344e6c992e8a08a7a30f3e5ab9d23791686b0b4a1f319daedbb38931eed9",
-    "reason": "crates/core/src/engine/runtimes.rs: the settings it declares are in the register — Move the core out of the N-API adapter into its own crate; documents WEBTRANSPORT_NATIVE_SERVER_WORKERS as a supported setting; the default stays 2 and the range is 1 to 1024; an engine may name its own server thread count, 1 to 1024; without one the default of 2 stands"
+    "digest": "87c298ef4abb56eb8abdb3b7f56eb687422b87f8bcac149a410b343d6a07c3a5",
+    "reason": "crates/core/src/engine/runtimes.rs: the settings it declares are in the register — Move the core out of the N-API adapter into its own crate; documents WEBTRANSPORT_NATIVE_SERVER_WORKERS as a supported setting; the default stays 2 and the range is 1 to 1024; an engine may name its own server thread count, 1 to 1024; without one the default of 2 stands; a runtime counts its threads and can say whether it has ended, for that stop; no value changed"
   },
   "file/crates/core/src/engine/shards.rs": {
     "decision": "no-default",
@@ -2881,8 +2881,8 @@
   },
   "file/crates/core/src/engine/shutdown_tests.rs": {
     "decision": "no-default",
-    "digest": "44d3cfd11caf820da02496ba38ac7fb16f555b742b663de08f3637255c916c70",
-    "reason": "crates/core/src/engine/shutdown_tests.rs: names, visibility, errors or structure changed for the core that other languages share; its fallbacks keep the values they had — Move the core out of the N-API adapter into its own crate; tests that each engine has the threads it was made with"
+    "digest": "dff673c3e7d09517927341ed110f21d0a70546b71b6d614282bd425e868e84d6",
+    "reason": "crates/core/src/engine/shutdown_tests.rs: names, visibility, errors or structure changed for the core that other languages share; its fallbacks keep the values they had — Move the core out of the N-API adapter into its own crate; tests that each engine has the threads it was made with; tests that stop with the thread refused"
   },
   "file/crates/core/src/error/visible.rs": {
     "decision": "no-default",
@@ -3366,8 +3366,8 @@
   },
   "id/native.DEFAULT_SERVER_WORKER_THREADS": {
     "decision": "registered",
-    "digest": "29bb1f21ecaa47e7370cd419aa9697c0f8c629823378d6e2918c01eece5a64ca",
-    "reason": "native.DEFAULT_SERVER_WORKER_THREADS — Keep server tasks progressing during datagram load. The exact threshold remains uncalibrated. Declared in crates/core/src/engine/runtimes.rs since each engine owns its runtimes instead of the process; the value is unchanged."
+    "digest": "9f6112fc4054e9b5e57f0d17c58bc5fe24a49366a69e93481e10425d07444e3c",
+    "reason": "native.DEFAULT_SERVER_WORKER_THREADS — The entry now names the supported override, its range and the published thread comparison; the default of 2 is unchanged and still uncalibrated."
   },
   "id/native.CLUMP_DEFAULT": {
     "decision": "registered",

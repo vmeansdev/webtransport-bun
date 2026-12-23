@@ -55,6 +55,8 @@ impl EngineConfig {
     }
 }
 
+type BlockingWait = Box<dyn FnOnce() + Send>;
+
 /// A reference to an engine, held by everything that runs on it.
 pub type EngineRef = Arc<EngineState>;
 
@@ -125,20 +127,48 @@ impl EngineState {
     }
 
     /// Stops both runtimes and waits for their threads, at most `limit` each.
-    /// The wait blocks, so it has a thread of its own.
-    async fn stop_runtimes(&self, limit: Duration) {
-        let runtimes = [self.client.take(), self.server.take()];
+    async fn stop_runtimes(self: &Arc<Self>, limit: Duration) {
+        let on_own_thread = |wait| {
+            let thread = std::thread::Builder::new().name("wt-shutdown".into());
+            thread.spawn(wait).map(drop)
+        };
+        self.stop_runtimes_on(limit, on_own_thread).await;
+    }
+
+    /// The wait blocks, so `spawn` gives it a thread of its own. Without one
+    /// the runtimes are told to stop and looked at until they have.
+    async fn stop_runtimes_on(
+        self: &Arc<Self>,
+        limit: Duration,
+        spawn: impl FnOnce(BlockingWait) -> std::io::Result<()>,
+    ) {
         let (stopped, done) = tokio::sync::oneshot::channel::<()>();
-        let stop = std::thread::Builder::new().name("wt-shutdown".into());
-        let spawned = stop.spawn(move || {
-            for runtime in runtimes.into_iter().flatten() {
+        // The thread takes the runtimes itself: a refused spawn drops this
+        // closure here, and dropping a runtime on an async thread panics.
+        let engine = Arc::clone(self);
+        let wait = move || {
+            for runtime in [engine.client.take(), engine.server.take()]
+                .into_iter()
+                .flatten()
+            {
                 runtime.shutdown_timeout(limit);
             }
+            drop(engine);
             drop(stopped);
-        });
-        if spawned.is_ok() {
+        };
+        if spawn(Box::new(wait)).is_ok() {
             let _ = done.await;
+            return;
         }
+        self.abandon_runtimes();
+        let ended = async {
+            for runtime in [&self.client, &self.server] {
+                while !runtime.has_ended() {
+                    tokio::time::sleep(Duration::from_millis(5)).await;
+                }
+            }
+        };
+        let _ = tokio::time::timeout(limit, ended).await;
     }
 
     /// Tells both runtimes to stop and waits for nothing, so any thread may

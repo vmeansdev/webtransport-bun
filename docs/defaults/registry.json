@@ -943,7 +943,7 @@
     "kind": "tunable",
     "origin": "fc749bbac380a04c4e2b347dd5f5c32770c74c65",
     "motivation": "Keep server tasks progressing during datagram load.",
-    "justification": "native.DEFAULT_SERVER_WORKER_THREADS — Keep server tasks progressing during datagram load. The exact threshold remains uncalibrated. Declared in crates/core/src/engine/runtimes.rs since each engine owns its runtimes instead of the process; the value is unchanged.",
+    "justification": "native.DEFAULT_SERVER_WORKER_THREADS — Keep server tasks progressing during datagram load. The exact threshold remains uncalibrated. Declared in crates/core/src/engine/runtimes.rs since each engine owns its runtimes instead of the process; the value is unchanged. WEBTRANSPORT_NATIVE_SERVER_WORKERS is a supported override and an engine may name its own count, both 1 to 1024. docs/OPERATIONS.md, \"Native server threads\", reports a loopback echo comparison of 2, 3, 4 and 8 threads on a 48-vCPU Linux host; it is not a qualification of this default.",
     "tradeoff": "More workers can add contention and scheduling overhead.",
     "trigger": "Recheck after changes to native.DEFAULT_SERVER_WORKER_THREADS, its caller, runtime or workload.",
     "workload": "Source audit only",

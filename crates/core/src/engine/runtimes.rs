@@ -1,7 +1,8 @@
 //! The two Tokio runtimes an engine owns.
 
 use crate::error::{WtCode, WtError, WtResult};
-use std::sync::{Mutex, OnceLock};
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex, OnceLock};
 use tokio::runtime::{Handle, Runtime};
 
 /// Default server worker count. More was slower on macOS (89k/s at two, 82k/s
@@ -55,25 +56,49 @@ pub fn server_worker_threads() -> usize {
 
 /// Drives the server: accept loops, server sessions and their stream bridges.
 /// `scripts/check-doc-truth.ts` pins the default and the resolver.
-fn build_server_runtime(threads: Option<usize>) -> std::io::Result<Runtime> {
+fn build_server_runtime(threads: Option<usize>, running: &Running) -> std::io::Result<Runtime> {
     tokio::runtime::Builder::new_multi_thread()
         .worker_threads(threads.unwrap_or_else(server_worker_threads))
         .enable_all()
         .thread_name("wt-server")
+        .on_thread_start(running.count_start())
+        .on_thread_stop(running.count_stop())
         .build()
 }
 
 /// Drives client connections and their stream bridges, apart from the server
 /// so a client and a server in one process cannot deadlock each other.
-fn build_client_runtime(_: Option<usize>) -> std::io::Result<Runtime> {
+fn build_client_runtime(_: Option<usize>, running: &Running) -> std::io::Result<Runtime> {
     tokio::runtime::Builder::new_multi_thread()
         .worker_threads(1)
         .enable_all()
         .thread_name("wt-client")
+        .on_thread_start(running.count_start())
+        .on_thread_stop(running.count_stop())
         .build()
 }
 
-type Build = fn(Option<usize>) -> std::io::Result<Runtime>;
+/// How many threads of a runtime have started and not ended.
+#[derive(Default)]
+struct Running(Arc<AtomicUsize>);
+
+impl Running {
+    fn count_start(&self) -> impl Fn() + Send + Sync + 'static {
+        let count = Arc::clone(&self.0);
+        move || {
+            count.fetch_add(1, Ordering::AcqRel);
+        }
+    }
+
+    fn count_stop(&self) -> impl Fn() + Send + Sync + 'static {
+        let count = Arc::clone(&self.0);
+        move || {
+            count.fetch_sub(1, Ordering::AcqRel);
+        }
+    }
+}
+
+type Build = fn(Option<usize>, &Running) -> std::io::Result<Runtime>;
 
 /// One runtime, started on first use: a client-only process never runs the
 /// server's threads.
@@ -84,6 +109,7 @@ pub(super) struct RuntimeSlot {
     name: &'static str,
     handle: OnceLock<Handle>,
     owned: Mutex<Option<Runtime>>,
+    running: Running,
 }
 
 impl RuntimeSlot {
@@ -102,6 +128,7 @@ impl RuntimeSlot {
             name,
             handle: OnceLock::new(),
             owned: Mutex::new(None),
+            running: Running::default(),
         }
     }
 
@@ -112,7 +139,7 @@ impl RuntimeSlot {
         if let Some(handle) = self.handle.get() {
             return Ok(handle);
         }
-        let runtime = (self.build)(self.threads).map_err(|e| {
+        let runtime = (self.build)(self.threads, &self.running).map_err(|e| {
             let detail = format!("failed to start the {} runtime: {e}", self.name);
             WtError::new(WtCode::EInternal, detail)
         })?;
@@ -126,6 +153,14 @@ impl RuntimeSlot {
     pub(super) fn take(&self) -> Option<Runtime> {
         let mut owned = self.owned.lock().unwrap_or_else(|e| e.into_inner());
         owned.take()
+    }
+
+    /// Whether a runtime told to stop is done: every task dropped and every
+    /// thread ended. The task count alone falls before the task is dropped, but
+    /// the thread that drops it still runs.
+    pub(super) fn has_ended(&self) -> bool {
+        let tasks = self.handle.get().map(|h| h.metrics().num_alive_tasks());
+        tasks.unwrap_or(0) == 0 && self.running.0.load(Ordering::Acquire) == 0
     }
 
     /// The runtime, started on first use. Panics if it cannot start; an entry
@@ -151,9 +186,9 @@ mod tests {
         static STARTS: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
         let slot = RuntimeSlot::new(
             "probe",
-            |threads| match STARTS.fetch_add(1, std::sync::atomic::Ordering::Relaxed) {
+            |threads, running| match STARTS.fetch_add(1, std::sync::atomic::Ordering::Relaxed) {
                 0 => Err(std::io::Error::other("no threads left")),
-                _ => build_client_runtime(threads),
+                _ => build_client_runtime(threads, running),
             },
             None,
         );
