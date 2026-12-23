@@ -67,7 +67,8 @@ async fn an_open_refused_at_a_local_limit_waits_for_a_slot_and_counts_once() {
             OpenAttempt::First,
             OpenAttempt::AfterRefusal,
             OpenAttempt::AfterRefusal
-        ]
+        ],
+        "a waiting open is refused once"
     );
 }
 
