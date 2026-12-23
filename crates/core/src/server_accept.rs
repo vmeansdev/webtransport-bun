@@ -3,12 +3,14 @@
 mod accept_loop;
 mod datagram_loop;
 mod handshake;
+mod request;
 mod session_counters;
 mod session_driver;
 mod session_end;
 mod stream_accept;
 mod stream_create;
 
+pub use request::{Refusal, RequestInfo, SessionRequest};
 #[cfg(test)]
 pub(crate) use session_counters::SessionCounters;
 #[cfg(test)]
@@ -71,6 +73,7 @@ pub(crate) fn spawn_wtransport_server(
                     limits,
                     rate_limits,
                     session_tx,
+                    request_tx,
                     log_tx,
                     debug: debug_logs,
                     early_data,
@@ -115,6 +118,7 @@ pub(crate) fn spawn_wtransport_server(
                         limits,
                         rate_limits,
                         session_tx,
+                        request_tx,
                         log_tx,
                         log_text: LogText::for_debug(debug_logs),
                         early_data,

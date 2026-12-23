@@ -63,6 +63,7 @@ async fn a_lost_endpoint_ends_the_accept_loop_and_closes_its_sessions() {
             limits: crate::limits::Limits::default(),
             rate_limits: crate::rate_limit::RateLimits::default(),
             session_tx: None,
+            request_tx: None,
             log_tx: None,
             log_text: crate::LogText::Redacted,
             early_data: crate::server_spawn::EarlyData::Off,

@@ -1,7 +1,11 @@
 //! Server handshake timeout/admission, rate limiting, and maxSessions gate.
 
+use super::request::{self, SessionRequest, Verdict};
 use super::{HandshakeAdmission, session_counters, session_driver};
-use crate::close_info::{LIMIT_EXCEEDED_CLOSE_CODE, LogEvent, SessionEvent};
+use crate::close_info::{
+    LIMIT_EXCEEDED_CLOSE_CODE, LogEvent, SERVER_CLOSING_CLOSE_CODE, SERVER_CLOSING_CLOSE_REASON,
+    SessionEvent,
+};
 use crate::runtime_events::{LogLevel, LogText, emit_log, renders_text};
 use crate::{limits, panic_guard, rate_limit, server, server_metrics};
 use std::net::IpAddr;
@@ -18,6 +22,7 @@ pub(super) struct AcceptCtx {
     pub(super) limits: limits::Limits,
     pub(super) rate_limits: rate_limit::RateLimits,
     pub(super) session_tx: Option<tokio::sync::mpsc::Sender<SessionEvent>>,
+    pub(super) request_tx: Option<tokio::sync::mpsc::Sender<SessionRequest>>,
     pub(super) log_tx: Option<tokio::sync::mpsc::Sender<LogEvent>>,
     pub(super) log_text: LogText,
     pub(super) early_data: crate::server_spawn::EarlyData,
@@ -192,6 +197,48 @@ pub(super) async fn handle_incoming_session(
         .session_reservations
         .fetch_add(1, Ordering::Relaxed);
     panic_guard::panic_point(ctx.owner_server_id, "reserved");
+    let verdict = match &ctx.request_tx {
+        Some(requests) => Some(request::decide(requests, &session_request, &handshake, &ctx).await),
+        None => None,
+    };
+    let answer = match verdict {
+        None => None,
+        Some(Verdict::Accept(answer)) => Some(answer),
+        Some(Verdict::Reject(refusal)) => {
+            counters.release();
+            ctx.log(
+                LogLevel::Info,
+                format_args!("CONNECT rejected by the application: {refusal:?}"),
+                Some((peer_ip_addr, peer_port)),
+            );
+            let _ = handshake
+                .bound(request::refuse(session_request, refusal))
+                .await;
+            return;
+        }
+        Some(Verdict::TimedOut) => {
+            counters.release();
+            ctx.metrics
+                .limit_exceeded_count
+                .fetch_add(1, Ordering::Relaxed);
+            ctx.log(
+                LogLevel::Warn,
+                format_args!(
+                    "CONNECT left undecided by the application (handshakeTimeoutMs={})",
+                    ctx.limits.handshake_timeout_ms
+                ),
+                Some((peer_ip_addr, peer_port)),
+            );
+            return;
+        }
+        Some(Verdict::ServerClosing) => {
+            session_request.close(
+                VarInt::from_u32(SERVER_CLOSING_CLOSE_CODE),
+                SERVER_CLOSING_CLOSE_REASON.as_bytes(),
+            );
+            return;
+        }
+    };
     let accept_result = match handshake.bound(session_request.accept()).await {
         Ok(r) => r,
         Err(server::HandshakeTimedOut) => {
@@ -217,7 +264,16 @@ pub(super) async fn handle_incoming_session(
             );
             drop(_handshake_admission);
             session_driver::drive_accepted_session(
-                connection, counters, peer_addr, peer_ip, peer_port, arrival, ctx,
+                connection,
+                session_driver::Admitted {
+                    counters,
+                    peer_addr,
+                    peer_ip,
+                    peer_port,
+                    arrival,
+                    answer,
+                },
+                ctx,
             )
             .await;
         }

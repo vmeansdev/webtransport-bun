@@ -74,6 +74,7 @@ pub(crate) use runtime_events::{
     LogLevel, LogText, emit_log, report_channel_closed, report_channel_failure,
 };
 pub(crate) use server_accept::spawn_wtransport_server;
+pub use server_accept::{Refusal, RequestInfo, SessionRequest};
 
 #[cfg(test)]
 use runtime_events::{

@@ -8,7 +8,7 @@ use tokio::sync::watch;
 use crate::limits::Limits;
 use crate::rate_limit::RateLimits;
 use crate::server_metrics::ServerMetrics;
-use crate::{LogEvent, SessionEvent};
+use crate::{LogEvent, SessionEvent, SessionRequest};
 
 mod topology;
 
@@ -179,6 +179,9 @@ pub struct ServerSpawn {
     pub host: String,
     pub port: u16,
     pub session_tx: Option<tokio::sync::mpsc::Sender<SessionEvent>>,
+    /// Where each CONNECT goes to be accepted or rejected; `None` accepts
+    /// every one the limits let through.
+    pub request_tx: Option<tokio::sync::mpsc::Sender<SessionRequest>>,
     pub log_tx: Option<tokio::sync::mpsc::Sender<LogEvent>>,
     pub tls_resolver: Arc<crate::server_tls::LiveServerCertResolver>,
     pub congestion_control: crate::client::CongestionControlMode,
@@ -205,6 +208,7 @@ impl ServerSpawn {
             host: "127.0.0.1".to_string(),
             port: 0,
             session_tx: None,
+            request_tx: None,
             log_tx: None,
             tls_resolver,
             congestion_control: crate::client::CongestionControlMode::Default,

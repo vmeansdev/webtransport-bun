@@ -7,15 +7,29 @@ use crate::close_info::{SessionAccepted, SessionEvent};
 use crate::{limits, panic_guard, rate_limit, server_metrics, session_registry};
 use std::sync::Arc;
 
+/// An accepted connection's slots, peer, and whoever accepted it by hand.
+pub(super) struct Admitted {
+    pub(super) counters: SessionCounters,
+    pub(super) peer_addr: std::net::SocketAddr,
+    pub(super) peer_ip: String,
+    pub(super) peer_port: u32,
+    pub(super) arrival: session_registry::Arrival,
+    pub(super) answer: Option<super::request::Answer>,
+}
+
 pub(super) async fn drive_accepted_session(
     connection: wtransport::Connection,
-    session_counters: SessionCounters,
-    peer_addr: std::net::SocketAddr,
-    peer_ip: String,
-    peer_port: u32,
-    arrival: session_registry::Arrival,
+    admitted: Admitted,
     ctx: super::handshake::AcceptCtx,
 ) {
+    let Admitted {
+        counters: session_counters,
+        peer_addr,
+        peer_ip,
+        peer_port,
+        arrival,
+        answer,
+    } = admitted;
     let super::handshake::AcceptCtx {
         engine,
         owner_server_id,
@@ -101,15 +115,16 @@ pub(super) async fn drive_accepted_session(
     // The application may close the session as soon as Accepted is delivered.
     let stream_state = engine.sessions.stream_driver_state(&id);
 
+    let accepted = SessionAccepted {
+        id: id.to_string(),
+        peer_ip,
+        peer_port,
+    };
+    if let Some(answer) = answer {
+        let _ = answer.send(Ok(accepted.clone()));
+    }
     if let Some(tx) = end.announce()
-        && tx
-            .send(SessionEvent::Accepted(SessionAccepted {
-                id: id.to_string(),
-                peer_ip,
-                peer_port,
-            }))
-            .await
-            .is_err()
+        && tx.send(SessionEvent::Accepted(accepted)).await.is_err()
     {
         crate::process::report!(
             "webtransport-native: session accepted event dropped for id={} (listener gone)",

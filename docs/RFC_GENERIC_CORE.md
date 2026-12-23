@@ -179,6 +179,12 @@ peer address, before the session is accepted. The caller accepts it or rejects i
 - Rate limits and session caps run before the application sees the request.
 - An undecided request holds its `maxHandshakesInFlight` slot and is refused when the
   handshake deadline passes.
+- A request that is freed undecided is refused with 403, and one still undecided when its
+  server closes is closed with 3993.
+- A 0-RTT request is shown only once its handshake confirms, unless the server allows early
+  sessions; then the request says it may be a replay.
+- A peer that leaves while its request is undecided keeps the slot until the deadline: the
+  fork's request does not report a lost connection.
 - N-API accepts automatically, as it does today. Exposing this in TypeScript is a separate change.
 
 ### 5.5 Errors

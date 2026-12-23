@@ -114,6 +114,7 @@ impl ServerHandle {
                     host,
                     port,
                     session_tx: session_tx.clone(),
+                    request_tx: None,
                     log_tx: log_tx.clone(),
                     tls_resolver: Arc::clone(&tls_resolver),
                     congestion_control,

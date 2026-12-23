@@ -20,7 +20,7 @@ TARGETS = {
     367: ('crates/core/src/server_accept/session_driver.rs', 'if arrival == session_registry::Arrival::EarlyData {', 'arrival == session_registry::Arrival::EarlyData'),
     368: ('crates/core/src/server_accept/session_driver.rs', 'if early_data.surfaces_early_session() {',
           'early_data.surfaces_early_session()'),
-    369: ('crates/core/src/server_accept/session_driver.rs', None, 'tx\n            .send(SessionEvent::Accepted(SessionAccepted {\n                id: id.to_string(),\n                peer_ip,\n                peer_port,\n            }))\n            .await\n            .is_err()'),
+    369: ('crates/core/src/server_accept/session_driver.rs', None, 'tx.send(SessionEvent::Accepted(accepted)).await.is_err()'),
     520: ('crates/core/src/udp_send_batch/flusher.rs', None, 'backpressure.check().is_err()'),
     678: ('crates/wasm/src/endpoint/stream_dispatch_wt.rs', None, '!finished'),
     792: ('crates/wasm/src/governor/budget_tokens.rs', None, 'candidate == start'),

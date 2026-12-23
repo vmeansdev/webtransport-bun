@@ -56,6 +56,7 @@ fn ctx(log_tx: Option<tokio::sync::mpsc::Sender<LogEvent>>, log_text: LogText) -
         limits: limits::Limits::default(),
         rate_limits: rate_limit::RateLimits::default(),
         session_tx: None,
+        request_tx: None,
         log_tx,
         log_text,
         early_data: crate::server_spawn::EarlyData::Off,
