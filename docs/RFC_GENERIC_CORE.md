@@ -126,8 +126,25 @@ C callers always arrive from outside, so this applies to every new adapter:
 
 - Core datagram operations are futures that spawn nothing and need only a Tokio timer context.
 - N-API keeps polling them on its own runtime.
-- The C and UniFFI layers use a separate current-thread runtime, plus synchronous `try_` and
-  batch calls that complete on the calling thread when no waiting is needed.
+- The C and UniFFI layers poll each operation once on the calling thread, inside a separate
+  current-thread runtime's context, and hand it to that runtime only if it has to wait. A
+  runtime of its own is not enough: every hand-over costs about 4 µs.
+- Synchronous `try_` and batch calls complete on the calling thread when no waiting is needed.
+
+Measured in step 5.1 on an M1 Max over loopback, 64-byte datagrams, whole-process CPU with both
+endpoints included, median of six runs. Machine load was 4–14, so only differences of this size
+count:
+
+| One operation per datagram | Send k/s | µs each | Receive k/s, one pending | µs each |
+|---|---|---|---|---|
+| Spawned on the engine's runtime | 57 | 48.8 | 53 | 54.0 |
+| Spawned on a separate runtime | 435 | 5.5 | 68 | 45.9 |
+| **Polled in the call first** | **632** | **4.0** | **929** | **3.4** |
+| Synchronous batch of 32 | 930 | 3.2 | 956 | 3.1 |
+| Rust, no C layer | 948 | 2.9 | 882 | 3.0 |
+
+Polling waiting operations from `wt_cq_wait` was cheaper still, but an application that stops
+waiting then holds up engine shutdown, so it was rejected.
 
 ## 5. C ABI contract
 
@@ -149,8 +166,11 @@ Names are illustrative. Phase 5 freezes them.
 wt_status wt_cq_new(wt_engine e, uint32_t capacity, wt_cq *out);
 wt_status wt_stream_read(wt_stream s, wt_cq q, uint64_t user_data, wt_op *out);
 int32_t   wt_cq_wait(wt_cq q, wt_completion *out, uint32_t max, int32_t timeout_ms);
-wt_status wt_op_cancel(wt_op op);
+wt_status wt_op_cancel(wt_cq q, wt_op op);
 ```
+
+- The reserved slot is the operation. A `wt_op` is a value: slot index and generation. There is
+  nothing to free, and cancelling one that is over does nothing.
 
 - Submitting reserves a slot in the queue. If the queue is full the submit fails at once with
   `WT_E_QUEUE_FULL`, so an accepted operation always has room to complete.
@@ -160,7 +180,13 @@ wt_status wt_op_cancel(wt_op op);
 - Cancelling a partly sent write resets the stream, because a truncated write must not look
   complete to the peer.
 - An optional wake function tells an event loop that the queue has entries. It carries no data
-  and must not block.
+  and must not block. It is called when the queue goes from empty to not empty, so the caller
+  drains until `wt_cq_wait(…, 0)` returns 0. It can run on the submitting thread, inside the
+  submit, so it must not call back into the library or take a lock held around a submit.
+- Closing a queue refuses new operations and cancels the pending ones. A result nobody collects
+  owns what it carries, so dropping it closes the session or frees the buffer.
+- `try_` calls are the fast path for datagrams. After `WT_E_WOULD_BLOCK`, submit one operation
+  and wait for it: many parked single sends cost a wake each.
 
 ### 5.3 Buffers and memory
 
@@ -168,7 +194,8 @@ wt_status wt_op_cancel(wt_op op);
   until then, so a caller that hoards buffers slows its peer instead of growing memory.
 - Writes copy during the call. A stream accepts one write at a time; a second submit returns
   `WT_E_BUSY`. Without this, unfinished writes could hold unbounded copies.
-- Datagram batches use one buffer plus an array of offsets.
+- A datagram batch is received as one `wt_buf` with several items, each the transport's own
+  bytes, and sent as an array of pointer and length. Neither side copies into one block first.
 
 ### 5.4 Server requests
 
@@ -401,7 +428,7 @@ Exit: native TypeScript reads no Rust message text to make a decision, and the p
 
 | Step | Work |
 |---|---|
-| 5.1 | **Spike, thrown away after.** Completion queue plus datagrams only. Measure against a pure-Rust client on the same machine. Decides §5.2 and §4.2 before anything is frozen. |
+| 5.1 | **Done.** Spike, thrown away after. Completion queue plus datagrams only, measured against a pure-Rust client on the same machine. It decided §5.2 and §4.2. |
 | 5.2 | Handle table, engine, errors, config structs. |
 | 5.3 | Completion queue with exactly-once, cancel and shutdown tests, including a loom or shuttle model of cancel against complete. |
 | 5.4 | Client: connect, datagrams, streams, close. |
