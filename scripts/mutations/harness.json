@@ -11525,7 +11525,7 @@
 		"false",
 		"packages/webtransport/test/repo-gates/internal-structure.test.ts",
 		"rejects grouped Env",
-		"floor violation grouped Env alias"
+		"Expected to contain: \"crates/core/src/server.rs: floored native logic module\""
 	],
 	"3997": [
 		"scripts/checks/structure/rust-imports.ts",
@@ -11533,7 +11533,7 @@
 		"false ||",
 		"packages/webtransport/test/repo-gates/internal-structure.test.ts",
 		"rejects namespace Env",
-		"floor violation namespace Env alias"
+		"Expected to contain: \"crates/core/src/server.rs: floored native logic module\""
 	],
 	"3998": [
 		"scripts/checks/structure/rust-imports.ts",
@@ -11541,7 +11541,7 @@
 		"false",
 		"packages/webtransport/test/repo-gates/internal-structure.test.ts",
 		"rejects macro alias",
-		"floor violation macro alias"
+		"Expected to contain: \"crates/core/src/server.rs: floored native logic module\""
 	],
 	"3999": [
 		"scripts/checks/structure/rust-imports.ts",
@@ -11557,7 +11557,7 @@
 		"",
 		"packages/webtransport/test/repo-gates/internal-structure.test.ts",
 		"rejects qualified macro",
-		"floor violation qualified macro"
+		"Expected to contain: \"crates/core/src/server.rs: floored native logic module\""
 	],
 	"4001": [
 		"scripts/checks/structure/rust-imports.ts",
