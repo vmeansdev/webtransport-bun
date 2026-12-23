@@ -40,14 +40,14 @@ static RETAIN: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
 
 /// `WEBTRANSPORT_CLIENT_DATAGRAM_RETAIN=0` restores copy-always delivery.
 /// `connect` resolves it on the JavaScript thread before any worker reads it.
-pub(super) fn client_datagram_retain_enabled() -> bool {
+pub(crate) fn client_datagram_retain_enabled() -> bool {
     *RETAIN.get_or_init(|| {
         crate::process::knob("WEBTRANSPORT_CLIENT_DATAGRAM_RETAIN").as_deref() != Some("0")
     })
 }
 
 #[cfg(test)]
-pub(super) fn retain_knob_resolved() -> bool {
+pub(crate) fn retain_knob_resolved() -> bool {
     RETAIN.get().is_some()
 }
 

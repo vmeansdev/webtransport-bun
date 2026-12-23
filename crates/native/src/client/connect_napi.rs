@@ -30,7 +30,7 @@ pub(super) struct ConnectRequest {
 /// `process.env` writes call `setenv` without Rust's environment lock, so a
 /// knob first read on a worker could race one; read here, it cannot.
 pub(super) fn parse_connect_request(opts_json: &str) -> WtResult<ConnectRequest> {
-    super::datagrams::client_datagram_retain_enabled();
+    super::client_datagram_retain_enabled();
     let opts = options_json::client_options_from_json(opts_json)?;
     let (limits, _) = options_json::client_limits(&opts)?;
     Ok(ConnectRequest {
@@ -198,7 +198,7 @@ pub(super) fn take_client_session_inner(handle_id: String) -> Option<ClientSessi
 /// not. Called from a process `exit` handler, where nothing can await.
 #[napi]
 pub fn flush_client_closes(timeout_ms: u32) -> u32 {
-    let left = super::close_flush::flush_closes(
+    let left = super::flush_closes(
         crate::host::engine(),
         std::time::Duration::from_millis(u64::from(timeout_ms)),
     );

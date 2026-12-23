@@ -50,14 +50,14 @@ impl ServerHandle {
             let log_sink = crate::event_sink_napi::log_callback_bridge(&log_fn)?;
             let callbacks = vec![session_sink.abandon_handle(), log_sink.abandon_handle()];
 
-            let session_tx = Some(crate::spawn_event_batcher(
+            let session_tx = Some(crate::event_batcher::spawn_event_batcher(
                 crate::host::server_runtime(),
                 512,
                 64,
                 5,
                 session_sink,
             ));
-            let log_tx = Some(crate::spawn_event_batcher(
+            let log_tx = Some(crate::event_batcher::spawn_event_batcher(
                 crate::host::server_runtime(),
                 512,
                 128,
@@ -122,7 +122,8 @@ impl ServerHandle {
                     bind: crate::server_spawn::BindOptions {
                         sharing,
                         quic_lb,
-                        udp_send_buffer_bytes: crate::server_udp_send_buffer_bytes(),
+                        udp_send_buffer_bytes: crate::runtime_events::server_udp_send_buffer_bytes(
+                        ),
                     },
                 })
                 .map_err(|msg| {

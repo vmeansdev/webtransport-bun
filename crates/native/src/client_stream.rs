@@ -78,6 +78,7 @@ pub(crate) use guard::{open_with_credit, refuse_peer_bidi};
 pub(crate) use send_admission::StreamSendLine;
 pub(crate) use send_admission_server::ServerSendLine;
 pub use sink_napi::sink_buffer_refs_live_for_tests;
+pub(crate) use sink_open::{Producer, SinkLease, sink_memory_is_free, sink_stats_of};
 pub(crate) use sink_ref::ActiveSink;
 pub(crate) use state::StreamCmd;
 pub use state::WriteState;
@@ -103,9 +104,7 @@ use read_batch::{
     BatchStep, BridgeReadCtx, DirectReadCtx, TerminalLatch, classify_batch_poll, read_bridge_batch,
 };
 use read_direct::read_deferred_direct_batch;
-use sink_open::{
-    Producer, SinkLease, open_sink, sink_memory_is_free, sink_stats_of, wait_sink_exit,
-};
+use sink_open::{open_sink, wait_sink_exit};
 use sink_ref::{SinkOpenCtx, fire_sink_stop, sink_of};
 use state::{
     LazySend, ReadBridgeParts, ReadErrorSlot, SendSlot, WriteErrorSlot, abortable,

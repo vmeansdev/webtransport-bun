@@ -19305,7 +19305,7 @@
   ],
   "5721": [
     "crates/native/src/client/connect_napi.rs",
-    "    super::datagrams::client_datagram_retain_enabled();\n",
+    "    super::client_datagram_retain_enabled();\n",
     "",
     "native",
     "client::registry::tests::connect_resolves_the_retain_knob_before_the_session_moves_off_the_js_thread",

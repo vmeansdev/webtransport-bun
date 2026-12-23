@@ -60,7 +60,7 @@ pub fn native_stream_handles_snapshot() -> metrics_napi::NativeStreamHandlesSnap
 /// ends. Diagnostic only.
 #[napi]
 pub fn native_event_batchers_live() -> u32 {
-    crate::live_event_batchers() as u32
+    crate::event_batcher::live_event_batchers() as u32
 }
 
 /// Open servers a JavaScript environment's teardown would still close: each

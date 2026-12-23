@@ -74,8 +74,10 @@ impl ServerHandle {
 
     #[napi]
     pub fn server_udp_send_buffer_bytes(&self) -> u32 {
-        panic_guard::catch_panic(|| Ok(crate::server_udp_send_buffer_bytes().unwrap_or(0) as u32))
-            .unwrap_or(0)
+        panic_guard::catch_panic(|| {
+            Ok(crate::runtime_events::server_udp_send_buffer_bytes().unwrap_or(0) as u32)
+        })
+        .unwrap_or(0)
     }
 
     #[napi]

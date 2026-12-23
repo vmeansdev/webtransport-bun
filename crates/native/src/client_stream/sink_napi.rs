@@ -7,7 +7,7 @@ mod teardown;
 pub(super) use options::{NativeStreamSinkOptions, StreamSinkOpenInfo, StreamSinkStatsSnapshot};
 pub use pin::sink_buffer_refs_live_for_tests;
 
-use super::sink_open::{Producer, SinkLease};
+use super::{Producer, SinkLease};
 use crate::stream_sink::{ResolvedSinkOptions, SinkOpened, SinkRing, ring_base};
 use napi::bindgen_prelude::Either;
 use napi::{Env, JsTypedArray, TypedArrayType};

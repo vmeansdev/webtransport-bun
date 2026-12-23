@@ -137,7 +137,7 @@ pub(super) fn wait_until_drained(pending: impl Fn() -> usize, timeout: Duration)
 /// Blocks the calling thread until every client session `engine` closed
 /// has sent its CONNECTION_CLOSE, or `timeout` passes. Returns how many had
 /// not. For a process on its way out, where nothing can await.
-pub(super) fn flush_closes(engine: &EngineRef, timeout: Duration) -> usize {
+pub(crate) fn flush_closes(engine: &EngineRef, timeout: Duration) -> usize {
     wait_until_drained(|| engine.closing.prune(), timeout)
 }
 

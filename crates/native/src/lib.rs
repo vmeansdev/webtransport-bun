@@ -173,11 +173,10 @@ pub(crate) use close_info::{IDLE_TIMEOUT_CLOSE_CODE, resolve_close_info};
 pub use close_info::{
     LogEvent, SERVER_CLOSING_CLOSE_CODE, SERVER_CLOSING_CLOSE_REASON, SessionAccepted, SessionEvent,
 };
-pub(crate) use event_batcher::{EventSink, live_event_batchers, spawn_event_batcher};
+pub(crate) use event_batcher::EventSink;
 pub use napi_diagnostics::*;
 pub(crate) use runtime_events::{
     LogLevel, LogText, emit_log, report_channel_closed, report_channel_failure,
-    server_udp_send_buffer_bytes,
 };
 pub(crate) use server_accept::spawn_wtransport_server;
 

@@ -25,7 +25,7 @@ fn is_registered(id: &str) -> bool {
 /// in the shared test process another test's datagram may have filled it.
 #[test]
 fn connect_resolves_the_retain_knob_before_the_session_moves_off_the_js_thread() {
-    use crate::client::datagrams::retain_knob_resolved;
+    use crate::client::retain_knob_resolved;
     if std::env::var_os("WT_TEST_DIAGNOSTIC_CHILD").is_none() {
         let mut command = std::process::Command::new(std::env::current_exe().unwrap());
         command.env("WT_TEST_DIAGNOSTIC_CHILD", "1");

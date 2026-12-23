@@ -41,7 +41,7 @@ mod open_reply_tests;
 #[cfg(test)]
 mod terminal_tests;
 
-pub(crate) use close_flush::{ClientEndpoint, ClosingConnections};
+pub(crate) use close_flush::{ClientEndpoint, ClosingConnections, flush_closes};
 pub use config::DEFAULT_CLIENT_IDLE_TIMEOUT_MS;
 pub(crate) use config::{
     CongestionControlMode, apply_congestion_controller, build_client_tls_parts,
@@ -51,7 +51,9 @@ pub use connect::{ConnectedSession, RunConnectResult};
 pub(crate) use connect_error::map_connecting_error;
 pub use connect_napi::{connect, flush_client_closes, take_client_session};
 pub(crate) use datagram_read::ClientDatagramReadState;
-pub(crate) use datagrams::CLIENT_DATAGRAM_RECV_CAPACITY;
+#[cfg(test)]
+pub(crate) use datagrams::retain_knob_resolved;
+pub(crate) use datagrams::{CLIENT_DATAGRAM_RECV_CAPACITY, client_datagram_retain_enabled};
 pub use metrics::{ClientMetrics, ClientSessionClosed};
 pub(crate) use options::{ClientConfig, ClientTimeouts};
 pub(crate) use qpack::{MAX_QPACK_TABLE_CAPACITY, QPACK_DYNAMIC_PRESET_CAPACITY};

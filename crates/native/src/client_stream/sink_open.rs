@@ -2,7 +2,7 @@
 
 mod producer;
 
-pub(super) use producer::Producer;
+pub(crate) use producer::Producer;
 
 use super::*;
 use crate::read_ownership::ReadOwnershipState;
@@ -16,7 +16,7 @@ use std::sync::{Arc, Mutex};
 
 /// The memory a host lends one sink. `on_exit` runs once the sink task has
 /// stopped writing; from then on the host may take the memory back.
-pub(super) struct SinkLease<F> {
+pub(crate) struct SinkLease<F> {
     pub(super) ring: SinkRing,
     pub(super) on_exit: F,
 }
@@ -147,11 +147,11 @@ pub(super) async fn wait_sink_exit(sink: Arc<ActiveSink>, timeout_ms: f64) -> bo
 
 /// Whether the host may take the sink's memory back: its task has stopped
 /// writing, or no sink was opened. A stop signal alone is not enough.
-pub(super) fn sink_memory_is_free(slot: &Mutex<Option<Arc<ActiveSink>>>) -> bool {
+pub(crate) fn sink_memory_is_free(slot: &Mutex<Option<Arc<ActiveSink>>>) -> bool {
     sink_of(slot).is_none_or(|sink| sink.exited.fired())
 }
 
-pub(super) fn sink_stats_of(slot: &Mutex<Option<Arc<ActiveSink>>>) -> Option<SinkStats> {
+pub(crate) fn sink_stats_of(slot: &Mutex<Option<Arc<ActiveSink>>>) -> Option<SinkStats> {
     sink_of(slot).map(|sink| SinkStats {
         bytes_in: sink.counters.bytes_in.load(Ordering::Relaxed),
         records: sink.counters.records.load(Ordering::Relaxed),

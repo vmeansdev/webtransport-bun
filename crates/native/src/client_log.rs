@@ -31,7 +31,7 @@ pub(crate) fn open_client_log_channel(
 ) -> Option<ClientLogChannel> {
     let deliver = deliver?;
     Some(ClientLogChannel {
-        tx: crate::spawn_event_batcher(
+        tx: crate::event_batcher::spawn_event_batcher(
             runtime,
             CLIENT_LOG_CAPACITY,
             CLIENT_LOG_MAX_BATCH,
