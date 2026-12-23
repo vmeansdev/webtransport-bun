@@ -1312,8 +1312,9 @@ jobs:
           if-no-files-found: error
           retention-days: 90
 
-  # Cold MSVC builds take most of the matrix deadline. Precompile only:
-  # the matrix still runs every command and owns all release evidence.
+  # Cold MSVC builds take most of a Windows job's deadline. Precompile only:
+  # the matrix and windows-rust-checks still run every command and own all
+  # release evidence.
   windows-build-cache:
     runs-on: windows-latest
     timeout-minutes: 10
@@ -1365,6 +1366,67 @@ jobs:
           cargo test --workspace --no-run
           cargo build -p adversary
           bun run build:native
+
+  windows-rust-checks:
+    name: Windows Rust clippy/test gates
+    # With them the Windows matrix lane does not fit its ten minutes. The
+    # cargo-test-Windows release record has exactly one producer, this job.
+    needs: windows-build-cache
+    runs-on: windows-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    defaults:
+      run:
+        shell: bash
+    env:
+      WEBTRANSPORT_SUPPRESS_INSECURE_SKIP_VERIFY_WARN: "1"
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@4cda84d5c5c54efe2404f9d843567869ab1699d4 # stable action resolved 2026-07-21
+        with:
+          toolchain: 1.100.1
+          components: rustfmt, clippy
+      - name: Cache cargo downloads, installed tools and build output
+        # What windows-build-cache saved: the same key and paths, or it misses.
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ~/.cargo/git/db
+            ~/.cargo/bin
+            ~/.cargo/.crates.toml
+            ~/.cargo/.crates2.json
+            target
+            crates/wasm/target
+            ${{ runner.os != 'Windows' && 'vendor/wtransport-fork/target' || '' }}
+            ${{ runner.os != 'Windows' && 'vendor/quinn-proto-fork/target' || '' }}
+            tools/fuzz/target
+          key: cargo-test-v2-${{ runner.os }}-${{ hashFiles('**/Cargo.lock', 'rust-toolchain.toml', '.github/release-toolchain.json') }}
+          restore-keys: |
+            cargo-test-v2-${{ runner.os }}-
+      - name: Setup Bun
+        uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version: "1.5.0"
+      - name: Install dependencies
+        run: bun install --frozen-lockfile
+      - name: cargo clippy
+        run: cargo clippy --workspace --locked --all-targets -- -D clippy::all -D warnings
+      - name: cargo test
+        # Recorded as release evidence (cross-platform-matrix).
+        run: bun scripts/record-command.ts --out "$RUNNER_TEMP/release-evidence" --name "cargo-test-${{ runner.os }}" -- cargo test --workspace
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4 resolved 2026-07-22
+        if: always()
+        with:
+          name: release-evidence-native-gates-windows-rust
+          path: ${{ runner.temp }}/release-evidence/
+          if-no-files-found: error
+          retention-days: 90
 
   test:
     needs: windows-build-cache
@@ -1439,22 +1501,21 @@ jobs:
         # in the same reviewed diff.
         run: bun scripts/check-rust-lints.ts
       - name: Core links no language binding
+        # It resolves every target, so one runner is enough.
+        if: runner.os == 'Linux'
         run: bun scripts/check-core-deps.ts
       - name: cargo clippy
         # Tests and binaries are linted too, and rustc warnings fail the step.
         if: runner.os == 'Linux'
         run: cargo clippy --locked --workspace --all-targets -- -D warnings
-      - name: cargo clippy (Windows)
-        if: runner.os == 'Windows'
-        run: cargo clippy --workspace --locked --all-targets -- -D clippy::all -D warnings
       # The vendored fork suites no longer run in the matrix: macOS moved to
       # macos-rust-checks, Linux runs them in linux-rust-checks and Windows in
       # windows-forks.
       - name: cargo test
         # Recorded as release evidence (native-local-gates, cross-platform-matrix).
-        # macOS records in macos-rust-checks, so the matrix stays out to keep
-        # cargo-test-macOS a single-producer record.
-        if: runner.os != 'macOS'
+        # macOS and Windows record in macos-rust-checks and windows-rust-checks,
+        # so each cargo-test record has a single producer.
+        if: runner.os == 'Linux'
         run: bun scripts/record-command.ts --out "$RUNNER_TEMP/release-evidence" --name "cargo-test-${{ runner.os }}" -- cargo test --workspace
       - name: Build test-fixture binaries
         # The adversarial-protocol suite spawns crates/adversary. Build it in a
@@ -1837,7 +1898,7 @@ jobs:
     # Joins the per-lane command records into the two artifacts the
     # cross-platform-matrix and runtime-consumers claims are fetched from
     # (`bun scripts/release-evidence.ts fetch --run <this run> --artifact ...`).
-    needs: [test, macos-rust-checks, c-api, c-api-threads, linux-rust-checks, windows-forks, wasm, wasm-i686, linux-old-distro-smoke, package-consumers]
+    needs: [test, macos-rust-checks, windows-rust-checks, c-api, c-api-threads, linux-rust-checks, windows-forks, wasm, wasm-i686, linux-old-distro-smoke, package-consumers]
     # A skipped required check counts as passing on a pull request.
     if: always()
     runs-on: ubuntu-24.04
@@ -1856,9 +1917,10 @@ jobs:
       - name: Validate native gate evidence sources
         # Each native-gates artifact lands in its own subdirectory so every
         # record path is attributed to a named source before any merge. All
-        # four expected sources must be present, no unexpected source may
-        # appear, and the cargo-test-macOS record must exist exactly once and
-        # come from macos-rust-checks. A record path shared by two sources
+        # five expected sources must be present, no unexpected source may
+        # appear, and the cargo-test-macOS and cargo-test-Windows records must
+        # each exist exactly once and come from macos-rust-checks and
+        # windows-rust-checks. A record path shared by two sources
         # aborts before anything is copied. Only then are the verified
         # contents of each source flattened into cross-platform/ so the
         # joined artifact keeps commands/<record>.json at its root (the
@@ -1866,7 +1928,7 @@ jobs:
         run: |
           set -euo pipefail
           parts=cross-platform-parts
-          expected="release-evidence-native-gates-ubuntu-24.04 release-evidence-native-gates-macos-latest release-evidence-native-gates-windows-latest release-evidence-native-gates-macos-rust"
+          expected="release-evidence-native-gates-ubuntu-24.04 release-evidence-native-gates-macos-latest release-evidence-native-gates-windows-latest release-evidence-native-gates-macos-rust release-evidence-native-gates-windows-rust"
           for src in $expected; do
             if [ ! -d "$parts/$src" ]; then
               echo "missing native gate evidence source: $src" >&2
@@ -1883,15 +1945,19 @@ jobs:
                 ;;
             esac
           done < <(find "$parts" -mindepth 1 -maxdepth 1 -type d | sort)
-          macos_records=$(find "$parts" -type f -path '*/commands/cargo-test-macOS.json' | wc -l)
-          if [ "$macos_records" -ne 1 ]; then
-            echo "expected exactly one cargo-test-macOS record, found $macos_records" >&2
-            exit 1
-          fi
-          if [ ! -f "$parts/release-evidence-native-gates-macos-rust/commands/cargo-test-macOS.json" ]; then
-            echo "cargo-test-macOS must be produced by macos-rust-checks" >&2
-            exit 1
-          fi
+          for lane in macOS:macos-rust Windows:windows-rust; do
+            record="cargo-test-${lane%%:*}"
+            job=${lane#*:}
+            found=$(find "$parts" -type f -path "*/commands/$record.json" | wc -l)
+            if [ "$found" -ne 1 ]; then
+              echo "expected exactly one $record record, found $found" >&2
+              exit 1
+            fi
+            if [ ! -f "$parts/release-evidence-native-gates-$job/commands/$record.json" ]; then
+              echo "$record must be produced by $job-checks" >&2
+              exit 1
+            fi
+          done
           seen="$RUNNER_TEMP/native-gate-record-paths"
           : > "$seen"
           while IFS= read -r -d '' f; do

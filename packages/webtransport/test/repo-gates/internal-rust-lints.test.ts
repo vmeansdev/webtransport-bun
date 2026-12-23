@@ -642,27 +642,27 @@ describe("lint levels lowered outside the lint tables", () => {
 });
 
 const TEST_YML = ".github/workflows/test.yml";
-const CI_JOB = `${TEST_YML} jobs.test:`;
+const ciJob = (job: string) => `${TEST_YML} jobs.${job}:`;
 const CI_STEPS = [
-	{ run: "bun scripts/check-rust-lints.ts", if: "" },
+	{ job: "test", run: "bun scripts/check-rust-lints.ts" },
 	{
+		job: "test",
 		run: "cargo clippy --locked --workspace --all-targets -- -D warnings",
-		if: "runner.os == 'Linux'",
 	},
 	{
+		job: "windows-rust-checks",
 		run: "cargo clippy --workspace --locked --all-targets -- -D clippy::all -D warnings",
-		if: "runner.os == 'Windows'",
 	},
 ];
 
 describe("CI lint steps in the test workflow", () => {
 	it("rejects a test job without each lint step", () => {
-		for (const { run } of CI_STEPS) {
+		for (const { job, run } of CI_STEPS) {
 			const root = copyRepo();
 			edit(root, TEST_YML, `run: ${run}\n`, "run: echo skipped\n");
 			expectRejected(
 				root,
-				`${CI_JOB} must run \`${run}\` in exactly one step; it is a CI lint gate`,
+				`${ciJob(job)} must run \`${run}\` in exactly one step; it is a CI lint gate`,
 			);
 		}
 	}, 60_000);
@@ -677,7 +677,7 @@ describe("CI lint steps in the test workflow", () => {
 		);
 		expectRejected(
 			root,
-			`${CI_JOB} the \`${CI_STEPS[1]?.run}\` step must run only if runner.os == 'Linux' and fail the job`,
+			`${ciJob("test")} the \`${CI_STEPS[1]?.run}\` step must run only if runner.os == 'Linux' and fail the job`,
 		);
 		const gated = copyRepo();
 		edit(
@@ -688,26 +688,28 @@ describe("CI lint steps in the test workflow", () => {
 		);
 		expectRejected(
 			gated,
-			`${CI_JOB} the \`${CI_STEPS[0]?.run}\` step must run unconditionally and fail the job`,
+			`${ciJob("test")} the \`${CI_STEPS[0]?.run}\` step must run unconditionally and fail the job`,
 		);
 	}, 40_000);
 
 	it("rejects a test job that cannot fail the run", () => {
-		const root = copyRepo();
-		edit(
-			root,
-			TEST_YML,
-			"\n  test:\n",
-			"\n  test:\n    continue-on-error: true\n",
-		);
-		expectRejected(
-			root,
-			`${CI_JOB} must exist and run unconditionally; it runs the Rust lint gate and clippy`,
-		);
-	}, 25_000);
+		for (const job of ["test", "windows-rust-checks"]) {
+			const root = copyRepo();
+			edit(
+				root,
+				TEST_YML,
+				`\n  ${job}:\n`,
+				`\n  ${job}:\n    continue-on-error: true\n`,
+			);
+			expectRejected(
+				root,
+				`${ciJob(job)} must exist and run unconditionally; it runs the Rust lint gate and clippy`,
+			);
+		}
+	}, 40_000);
 
 	it("rejects a lint step that cannot fail the job", () => {
-		for (const { run } of CI_STEPS) {
+		for (const { job, run } of CI_STEPS) {
 			const root = copyRepo();
 			edit(
 				root,
@@ -715,7 +717,7 @@ describe("CI lint steps in the test workflow", () => {
 				`run: ${run}\n`,
 				`continue-on-error: true\n        run: ${run}\n`,
 			);
-			expectRejected(root, `${CI_JOB} the \`${run}\` step must run`);
+			expectRejected(root, `${ciJob(job)} the \`${run}\` step must run`);
 		}
 	}, 60_000);
 });

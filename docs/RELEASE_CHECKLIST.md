@@ -117,7 +117,7 @@ artifact the glob accepts.
 | `native-local-gates` | `test.yml` / `test` (ubuntu-24.04) records `cargo test --workspace` and `bun scripts/test-parallel.ts packages --ignore '**/test/wasm/**'` | `release-evidence-native-gates-ubuntu-24.04` |
 | `c-api` | `test.yml` / `c-api` records the C program under the address and undefined-behaviour sanitizers and the completion queue model | `release-evidence-c-api` |
 | `c-api-threads` | `test.yml` / `c-api-threads` records the C program under the thread sanitizer and C against the Bun package | `release-evidence-c-api-threads` |
-| `cross-platform-matrix` | `test.yml` / `test` matrix (Linux, macOS, Windows), joined by `release-evidence` | `release-evidence-cross-platform` |
+| `cross-platform-matrix` | `test.yml` / `test` matrix (Linux, macOS, Windows) with `cargo test` from `macos-rust-checks` and `windows-rust-checks`, joined by `release-evidence` | `release-evidence-cross-platform` |
 | `runtime-consumers` | `test.yml` / `package-consumers` matrix, joined by `release-evidence` | `release-evidence-runtime-consumers` |
 | `wasm-local-gates`, `wasm-dynamic-qpack`, `wasm-multi-session`, `wasm-0rtt`, `wasm-facade-parity` | `test.yml` / `wasm` (recorded `test:wasm` and the four focused suites) | `release-evidence-wasm-gates` |
 | `chromium-wasm-interop` | `test.yml` / `wasm` (`INTEROP_EVIDENCE=1` Playwright report) | `release-evidence-wasm-interop` |

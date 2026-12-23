@@ -1282,6 +1282,7 @@ describe("GitHub Actions release policy", () => {
 		expect(collector?.needs).toEqual([
 			"test",
 			"macos-rust-checks",
+			"windows-rust-checks",
 			"c-api",
 			"c-api-threads",
 			"linux-rust-checks",
@@ -1307,6 +1308,11 @@ describe("GitHub Actions release policy", () => {
 			[
 				"macos-rust-checks",
 				"release-evidence-native-gates-macos-rust",
+				records,
+			],
+			[
+				"windows-rust-checks",
+				"release-evidence-native-gates-windows-rust",
 				records,
 			],
 			[
@@ -1342,10 +1348,15 @@ describe("GitHub Actions release policy", () => {
 			[
 				"test",
 				`"cargo-test-${expr("runner.os")}" -- cargo test --workspace`,
-				"runner.os != 'macOS'",
+				"runner.os == 'Linux'",
 			],
 			[
 				"macos-rust-checks",
+				'"cargo-test-${{ runner.os }}" -- cargo test --workspace',
+				undefined,
+			],
+			[
+				"windows-rust-checks",
 				'"cargo-test-${{ runner.os }}" -- cargo test --workspace',
 				undefined,
 			],
@@ -1396,12 +1407,33 @@ describe("GitHub Actions release policy", () => {
 		"cargo clippy --locked --manifest-path tools/bench/mirror-send/fanout/Cargo.toml --all-targets -- -D warnings",
 	] as const;
 
-	const macosRustCommands = [
-		"cargo clippy --workspace --locked --all-targets -- -D warnings",
-		"cargo test --manifest-path vendor/wtransport-fork/Cargo.toml -p wtransport --features dangerous-configuration,self-signed,quinn",
-		"cargo test --locked --manifest-path vendor/quinn-proto-fork/Cargo.toml",
-		'bun scripts/record-command.ts --out "$RUNNER_TEMP/release-evidence" --name "cargo-test-${{ runner.os }}" -- cargo test --workspace',
-	] as const;
+	const FORK_COMMANDS = [linuxRustCommands[3], linuxRustCommands[4]] as const;
+	const CARGO_TEST_RECORD =
+		'bun scripts/record-command.ts --out "$RUNNER_TEMP/release-evidence" --name "cargo-test-${{ runner.os }}" -- cargo test --workspace';
+	const MATRIX_CLIPPY =
+		"cargo clippy --locked --workspace --all-targets -- -D warnings";
+
+	const macosRustLane = {
+		job: "macos-rust-checks",
+		runsOn: "macos-latest",
+		commands: [
+			"cargo clippy --workspace --locked --all-targets -- -D warnings",
+			...FORK_COMMANDS,
+			CARGO_TEST_RECORD,
+		],
+		cacheKey: "cargo-macos-rust-checks-v1-",
+	};
+	const windowsRustLane = {
+		job: "windows-rust-checks",
+		runsOn: "windows-latest",
+		commands: [
+			"cargo clippy --workspace --locked --all-targets -- -D clippy::all -D warnings",
+			CARGO_TEST_RECORD,
+		],
+		cacheKey: "cargo-test-v2-",
+	};
+	const rustLanes = [macosRustLane, windowsRustLane];
+	type RustLane = (typeof rustLanes)[number];
 
 	const linuxRustSuites = new Map<string, string>([
 		[
@@ -1562,51 +1594,50 @@ describe("GitHub Actions release policy", () => {
 				"release-evidence collector must gate on linux-rust-checks",
 			);
 		}
-		if (!Array.isArray(needs) || !needs.includes("macos-rust-checks")) {
-			throw new Error(
-				"release-evidence collector must gate on macos-rust-checks",
-			);
+		for (const { job } of rustLanes) {
+			if (!needs.includes(job)) {
+				throw new Error(`release-evidence collector must gate on ${job}`);
+			}
 		}
 	}
 
-	function macosRustJob(jobs: Record<string, Record<string, unknown>>): {
+	function rustJob(
+		jobs: Record<string, Record<string, unknown>>,
+		lane: RustLane,
+	): {
 		job: Record<string, unknown>;
 		steps: Array<Record<string, unknown>>;
 	} {
-		const job = jobs["macos-rust-checks"];
+		const job = jobs[lane.job];
 		if (!job) {
-			throw new Error(
-				"Missing macos-rust-checks job in .github/workflows/test.yml",
-			);
+			throw new Error(`Missing ${lane.job} job in .github/workflows/test.yml`);
 		}
 		const steps = job["steps"];
 		if (!Array.isArray(steps)) {
-			throw new Error("macos-rust-checks job must define steps");
+			throw new Error(`${lane.job} job must define steps`);
 		}
 		return { job, steps: steps as Array<Record<string, unknown>> };
 	}
 
-	function requireMacosRustChecks(document: string): void {
+	function requireRustChecks(document: string, lane: RustLane): void {
 		const workflow = parseWorkflow(document);
 		const jobs = workflow.jobs as
 			| Record<string, Record<string, unknown>>
 			| undefined;
-		const job = jobs?.["macos-rust-checks"];
+		const job = jobs?.[lane.job];
 		if (!job) {
-			throw new Error(
-				"Missing macos-rust-checks job in .github/workflows/test.yml",
-			);
+			throw new Error(`Missing ${lane.job} job in .github/workflows/test.yml`);
 		}
 		if ("if" in job || job["continue-on-error"] === true) {
 			throw new Error(
-				"macos-rust-checks job must run unconditionally without error forgiveness",
+				`${lane.job} job must run unconditionally without error forgiveness`,
 			);
 		}
-		if (job["runs-on"] !== "macos-latest") {
-			throw new Error("macos-rust-checks must run on macos-latest");
+		if (job["runs-on"] !== lane.runsOn) {
+			throw new Error(`${lane.job} must run on ${lane.runsOn}`);
 		}
 		if (job["timeout-minutes"] !== 10) {
-			throw new Error("macos-rust-checks must bound the lane with 10 minutes");
+			throw new Error(`${lane.job} must bound the lane with 10 minutes`);
 		}
 		const permissions =
 			typeof job["permissions"] === "object" && job["permissions"] !== null
@@ -1616,9 +1647,7 @@ describe("GitHub Actions release policy", () => {
 			Object.keys(permissions).length !== 1 ||
 			permissions["contents"] !== "read"
 		) {
-			throw new Error(
-				"macos-rust-checks permissions must be exactly contents: read",
-			);
+			throw new Error(`${lane.job} permissions must be exactly contents: read`);
 		}
 		const env =
 			typeof job["env"] === "object" && job["env"] !== null
@@ -1626,22 +1655,22 @@ describe("GitHub Actions release policy", () => {
 				: {};
 		if (env["WEBTRANSPORT_SUPPRESS_INSECURE_SKIP_VERIFY_WARN"] !== "1") {
 			throw new Error(
-				"macos-rust-checks must keep the matrix suppression environment",
+				`${lane.job} must keep the matrix suppression environment`,
 			);
 		}
 		const steps = Array.isArray(job["steps"])
 			? (job["steps"] as Array<Record<string, unknown>>)
 			: [];
-		for (const command of macosRustCommands) {
+		for (const command of lane.commands) {
 			const step = steps.find((candidate) => candidate["run"] === command);
 			if (!step) {
 				throw new Error(
-					`Missing blocking command in test/macos-rust-checks: ${command}`,
+					`Missing blocking command in test/${lane.job}: ${command}`,
 				);
 			}
 			if ("if" in step || step["continue-on-error"] === true) {
 				throw new Error(
-					`Command must stay an unconditional blocking step in test/macos-rust-checks: ${command}`,
+					`Command must stay an unconditional blocking step in test/${lane.job}: ${command}`,
 				);
 			}
 		}
@@ -1651,9 +1680,7 @@ describe("GitHub Actions release policy", () => {
 			),
 		);
 		if (recordSteps.length !== 1) {
-			throw new Error(
-				"macos-rust-checks must record cargo-test-<os> exactly once",
-			);
+			throw new Error(`${lane.job} must record cargo-test-<os> exactly once`);
 		}
 		const checkout = steps.find((step) =>
 			String(step["uses"] ?? "").startsWith(
@@ -1671,7 +1698,7 @@ describe("GitHub Actions release policy", () => {
 			checkoutWith["persist-credentials"] !== false
 		) {
 			throw new Error(
-				"macos-rust-checks checkout must pin github.sha without credentials",
+				`${lane.job} checkout must pin github.sha without credentials`,
 			);
 		}
 		const toolchain = steps.find((step) =>
@@ -1690,7 +1717,7 @@ describe("GitHub Actions release policy", () => {
 			toolchainWith["components"] !== "rustfmt, clippy"
 		) {
 			throw new Error(
-				"macos-rust-checks toolchain must stay identical to the matrix",
+				`${lane.job} toolchain must stay identical to the matrix`,
 			);
 		}
 		const bun = steps.find((step) =>
@@ -1702,7 +1729,7 @@ describe("GitHub Actions release policy", () => {
 				: {};
 		if (bunWith["bun-version"] !== RELEASE_TOOLCHAIN.bun[0]) {
 			throw new Error(
-				"macos-rust-checks Bun version must stay identical to the matrix",
+				`${lane.job} Bun version must stay identical to the matrix`,
 			);
 		}
 		const cacheKeys = steps
@@ -1713,43 +1740,31 @@ describe("GitHub Actions release policy", () => {
 			)
 			.filter((entry) => typeof entry["key"] === "string")
 			.map((entry) => String(entry["key"]));
-		if (
-			cacheKeys.length !== 1 ||
-			!cacheKeys[0]?.startsWith("cargo-macos-rust-checks-v1-")
-		) {
-			throw new Error(
-				"macos-rust-checks cache key must be isolated to the dedicated job",
-			);
+		if (cacheKeys.length !== 1 || !cacheKeys[0]?.startsWith(lane.cacheKey)) {
+			throw new Error(`${lane.job} cache key must start with ${lane.cacheKey}`);
 		}
-		const testJob = jobs?.["test"];
-		const testSteps: Array<Record<string, unknown>> =
-			testJob && Array.isArray(testJob["steps"])
-				? (testJob["steps"] as Array<Record<string, unknown>>)
-				: [];
-		for (const command of [macosRustCommands[0], macosRustCommands[3]]) {
-			const matrixCommand =
-				command === macosRustCommands[0]
-					? "cargo clippy --locked --workspace --all-targets -- -D warnings"
-					: command;
+		const testSteps = (jobs?.["test"]?.["steps"] ?? []) as Array<
+			Record<string, unknown>
+		>;
+		for (const [command, matrixCommand] of [
+			[lane.commands[0], MATRIX_CLIPPY],
+			[CARGO_TEST_RECORD, CARGO_TEST_RECORD],
+		]) {
 			const step = testSteps.find(
 				(candidate) => candidate["run"] === matrixCommand,
 			);
-			const required =
-				command === macosRustCommands[0]
-					? "runner.os == 'Linux'"
-					: "runner.os != 'macOS'";
-			if (step && step["if"] !== required) {
+			if (step && step["if"] !== "runner.os == 'Linux'") {
 				throw new Error(
-					`Matrix duplicate of the macOS Rust gate must stay gated off macOS in test: ${command}`,
+					`Matrix duplicate of the ${lane.job} gate must run only on Linux in test: ${command}`,
 				);
 			}
 		}
-		for (const command of [macosRustCommands[1], macosRustCommands[2]]) {
-			if (testSteps.some((candidate) => candidate["run"] === command)) {
-				throw new Error(
-					"Vendored fork suites must run only in macos-rust-checks on macOS",
-				);
-			}
+		if (
+			FORK_COMMANDS.some((command) =>
+				testSteps.some((candidate) => candidate["run"] === command),
+			)
+		) {
+			throw new Error("Vendored fork suites must not run in the matrix");
 		}
 	}
 
@@ -1847,7 +1862,7 @@ describe("GitHub Actions release policy", () => {
 		if (!wasmJobs) throw new Error("Missing execution plan for wasm-crate");
 		expect(wasmJobs).toEqual(["wasm-i686", "linux-rust-checks"]);
 		// The vendored fork suites no longer appear in the main matrix at all:
-		// macOS moved to macos-rust-checks, Linux to linux-rust-checks and
+		// macOS runs them in macos-rust-checks, Linux in linux-rust-checks and
 		// Windows stays covered by windows-forks.
 		const testSteps = parseWorkflow(TEST_WORKFLOW).jobs?.["test"]?.steps ?? [];
 		expect(testSteps.some((step) => step.run === linuxRustCommands[3])).toBe(
@@ -1863,19 +1878,11 @@ describe("GitHub Actions release policy", () => {
 					"cargo clippy --locked --workspace --all-targets -- -D warnings",
 			)?.if,
 		).toBe("runner.os == 'Linux'");
-		expect(
-			testSteps.find(
-				(step) =>
-					step.run ===
-					"cargo clippy --workspace --locked --all-targets -- -D clippy::all -D warnings",
-			)?.if,
-		).toBe("runner.os == 'Windows'");
-		expect(testSteps.some((step) => step.run === macosRustCommands[0])).toBe(
-			false,
+		for (const { commands } of rustLanes)
+			expect(testSteps.some((step) => step.run === commands[0])).toBe(false);
+		expect(testSteps.find((step) => step.run === CARGO_TEST_RECORD)?.if).toBe(
+			"runner.os == 'Linux'",
 		);
-		expect(
-			testSteps.find((step) => step.run === macosRustCommands[3])?.if,
-		).toBe("runner.os != 'macOS'");
 		expect(
 			testSteps.some((step) =>
 				String(step.run ?? "").includes("wtransport-proto --features async"),
@@ -1892,14 +1899,14 @@ describe("GitHub Actions release policy", () => {
 		).toBe(2);
 	});
 
-	it("runs the macOS Rust gates unconditionally in macos-rust-checks", () => {
-		requireMacosRustChecks(TEST_WORKFLOW);
+	it.each(rustLanes)("runs its Rust gates unconditionally in $job", (lane) => {
+		requireRustChecks(TEST_WORKFLOW, lane);
 		requireCollectorGate(TEST_WORKFLOW);
 		const jobs = parseWorkflow(TEST_WORKFLOW).jobs as Record<
 			string,
 			Record<string, unknown>
 		>;
-		const { steps } = macosRustJob(jobs);
+		const { steps } = rustJob(jobs, lane);
 		const checkout = steps.find((step) =>
 			String(step.uses ?? "").startsWith(
 				"actions/checkout@11d5960a326750d5838078e36cf38b85af677262",
@@ -1909,7 +1916,21 @@ describe("GitHub Actions release policy", () => {
 			ref: "${{ github.sha }}",
 			"persist-credentials": false,
 		});
-		const rules = targets.filter((rule) => rule.job === "macos-rust-checks");
+	});
+
+	it("restores in windows-rust-checks what windows-build-cache saved", () => {
+		const jobs = parseWorkflow(TEST_WORKFLOW).jobs;
+		const cache = (job: string) =>
+			jobs?.[job]?.steps?.find((step) =>
+				String(step.uses ?? "").startsWith("actions/cache@"),
+			)?.with;
+		expect(jobs?.["windows-rust-checks"]?.needs).toBe("windows-build-cache");
+		expect(cache("windows-rust-checks")).toBeDefined();
+		expect(cache("windows-rust-checks")).toEqual(cache("windows-build-cache"));
+	});
+
+	it("plans the macOS fork and workspace suites in macos-rust-checks", () => {
+		const rules = targets.filter((rule) => rule.job === macosRustLane.job);
 		const plans = executionManifest(
 			new Map([
 				[
@@ -1926,21 +1947,21 @@ describe("GitHub Actions release policy", () => {
 			() => TEST_WORKFLOW,
 		);
 		expect(plans.get("reference-crate")?.map((row) => row.command)).toEqual([
-			macosRustCommands[3],
+			CARGO_TEST_RECORD,
 		]);
 		expect(
 			plans.get("wtransport-fork-suite")?.map((row) => row.command),
-		).toEqual([macosRustCommands[1]]);
+		).toEqual([FORK_COMMANDS[0]]);
 		expect(
 			plans.get("quinn-proto-fork-suite")?.map((row) => row.command),
-		).toEqual([macosRustCommands[2]]);
+		).toEqual([FORK_COMMANDS[1]]);
 	});
 
-	it("fails closed when the macos-rust-checks gate drifts", () => {
-		requireMacosRustChecks(TEST_WORKFLOW);
+	it.each(rustLanes)("fails closed when the $job gate drifts", (lane) => {
+		requireRustChecks(TEST_WORKFLOW, lane);
 		const dropStep = (command: string): string =>
 			mutatedTestWorkflow((jobs) => {
-				const { job, steps } = macosRustJob(jobs);
+				const { job, steps } = rustJob(jobs, lane);
 				job["steps"] = steps.filter((step) => step.run !== command);
 			});
 		const driftStep = (
@@ -1948,7 +1969,7 @@ describe("GitHub Actions release policy", () => {
 			mutateStep: (step: Record<string, unknown>) => void,
 		): string =>
 			mutatedTestWorkflow((jobs) => {
-				const { steps } = macosRustJob(jobs);
+				const { steps } = rustJob(jobs, lane);
 				const step = steps.find((candidate) => candidate.run === find);
 				if (!step) throw new Error(`Missing step for command: ${find}`);
 				mutateStep(step);
@@ -1956,64 +1977,70 @@ describe("GitHub Actions release policy", () => {
 		const mutateJob = (
 			mutateJob: (job: Record<string, unknown>) => void,
 		): string =>
-			mutatedTestWorkflow((jobs) => mutateJob(macosRustJob(jobs).job));
-		for (const command of macosRustCommands) {
-			expect(() => requireMacosRustChecks(dropStep(command))).toThrow(
-				`Missing blocking command in test/macos-rust-checks: ${command}`,
+			mutatedTestWorkflow((jobs) => mutateJob(rustJob(jobs, lane).job));
+		for (const command of lane.commands) {
+			expect(() => requireRustChecks(dropStep(command), lane)).toThrow(
+				`Missing blocking command in test/${lane.job}: ${command}`,
 			);
 			expect(() =>
-				requireMacosRustChecks(
+				requireRustChecks(
 					driftStep(command, (step) => {
 						step["if"] = "always()";
 					}),
+					lane,
 				),
 			).toThrow(
-				`Command must stay an unconditional blocking step in test/macos-rust-checks: ${command}`,
+				`Command must stay an unconditional blocking step in test/${lane.job}: ${command}`,
 			);
 			expect(() =>
-				requireMacosRustChecks(
+				requireRustChecks(
 					driftStep(command, (step) => {
 						step["continue-on-error"] = true;
 					}),
+					lane,
 				),
 			).toThrow(
-				`Command must stay an unconditional blocking step in test/macos-rust-checks: ${command}`,
+				`Command must stay an unconditional blocking step in test/${lane.job}: ${command}`,
 			);
 		}
 		expect(() =>
-			requireMacosRustChecks(
+			requireRustChecks(
 				mutateJob((job) => {
 					job["if"] = "github.event_name == 'push'";
 				}),
+				lane,
 			),
 		).toThrow(
-			"macos-rust-checks job must run unconditionally without error forgiveness",
+			`${lane.job} job must run unconditionally without error forgiveness`,
 		);
 		expect(() =>
-			requireMacosRustChecks(
+			requireRustChecks(
 				mutateJob((job) => {
 					job["continue-on-error"] = true;
 				}),
+				lane,
 			),
 		).toThrow(
-			"macos-rust-checks job must run unconditionally without error forgiveness",
+			`${lane.job} job must run unconditionally without error forgiveness`,
 		);
 		expect(() =>
-			requireMacosRustChecks(
+			requireRustChecks(
 				mutateJob((job) => {
-					job["runs-on"] = "macos-14";
+					job["runs-on"] = "ubuntu-24.04";
 				}),
+				lane,
 			),
-		).toThrow("macos-rust-checks must run on macos-latest");
+		).toThrow(`${lane.job} must run on ${lane.runsOn}`);
 		expect(() =>
-			requireMacosRustChecks(
+			requireRustChecks(
 				mutateJob((job) => {
 					job["env"] = {};
 				}),
+				lane,
 			),
-		).toThrow("macos-rust-checks must keep the matrix suppression environment");
+		).toThrow(`${lane.job} must keep the matrix suppression environment`);
 		expect(() =>
-			requireMacosRustChecks(
+			requireRustChecks(
 				mutateJob((job) => {
 					const steps = Array.isArray(job["steps"])
 						? (job["steps"] as Array<Record<string, unknown>>)
@@ -2026,10 +2053,11 @@ describe("GitHub Actions release policy", () => {
 					if (!record) throw new Error("Missing cargo-test record step");
 					job["steps"] = [...steps, { ...record }];
 				}),
+				lane,
 			),
-		).toThrow("macos-rust-checks must record cargo-test-<os> exactly once");
+		).toThrow(`${lane.job} must record cargo-test-<os> exactly once`);
 		expect(() =>
-			requireMacosRustChecks(
+			requireRustChecks(
 				mutatedTestWorkflow((jobs) => {
 					const testJob = jobs["test"];
 					const testSteps: Array<Record<string, unknown>> =
@@ -2044,10 +2072,11 @@ describe("GitHub Actions release policy", () => {
 					if (!clippy) throw new Error("Missing matrix clippy step");
 					delete clippy["if"];
 				}),
+				lane,
 			),
-		).toThrow("gated off macOS in test");
+		).toThrow("must run only on Linux in test");
 		expect(() =>
-			requireMacosRustChecks(
+			requireRustChecks(
 				mutatedTestWorkflow((jobs) => {
 					const testJob = jobs["test"];
 					const testSteps: Array<Record<string, unknown>> =
@@ -2056,15 +2085,16 @@ describe("GitHub Actions release policy", () => {
 							: [];
 					testSteps.push({
 						name: "cargo test (vendored quinn-proto fork)",
-						run: macosRustCommands[2],
+						run: FORK_COMMANDS[1],
 					});
 				}),
+				lane,
 			),
-		).toThrow("Vendored fork suites must run only in macos-rust-checks");
+		).toThrow("Vendored fork suites must not run in the matrix");
 		expect(() =>
-			requireMacosRustChecks(
+			requireRustChecks(
 				mutatedTestWorkflow((jobs) => {
-					const { steps } = macosRustJob(jobs);
+					const { steps } = rustJob(jobs, lane);
 					const step = steps.find((candidate) =>
 						String(candidate.uses ?? "").startsWith("oven-sh/setup-bun@"),
 					);
@@ -2074,23 +2104,25 @@ describe("GitHub Actions release policy", () => {
 						"bun-version": "1.3.14",
 					};
 				}),
+				lane,
 			),
 		).toThrow("Bun version must stay identical");
 		expect(() =>
-			requireMacosRustChecks(
+			requireRustChecks(
 				mutatedTestWorkflow((jobs) => {
-					const { steps } = macosRustJob(jobs);
+					const { steps } = rustJob(jobs, lane);
 					const step = steps.find((candidate) =>
 						String(candidate.uses ?? "").startsWith("actions/cache@"),
 					);
 					if (!step) throw new Error("Missing cache step");
 					step["with"] = {
 						...(step["with"] as object),
-						key: "cargo-test-v2-${{ runner.os }}",
+						key: "cargo-other-${{ runner.os }}",
 					};
 				}),
+				lane,
 			),
-		).toThrow("cache key must be isolated");
+		).toThrow("cache key must start with");
 		expect(() =>
 			requireCollectorGate(
 				mutatedTestWorkflow((jobs) => {
@@ -2099,11 +2131,11 @@ describe("GitHub Actions release policy", () => {
 						throw new Error("Missing release-evidence collector job");
 					}
 					collector["needs"] = (collector["needs"] as string[]).filter(
-						(need) => need !== "macos-rust-checks",
+						(need) => need !== lane.job,
 					);
 				}),
 			),
-		).toThrow("collector must gate on macos-rust-checks");
+		).toThrow(`collector must gate on ${lane.job}`);
 	});
 
 	it("fails closed when the linux-rust-checks gate drifts", () => {

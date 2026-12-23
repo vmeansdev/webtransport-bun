@@ -1,8 +1,8 @@
 {
   "file/.github/workflows/test.yml": {
     "decision": "no-default",
-    "digest": "8130d1270a83788e4901cc83cdc1db6f4bad5a7064a1a0711a881bb01b44635a",
-    "reason": ".github/workflows/test.yml: adds the C interface jobs and points the Rust steps at the split crates; no runtime setting changes — Require C evidence for a release and describe the core and the C library; Run the C library against the Bun package both ways and make a stream read's limit exact; and 4 more"
+    "digest": "270a4227e36c9156d5461948fc29c3eb3ca44dcd782832aec95d95434a0be61f",
+    "reason": ".github/workflows/test.yml: adds the C interface jobs and points the Rust steps at the split crates; no runtime setting changes — Require C evidence for a release and describe the core and the C library; Run the C library against the Bun package both ways and make a stream read's limit exact; and 4 more. The Windows clippy and cargo test steps move to windows-rust-checks with the same commands and the same 10-minute limit, and the core dependency check runs once, on Linux."
   },
   "file/crates/core/src/client_stream/send_admission_server.rs": {
     "decision": "no-default",
@@ -552,7 +552,7 @@
   "file/crates/core/src/session/streams.rs": {
     "decision": "no-default",
     "digest": "3429c4916008d299d96ebb583711a60f683804c4b635f2ab326cb5782ca69bd1",
-    "reason": "crates/core/src/session/streams.rs: names, visibility, errors or structure changed for the core that other languages share; its fallbacks keep the values they had — Wait for a stream in the core; Give native failures fields a caller can decide by; and 1 more"
+    "reason": "crates/core/src/session/streams.rs: names, visibility, errors or structure changed for the core that other languages share; its fallbacks keep the values they had — End a queued request's wait when its reader is gone; Wait for a stream in the core; and 2 more"
   },
   "file/crates/core/src/server_metrics/counters.rs": {
     "decision": "no-default",
@@ -1232,7 +1232,7 @@
   "file/crates/core/src/client_stream/bidi_write.rs": {
     "decision": "no-default",
     "digest": "9e5a1db8d75277438bd2758bfe14edb708aca69316eb8db44c188cb259ccf1bb",
-    "reason": "crates/core/src/client_stream/bidi_write.rs: names, visibility, errors or structure changed for the core that other languages share; its fallbacks keep the values they had — Hold a stream's release in the core until its ended session's connection is gone; Move the core out of the N-API adapter into its own crate"
+    "reason": "crates/core/src/client_stream/bidi_write.rs: names, visibility, errors or structure changed for the core that other languages share; its fallbacks keep the values they had — End a queued request's wait when its reader is gone; Hold a stream's release in the core until its ended session's connection is gone; and 1 more"
   },
   "file/crates/core/src/client_stream/bridge_panic_tests.rs": {
     "decision": "no-default",
@@ -1297,7 +1297,7 @@
   "file/crates/core/src/client_stream/uni_send_handle.rs": {
     "decision": "no-default",
     "digest": "90ee4066708ecc3848d3d6616d079290b550b153296dedb36d54fdda08bc7a00",
-    "reason": "crates/core/src/client_stream/uni_send_handle.rs: names, visibility, errors or structure changed for the core that other languages share; its fallbacks keep the values they had — Record the session's end on a send half before releasing it; Hold a stream's release in the core until its ended session's connection is gone; and 1 more"
+    "reason": "crates/core/src/client_stream/uni_send_handle.rs: names, visibility, errors or structure changed for the core that other languages share; its fallbacks keep the values they had — End a queued request's wait when its reader is gone; Record the session's end on a send half before releasing it; and 2 more"
   },
   "file/crates/core/src/datagram_mirror.rs": {
     "decision": "no-default",
@@ -2757,7 +2757,7 @@
   "file/crates/core/src/server/socket_release_tests.rs": {
     "decision": "no-default",
     "digest": "9a719797b899ceb6bfb0f861ceabfc7e4062c3595ad3c1c7aabbbefddc064c8b",
-    "reason": "crates/core/src/server/socket_release_tests.rs: names, visibility, errors or structure changed for the core that other languages share; its fallbacks keep the values they had — Move the core out of the N-API adapter into its own crate"
+    "reason": "crates/core/src/server/socket_release_tests.rs: names, visibility, errors or structure changed for the core that other languages share; its fallbacks keep the values they had — Wait for the port and for the parked opens in two tests; Move the core out of the N-API adapter into its own crate"
   },
   "id/native.closeEndpointLinger": {
     "decision": "registered",
@@ -2807,7 +2807,7 @@
   "file/crates/core/src/client/session.rs": {
     "decision": "no-default",
     "digest": "b0c5f31a50c28ee87bd221a74a412421db3882fbbad7e6f4081b2698b6b56ecb",
-    "reason": "crates/core/src/client/session.rs: names, visibility, errors or structure changed for the core that other languages share; its fallbacks keep the values they had — Keep the first close code on both sides and make stream reads safe to drop; Add one server start and one session type to the core; and 1 more"
+    "reason": "crates/core/src/client/session.rs: names, visibility, errors or structure changed for the core that other languages share; its fallbacks keep the values they had — End a queued request's wait when its reader is gone; Keep the first close code on both sides and make stream reads safe to drop; and 2 more"
   },
   "file/crates/core/src/client/session_open_wait.rs": {
     "decision": "no-default",
@@ -2897,7 +2897,7 @@
   "file/crates/core/src/lib.rs": {
     "decision": "no-default",
     "digest": "20e7e12777b9204ebfc0fe34a67f1ed73727ab0624eecfbde618e38b4ec4ddb6",
-    "reason": "crates/core/src/lib.rs: names, visibility, errors or structure changed for the core that other languages share; its fallbacks keep the values they had — Let the system judge certificates on iOS; Add one server start and one session type to the core; and 5 more"
+    "reason": "crates/core/src/lib.rs: names, visibility, errors or structure changed for the core that other languages share; its fallbacks keep the values they had — End a queued request's wait when its reader is gone; Let the system judge certificates on iOS; and 6 more"
   },
   "file/crates/core/src/limits_tests.rs": {
     "decision": "no-default",
@@ -2922,7 +2922,7 @@
   "file/crates/core/src/queued_reply.rs": {
     "decision": "no-default",
     "digest": "2c594e3877714ddac9786e703ec488d7153055eb580fe83eb7e8dc5693f83acf",
-    "reason": "crates/core/src/queued_reply.rs: names, visibility, errors or structure changed for the core that other languages share; its fallbacks keep the values they had — this change"
+    "reason": "crates/core/src/queued_reply.rs: names, visibility, errors or structure changed for the core that other languages share; its fallbacks keep the values they had — End a queued request's wait when its reader is gone"
   },
   "file/crates/core/src/read_group/handle.rs": {
     "decision": "no-default",

@@ -105,12 +105,17 @@ export const targets: Target[] = [
 	{
 		match: /^crates\/(core|ffi|uniffi|native|adversary|reference)\//,
 		job: "test",
-		condition: "runner.os != 'macOS'",
+		condition: linux,
 		command: `bun scripts/record-command.ts --out "$RUNNER_TEMP/release-evidence" --name "cargo-test-${runner}" -- cargo test --workspace`,
 	},
 	{
 		match: /^crates\/(core|ffi|uniffi|native|adversary|reference)\//,
 		job: "macos-rust-checks",
+		command: `bun scripts/record-command.ts --out "$RUNNER_TEMP/release-evidence" --name "cargo-test-${runner}" -- cargo test --workspace`,
+	},
+	{
+		match: /^crates\/(core|ffi|uniffi|native|adversary|reference)\//,
+		job: "windows-rust-checks",
 		command: `bun scripts/record-command.ts --out "$RUNNER_TEMP/release-evidence" --name "cargo-test-${runner}" -- cargo test --workspace`,
 	},
 	{

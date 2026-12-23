@@ -3,7 +3,7 @@
     "sha256": "1df4cb1329db01a0315d3ae54ebb06c6dbb770291aa21c7e6646cbd786ce9603"
   },
   ".github/workflows/test.yml": {
-    "sha256": "19033c149a192443651a2b93604275ee34e0b3b792e9db9530c73683bfb8d1bf"
+    "sha256": "fd2a5cf017d77a939fbebd98b16af8dee1dd8b4afd5ebe9b76448cb7c4d55e9b"
   },
   "Cargo.lock": {
     "sha256": "e7271d8615d1aecd238039e0aeb0e2337508a070aa2c3d1ba18daa74570bde8b"
