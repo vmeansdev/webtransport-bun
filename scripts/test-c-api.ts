@@ -36,7 +36,7 @@ function run(command: string[], env: Record<string, string> = {}): string {
 	});
 	const out = done.stdout.toString();
 	if (done.exitCode !== 0) {
-		console.error(out);
+		console.error(out.replace(/^\{.*\n/gm, ""));
 		console.error(
 			`failed (${done.exitCode ?? done.signalCode}): ${command[0]}`,
 		);
@@ -52,7 +52,13 @@ function build(): { library: string; needs: string[] } {
 	const crate = ["-p", "webtransport-ffi", "--crate-type", "staticlib"];
 	const whole = threads ? ["-Zbuild-std", "--target", rustc("host-tuple")] : [];
 	const out = run(
-		[...cargo, ...profile, ...crate, ...whole, "--message-format=json"],
+		[
+			...cargo,
+			...profile,
+			...crate,
+			...whole,
+			"--message-format=json-render-diagnostics",
+		],
 		threads
 			? { RUSTC_BOOTSTRAP: "1", RUSTFLAGS: "-Zsanitizer=thread" }
 			: undefined,

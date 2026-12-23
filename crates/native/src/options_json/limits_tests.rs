@@ -161,7 +161,7 @@ fn floors_themselves_are_accepted() {
     assert_eq!(lim.backpressure_timeout_ms, 100);
     assert_eq!(lim.handshake_timeout_ms, 100);
     assert_eq!(lim.idle_timeout_ms, 1000);
-    assert_eq!(lim.keep_alive_interval_ms, None);
+    assert_eq!(lim.effective_keep_alive_interval_ms(), None);
 }
 
 #[test]

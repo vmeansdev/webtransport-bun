@@ -389,6 +389,11 @@ fn an_unparsable_connect_url_is_a_malformed_request_not_a_tls_failure() {
             "{bad:?} gave {err}"
         );
     }
+    let other = super::connect_url_and_resolver("http://127.0.0.1/", None).unwrap_err();
+    assert_eq!(
+        other,
+        "E_UNSUPPORTED_ARGUMENT: connect only supports https URLs, got http:"
+    );
 }
 
 #[test]

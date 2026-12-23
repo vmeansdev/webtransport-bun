@@ -89,6 +89,70 @@ static void sink(void) {
     teardown(&p);
 }
 
+/* A ring nobody reads holds the sender up, or loses the newest records. */
+static void full_sink(uint8_t drop_newest) {
+    enum { CHUNK = 65536, CHUNKS = 64 };
+    static uint8_t chunk[CHUNK];
+    pair p;
+    wt_op op;
+    wt_error error;
+    wt_stream writer;
+    wt_experimental_sink sink;
+    wt_experimental_sink_stats stats;
+    wt_experimental_sink_options options;
+    size_t written = 4;
+    establish(&p);
+    wt_stream stream = stream_from_peer(&p, &writer);
+    wt_experimental_sink_options_init(&options);
+    options.capacity = 1u << 16;
+    options.drop_newest = drop_newest;
+    OK(wt_experimental_stream_open_sink(stream, &options, &sink, &error));
+    for (int i = 0; i < CHUNKS; i++) {
+        wt_completion one;
+        OK(wt_stream_write(writer, p.cq, chunk, CHUNK, 1, &op));
+        if (wt_cq_wait(p.cq, &one, sizeof one, 1, drop_newest ? LIMIT_MS : 300) == 0) {
+            break;
+        }
+        OK(one.error.code);
+        written += CHUNK;
+    }
+    if (drop_newest) {
+        CHECK(written == 4 + (size_t)CHUNK * CHUNKS);
+        OK(wt_stream_finish(writer, p.cq, 2, NULL));
+        done_with(p.cq, 2, WT_OK, WT_RESULT_NONE);
+        /* The peer has it all before the sink has read it all. */
+        do {
+            wt_completion none;
+            CHECK(wt_cq_wait(p.cq, &none, sizeof none, 1, 1) == 0);
+            OK(wt_experimental_sink_get_stats(sink, &stats, sizeof stats));
+        } while (stats.bytes_in < written);
+        CHECK(stats.bytes_in == written && stats.dropped_records > 0);
+        size_t kept = 0;
+        wt_experimental_sink_record one = record(&p, sink);
+        for (; one.kind != WT_SINK_EOF; one = record(&p, sink)) {
+            kept += one.kind == WT_SINK_DATA ? one.data_len : 0;
+            OK(wt_experimental_sink_advance(sink));
+        }
+        CHECK(kept > 0 && kept + stats.dropped_bytes == written);
+    } else {
+        CHECK(written < 4 + (size_t)CHUNK * CHUNKS);
+        OK(wt_experimental_sink_get_stats(sink, &stats, sizeof stats));
+        CHECK(stats.dropped_records == 0 && stats.high_water <= options.capacity);
+        /* The write goes on once somebody reads. */
+        wt_completion one;
+        while (wt_cq_wait(p.cq, &one, sizeof one, 1, 0) == 0) {
+            if (wt_experimental_sink_peek(sink, &(wt_experimental_sink_record){0}) == WT_OK) {
+                OK(wt_experimental_sink_advance(sink));
+            }
+        }
+        OK(one.error.code);
+    }
+    OK(wt_experimental_sink_release(sink));
+    OK(wt_stream_release(stream));
+    OK(wt_stream_release(writer));
+    teardown(&p);
+}
+
 static void reflector(void) {
     static const uint8_t head[2] = {'p', 'i'};
     pair p;
@@ -200,6 +264,8 @@ static void process(void) {
 void test_experimental(void) {
     process();
     sink();
+    full_sink(0);
+    full_sink(1);
     reflector();
     pacer();
 }

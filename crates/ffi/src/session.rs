@@ -37,6 +37,9 @@ pub const WT_ZERO_RTT_OFF: u32 = 0;
 pub const WT_ZERO_RTT_EARLY: u32 = 1;
 /// 0-RTT was used and the handshake is confirmed.
 pub const WT_ZERO_RTT_CONFIRMED: u32 = 2;
+/// The client offered it and the server did not take it. The session came
+/// about by an ordinary handshake.
+pub const WT_ZERO_RTT_REFUSED: u32 = 3;
 
 /// What `wt_session_info` tells.
 #[repr(C)]
@@ -65,6 +68,7 @@ fn details(session: &Session) -> wt_session_details {
             ZeroRtt::Off => WT_ZERO_RTT_OFF,
             ZeroRtt::Early => WT_ZERO_RTT_EARLY,
             ZeroRtt::Confirmed => WT_ZERO_RTT_CONFIRMED,
+            ZeroRtt::Refused => WT_ZERO_RTT_REFUSED,
         },
         max_datagram_size: session.max_datagram_size().try_into().unwrap_or(u32::MAX),
         closed: session.is_closed().into(),

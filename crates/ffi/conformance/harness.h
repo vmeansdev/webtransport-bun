@@ -82,5 +82,6 @@ void test_endings(void);
 void test_threads(void);
 void test_deployment(void);
 void test_experimental(void);
+void test_bounds(void);
 
 #endif

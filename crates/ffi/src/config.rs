@@ -91,6 +91,7 @@ pub struct wt_limits {
     pub backpressure_timeout_ms: u64,
     pub handshake_timeout_ms: u64,
     pub idle_timeout_ms: u64,
+    /// 0 sends no pings, which is what a server does unless told otherwise.
     pub keep_alive_interval_ms: u64,
 }
 

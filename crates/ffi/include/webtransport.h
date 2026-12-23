@@ -134,6 +134,10 @@ extern "C" {
 #define WT_ZERO_RTT_EARLY 1u
 /* 0-RTT was used and the handshake is confirmed. */
 #define WT_ZERO_RTT_CONFIRMED 2u
+/* The client offered it and the server did not take it. The session came
+ * about by an ordinary handshake.
+ */
+#define WT_ZERO_RTT_REFUSED 3u
 /* The most datagrams one call sends or takes. */
 #define WT_DATAGRAM_BATCH_MAX 256u
 /* HTTP 403. */
@@ -226,6 +230,7 @@ typedef struct wt_limits {
     uint64_t backpressure_timeout_ms;
     uint64_t handshake_timeout_ms;
     uint64_t idle_timeout_ms;
+    /* 0 sends no pings, which is what a server does unless told otherwise. */
     uint64_t keep_alive_interval_ms;
 } wt_limits;
 

@@ -1180,6 +1180,9 @@ close. An invalid
 value logs one `webtransport-native: warning: ...` line on stderr and the knob
 falls back to its default. The process is never aborted.
 
+The C library reads no environment variables. `wt_experimental_set_knob` sets the native ones by these
+names, before the first engine is created, and `wt_experimental_read_reports` gives the warnings.
+
 | Variable | Default | Accepted values |
 |---|---|---|
 | `WEBTRANSPORT_NATIVE_SERVER_WORKERS` | `2` | integer `1..=8` (server Tokio workers) |

@@ -1,6 +1,6 @@
 # RFC: Generic Rust core with a C ABI and UniFFI bindings
 
-Status: **approved, phase 0 in progress** (2026-12-22).
+Status: **phases 0 to 5 built, the stable header waits for the maintainer's sign-off** (2026-12-23).
 Maintainer decisions: start before 1.0.0, ship 1.0.0 on the generic core with a stable C ABI, and
 cover every feature in that ABI.
 Baseline: `4150284d` (tip of `codex/10k-recovery`), branch `feature/core-generic-ffi`.
@@ -148,12 +148,14 @@ waiting then holds up engine shutdown, so it was rejected.
 
 ## 5. C ABI contract
 
-Names are illustrative. Phase 5 freezes them.
+The headers in `crates/ffi/include` are the reference, and `docs/C_API.md` is the guide. This section
+records the rules they follow. `bun scripts/check-c-abi.ts --freeze` records the baseline that later
+changes are held to; it runs once the maintainer has signed the header off.
 
 ### 5.1 Calls and versions
 
-- Every function returns a `wt_status` and never unwinds. Panics are caught and become
-  `WT_E_INTERNAL`.
+- A function returns a `wt_status`, or the buffer it gives and a nullable `wt_error` to say why there is
+  none. None unwinds: a panic is caught and becomes `WT_E_INTERNAL`.
 - Every function may be called from any thread. Only `wt_cq_wait` blocks.
 - Config structs start with `struct_size` and are filled by a `_init` function, so fields can be
   added without breaking old callers. `wt_abi_version()` reports major and minor.
@@ -163,11 +165,16 @@ Names are illustrative. Phase 5 freezes them.
 ### 5.2 Operations and completions
 
 ```c
-wt_status wt_cq_new(wt_engine e, uint32_t capacity, wt_cq *out);
-wt_status wt_stream_read(wt_stream s, wt_cq q, uint64_t user_data, wt_op *out);
-int32_t   wt_cq_wait(wt_cq q, wt_completion *out, uint32_t max, int32_t timeout_ms);
+wt_status wt_cq_new(wt_engine engine, uint32_t capacity, wt_wake_fn wake, void *context, wt_cq *out);
+wt_status wt_stream_read(wt_stream s, wt_cq q, uint32_t max_bytes, uint64_t user_data, wt_op *out);
+int32_t   wt_cq_wait(wt_cq q, wt_completion *out, size_t completion_size, uint32_t max, int32_t timeout_ms);
 wt_status wt_op_cancel(wt_cq q, wt_op op);
 ```
+
+- `wt_cq_wait` returns how many it wrote, at most 64 a call, or a negative status:
+  `-WT_E_QUEUE_CLOSED` once the queue is closed and empty.
+- The end of a stream is `WT_RESULT_END` and the end of a session is `WT_RESULT_CLOSED`, both with
+  `WT_OK`: neither is a failure.
 
 - The reserved slot is the operation. A `wt_op` is a value: slot index and generation. There is
   nothing to free, and cancelling one that is over does nothing.
@@ -192,6 +199,9 @@ wt_status wt_op_cancel(wt_cq q, wt_op op);
 
 - Reads return a `wt_buf` that the caller releases. It keeps its receive-budget reservation
   until then, so a caller that hoards buffers slows its peer instead of growing memory.
+- `max_bytes` of a stream read is exact. What the transport had beyond it waits for the next read.
+- A buffer is an owned pointer. Everything else is a 64-bit handle with a generation, so a stale one
+  is refused instead of reaching something new.
 - Writes copy during the call. A stream accepts one write at a time; a second submit returns
   `WT_E_BUSY`. Without this, unfinished writes could hold unbounded copies.
 - A datagram batch is received as one `wt_buf` with several items, each the transport's own
@@ -217,15 +227,19 @@ peer address, before the session is accepted. The caller accepts it or rejects i
 ### 5.5 Errors
 
 ```c
-typedef struct {
-  uint32_t struct_size;
+typedef struct wt_error {
   wt_status code;          /* stable; one value per E_* code */
   uint32_t flags;          /* which optional fields are set */
   uint32_t stream_code;    /* the peer's RESET or STOP_SENDING code */
   uint32_t session_code;   /* session close code */
+  uint32_t reserved[4];
   char     detail[256];    /* for logs only */
 } wt_error;
 ```
+
+It is embedded in `wt_completion`, so its size never changes; the reserved fields are the room to grow.
+Numbers below 64 are the `E_*` codes. From 64 on they are the library's own: would block, busy,
+cancelled, invalid handle, queue closed, and the experimental features'.
 
 The number for each code is assigned once and never reused.
 
@@ -233,7 +247,8 @@ The number for each code is assigned once and never reused.
 
 - A server without a certificate is an error. A self-signed development certificate needs an
   explicit option.
-- Client trust is one of: platform, CA bundle, pinned hashes, or insecure. Setting two is refused.
+- Client trust is one of: platform, CA bundle, pinned hashes, or insecure. Setting two is refused. A CA
+  bundle adds to the platform's authorities, as in the npm package.
 - iOS and Android need a platform verifier. `rustls-native-certs` has no code for iOS, so
   platform trust cannot be assumed to work there today.
 
@@ -272,6 +287,7 @@ sample of this ABI:
 - It rejected a leaked `wt_buffer`, a use after free and a length larger than the array.
 - The same header compiled without warnings as C99, C11 and C++17 with Apple Clang.
 - Linking failed. Safe C expects checked symbols on the other side, and a Rust library has none.
+- `_Owned_by`, which its documentation describes, does not exist in that release.
 
 The rules that follow from this:
 
@@ -430,16 +446,32 @@ Exit: native TypeScript reads no Rust message text to make a decision, and the p
 | Step | Work |
 |---|---|
 | 5.1 | **Done.** Spike, thrown away after. Completion queue plus datagrams only, measured against a pure-Rust client on the same machine. It decided §5.2 and §4.2. |
-| 5.2 | Handle table, engine, errors, config structs. |
-| 5.3 | Completion queue with exactly-once, cancel and shutdown tests, including a loom or shuttle model of cancel against complete. |
-| 5.4 | Client: connect, datagrams, streams, close. |
-| 5.5 | Server: listen, accept/reject, rotation, drain. |
-| 5.6 | Deployment: SNI, QUIC-LB, reuse-port, steering, pooling. |
-| 5.7 | 0-RTT and ticket vaults. Datagram mirror. |
-| 5.8 | Experimental header: sink, pacer and paced mirror, reflector, send batching, diagnostics. |
-| 5.9 | Generated headers committed, with a CI check that they are current, an ABI diff check and the Safe C check (§5.8). |
-| 5.10 | C conformance program (§9), run under AddressSanitizer and ThreadSanitizer on Linux. |
-| 5.11 | **Freeze review.** Small Swift and Python programs use the C headers directly: async loop integration, garbage-collected handles, cancellation. Problems they find are fixed before the freeze, not after. |
+| 5.2 | **Done.** Handle table, engine, errors, config structs. |
+| 5.3 | **Done.** Completion queue with exactly-once, cancel and shutdown tests, including a loom or shuttle model of cancel against complete. |
+| 5.4 | **Done.** Client: connect, datagrams, streams, close. |
+| 5.5 | **Done.** Server: listen, accept/reject, rotation, drain. |
+| 5.6 | **Done.** Deployment: SNI, QUIC-LB, reuse-port, steering, pooling. |
+| 5.7 | **Done.** 0-RTT and ticket vaults. Datagram mirror. |
+| 5.8 | **Done.** Experimental header: sink, pacer and paced mirror, reflector, send batching, diagnostics. |
+| 5.9 | **Done.** Generated headers committed, with a CI check that they are current, an ABI diff check and the Safe C check (§5.8). |
+| 5.10 | **Done.** C conformance program (§9), run under AddressSanitizer and ThreadSanitizer on Linux. |
+| 5.11 | **Done.** **Freeze review.** Small Swift and Python programs use the C headers directly: async loop integration, garbage-collected handles, cancellation. Problems they find are fixed before the freeze, not after. |
+
+What the freeze review found, all fixed before the freeze:
+
+- Annotations were empty under Safe C itself, so its check proved nothing.
+- A stream read could return more than its limit.
+- The client pool's counters had no C function. The coverage table found it.
+- A URL that is not `https` was reported as an internal error.
+- `keep_alive_interval_ms = 0` on a server pinged without a pause instead of never. Only the N-API
+  adapter knew that 0 means off; the core knows it now.
+- A client whose 0-RTT was refused was told that it was used. `WT_ZERO_RTT_REFUSED` says so.
+- The reader of an experimental sink could return the marker where the ring wraps as a record, when the
+  marker came between its two looks. A thread test now holds it to that. The npm package has its own
+  reader.
+
+Left out on purpose, because it can be added later without a break: a stream does not tell that its
+peer stopped it until the next write. The npm package behaves the same.
 
 Every public native option is matched to a C function or field by a coverage table that CI checks,
 so "everything" stays true as options are added.

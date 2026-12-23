@@ -104,10 +104,13 @@ impl SinkReader {
     /// stream's end is the last.
     pub fn peek(&mut self) -> Option<SinkRecord<'_>> {
         self.word(OFF_HEARTBEAT).fetch_add(1, Ordering::Relaxed);
-        if let Some((RecordType::Wrap, stored)) = self.stored() {
-            self.move_head(stored);
-        }
-        let (kind, _) = self.stored()?;
+        // Each look may find more than the last, a wrap included.
+        let kind = loop {
+            match self.stored()? {
+                (RecordType::Wrap, stored) => self.move_head(stored),
+                (kind, _) => break kind,
+            }
+        };
         let record = self.published();
         let u32_at = |at: usize| u32::from_le_bytes(std::array::from_fn(|i| record[at + i]));
         let u64_at = |at: usize| u64::from_le_bytes(std::array::from_fn(|i| record[at + i]));
@@ -198,4 +201,50 @@ fn the_reader_gets_every_record_whole_and_in_order() {
     assert!(!reader.is_ended());
     assert!(reader.advance());
     assert!(reader.is_ended() && reader.peek().is_none() && !reader.advance());
+}
+
+/// The ring's end may come up between any two looks at it.
+#[test]
+fn a_reader_that_keeps_up_never_sees_where_the_ring_wraps() {
+    const RECORDS: u64 = 300_000;
+    let options = ResolvedSinkOptions {
+        data_capacity: MIN_DATA_CAPACITY,
+        flags: 0,
+        mode: OverflowMode::Block,
+        clock: SinkClock::Monotonic,
+        framing: None,
+        backpressure_timeout: std::time::Duration::from_secs(1),
+        idle_timeout: None,
+    };
+    let (mut reader, mut ring, _memory) = SinkReader::with_ring(&options).unwrap();
+    // Every few records one does not fit before the end.
+    let payload = vec![7u8; max_payload_bytes(MIN_DATA_CAPACITY) - 30];
+    let read = std::sync::atomic::AtomicU64::new(0);
+    let wrong = std::thread::scope(|scope| {
+        scope.spawn(|| {
+            for at in 0..RECORDS {
+                // The reader waits at the head when this one comes.
+                while read.load(Ordering::Acquire) < at {
+                    std::hint::spin_loop();
+                }
+                ring.push(RecordType::Data, at, 0, &payload);
+            }
+        });
+        let mut wrong = None;
+        for at in 0..RECORDS {
+            let record = loop {
+                if let Some(record) = reader.peek() {
+                    break (record.kind, record.timestamp_ns);
+                }
+            };
+            if record != (RecordType::Data, at) || !reader.advance() {
+                wrong = Some((at, record));
+                break;
+            }
+            read.store(at + 1, Ordering::Release);
+        }
+        read.store(RECORDS, Ordering::Release);
+        wrong
+    });
+    assert_eq!(wrong, None);
 }

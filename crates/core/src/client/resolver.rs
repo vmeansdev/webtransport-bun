@@ -88,6 +88,12 @@ pub(super) fn connect_url_and_resolver(
 ) -> std::result::Result<ConnectTarget, String> {
     let parsed =
         url::Url::parse(url).map_err(|e| format!("E_INVALID_ARGUMENT: invalid URL: {}", e))?;
+    if parsed.scheme() != "https" {
+        return Err(format!(
+            "E_UNSUPPORTED_ARGUMENT: connect only supports https URLs, got {}:",
+            parsed.scheme()
+        ));
+    }
     let port = parsed.port().unwrap_or(443);
 
     let (connect_url, resolver) = match (parsed.host_str(), server_name) {

@@ -81,6 +81,7 @@ fn keep_alive_clamped_to_third_of_idle_timeout() {
         .effective_keep_alive_interval_ms()
     };
     assert_eq!(effective(60_000, None), None);
+    assert_eq!(effective(60_000, Some(0)), None);
     assert_eq!(effective(3000, Some(5000)), Some(1000));
     assert_eq!(effective(3000, Some(200)), Some(200));
     // Below the idle floor the clamp still yields a nonzero interval rather

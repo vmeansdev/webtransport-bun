@@ -11,6 +11,7 @@ int main(int argc, char **argv) {
         {"endings", test_endings},   {"threads", test_threads},
         {"deployment", test_deployment},
         {"experimental", test_experimental},
+        {"bounds", test_bounds},
     };
     for (size_t i = 0; i < sizeof groups / sizeof *groups; i++) {
         if (argc > 1 && strcmp(argv[1], groups[i].name) != 0) {

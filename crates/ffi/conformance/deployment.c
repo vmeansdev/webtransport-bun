@@ -84,13 +84,43 @@ static void once(pair *p, const wt_client_config *client, uint32_t zero_rtt) {
     OK(wt_session_read_datagrams(session, p->cq, 1, 2, NULL));
     wt_buf_release(done_with(p->cq, 2, WT_OK, WT_RESULT_BUFFER).buf);
     OK(wt_session_info(session, &info, sizeof info));
-    if (zero_rtt == WT_ZERO_RTT_OFF) {
-        CHECK(info.zero_rtt == WT_ZERO_RTT_OFF);
-    } else {
-        CHECK(info.zero_rtt != WT_ZERO_RTT_OFF);
-    }
+    EXPECT((wt_status)info.zero_rtt, (wt_status)zero_rtt);
     OK(wt_session_release(session));
     OK(wt_session_release(peer));
+}
+
+/* The request of early data says so, unless the server waits for the end of
+ * the handshake, and a server that lost its keys refuses it. */
+static void early_requests(void) {
+    pair p;
+    wt_server_config server;
+    wt_client_config client;
+    wt_request_details details;
+    setup(&p);
+    development(&server);
+    insecure(&client);
+    server.early_data = WT_EARLY_DATA_IMMEDIATE;
+    client.enable_0rtt = 1;
+    p.server = listen_on(&p, &server);
+    once(&p, &client, WT_ZERO_RTT_OFF);
+    OK(wt_server_accept(p.server, p.cq, 1, NULL));
+    connect_to(&p, p.server, "/", &client, 2);
+    wt_request request = done_with(p.cq, 1, WT_OK, WT_RESULT_HANDLE).handle;
+    OK(wt_request_info(request, &details, sizeof details));
+    CHECK(details.early_data == 1);
+    OK(wt_request_reject(request, WT_REJECT_FORBIDDEN));
+    OK(wt_request_release(request));
+    wt_completion refused = next(p.cq);
+    CHECK(refused.user_data == 2 && refused.error.code != WT_OK);
+    once(&p, &client, WT_ZERO_RTT_CONFIRMED);
+
+    server.port = (uint16_t)wt_server_port(p.server);
+    OK(wt_server_close(p.server, p.cq, 3, NULL));
+    done_with(p.cq, 3, WT_OK, WT_RESULT_NONE);
+    OK(wt_server_release(p.server));
+    p.server = listen_on(&p, &server);
+    once(&p, &client, WT_ZERO_RTT_REFUSED);
+    teardown(&p);
 }
 
 static void moved_tickets(void) {
@@ -170,5 +200,6 @@ void test_deployment(void) {
     load_balancer_ids();
     shared_port();
     moved_tickets();
+    early_requests();
     mirror();
 }

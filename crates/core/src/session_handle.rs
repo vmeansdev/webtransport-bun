@@ -165,7 +165,8 @@ impl Session {
     pub fn zero_rtt(&self) -> ZeroRtt {
         match &self.side {
             Side::Client(session) if !session.has_0rtt() => ZeroRtt::Off,
-            Side::Client(session) if session.handshake_confirmed() => ZeroRtt::Confirmed,
+            Side::Client(session) if session.accepted_0rtt() => ZeroRtt::Confirmed,
+            Side::Client(session) if session.handshake_confirmed() => ZeroRtt::Refused,
             Side::Client(_) => ZeroRtt::Early,
             Side::Server(session) => session.zero_rtt.get(),
         }

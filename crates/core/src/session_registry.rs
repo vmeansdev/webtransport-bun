@@ -144,6 +144,8 @@ pub enum ZeroRtt {
     Off,
     Early,
     Confirmed,
+    /// Offered by this client, but the server did not take it.
+    Refused,
 }
 
 /// How a session's request arrived: the only states a session starts in.

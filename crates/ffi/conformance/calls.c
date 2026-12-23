@@ -90,6 +90,11 @@ static void client_configs(void) {
     config.limits = &limits;
     EXPECT(connecting(&p, &config, &error), WT_E_INVALID_ARGUMENT);
     CHECK(strstr(error.detail, "idleTimeoutMs") != NULL);
+
+    OK(wt_client_connect(p.engine, p.cq, TEXT("http://127.0.0.1/"), NULL, 9, NULL, NULL));
+    done_with(p.cq, 9, WT_E_UNSUPPORTED_ARGUMENT, WT_RESULT_NONE);
+    OK(wt_client_connect(p.engine, p.cq, TEXT("nowhere"), NULL, 9, NULL, NULL));
+    done_with(p.cq, 9, WT_E_INVALID_ARGUMENT, WT_RESULT_NONE);
     teardown(&p);
 }
 

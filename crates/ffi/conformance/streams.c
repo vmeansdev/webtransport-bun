@@ -59,7 +59,7 @@ static void echo(void) {
 
 /* More than any window or budget holds, so both sides have to wait. */
 static void large_transfer(void) {
-    enum { CHUNK = 256 * 1024, CHUNKS = 32 };
+    enum { CHUNK = 256 * 1024, CHUNKS = 256 };
     pair p;
     wt_stream near;
     wt_stream far;

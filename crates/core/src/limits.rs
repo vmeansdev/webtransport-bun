@@ -27,7 +27,7 @@ pub struct Limits {
     /// same `limits` fields with its own defaults (`client::ClientTimeouts`).
     pub handshake_timeout_ms: u64,
     pub idle_timeout_ms: u64,
-    /// Keep-alive ping interval. `None` disables keep-alive (the default).
+    /// Keep-alive ping interval. `None` (the default) and 0 disable it.
     pub keep_alive_interval_ms: Option<u64>,
 }
 
@@ -175,9 +175,9 @@ impl Limits {
 
     /// Effective keep-alive interval: clamped to at most idle_timeout/3 so
     /// pings always land well before the idle deadline (same rule as the
-    /// wasm backend), floored at 1ms.
+    /// wasm backend), floored at 1ms. Zero sends none.
     pub fn effective_keep_alive_interval_ms(&self) -> Option<u64> {
-        let interval = self.keep_alive_interval_ms?;
+        let interval = self.keep_alive_interval_ms.filter(|ms| *ms > 0)?;
         let cap = (self.idle_timeout_ms / 3).max(1);
         Some(interval.min(cap))
     }

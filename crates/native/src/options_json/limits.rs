@@ -58,7 +58,7 @@ pub(crate) fn limits_from_value(limits: &Value) -> WtResult<Limits> {
         handshake_timeout_ms: or("handshakeTimeoutMs", d.handshake_timeout_ms)?,
         idle_timeout_ms: or("idleTimeoutMs", d.idle_timeout_ms)?,
         // 0 means disabled, same as omitting the field.
-        keep_alive_interval_ms: limit_field(limits, "keepAliveIntervalMs")?.filter(|n| *n > 0),
+        keep_alive_interval_ms: limit_field(limits, "keepAliveIntervalMs")?,
     })
 }
 
