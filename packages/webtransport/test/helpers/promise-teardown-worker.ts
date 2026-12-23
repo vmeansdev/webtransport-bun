@@ -76,8 +76,13 @@ type Discards = { discardIncomingDatagram(ms: number): Promise<unknown> };
 const quiet = () => {};
 const datagram = () => new Uint8Array(100);
 
-/** Leaves every operation in flight, then reports once they are. */
-function hold(session: ServerSession | ClientSession, extra: () => void) {
+/** Leaves every operation in flight, then reports once they are. A bounded
+ * warmup reports the real shortfall if one never gets there. */
+function hold(
+	session: ServerSession | ClientSession,
+	extra: () => void,
+	ready = () => true,
+) {
 	session.closed.catch(quiet);
 	session.draining.catch(quiet);
 	// Each wait outlives the worker, which is terminated long before.
@@ -88,12 +93,16 @@ function hold(session: ServerSession | ClientSession, extra: () => void) {
 	).catch(quiet);
 	extra();
 	let rounds = 0;
+	let reported = false;
 	const flood = () => {
 		session
 			.sendDatagramBatch(Array.from({ length: 32 }, datagram))
 			.catch(quiet);
 		// Sends go on until the worker is terminated.
-		if (++rounds === 200) post({ ready: true, pending: [...pending.keys()] });
+		if (!reported && ++rounds >= 200 && (rounds === 800 || ready())) {
+			reported = true;
+			post({ ready: true, pending: [...pending.keys()] });
+		}
 		setImmediate(flood);
 	};
 	flood();
@@ -342,23 +351,28 @@ if (side === "client-streams") {
 		// Saturate local slots before peer credit so capacity waits stay parked.
 		limits: { maxStreamsPerSessionBidi: 4 },
 		onSession: (session) =>
-			hold(session, () => {
-				readWithTimeout(
-					session.incomingUnidirectionalStreams.getReader(),
-					60_000,
-					"uni stream",
-				).catch(quiet);
-				(session as ServerSession & Discards)
-					.discardIncomingDatagram(60_000)
-					.catch(quiet);
-				// Keep the successful opens alive so their slots stay occupied.
-				const opened: unknown[] = [];
-				Object.assign(globalThis, { opened });
-				for (let i = 0; i < 400; i++)
-					session
-						.createBidirectionalStream({ waitUntilAvailable: true })
-						.then((stream) => opened.push(stream), quiet);
-			}),
+			hold(
+				session,
+				() => {
+					readWithTimeout(
+						session.incomingUnidirectionalStreams.getReader(),
+						60_000,
+						"uni stream",
+					).catch(quiet);
+					(session as ServerSession & Discards)
+						.discardIncomingDatagram(60_000)
+						.catch(quiet);
+					// Keep the successful opens alive so their slots stay occupied.
+					const opened: unknown[] = [];
+					Object.assign(globalThis, { opened });
+					for (let i = 0; i < 400; i++)
+						session
+							.createBidirectionalStream({ waitUntilAvailable: true })
+							.then((stream) => opened.push(stream), quiet);
+				},
+				// An open waits only after its first attempt was refused.
+				() => pending.has("openBidiStreamWithin"),
+			),
 	});
 	post({ port: server.address.port });
 } else {

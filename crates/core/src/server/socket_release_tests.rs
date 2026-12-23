@@ -343,7 +343,11 @@ fn a_slow_peer_neither_holds_the_socket_past_the_linger_nor_loses_its_close_code
             held >= ENDPOINT_LINGER,
             "the peer's closing period ended early ({held:?}), so this tested nothing"
         );
-        std::net::UdpSocket::bind(addr).expect("the port is free after the linger");
+        // The last owner lets go an instant before its descriptor closes.
+        until("the port is free after the linger", SLACK, || {
+            std::net::UdpSocket::bind(addr).is_ok()
+        })
+        .await;
         assert_eq!(
             peer.close_code().await,
             Some(u64::from(SERVER_CLOSING_CLOSE_CODE))
