@@ -188,7 +188,7 @@ describe("documentation truth policy", () => {
 		});
 		expect(result.status).toBe(1);
 		expect(result.stderr).toContain(
-			"the server runtime must build its runtime as Builder::new_multi_thread().worker_threads(server_worker_threads())",
+			"the server runtime must build its runtime as Builder::new_multi_thread().worker_threads(threads.unwrap_or_else(server_worker_threads))",
 		);
 	});
 
@@ -201,14 +201,14 @@ describe("documentation truth policy", () => {
 			writeFileSync(
 				path,
 				readFileSync(path, "utf8").replace(
-					".worker_threads(server_worker_threads())",
+					".worker_threads(threads.unwrap_or_else(server_worker_threads))",
 					".worker_threads(1)",
 				),
 			);
 		});
 		expect(result.status).toBe(1);
 		expect(result.stderr).toContain(
-			"the server runtime must build its runtime as Builder::new_multi_thread().worker_threads(server_worker_threads())",
+			"the server runtime must build its runtime as Builder::new_multi_thread().worker_threads(threads.unwrap_or_else(server_worker_threads))",
 		);
 	});
 
@@ -456,7 +456,7 @@ describe("documentation truth policy", () => {
 			writeFileSync(
 				path,
 				readFileSync(path, "utf8").replace(
-					".worker_threads(server_worker_threads())",
+					".worker_threads(threads.unwrap_or_else(server_worker_threads))",
 					".worker_threads(std::thread::available_parallelism().unwrap().get())",
 				),
 			);
@@ -473,8 +473,8 @@ describe("documentation truth policy", () => {
 			writeFileSync(
 				path,
 				readFileSync(path, "utf8").replace(
-					".worker_threads(server_worker_threads())",
-					".worker_threads(server_worker_threads())\n    .max_blocking_threads(std::thread::available_parallelism().unwrap().get())",
+					".worker_threads(threads.unwrap_or_else(server_worker_threads))",
+					".worker_threads(threads.unwrap_or_else(server_worker_threads))\n    .max_blocking_threads(std::thread::available_parallelism().unwrap().get())",
 				),
 			);
 		});

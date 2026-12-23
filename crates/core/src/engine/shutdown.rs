@@ -1,7 +1,7 @@
 //! Stopping an engine: every server and client session closed, then both
 //! runtimes gone.
 
-use super::{EngineRef, EngineState};
+use super::{EngineConfig, EngineRef, EngineState};
 use crate::client::CloseSignal;
 use crate::error::{WtCode, WtError, WtResult};
 use crate::server::Server;
@@ -107,7 +107,12 @@ impl Default for Engine {
 
 impl Engine {
     pub fn new() -> Self {
-        Self(EngineState::new())
+        Self(EngineState::new(EngineConfig::default()))
+    }
+
+    /// Refuses a config with a value out of range.
+    pub fn with_config(config: EngineConfig) -> WtResult<Self> {
+        Ok(Self(EngineState::new(config.validate()?)))
     }
 
     /// What servers and clients of this engine are started with.

@@ -145,6 +145,29 @@ struct SessionTests {
         }
     }
 
+    @Test(arguments: [0, 1025] as [UInt32])
+    func anEngineRefusesACountOfThreadsOutOfRange(count: UInt32) {
+        do {
+            _ = try WebTransportEngine(serverThreads: count)
+            Issue.record("it is out of range")
+        } catch WebTransportError.InvalidArgument {
+        } catch {
+            Issue.record(error)
+        }
+    }
+
+    @Test func oneServerThreadIsEnough() async throws {
+        try await withEngine(serverThreads: 1) { engine in
+            let server = try await engine.listen(ServerConfig(host: "127.0.0.1", selfSigned: true))
+            async let connecting = engine.connect(
+                to: "https://127.0.0.1:\(server.port)/", insecure)
+            let peer = try await #require(await server.accept()).accept()
+            let client = try await connecting
+            try await client.sendDatagram(Data([7]))
+            #expect(try await peer.receiveDatagrams() == [Data([7])])
+        }
+    }
+
     @Test func aRefusedRequest() async throws {
         try await withEngine { engine in
             let server = try await engine.listen(ServerConfig(host: "127.0.0.1", selfSigned: true))

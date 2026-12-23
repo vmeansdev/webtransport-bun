@@ -1087,11 +1087,19 @@ read group").
 All servers of a process, those created in Workers included, share one native
 runtime (`wt-server`) with two threads. `WEBTRANSPORT_NATIVE_SERVER_WORKERS`
 changes that count. It is supported and keeps its meaning across 1.x: an
-integer from `1` to `8`, default `2`. The library reads it once, when the first
-server starts, so set it in the environment that starts the process. An invalid
-value logs one warning on stderr and the default is used. The C library reads
-no environment: there the count can only be set with the experimental
-`wt_experimental_set_knob`.
+integer from `1` to `1024`, default `2`. The upper bound only catches slips; it
+is not advice. The library reads the setting once, when the first server
+starts, so set it in the environment that starts the process. An invalid value
+logs one warning on stderr and the default is used.
+
+The C library and the Python and Swift packages read no environment. There each
+engine has its own threads, and it is made with their number:
+`wt_engine_config.server_threads` in C, `Engine(server_threads=...)` in Python
+and `WebTransportEngine(serverThreads:)` in Swift. A number out of range is
+refused.
+
+If the system has fewer threads to give, for example under a container's limit,
+servers run on those they got and no error is reported.
 
 **Leave it at 2 unless those two threads are saturated.** More threads cost CPU
 and are not faster by themselves. Raise it when both `wt-server` threads sit

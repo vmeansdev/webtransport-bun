@@ -1071,7 +1071,7 @@
     ]
   },
   "crates/core/src/engine.rs": {
-    "sha256": "e939e1f6c55719bbecd6cf3fc574705b47898add597a89afc79b50efe00892fb",
+    "sha256": "0d8a6feb246613ae34a30956a1099c5c349a37e6ffa36c4f30253bcd6e74fb64",
     "candidates": [
       "sessions: SessionRegistry::default(),",
       "tasks: TrackedTasks::default(),",
@@ -1084,11 +1084,11 @@
     ]
   },
   "crates/core/src/engine/runtimes.rs": {
-    "sha256": "6482782a60d46896d279f49e862eb7e2ebbc4931a6903c3fd377812f9cf1b73f",
+    "sha256": "1d84d47e16985099d7b3be625e58d0f8f188e6e8a3d16c12bb9af3cf61279fed",
     "candidates": [
       "pub(crate) const DEFAULT_SERVER_WORKER_THREADS: usize = 2;",
       "raw.unwrap_or_default()",
-      ".worker_threads(server_worker_threads())",
+      ".worker_threads(threads.unwrap_or_else(server_worker_threads))",
       ".worker_threads(1)",
       "let mut owned = self.owned.lock().unwrap_or_else(|e| e.into_inner());",
       "let mut owned = self.owned.lock().unwrap_or_else(|e| e.into_inner());",
@@ -1105,16 +1105,17 @@
     ]
   },
   "crates/core/src/engine/shutdown.rs": {
-    "sha256": "764f14062f247f0825cf22ee9edd744d701c94af6eccdf1e2830f7f689e9ed2c",
+    "sha256": "d3db86a2ad4ade4051490e6bc669b8e617ac8bea40c176691a7cb9339645b559",
     "candidates": [
       "const RUNTIME_STOP: Duration = Duration::from_secs(1);",
       "self.inner.lock().unwrap_or_else(|e| e.into_inner())",
       "fn default() -> Self {",
+      "Self(EngineState::new(EngineConfig::default()))",
       "let closed = closed.unwrap_or_else(|e| Err(WtError::exact(e.to_string())));"
     ]
   },
   "crates/core/src/engine/shutdown_tests.rs": {
-    "sha256": "c8c0e83c4752028c0e43c461405d5ba4e227183a76888228eb1a3b0d94213fd1",
+    "sha256": "3446d5e82bc81aa84974a5e5f3288f36127197c23114e6795c3e734a3840c963",
     "candidates": [
       "const SOON: Duration = Duration::from_secs(10);",
       ".unwrap_or_else(|_| panic!(\"{what} took longer than {SOON:?}\"))",
@@ -1196,7 +1197,7 @@
     "sha256": "e6f1e60f3cbe83b006eca037b8a32550a5e748a2bbe947a3741e1f834a12bf2c"
   },
   "crates/core/src/lib_tests.rs": {
-    "sha256": "8626315af7529d2b89b00e8da2716ee770a86e46fb2c2f7fb71fd39529a3d4b6",
+    "sha256": "291c2809a9f1ac74eec309972856302004c20c577d108070e5c2f84a2777d970",
     "candidates": [
       "const KEY: &str = \"WEBTRANSPORT_NATIVE_SERVER_WORKERS\";",
       ".unwrap_or_else(|reason| panic!(\"{reason}\"));",

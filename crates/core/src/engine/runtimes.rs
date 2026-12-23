@@ -10,8 +10,14 @@ use tokio::runtime::{Handle, Runtime};
 /// `available_parallelism()`.
 pub(crate) const DEFAULT_SERVER_WORKER_THREADS: usize = 2;
 
+/// The counts a host may ask for, in the environment or for one engine. The
+/// upper bound only catches slips: what helps depends on the machine.
+pub(crate) fn is_server_worker_count(n: usize) -> bool {
+    (1..=1024).contains(&n)
+}
+
 /// Parse `WEBTRANSPORT_NATIVE_SERVER_WORKERS`, a supported setting. Unset is the measured default;
-/// a plain decimal integer in 1..=8 is honoured; everything else is an error
+/// a plain decimal integer in 1..=1024 is honoured; everything else is an error
 /// the caller reports once and replaces with the default.
 pub(crate) fn parse_server_worker_threads(raw: Option<&str>) -> Result<usize, ()> {
     let Some(raw) = raw else {
@@ -21,12 +27,12 @@ pub(crate) fn parse_server_worker_threads(raw: Option<&str>) -> Result<usize, ()
         return Err(());
     }
     match raw.parse::<usize>() {
-        Ok(n) if (1..=8).contains(&n) => Ok(n),
+        Ok(n) if is_server_worker_count(n) => Ok(n),
         _ => Err(()),
     }
 }
 
-/// Effective server worker count, resolved once per process.
+/// Server worker count of an engine that names none, resolved once per process.
 pub fn server_worker_threads() -> usize {
     static RESOLVED: std::sync::OnceLock<usize> = std::sync::OnceLock::new();
     *RESOLVED.get_or_init(|| {
@@ -36,7 +42,7 @@ pub fn server_worker_threads() -> usize {
             Err(()) => {
                 crate::process::warn_invalid_knob(
                     &format!(
-                        "WEBTRANSPORT_NATIVE_SERVER_WORKERS must be an integer 1..=8, got '{}'",
+                        "WEBTRANSPORT_NATIVE_SERVER_WORKERS must be an integer 1..=1024, got '{}'",
                         raw.unwrap_or_default()
                     ),
                     "2",
@@ -49,9 +55,9 @@ pub fn server_worker_threads() -> usize {
 
 /// Drives the server: accept loops, server sessions and their stream bridges.
 /// `scripts/check-doc-truth.ts` pins the default and the resolver.
-fn build_server_runtime() -> std::io::Result<Runtime> {
+fn build_server_runtime(threads: Option<usize>) -> std::io::Result<Runtime> {
     tokio::runtime::Builder::new_multi_thread()
-        .worker_threads(server_worker_threads())
+        .worker_threads(threads.unwrap_or_else(server_worker_threads))
         .enable_all()
         .thread_name("wt-server")
         .build()
@@ -59,7 +65,7 @@ fn build_server_runtime() -> std::io::Result<Runtime> {
 
 /// Drives client connections and their stream bridges, apart from the server
 /// so a client and a server in one process cannot deadlock each other.
-fn build_client_runtime() -> std::io::Result<Runtime> {
+fn build_client_runtime(_: Option<usize>) -> std::io::Result<Runtime> {
     tokio::runtime::Builder::new_multi_thread()
         .worker_threads(1)
         .enable_all()
@@ -67,27 +73,32 @@ fn build_client_runtime() -> std::io::Result<Runtime> {
         .build()
 }
 
+type Build = fn(Option<usize>) -> std::io::Result<Runtime>;
+
 /// One runtime, started on first use: a client-only process never runs the
 /// server's threads.
 pub(super) struct RuntimeSlot {
-    build: fn() -> std::io::Result<Runtime>,
+    build: Build,
+    /// The worker count the engine was made with, if it named one.
+    threads: Option<usize>,
     name: &'static str,
     handle: OnceLock<Handle>,
     owned: Mutex<Option<Runtime>>,
 }
 
 impl RuntimeSlot {
-    pub(super) fn server() -> Self {
-        Self::new("server", build_server_runtime)
+    pub(super) fn server(threads: Option<usize>) -> Self {
+        Self::new("server", build_server_runtime, threads)
     }
 
     pub(super) fn client() -> Self {
-        Self::new("client", build_client_runtime)
+        Self::new("client", build_client_runtime, None)
     }
 
-    fn new(name: &'static str, build: fn() -> std::io::Result<Runtime>) -> Self {
+    fn new(name: &'static str, build: Build, threads: Option<usize>) -> Self {
         Self {
             build,
+            threads,
             name,
             handle: OnceLock::new(),
             owned: Mutex::new(None),
@@ -101,7 +112,7 @@ impl RuntimeSlot {
         if let Some(handle) = self.handle.get() {
             return Ok(handle);
         }
-        let runtime = (self.build)().map_err(|e| {
+        let runtime = (self.build)(self.threads).map_err(|e| {
             let detail = format!("failed to start the {} runtime: {e}", self.name);
             WtError::new(WtCode::EInternal, detail)
         })?;
@@ -138,12 +149,14 @@ mod tests {
     #[test]
     fn a_runtime_that_cannot_start_is_refused_and_can_be_tried_again() {
         static STARTS: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
-        let slot = RuntimeSlot::new("probe", || {
-            match STARTS.fetch_add(1, std::sync::atomic::Ordering::Relaxed) {
+        let slot = RuntimeSlot::new(
+            "probe",
+            |threads| match STARTS.fetch_add(1, std::sync::atomic::Ordering::Relaxed) {
                 0 => Err(std::io::Error::other("no threads left")),
-                _ => build_client_runtime(),
-            }
-        });
+                _ => build_client_runtime(threads),
+            },
+            None,
+        );
         assert_eq!(
             slot.start().unwrap_err().to_string(),
             "E_INTERNAL: failed to start the probe runtime: no threads left"

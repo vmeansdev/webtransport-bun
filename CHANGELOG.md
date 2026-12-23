@@ -1124,9 +1124,10 @@ branch, relative to `v1.0.0-rc.5`.
   `WT_BUFFERED_STREAM_REJECTED`.
 
 - **The number of native server threads is a supported setting.**
-  `WEBTRANSPORT_NATIVE_SERVER_WORKERS` (1 to 8, default 2) keeps its meaning across
+  `WEBTRANSPORT_NATIVE_SERVER_WORKERS` (1 to 1024, default 2) keeps its meaning across
   1.x. Raise it when many busy Workers saturate the two threads all servers of
-  a process share. See `docs/OPERATIONS.md`, "Native server threads".
+  a process share. See `docs/OPERATIONS.md`, "Native server threads". In C, Python
+  and Swift each engine is made with its own count.
 
 ### Experimental
 

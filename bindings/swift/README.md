@@ -38,6 +38,8 @@ for try await batch in session.datagramBatches {
 - By default the system judges a server's certificate, as for `URLSession`. `Trust` has the
   other ways: `.authorities(pem:)` adds your own authorities and `.pinned(hashes:)` takes
   short-lived certificates by their hash, as browsers do.
+- An engine's servers share two threads. `WebTransportEngine(serverThreads: 4)` changes that;
+  the operations guide says under "Native server threads" when it helps.
 - iOS suspends an app in the background and its connections time out. Connect again when it
   comes back.
 

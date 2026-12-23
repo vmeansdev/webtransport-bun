@@ -231,7 +231,7 @@ fn may_be_null(name: &str, ty: &Type, counted: bool) -> bool {
                 | "rule"
                 | "options"
         )
-        || matches!(ty, Type::Ptr(to) if matches!(&*to.elem, Type::Path(_)) && named(&to.elem).0 == "wt_client_config")
+        || matches!(ty, Type::Ptr(to) if matches!(&*to.elem, Type::Path(_)) && matches!(named(&to.elem).0.as_str(), "wt_client_config" | "wt_engine_config"))
 }
 
 fn function(out: &mut String, function: &Function) {
@@ -466,6 +466,7 @@ const STABLE: &[&str] = &[
     "buffer",
     "config",
     "config/client",
+    "config/engine",
     "config/server",
     "config/tls",
     "config/trust",

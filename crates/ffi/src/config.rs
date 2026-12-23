@@ -2,11 +2,13 @@
 //! fills in the defaults. Memory they point to is read during the call only.
 
 mod client;
+mod engine;
 mod server;
 mod tls;
 mod trust;
 
 pub use client::*;
+pub use engine::*;
 pub use server::*;
 pub use tls::*;
 pub use trust::*;

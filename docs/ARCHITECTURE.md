@@ -68,8 +68,10 @@ mark without waiting for capacity.
     drives server accept loop, server-side sessions, and stream bridges. The
     count is resolved by `server_worker_threads()` rather than written as a
     literal: it is 2 unless `WEBTRANSPORT_NATIVE_SERVER_WORKERS` names another
-    integer in 1..=8; any other value logs one warning and falls back to 2.
+    integer in 1..=1024; any other value logs one warning and falls back to 2.
     The override is supported (`docs/OPERATIONS.md`, "Native server threads").
+    A host that makes its own engines names the count per engine instead
+    (`EngineConfig`, for C, Python and Swift alike).
     The effective value is readable through the internal
     `__TESTING__.serverInternals(server).serverWorkerThreads()`.
   - **Client runtime** (`wt-client`), `Builder::new_multi_thread().worker_threads(1)`:
@@ -174,7 +176,7 @@ always present; the others exist only when their feature is in use:
 - `scripts/check-doc-truth.ts` source-policies both runtime declarations, their
   individual worker counts, and their dedicated thread names. It rejects a
   worker count derived from `available_parallelism()`, and pins the server
-  resolver's default of 2, its `1..=8` bound on the environment override and
+  resolver's default of 2, its `1..=1024` bound on the environment override and
   its warn-and-fall-back handling of a bad value, so the documented
   constructors and the implementation cannot drift silently.
 - Isolation prevents same-process deadlock when client and server share a process (e.g. tests).

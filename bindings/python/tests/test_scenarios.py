@@ -156,6 +156,16 @@ class Endings(Case):
                     server = await engine.listen(local())
                     self.assertGreater(server.port, 0)
 
+    async def test_an_engine_takes_its_number_of_server_threads(self) -> None:
+        for count in (0, 1025):
+            with self.assertRaises(WebTransportError.InvalidArgument):
+                Engine(server_threads=count)
+        await self.engine.shutdown()
+        self.engine = Engine(server_threads=1)
+        async with self.pair() as (client, peer):
+            client.close(7, "done")
+            self.assertEqual((await peer.wait_closed()).code, 7)
+
 
 if __name__ == "__main__":
     unittest.main()

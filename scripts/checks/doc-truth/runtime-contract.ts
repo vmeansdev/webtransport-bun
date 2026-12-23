@@ -14,8 +14,8 @@ import { readText, report } from "./report.ts";
 // the threading-model section of docs/ARCHITECTURE.md.
 //
 // The server count is no longer a literal in the constructor: operators may
-// set another value, so it resolves through
-// `server_worker_threads()`. Nothing is loosened by that — the pin moved to
+// set another value, for one engine or for the process, so without the
+// former it resolves through `server_worker_threads()`. Nothing is loosened by that — the pin moved to
 // the resolver, which must still name 2 as the default, must still refuse to
 // derive the count from the host, and must still bound the override. The
 // client remains a hardcoded literal.
@@ -24,7 +24,7 @@ export const RUNTIME_CONTRACTS = [
 		name: "server",
 		threadName: "wt-server",
 		workers: 2,
-		workerExpr: "server_worker_threads()",
+		workerExpr: "threads.unwrap_or_else(server_worker_threads)",
 	},
 	{
 		name: "client",
@@ -45,7 +45,7 @@ export const SERVER_WORKERS_RESOLVER_FNS = [
 export const SERVER_WORKERS_REQUIRED_SOURCE = [
 	"pub(crate) const DEFAULT_SERVER_WORKER_THREADS: usize = 2;",
 	`process::knob("${SERVER_WORKERS_ENV}")`,
-	"(1..=8).contains(&n)",
+	"(1..=1024).contains(&n)",
 	// An invalid override warns once and falls back to the default; it never
 	// clamps and never aborts the process.
 	"warn_invalid_knob(",
@@ -128,7 +128,7 @@ export function checkRuntimeContract(): void {
 		}
 	}
 	// The server's literal moved into the resolver, so the resolver carries the
-	// contract now: default 2, bounded 1..=8, fail closed on anything else.
+	// contract now: default 2, bounded 1..=1024, fail closed on anything else.
 	for (const required of SERVER_WORKERS_REQUIRED_SOURCE) {
 		if (!source.includes(required)) {
 			report(
