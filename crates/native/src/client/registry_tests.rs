@@ -49,9 +49,9 @@ fn connect_resolves_the_retain_knob_before_the_session_moves_off_the_js_thread()
 }
 
 /// The close a session gets when its connect callback ends in `status`.
-async fn failed_callback_close(status: napi::Status) -> (u32, String) {
+fn failed_callback_close(status: napi::Status) -> (u32, String) {
     let id = format!("delivery-failure-client-{status:?}");
-    let (handle, mut peer) = session(&id);
+    let (handle, peer) = session(&id);
     let insertion = insert_registry_entry(&CLIENT_HANDLE_REGISTRY, handle);
     assert!(!insertion.poison_recovered);
 
@@ -59,16 +59,12 @@ async fn failed_callback_close(status: napi::Status) -> (u32, String) {
 
     assert!(peer.is_closed());
     assert!(!is_registered(&id));
-    tokio::time::timeout(Duration::from_secs(1), peer.closes.changed())
-        .await
-        .expect("close signal deadline")
-        .expect("close signal");
-    peer.closes.borrow_and_update().clone()
+    peer.closes.now().expect("asked to close")
 }
 
 #[tokio::test]
 async fn delivery_failure_removes_registry_entry_and_signals_close() {
-    let (code, reason) = failed_callback_close(napi::Status::Closing).await;
+    let (code, reason) = failed_callback_close(napi::Status::Closing);
     // The environment is going away, as on the cleanup-hook path: a quiet
     // close, not an internal error sent to the peer.
     assert_eq!((code, reason.as_str()), (0, ""));
@@ -76,7 +72,7 @@ async fn delivery_failure_removes_registry_entry_and_signals_close() {
 
 #[tokio::test]
 async fn a_connect_callback_that_fails_for_another_reason_closes_with_e_internal() {
-    let (code, reason) = failed_callback_close(napi::Status::QueueFull).await;
+    let (code, reason) = failed_callback_close(napi::Status::QueueFull);
     assert_eq!(code, 0);
     assert!(reason.starts_with("E_INTERNAL:"), "{reason}");
     assert!(reason.contains("connect callback"), "{reason}");
@@ -128,8 +124,8 @@ fn noted_session(id: &str, env_key: usize) -> (DetachedPeer, Arc<TeardownCallbac
 fn an_environment_teardown_closes_every_session_it_still_holds() {
     let env_key = 0x5eed_usize;
     let (untaken, untaken_callback) = noted_session("teardown-untaken", env_key);
-    let (mut taken, taken_callback) = noted_session("teardown-taken", env_key);
-    let (mut other, other_callback) = noted_session("teardown-other-env", 0x5eee);
+    let (taken, taken_callback) = noted_session("teardown-taken", env_key);
+    let (other, other_callback) = noted_session("teardown-other-env", 0x5eee);
     let held = take_client_session_inner("teardown-taken".into()).expect("the taken handle");
     assert!(
         is_noted("teardown-taken"),
@@ -140,11 +136,11 @@ fn an_environment_teardown_closes_every_session_it_still_holds() {
 
     assert!(!is_registered("teardown-untaken"));
     assert!(untaken.is_closed(), "the untaken one closes");
-    assert!(
-        taken.closes.has_changed().expect("close signal"),
+    assert_eq!(
+        taken.closes.now(),
+        Some((0, String::new())),
         "the taken session is told to close"
     );
-    assert_eq!(taken.closes.borrow_and_update().0, 0);
     for (callback, label) in [(&untaken_callback, "untaken"), (&taken_callback, "taken")] {
         assert_eq!(
             callback.0.load(Ordering::SeqCst),
@@ -158,9 +154,8 @@ fn an_environment_teardown_closes_every_session_it_still_holds() {
         "another environment's is left be"
     );
     assert_eq!(other_callback.0.load(Ordering::SeqCst), 0);
-    assert!(!other.closes.has_changed().expect("other close signal"));
+    assert_eq!(other.closes.now(), None);
     drop(held);
-    let _ = other.closes.borrow_and_update();
     forget("teardown-other-env");
     remove_client_registry_entry("teardown-other-env");
 }
@@ -256,7 +251,7 @@ fn teardown_reports_only_recovered_registry_poison() {
 #[tokio::test]
 async fn a_connect_that_panics_after_registering_takes_its_session_back() {
     let id = "connect-panic";
-    let (handle, mut peer) = session(id);
+    let (handle, peer) = session(id);
     let registered = OnceLock::new();
     let outcome = connect_outcome(&registered, async {
         registered.set(id.to_string()).unwrap();
@@ -271,7 +266,7 @@ async fn a_connect_that_panics_after_registering_takes_its_session_back() {
     assert_eq!(message, "E_INTERNAL: connect task panicked");
     assert!(!is_registered(id), "nobody can ever take this session");
     assert!(peer.is_closed(), "the session is closed");
-    let reason = peer.closes.borrow_and_update().1.clone();
+    let reason = peer.closes.now().expect("asked to close").1;
     assert_eq!(reason, message);
 
     let nothing = connect_outcome(&OnceLock::new(), async { panic!("early probe") }).await;

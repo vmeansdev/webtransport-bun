@@ -16,6 +16,7 @@ mod idle_send;
 mod probe;
 mod read_batch;
 mod read_direct;
+mod read_feed;
 mod read_single;
 mod send_admission;
 mod send_admission_server;

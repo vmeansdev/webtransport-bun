@@ -141,8 +141,9 @@ fn wait_until_drained_gives_up_at_the_timeout_and_reports_what_is_left() {
     assert!(elapsed >= std::time::Duration::from_millis(30));
     assert!(elapsed < std::time::Duration::from_secs(2));
 }
+use crate::client::{CloseRequest, CloseSignal};
 use std::sync::Arc;
-use tokio::sync::{Mutex as TokioMutex, Notify, mpsc, watch};
+use tokio::sync::{Mutex as TokioMutex, Notify, mpsc};
 use tokio::time::{Duration, timeout};
 
 /// Every wait in these tests is bounded; a hang is a failure, not a stall.
@@ -165,7 +166,7 @@ struct DatagramTestHarness {
     closed: Arc<AtomicBool>,
     lifecycle_notify: Arc<Notify>,
     budget_bytes: u64,
-    _close_rx: watch::Receiver<(u32, String)>,
+    _close_rx: CloseRequest,
 }
 
 impl DatagramTestHarness {
@@ -176,7 +177,7 @@ impl DatagramTestHarness {
         let (open_uni_tx, _open_uni_rx) = mpsc::channel(1);
         let (accept_bi_tx, _accept_bi_rx) = mpsc::channel(1);
         let (accept_uni_tx, _accept_uni_rx) = mpsc::channel(1);
-        let (close_tx, close_rx) = watch::channel((0u32, String::new()));
+        let (close_tx, close_rx) = CloseSignal::channel();
         let rx = Arc::new(TokioMutex::new(dgram_recv_rx));
         let metrics = Arc::new(ClientMetrics::default());
         let closed = Arc::new(AtomicBool::new(false));

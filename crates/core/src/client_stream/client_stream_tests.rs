@@ -2682,7 +2682,7 @@ async fn read_group_selects_the_requested_read_and_forwards_the_batch_budget() {
         group.prepare(7, 65536).unwrap();
         let single_calls = Cell::new(0);
         let batch_calls = RefCell::new(Vec::new());
-        let feed = read_single::feed_read_group(
+        let feed = read_feed::feed_read_group(
             group.id(),
             7,
             budget,

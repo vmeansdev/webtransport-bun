@@ -20745,7 +20745,7 @@
 	],
 	"5905": [
 		"crates/native/src/client/env_teardown.rs",
-		"        } else if let Some(close) = session.close.upgrade() {\n            let _ = close.send((0, String::new()));\n        }",
+		"        } else if let Some(close) = session.close.upgrade() {\n            close.ask(0, \"\");\n        }",
 		"        }",
 		"native",
 		"client::registry::tests::an_environment_teardown_closes_every_session_it_still_holds",

@@ -112,6 +112,26 @@ async fn queued_bytes_reach(session: &Session, want: u64) {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn only_the_first_close_counts_on_both_sides() {
+    for client_closes in [true, false] {
+        let pair = pair(|_| {}).await;
+        let (from, to) = if client_closes {
+            (&pair.client, &pair.accepted)
+        } else {
+            (&pair.accepted, &pair.client)
+        };
+        from.close(77, "enough");
+        from.close(78, "too late");
+        for (side, session) in [("closing", from), ("peer", to)] {
+            let with = soon("the close", session.closed()).await;
+            let told = (with.code, with.reason.as_deref());
+            assert_eq!(told, (Some(77), Some("enough")), "{side}, {client_closes}");
+        }
+        pair.end().await;
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn datagrams_go_both_ways_and_hold_their_budget_until_dropped() {
     let pair = pair(|_| {}).await;
     for (from, to) in pair.both_ways() {
@@ -149,6 +169,57 @@ async fn a_dropped_read_loses_no_datagram() {
         from.try_send_datagram(b"kept").expect("sent");
         let got = soon("a read", to.read_datagrams(8)).await.expect("open");
         assert_eq!(got[0].as_ref(), b"kept");
+    }
+    pair.end().await;
+}
+
+/// Whichever side reads, and on a stream it opened or was given.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_dropped_stream_read_loses_nothing_and_chunks_hold_their_budget() {
+    let pair = pair(|_| {}).await;
+    for (from, to) in pair.both_ways() {
+        let out = soon("an open", from.open_bidi(1000)).await.expect("opens");
+        soon("a write", out.write(b"first".to_vec()).expect("sends"))
+            .await
+            .expect("written");
+        let seen = soon("the stream", to.accept_bidi())
+            .await
+            .expect("accepts")
+            .expect("open");
+        let first = soon("a read", seen.read(64).expect("receives")).await;
+        let first = first.expect("reads").expect("open");
+        for _ in 0..2 {
+            let dropped = seen.read(64).expect("receives");
+            let dropped = tokio::time::timeout(Duration::from_millis(20), dropped).await;
+            assert!(dropped.is_err(), "nothing was sent yet");
+        }
+        soon("a write", out.write(b"second".to_vec()).expect("sends"))
+            .await
+            .expect("written");
+        let second = soon("a read", seen.read(64).expect("receives")).await;
+        let second = second.expect("reads").expect("open");
+        assert_eq!(first.to_contiguous(), b"first"[..]);
+        assert_eq!(second.to_contiguous(), b"second"[..]);
+        queued_bytes_reach(to, 11).await;
+        drop(first);
+        queued_bytes_reach(to, 6).await;
+        drop(second);
+        queued_bytes_reach(to, 0).await;
+
+        // A stop reaches the peer although a dropped read has the stream.
+        let dropped = seen.read(64).expect("receives");
+        let dropped = tokio::time::timeout(Duration::from_millis(20), dropped).await;
+        assert!(dropped.is_err(), "nothing was sent yet");
+        seen.stop_sending(9).expect("receives");
+        let stopped = soon("the stop", async {
+            loop {
+                if let Err(error) = out.write(vec![0; 1000]).expect("sends").await {
+                    break error;
+                }
+            }
+        })
+        .await;
+        assert_eq!(stopped.peer, Some(PeerCause::Stopped(9)));
     }
     pair.end().await;
 }

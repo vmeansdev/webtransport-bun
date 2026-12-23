@@ -136,6 +136,13 @@ impl SessionRegistry {
             return;
         };
         if let Some(state) = entry.live.take() {
+            state
+                .session_metrics
+                .lifecycle
+                .note_closed_with(ClosedWith {
+                    code: Some(code),
+                    reason: Some(reason.to_owned()),
+                });
             mark_state_closed_and_notify(&state);
             entry.conn.close_session(code, reason);
             // Release the shard before dropping queued streams and datagrams.

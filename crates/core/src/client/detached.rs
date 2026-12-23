@@ -1,14 +1,14 @@
 //! A client session with nothing behind it, for tests of what holds one.
 
-use super::{ClientMetrics, ClientSession};
+use super::{ClientMetrics, ClientSession, CloseRequest, CloseSignal};
 use crate::engine::EngineRef;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
-use tokio::sync::{Mutex, mpsc, watch};
+use tokio::sync::{Mutex, mpsc};
 
 /// What the task of a [`ClientSession::detached`] session would hold.
 pub struct DetachedPeer {
-    pub closes: watch::Receiver<(u32, String)>,
+    pub closes: CloseRequest,
     closed: Arc<AtomicBool>,
 }
 
@@ -27,7 +27,7 @@ impl DetachedPeer {
 impl ClientSession {
     /// A session whose peer never answers.
     pub fn detached(engine: &EngineRef, id: &str) -> (Self, DetachedPeer) {
-        let (close_tx, closes) = watch::channel((0, String::new()));
+        let (close_tx, closes) = CloseSignal::channel();
         let closed = Arc::new(AtomicBool::new(false));
         let session = Self {
             engine: Arc::clone(engine),

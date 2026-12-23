@@ -4,7 +4,7 @@ use super::session_streams::{StreamCaps, StreamRequests, spawn_client_stream_tas
 use super::terminal::ClientTerminal;
 use super::{
     AcceptBiReq, AcceptUniReq, CLIENT_DATAGRAM_RECV_CAPACITY, ClientMetrics, ClientSession,
-    ClientSessionClosed, ForwarderDoneGuard, OpenBiReq, OpenUniReq, SessionTransport,
+    ClientSessionClosed, CloseSignal, ForwarderDoneGuard, OpenBiReq, OpenUniReq, SessionTransport,
     client_recv_payload, run_client_datagram_forwarder, run_client_datagram_sender,
 };
 use crate::client_stream::{BridgeRuntime, StreamBudget};
@@ -41,7 +41,7 @@ impl ClientSession {
         let (open_uni_tx, open_uni_rx) = mpsc::channel::<OpenUniReq>(8);
         let (accept_bi_tx, accept_bi_rx) = mpsc::channel::<AcceptBiReq>(8);
         let (accept_uni_tx, accept_uni_rx) = mpsc::channel::<AcceptUniReq>(8);
-        let (close_tx, mut close_rx) = watch::channel((0u32, String::new()));
+        let (close_tx, mut close_rx) = CloseSignal::channel();
         let log = log_channel
             .as_ref()
             .map(|chan| chan.for_session(&id, &peer_ip, peer_port));
@@ -189,17 +189,19 @@ impl ClientSession {
                 );
 
                 terminal.close = Some(tokio::select! {
+                    // First, so that a close from here reports its own code
+                    // also when the connection is already gone.
+                    biased;
+                    (code, reason) = close_rx.asked() => {
+                        conn_closed.close_session(code, &reason);
+                        (Some(code), Some(reason))
+                    }
                     close_err = conn_closed.closed() => {
                         let info = crate::resolve_close_info(&conn_closed, &close_err).await;
                         cm.log(crate::client_log::ClientLogEvent::SessionEnded {
                             reason: info.1.as_deref(),
                         });
                         info
-                    }
-                    _ = close_rx.changed() => {
-                        let (code, reason) = close_rx.borrow().clone();
-                        conn_closed.close_session(code, &reason);
-                        (Some(code), Some(reason))
                     }
                 });
                 cm.latch_transport_drops(&conn_closed);

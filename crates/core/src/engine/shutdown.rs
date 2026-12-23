@@ -2,15 +2,13 @@
 //! runtimes gone.
 
 use super::{EngineRef, EngineState};
+use crate::client::CloseSignal;
 use crate::error::{WtCode, WtError, WtResult};
 use crate::server::Server;
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex, MutexGuard, Weak};
 use std::time::Duration;
-use tokio::sync::{Notify, watch};
-
-/// Code and reason, as a client session's task takes them.
-type ClientClose = watch::Sender<(u32, String)>;
+use tokio::sync::Notify;
 
 /// How long the runtimes are given to stop once nothing is left to close.
 const RUNTIME_STOP: Duration = Duration::from_secs(1);
@@ -27,7 +25,7 @@ pub(crate) struct OpenHandles {
 struct Open {
     stopped: bool,
     servers: HashMap<u64, Weak<Server>>,
-    clients: HashMap<String, Weak<ClientClose>>,
+    clients: HashMap<String, Weak<CloseSignal>>,
 }
 
 impl OpenHandles {
@@ -54,12 +52,12 @@ impl OpenHandles {
     pub(crate) fn note_client(
         engine: &EngineRef,
         id: &str,
-        close: &Arc<ClientClose>,
+        close: &Arc<CloseSignal>,
     ) -> OpenClient {
         let mut open = engine.open.lock();
         open.clients.insert(id.to_string(), Arc::downgrade(close));
         if open.stopped {
-            close.send_replace(stopping());
+            close.ask(0, "");
         }
         drop(open);
         OpenClient {
@@ -95,10 +93,6 @@ impl Drop for OpenClient {
         open.lock().clients.remove(&self.id);
         open.client_ended.notify_waiters();
     }
-}
-
-fn stopping() -> (u32, String) {
-    (0, String::new())
 }
 
 /// The owner of an engine. Dropping it stops both runtimes where they stand;
@@ -137,7 +131,7 @@ impl Engine {
             (servers, clients)
         };
         for close in &clients {
-            close.send_replace(stopping());
+            close.ask(0, "");
         }
         drop(clients);
         let mut closes = tokio::task::JoinSet::new();

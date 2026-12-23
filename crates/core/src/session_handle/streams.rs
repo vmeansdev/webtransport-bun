@@ -1,5 +1,6 @@
 //! Streams of a [`Session`], of any direction.
 
+use super::reading::Reading;
 use super::{Begun, Session, Side};
 use crate::client_stream::{
     BidiStream, BidiStreamCore, CoalescedChunks, UniRecvCore, UniRecvStream, UniSendCore,
@@ -20,6 +21,7 @@ pub struct Stream {
     ends: Ends,
     /// FIN or RESET was asked for.
     ended: AtomicBool,
+    reading: Reading,
 }
 
 enum Ends {
@@ -69,6 +71,7 @@ impl Stream {
         Self {
             ends,
             ended: AtomicBool::new(false),
+            reading: Reading::default(),
         }
     }
 
@@ -130,7 +133,8 @@ impl Stream {
 
     /// Waits for data and takes up to about `max_bytes` of what is there, or
     /// `None` after the peer's FIN. The chunks keep their share of the receive
-    /// budget until they are dropped.
+    /// budget until they are dropped. Dropping the future loses nothing: the
+    /// next read goes on where it was, up to the limit it had.
     pub fn read(
         &self,
         max_bytes: u32,
@@ -141,21 +145,23 @@ impl Stream {
             Ends::Receive(stream) => Receiving::Uni(stream.core()),
             Ends::Send(_) => return Err(wrong_direction("receive")),
         };
-        Ok(async move {
-            match receiving {
-                Receiving::Both(core) => core.read_batch_inner(max_bytes).await,
-                Receiving::Uni(core) => core.read_batch_inner(max_bytes).await,
+        Ok(self.reading.clone().resume(move || match receiving {
+            Receiving::Both(core) => {
+                Box::pin(async move { core.read_batch_owned(max_bytes).await })
             }
-        })
+            Receiving::Uni(core) => Box::pin(async move { core.read_batch_owned(max_bytes).await }),
+        }))
     }
 
     /// STOP_SENDING: receives no more and tells the peer `code`.
     pub fn stop_sending(&self, code: u32) -> WtResult<()> {
         match &self.ends {
-            Ends::Both(stream) => stream.stop_sending(code),
-            Ends::Receive(stream) => stream.stop_sending(code),
-            Ends::Send(_) => Err(wrong_direction("receive")),
+            Ends::Both(stream) => stream.stop_sending(code)?,
+            Ends::Receive(stream) => stream.stop_sending(code)?,
+            Ends::Send(_) => return Err(wrong_direction("receive")),
         }
+        self.reading.stopped();
+        Ok(())
     }
 }
 

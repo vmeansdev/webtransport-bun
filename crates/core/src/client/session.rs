@@ -2,8 +2,8 @@
 
 use super::{
     AcceptBiReq, AcceptUniReq, ClientDatagramReadState, ClientDatagramSendState, ClientMetrics,
-    ClientSendLine, OpenBiReq, OpenUniReq, SessionTransport, effective_max_datagram_size,
-    mark_client_closed_and_notify, note_closing_connection,
+    ClientSendLine, CloseSignal, OpenBiReq, OpenUniReq, SessionTransport,
+    effective_max_datagram_size, mark_client_closed_and_notify, note_closing_connection,
 };
 use crate::client_stream::{BidiStream, UniRecvStream, UniSendStream};
 use crate::engine::EngineRef;
@@ -11,7 +11,7 @@ use crate::error::{AcceptRefusal, WtResult, from_upstream_error as wt_from_upstr
 use std::future::Future;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
-use tokio::sync::{Mutex as TokioMutex, Notify, mpsc, oneshot, watch};
+use tokio::sync::{Mutex as TokioMutex, Notify, mpsc, oneshot};
 
 /// A cheap handle: clones share one session, which ends when it is closed or
 /// the last of them is dropped.
@@ -30,7 +30,7 @@ pub struct ClientSession {
     pub(super) stream_open_uni_tx: mpsc::Sender<OpenUniReq>,
     pub(super) stream_accept_bi_tx: mpsc::Sender<AcceptBiReq>,
     pub(super) stream_accept_uni_tx: mpsc::Sender<AcceptUniReq>,
-    pub(super) close_tx: Arc<watch::Sender<(u32, String)>>,
+    pub(super) close_tx: Arc<CloseSignal>,
     pub(super) client_metrics: Arc<ClientMetrics>,
     pub(super) closed: Arc<AtomicBool>,
     pub(super) datagram_lifecycle_notify: Arc<Notify>,
@@ -76,7 +76,7 @@ impl ClientSession {
 
     /// Closes the session by code and reason without keeping it open: the
     /// session's own handles do that.
-    pub fn close_signal(&self) -> std::sync::Weak<watch::Sender<(u32, String)>> {
+    pub fn close_signal(&self) -> std::sync::Weak<CloseSignal> {
         Arc::downgrade(&self.close_tx)
     }
 
@@ -218,8 +218,11 @@ impl ClientSession {
 
     pub fn close(&self, code: u32, reason: String) {
         mark_client_closed_and_notify(&self.closed, &self.datagram_lifecycle_notify);
-        if self.close_tx.send((code, reason.clone())).is_err() {
+        if self.close_tx.is_unheard() {
             crate::report_channel_closed("client close signal");
+        }
+        if !self.close_tx.ask(code, &reason) {
+            return;
         }
         if let Some((conn, endpoint)) = self.transport.get() {
             note_closing_connection(&self.engine, &conn, endpoint.as_ref());

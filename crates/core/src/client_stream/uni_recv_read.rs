@@ -62,7 +62,7 @@ impl UniRecvCore {
         key: u32,
         max_bytes: u32,
     ) -> WtResult<()> {
-        read_single::feed_read_group(
+        read_feed::feed_read_group(
             group_id,
             key,
             max_bytes,
@@ -77,6 +77,14 @@ impl UniRecvCore {
         max_bytes: u32,
     ) -> impl Future<Output = WtResult<Option<CoalescedChunks>>> + '_ {
         read_single::read_batch(self, max_bytes)
+    }
+
+    /// [`Self::read_batch_inner`] whose chunks own their reservation.
+    pub(crate) fn read_batch_owned(
+        &self,
+        max_bytes: u32,
+    ) -> impl Future<Output = WtResult<Option<CoalescedChunks>>> + '_ {
+        read_single::read_batch_owned(self, max_bytes)
     }
 
     pub fn read_inner(&self) -> impl Future<Output = WtResult<Option<bytes::Bytes>>> + '_ {

@@ -61,7 +61,7 @@ impl BidiStreamCore {
         key: u32,
         max_bytes: u32,
     ) -> WtResult<()> {
-        read_single::feed_read_group(
+        read_feed::feed_read_group(
             group_id,
             key,
             max_bytes,
@@ -73,6 +73,18 @@ impl BidiStreamCore {
 
     pub async fn read_batch_inner(&self, max_bytes: u32) -> WtResult<Option<CoalescedChunks>> {
         let result = read_single::read_batch(self, max_bytes).await;
+        if read_ended_receive_half(&result) {
+            self.watch_idle_send_half();
+        }
+        result
+    }
+
+    /// [`Self::read_batch_inner`] whose chunks own their reservation.
+    pub(crate) async fn read_batch_owned(
+        &self,
+        max_bytes: u32,
+    ) -> WtResult<Option<CoalescedChunks>> {
+        let result = read_single::read_batch_owned(self, max_bytes).await;
         if read_ended_receive_half(&result) {
             self.watch_idle_send_half();
         }

@@ -165,34 +165,6 @@ async fn read_deferred_direct_kept<H: ReadHandle>(
     Ok(Some(Some(value)))
 }
 
-pub(super) async fn feed_read_group<R, RF, B, BF>(
-    group_id: u32,
-    key: u32,
-    max_bytes: u32,
-    read: R,
-    read_batch: B,
-) -> WtResult<()>
-where
-    R: Fn() -> RF,
-    RF: Future<Output = WtResult<Option<Bytes>>>,
-    B: Fn(u32) -> BF,
-    BF: Future<Output = WtResult<Option<CoalescedChunks>>>,
-{
-    let Some(group) = crate::read_group::lookup_group(group_id) else {
-        return Err(WtError::exact("E_INVALID_ARGUMENT: unknown read group"));
-    };
-    let (read, read_batch) = (&read, &read_batch);
-    crate::read_group::run_feeder(group, key, || async move {
-        use crate::read_group::FeedChunk;
-        if max_bytes == 0 {
-            Ok(read().await?.map(FeedChunk::Single))
-        } else {
-            Ok(read_batch(max_bytes).await?.map(FeedChunk::Batch))
-        }
-    })
-    .await
-}
-
 pub(super) async fn read_batch<H: ReadHandle>(
     handle: &H,
     max_bytes: u32,
@@ -205,6 +177,15 @@ pub(super) async fn read_batch<H: ReadHandle>(
         Ok(batch)
     })
     .await
+}
+
+/// A batch whose chunks own their reservation until they are dropped, for a
+/// caller that says when it is done with them.
+pub(super) async fn read_batch_owned<H: ReadHandle>(
+    handle: &H,
+    max_bytes: u32,
+) -> WtResult<Option<CoalescedChunks>> {
+    held_read(handle, read_batch_unheld(handle, max_bytes)).await
 }
 
 async fn read_batch_unheld<H: ReadHandle>(

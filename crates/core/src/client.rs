@@ -1,6 +1,7 @@
 //! WebTransport client. Connects to a server and exposes session API.
 
 mod close_flush;
+mod close_signal;
 mod config;
 mod connect;
 mod connect_0rtt;
@@ -45,6 +46,7 @@ mod terminal_tests;
 
 pub use close_flush::flush_closes;
 pub(crate) use close_flush::{ClientEndpoint, ClosingConnections};
+pub use close_signal::{CloseRequest, CloseSignal};
 pub use config::CongestionControlMode;
 pub use config::DEFAULT_CLIENT_IDLE_TIMEOUT_MS;
 pub(crate) use config::{

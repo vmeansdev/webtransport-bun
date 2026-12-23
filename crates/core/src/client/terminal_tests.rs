@@ -62,7 +62,7 @@ async fn a_client_session_that_panics_still_ends_once_and_completely() {
         let owner = panic_owner(&*s.handle.transport);
         PANIC_POINTS.lock().unwrap().push((owner, stage));
         let close = &s.handle.close_tx;
-        close.send((7, "done".into())).expect("session running");
+        assert!(close.ask(7, "done"));
 
         let closed = bounded(stage, s.closes.recv())
             .await
