@@ -400,7 +400,7 @@
 				},
 				{
 					"workflow": ".github/workflows/fuzz.yml",
-					"workflowSha256": "04e9c1bdd07831bf9aa113894f644b5984952ca42299422fb802a61c6b02ffc2",
+					"workflowSha256": "c9d52d697ff29ff2be4a3d3a772877a6c098daf0cae3838c8ac8b04e92c478fe",
 					"jobs": [
 						"fuzz"
 					],

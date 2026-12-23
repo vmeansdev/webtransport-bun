@@ -165,6 +165,8 @@ Limit: the release run's gates now test that run's own prebuilds, so the binary 
 
 The blocking **fuzz** job runs `bun run fuzz:release-smoke`, which now covers cargo-fuzz targets, stable Rust parser/property tests, and the Bun-side `WASM event decoder property harness` from `packages/webtransport/test/wasm/limits/wasm-limits.test.ts`. Its canonical artifact path is `.release-evidence/fuzz/release-smoke.json`.
 
+The scheduled `fuzz.yml` also fuzzes the C interface for five minutes: `bun scripts/fuzz-c-api.ts` calls the library in any order with configs, text and handles made of the input, under the address sanitizer, and checks that every accepted operation completes exactly once. It keeps its inputs from run to run. It is not part of the release smoke.
+
 The report records all eight corpus runs and both property-test commands. Each successful libFuzzer run contributes its measured run count and duration. The release and scheduled workflows scan the report before upload.
 
 ### release-evidence-verify.yml (daily, record changes on main, workflow_dispatch)

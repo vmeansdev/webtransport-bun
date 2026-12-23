@@ -93,7 +93,10 @@ static void client_configs(void) {
 
     OK(wt_client_connect(p.engine, p.cq, TEXT("http://127.0.0.1/"), NULL, 9, NULL, NULL));
     done_with(p.cq, 9, WT_E_UNSUPPORTED_ARGUMENT, WT_RESULT_NONE);
-    OK(wt_client_connect(p.engine, p.cq, TEXT("nowhere"), NULL, 9, NULL, NULL));
+    /* A call that worked says so in its error too. */
+    CHECK(error.code != WT_OK);
+    OK(wt_client_connect(p.engine, p.cq, TEXT("nowhere"), NULL, 9, NULL, &error));
+    CHECK(error.code == WT_OK && error.detail[0] == 0);
     done_with(p.cq, 9, WT_E_INVALID_ARGUMENT, WT_RESULT_NONE);
     teardown(&p);
 }

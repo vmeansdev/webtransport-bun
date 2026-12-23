@@ -41,7 +41,8 @@ pub const WT_ERROR_HAS_STREAM_CODE: u32 = 1;
 /// `session_code` is set: the code the session closed with.
 pub const WT_ERROR_HAS_SESSION_CODE: u32 = 2;
 
-/// Why a call or an operation failed. Its size never changes.
+/// Why a call or an operation failed. Its size never changes. A call fills in
+/// the one it was passed also when it worked, with `WT_OK`.
 #[repr(C)]
 #[derive(Clone, Copy)]
 pub struct wt_error {
@@ -190,32 +191,32 @@ pub(crate) fn contained<T>(body: impl FnOnce() -> T) -> Result<T, Fault> {
     catch_panic(std::panic::AssertUnwindSafe(|| Ok(body()))).map_err(Fault::from)
 }
 
+/// Runs a call and fills in `error` either way: its code is the outcome.
+fn told<T>(error: Out<'_, wt_error>, body: impl FnOnce() -> Result<T, Fault>) -> Result<T, Fault> {
+    match contained(body).and_then(|done| done) {
+        Ok(value) => {
+            init(error, wt_error::NONE);
+            Ok(value)
+        }
+        Err(fault) => Err(fault.describe(error)),
+    }
+}
+
 /// Runs a call that can explain its refusal.
 pub(crate) fn explained(
     error: Out<'_, wt_error>,
     body: impl FnOnce() -> Result<(), Fault>,
 ) -> Result<(), Fault> {
-    contained(body)
-        .and_then(|done| done)
-        .map_err(|fault| fault.describe(error))
+    told(error, body)
 }
 
 /// Runs a call that gives a buffer or null. `error` tells a failure from
-/// having nothing to give, so it is always filled in.
+/// having nothing to give.
 pub(crate) fn gives(
     error: Out<'_, wt_error>,
     body: impl FnOnce() -> Result<Option<Box<wt_buf>>, Fault>,
 ) -> Option<Box<wt_buf>> {
-    match contained(body).and_then(|done| done) {
-        Ok(buf) => {
-            init(error, wt_error::NONE);
-            buf
-        }
-        Err(fault) => {
-            fault.describe(error);
-            None
-        }
-    }
+    told(error, body).unwrap_or(None)
 }
 
 /// Writes a struct's defaults, for the `_init` functions.

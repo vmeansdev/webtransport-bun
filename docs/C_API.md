@@ -32,8 +32,8 @@ From a checkout, `bun run package:c` makes the archive for your machine in `dist
 
 - Every function may be called from any thread. Only `wt_cq_wait` blocks.
 - Functions return a `wt_status`, `WT_OK` or a `WT_E_` value. Those that return a buffer give null
-  instead. Where the reason matters there is an optional `wt_error *error`: its `detail` is for
-  people, so decide by `code`.
+  instead. Where the reason matters there is an optional `wt_error *error`, filled in either way: its
+  `detail` is for people, so decide by `code`.
 - Text is UTF-8 with a length and needs no terminating zero. What you pass in is read during the
   call and may be freed after it.
 - Config structs have a `_init` function. Call it first: it sets the defaults and the struct's

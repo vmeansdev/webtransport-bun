@@ -182,7 +182,9 @@ typedef uint64_t wt_server;
 /* A request that is not decided yet. It holds a handshake slot. */
 typedef uint64_t wt_request;
 
-/* Why a call or an operation failed. Its size never changes. */
+/* Why a call or an operation failed. Its size never changes. A call fills in
+ * the one it was passed also when it worked, with `WT_OK`.
+ */
 typedef struct wt_error {
     wt_status code;
     /* Which of the codes below are set, as `WT_ERROR_HAS_` bits. */

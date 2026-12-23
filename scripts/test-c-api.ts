@@ -16,74 +16,24 @@ import { createHash, X509Certificate } from "node:crypto";
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { interoperate } from "./c-interop.ts";
 import { tmpdir } from "node:os";
-import { join, resolve } from "node:path";
+import { join } from "node:path";
+import { buildLibrary, ROOT, run, rustc } from "./c-library.ts";
 
-const ROOT = resolve(import.meta.dir, "..");
-const RUN_LIMIT_MS = 300_000;
 const args = process.argv.slice(2);
 const release = args.includes("--release");
 const sanitize = args.find((a) => a.startsWith("--sanitize="))?.split("=")[1];
 const threads = sanitize === "thread";
 const group = args.filter((a) => !a.startsWith("--"));
 
-function run(command: string[], env: Record<string, string> = {}): string {
-	const done = Bun.spawnSync(command, {
-		cwd: ROOT,
-		env: { ...process.env, ...env },
-		stdout: "pipe",
-		stderr: "inherit",
-		timeout: RUN_LIMIT_MS,
-	});
-	const out = done.stdout.toString();
-	if (done.exitCode !== 0) {
-		console.error(out.replace(/^\{.*\n/gm, ""));
-		console.error(
-			`failed (${done.exitCode ?? done.signalCode}): ${command[0]}`,
-		);
-		process.exit(1);
-	}
-	return out;
-}
-
-/** The static library, and the system libraries it says it needs. */
+/** The library, instrumented too for `thread`. */
 function build(): { library: string; needs: string[] } {
-	const cargo = [process.env.CARGO ?? "cargo", "rustc", "--locked"];
 	const profile = release ? ["--release"] : [];
-	const crate = ["-p", "webtransport-ffi", "--crate-type", "staticlib"];
-	const whole = threads ? ["-Zbuild-std", "--target", rustc("host-tuple")] : [];
-	const out = run(
-		[
-			...cargo,
-			...profile,
-			...crate,
-			...whole,
-			"--message-format=json-render-diagnostics",
-		],
-		threads
-			? { RUSTC_BOOTSTRAP: "1", RUSTFLAGS: "-Zsanitizer=thread" }
-			: undefined,
+	if (!threads) return buildLibrary(profile);
+	const { library, needs } = buildLibrary(
+		[...profile, "-Zbuild-std", "--target", rustc("host-tuple")],
+		{ RUSTC_BOOTSTRAP: "1", RUSTFLAGS: "-Zsanitizer=thread" },
 	);
-	const libraries = out
-		.split("\n")
-		.filter((line) => line.startsWith("{"))
-		.map((line) => JSON.parse(line))
-		.filter((m) => m.reason === "compiler-artifact")
-		.filter((m) => m.target.name === "webtransport")
-		.flatMap((m) => m.filenames as string[])
-		.filter((name) => /\.(a|lib)$/.test(name));
-	const library = libraries.at(-1);
-	if (!library) throw new Error("cargo built no static library");
-	const needs =
-		process.platform === "darwin"
-			? ["-framework", "CoreFoundation", "-framework", "Security", "-liconv"]
-			: ["-lpthread", "-ldl", "-lm", "-lgcc_s"];
-	if (threads) needs.unshift(...threadRuntime());
-	return { library, needs };
-}
-
-/** What `rustc --print` says. */
-function rustc(what: string): string {
-	return run(["rustc", "--print", what]).trim();
+	return { library, needs: [...threadRuntime(), ...needs] };
 }
 
 /** Rust's ThreadSanitizer: the C compiler's own may lack what Rust calls. */
