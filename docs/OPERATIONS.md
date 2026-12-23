@@ -1096,10 +1096,17 @@ The C library and the Python and Swift packages read no environment. There each
 engine has its own threads, and it is made with their number:
 `wt_engine_config.server_threads` in C, `Engine(server_threads=...)` in Python
 and `WebTransportEngine(serverThreads:)` in Swift. A number out of range is
-refused.
+refused. In C, `wt_experimental_set_knob` with the variable's name still replaces
+the default of 2 for engines whose config names no number.
 
-If the system has fewer threads to give, for example under a container's limit,
-servers run on those they got and no error is reported.
+On Linux and macOS, if the system has fewer threads to give, for example under
+a container's limit, servers run on those they got and no error is reported.
+At least one thread must start. Without any, the first server is refused with
+`E_INTERNAL`, and in C, Python and Swift its start can also wait until the engine
+is shut down. Keep the number well below the limit, because the rest of the
+process needs threads too. Do not rely on this on Windows: if the system refuses
+a thread there with an error other than "try again", starting the first server
+can hang.
 
 **Leave it at 2 unless those two threads are saturated.** More threads cost CPU
 and are not faster by themselves. Raise it when both `wt-server` threads sit
