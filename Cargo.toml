@@ -3,6 +3,7 @@ members = [
   "crates/core",
   "crates/native",
   "crates/ffi",
+  "crates/uniffi",
   "crates/reference",
   "crates/adversary",
 ]

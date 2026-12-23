@@ -164,6 +164,7 @@ The gate checks tracked TypeScript test, spec and Playwright files, package help
 | DISPATCH | TEST_CONTRACTS.md | Wait for complete headers, isolate queue admission, preserve error codes, count terminal crossings and release operation deadlines on settlement. | unit/dispatch-contracts unit/transport-residual-paths unit/coverage-boundaries rs/core/client/datagram_line |
 | WASM-FAILURES | SPEC.md | Distinguish peer close from local termination, preserve directional warnings and map sink failures. Validate trust and retain unwritten bytes across waits. | unit/wasm-session-close-log unit/wasm-sink-clock wasm/client/wasm-option-and-write-contracts |
 | C-API | RFC_GENERIC_CORE.md | Each accepted operation of the C interface completes exactly once, also when it is cancelled or its queue, server or engine ends. A released or foreign handle is refused and never reaches another object. Every option of the package has a C counterpart or a stated reason. The committed header is the one the declarations make. | repo-gates/internal-c-abi repo-gates/internal-c-coverage rs/ffi/handles_tests rs/ffi/ring_tests rs/ffi/ring_model_tests crates/ffi/tests/header |
+| BINDINGS | RFC_GENERIC_CORE.md | A cancelled wait ends its work and loses nothing: a result nobody took goes to the next operation of its kind. A result is taken once. | rs/uniffi/operation_tests |
 
 See [runtime verification contracts](TEST_CONTRACTS_RUNTIME.md) and
 [transport verification contracts](TEST_CONTRACTS_TRANSPORT.md) for

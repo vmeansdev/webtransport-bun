@@ -68,6 +68,11 @@
 				"workspace": true
 			}
 		},
+		"crates/uniffi/Cargo.toml": {
+			"lints": {
+				"workspace": true
+			}
+		},
 		"crates/wasm/Cargo.toml": {
 			"lints": {
 				"rust": {

@@ -103,13 +103,13 @@ export const targets: Target[] = [
 			'bun scripts/record-command.ts --out "$RUNNER_TEMP/release-evidence" --name c-api-queue-model -- cargo test --locked -p webtransport-ffi --lib --features model model_tests',
 	},
 	{
-		match: /^crates\/(core|ffi|native|adversary|reference)\//,
+		match: /^crates\/(core|ffi|uniffi|native|adversary|reference)\//,
 		job: "test",
 		condition: "runner.os != 'macOS'",
 		command: `bun scripts/record-command.ts --out "$RUNNER_TEMP/release-evidence" --name "cargo-test-${runner}" -- cargo test --workspace`,
 	},
 	{
-		match: /^crates\/(core|ffi|native|adversary|reference)\//,
+		match: /^crates\/(core|ffi|uniffi|native|adversary|reference)\//,
 		job: "macos-rust-checks",
 		command: `bun scripts/record-command.ts --out "$RUNNER_TEMP/release-evidence" --name "cargo-test-${runner}" -- cargo test --workspace`,
 	},

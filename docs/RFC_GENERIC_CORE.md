@@ -497,15 +497,29 @@ Starts after the freeze review and does not block 1.0.0.
 
 | Step | Work |
 |---|---|
-| 7.1 | **Spike.** Swift and Python: async calls, timer context, receive batches. Decides whether receives go through UniFFI or the C ABI. |
-| 7.2 | Export the core API. Every waiting call takes a deadline or a cancel token, because UniFFI has no built-in cancellation. |
+| 7.1 | **Done.** Receives go through UniFFI; "What the spike found" below has the numbers. **Spike.** Swift and Python: async calls, timer context, receive batches. Decides whether receives go through UniFFI or the C ABI. |
+| 7.2 | **Done.** `crates/uniffi`. Every wait is an `Operation` object with `cancel()`. Export the core API. Every waiting call takes a deadline or a cancel token, because UniFFI has no built-in cancellation. |
 | 7.3 | Swift package: `AsyncSequence` for incoming data, task cancellation mapped to cancel. |
 | 7.4 | Python package: `asyncio`, async iterators, wheels. |
-| 7.5 | Platform trust on iOS, tested with a real certificate chain and with a pinned one. |
+| 7.5 | **Done**, except on a physical device. The simulator tests cover a real chain, a pinned certificate and own authorities. Platform trust on iOS, tested with a real certificate chain and with a pinned one. |
 | 7.6 | XCFramework and wheels through the release pipeline, versioned as `0.x`. |
 
 Exit: both wrappers pass the conformance scenarios, and the Swift client works on a simulator
 and one physical device.
+
+**What the spike found.**
+
+- UniFFI turns a result into the foreign language's value as soon as it is ready. A Python or
+  Kotlin caller that is cancelled at that moment loses it: bytes of a stream, or a session that
+  then stays open. Swift does not cancel the Rust side at all. So no exported call that waits
+  returns its result from an async function. It returns an `Operation` at once. The caller waits
+  for it, then takes the result, and cancels it when its own task is cancelled. A result that
+  nobody took goes to the next operation of its kind.
+- Timers need a Tokio context, so the operations run on a runtime of the engine's own.
+- Receives in batches are fast enough through UniFFI. On an M-series Mac over loopback, Python
+  got 46,676 datagrams a second from a sender in another process, all that it sent, and
+  136 MB/s on one stream. Swift got 30,659 datagrams a second, all that were sent, and
+  109 MB/s, with both ends in one process. The C ABI stays for languages without UniFFI.
 
 ## 8. Languages
 
