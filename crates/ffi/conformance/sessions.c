@@ -35,7 +35,8 @@ static void info_and_stats(void) {
     OK(wt_server_get_stats(p.server, &server, sizeof server));
     CHECK(server.sessions_active == 1 && server.handshake_latency.count == 1);
 
-    OK(wt_server_prometheus(p.server, NULL, 0, &label, 1, &text));
+    text = wt_server_prometheus(p.server, NULL, 0, &label, 1, NULL);
+    CHECK(text != NULL);
     CHECK(wt_buf_count(text) == 1);
     const char *body = (const char *)wt_buf_item(text, 0, &len);
     CHECK(len > 1000 && strncmp(body, "# HELP webtransport_", 20) == 0);
@@ -114,6 +115,9 @@ static void pooling(void) {
     OK(wt_session_info(peers[0], &one, sizeof one));
     OK(wt_session_info(peers[1], &two, sizeof two));
     CHECK(one.peer_port == two.peer_port);
+    wt_pool_stats pool;
+    OK(wt_engine_get_pool_stats(p.engine, &pool, sizeof pool));
+    CHECK(pool.hits == 1 && pool.misses == 1 && pool.evicted_broken == 0);
     OK(wt_session_closed(peers[1], p.cq, 1, NULL));
     OK(wt_session_release(second));
     wt_completion over = done_with(p.cq, 1, WT_OK, WT_RESULT_CLOSED);

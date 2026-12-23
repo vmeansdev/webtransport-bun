@@ -276,9 +276,10 @@ sample of this ABI:
 The rules that follow from this:
 
 - Annotations go through our own macros (`WT_OWNED`, `WT_NULLABLE`, `WT_NOESCAPE`,
-  `WT_COUNTED_BY`), which are empty for other compilers. Redefining Safe C's own names is an
+  `WT_COUNTED_BY`, `WT_LENT`, `WT_TAKE`), which are empty for other compilers. Redefining Safe C's own names is an
   error in Safe C, and `__counted_by` clashes with Apple's SDK.
-- CI runs `safecc -fsyntax-only` on the headers, the C conformance program and the C examples.
+- CI runs `safecc -fsyntax-only` on the headers and the C examples (`scripts/check-safe-c.ts`).
+  The conformance program is left out: it releases twice and passes null on purpose.
   The shipped library and the test binaries are built with ordinary compilers.
 - Files that must fail are part of the check: one leak, one use after free, one overrun.
 - The version and the archive's SHA-256 are pinned. Safe C is alpha and releases often break

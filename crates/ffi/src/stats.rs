@@ -2,8 +2,10 @@
 
 use crate::buffer::{Held, wt_buf};
 use crate::config::wt_str;
-use crate::fault::{Fault, WT_E_SESSION_CLOSED};
-use crate::raw::{self, Out, export, required};
+use crate::engine::{EngineObject, wt_engine};
+use crate::fault::{Fault, WT_E_SESSION_CLOSED, gives, wt_error};
+use crate::handles;
+use crate::raw::{self, Out, export};
 use crate::server::{get as server_of, wt_server};
 use crate::session::{get as session_of, wt_session};
 use webtransport_core::metrics::{
@@ -185,6 +187,20 @@ impl From<ServerMetricsSnapshot> for wt_server_stats {
     }
 }
 
+/// Shared connections of `allow_pooling` clients.
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct wt_pool_stats {
+    /// Sessions that joined a connection.
+    pub hits: u64,
+    /// Sessions that had to make one.
+    pub misses: u64,
+    /// Connections dropped because nobody used them.
+    pub evicted_idle: u64,
+    /// Connections dropped because they had failed.
+    pub evicted_broken: u64,
+}
+
 /// A label on every line of the Prometheus text.
 #[repr(C)]
 #[derive(Clone, Copy)]
@@ -210,6 +226,20 @@ export! {
         unsafe { raw::write_sized(out, out_size, stats) }
     }
 
+    /// Fills in `out`, a `wt_pool_stats` of `out_size` bytes.
+    fn wt_engine_get_pool_stats(engine: wt_engine, out: *mut wt_pool_stats, out_size: usize) {
+        let from = handles::get::<EngineObject>(engine)?;
+        let from = from.core.state().client_pool.metrics();
+        let stats = wt_pool_stats {
+            hits: from.hits,
+            misses: from.misses,
+            evicted_idle: from.evict_idle,
+            evicted_broken: from.evict_broken,
+        };
+        // SAFETY: the header's contract for `out`.
+        unsafe { raw::write_sized(out, out_size, stats) }
+    }
+
     /// Fills in `out`, a `wt_server_stats` of `out_size` bytes.
     fn wt_server_get_stats(server: wt_server, out: *mut wt_server_stats, out_size: usize) {
         let stats = server_of(server)?.core.metrics_snapshot()?.into();
@@ -219,9 +249,9 @@ export! {
 
     /// The server's metrics as Prometheus text, in a buffer of one item. Each
     /// name starts with `prefix`, or with `webtransport_` if that is empty.
-    fn wt_server_prometheus(server: wt_server, prefix: *const u8, prefix_len: usize, labels: *const wt_label, label_count: usize, out: Out<'_, Option<Box<wt_buf>>>) {
-        let out = required(out)?;
-        out.write(None);
+    /// Null if it fails.
+    fn wt_server_prometheus(server: wt_server, prefix: *const u8, prefix_len: usize, labels: *const wt_label, label_count: usize, error: Out<'_, wt_error>) -> Option<Box<wt_buf>> {
+        gives(error, || {
         let server = server_of(server)?;
         // SAFETY: the header's contract for `prefix`.
         let prefix = match unsafe { raw::text(prefix, prefix_len) }? {
@@ -240,7 +270,7 @@ export! {
             })
             .collect::<Result<Vec<_>, Fault>>()?;
         let text = prometheus_text(&server.core.metrics_snapshot()?, prefix, &labels);
-        out.write(Some(Box::new(wt_buf::new(Held::Texts(vec![text])))));
-        Ok(())
+        Ok(Some(Box::new(wt_buf::new(Held::Texts(vec![text])))))
+        })
     }
 }

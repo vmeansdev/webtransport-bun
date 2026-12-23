@@ -18,22 +18,22 @@
  * bounds and null. They mean nothing to other compilers.
  */
 #ifndef WT_OWNED
-#if defined(__has_feature)
-#if __has_feature(safe_c)
-#define WT_SAFE_C 1
-#endif
-#endif
-#ifdef WT_SAFE_C
+#ifdef __SAFE_C__
 #include <safec.h>
 #define WT_OWNED _Owned
+#define WT_LENT _Unchecked
 #define WT_NULLABLE _Nullable
 #define WT_NOESCAPE _Noescape
 #define WT_COUNTED_BY(n) __counted_by(n)
+/* Moves an owned pointer out of a struct. */
+#define WT_TAKE(place) _Take(place)
 #else
 #define WT_OWNED
+#define WT_LENT
 #define WT_NULLABLE
 #define WT_NOESCAPE
 #define WT_COUNTED_BY(n)
+#define WT_TAKE(place) (place)
 #endif
 #endif
 
@@ -164,7 +164,7 @@ typedef uint64_t wt_op;
  * It must return soon, must not call this library, and must not take a lock
  * that is held around a submit.
  */
-typedef void (*wt_wake_fn)(void *WT_NULLABLE context);
+typedef void (*WT_NULLABLE wt_wake_fn)(void *WT_NULLABLE context);
 
 /* A session of a client or of a server. */
 typedef uint64_t wt_session;
@@ -200,7 +200,7 @@ typedef struct wt_buf wt_buf;
 
 /* UTF-8 text without a closing zero. `data` may be null if `len` is 0. */
 typedef struct wt_str {
-    const uint8_t *WT_NULLABLE WT_COUNTED_BY(len) data;
+    const uint8_t *WT_NULLABLE WT_LENT data;
     size_t len;
 } wt_str;
 
@@ -251,7 +251,7 @@ typedef struct wt_quic_lb_config {
     /* 0 to 6. */
     uint32_t config_rotation;
     uint32_t reserved;
-    const uint8_t *WT_NULLABLE WT_COUNTED_BY(server_id_len) server_id;
+    const uint8_t *WT_NULLABLE WT_LENT server_id;
     size_t server_id_len;
 } wt_quic_lb_config;
 
@@ -309,6 +309,18 @@ typedef struct wt_latency {
     double seconds;
 } wt_latency;
 
+/* Shared connections of `allow_pooling` clients. */
+typedef struct wt_pool_stats {
+    /* Sessions that joined a connection. */
+    uint64_t hits;
+    /* Sessions that had to make one. */
+    uint64_t misses;
+    /* Connections dropped because nobody used them. */
+    uint64_t evicted_idle;
+    /* Connections dropped because they had failed. */
+    uint64_t evicted_broken;
+} wt_pool_stats;
+
 /* One operation that is over. */
 typedef struct wt_completion {
     wt_op op;
@@ -355,7 +367,7 @@ typedef struct wt_client_trust {
     uint32_t trust;
     wt_str ca_pem;
     /* 32 bytes for each of `certificate_hash_count` hashes. */
-    const uint8_t *WT_NULLABLE WT_COUNTED_BY(certificate_hash_count) certificate_hashes;
+    const uint8_t *WT_NULLABLE WT_LENT certificate_hashes;
     size_t certificate_hash_count;
 } wt_client_trust;
 
@@ -432,7 +444,7 @@ typedef struct wt_client_config {
     /* A `WT_CONGESTION_` value. */
     uint32_t congestion_control;
     /* Null for `WT_TRUST_PLATFORM`. */
-    const wt_client_trust *WT_NULLABLE trust;
+    const wt_client_trust *WT_NULLABLE WT_LENT trust;
     /* The name to ask for and to check the certificate against, if it is not
      * the one in the URL.
      */
@@ -440,7 +452,7 @@ typedef struct wt_client_config {
     /* Null for the defaults. A client's idle timeout is 30 s and its
      * keep-alive a third of it, unless set.
      */
-    const wt_limits *WT_NULLABLE limits;
+    const wt_limits *WT_NULLABLE WT_LENT limits;
     uint64_t qpack_max_table_capacity;
     /* The flags below are 0 or 1. This one may share a connection with
      * another session of the engine that has the same settings.
@@ -468,19 +480,19 @@ typedef struct wt_server_config {
     wt_str host;
     wt_str cert_pem;
     wt_str key_pem;
-    const wt_sni_cert *WT_NULLABLE WT_COUNTED_BY(sni_cert_count) sni_certs;
+    const wt_sni_cert *WT_NULLABLE WT_LENT sni_certs;
     size_t sni_cert_count;
     /* A `WT_UNKNOWN_SNI_` value. */
     uint32_t unknown_sni;
     /* A `WT_EARLY_DATA_` value. */
     uint32_t early_data;
     /* Null for the defaults, like the pointers below. */
-    const wt_limits *WT_NULLABLE limits;
-    const wt_rate_limits *WT_NULLABLE rate_limits;
+    const wt_limits *WT_NULLABLE WT_LENT limits;
+    const wt_rate_limits *WT_NULLABLE WT_LENT rate_limits;
     /* Null for ordinary connection ids. */
-    const wt_quic_lb_config *WT_NULLABLE quic_lb;
+    const wt_quic_lb_config *WT_NULLABLE WT_LENT quic_lb;
     /* Null for the kernel's own choice. Needs `reuse_port` and `quic_lb`. */
-    const wt_steering_config *WT_NULLABLE steering;
+    const wt_steering_config *WT_NULLABLE WT_LENT steering;
     uint64_t qpack_max_table_capacity;
     /* 0 lets the system choose; `wt_server_port` tells which. */
     uint16_t port;
@@ -488,7 +500,9 @@ typedef struct wt_server_config {
      * is given. For development: no client trusts it by itself.
      */
     uint8_t self_signed;
-    /* Shares the port with other servers that also set this. Linux only. */
+    /* Shares the port with other servers that also set this. Refused on
+     * Windows; only Linux spreads connections over them.
+     */
     uint8_t reuse_port;
     /* Reports events to `wt_engine_read_log`. */
     uint8_t log;
@@ -508,10 +522,10 @@ typedef struct wt_tls_update {
     wt_str cert_pem;
     wt_str key_pem;
     /* Certificates to add, or to put in place of those with the same name. */
-    const wt_sni_cert *WT_NULLABLE WT_COUNTED_BY(sni_cert_count) sni_certs;
+    const wt_sni_cert *WT_NULLABLE WT_LENT sni_certs;
     size_t sni_cert_count;
     /* Names to remove. Not together with `replace_sni`. */
-    const wt_str *WT_NULLABLE WT_COUNTED_BY(remove_name_count) remove_names;
+    const wt_str *WT_NULLABLE WT_LENT remove_names;
     size_t remove_name_count;
     /* 1 drops every SNI certificate that is not in `sni_certs`. */
     uint8_t replace_sni;
@@ -572,7 +586,7 @@ WT_API wt_status wt_engine_read_log(
 /* ---- wt_cq: completion queues, and how every other module submits to one. ---- */
 
 /* Makes a queue for up to `capacity` operations, from 1 to 1048576, that
- * are pending or not yet collected. `wake` may be null.
+ * are pending or not yet collected. `wake_fn` may be null.
  */
 WT_API wt_status wt_cq_new(
     wt_engine engine,
@@ -764,12 +778,12 @@ WT_API wt_status wt_session_read_datagrams(
     wt_op *WT_NULLABLE op WT_NOESCAPE);
 
 /* Takes the datagrams that are there, up to `max` of them and 256.
- * `WT_E_WOULD_BLOCK` if there are none.
+ * Null, with `WT_E_WOULD_BLOCK` in `error`, if there are none.
  */
-WT_API wt_status wt_session_try_read_datagrams(
+WT_API wt_buf *WT_OWNED WT_NULLABLE wt_session_try_read_datagrams(
     wt_session session,
     uint32_t max,
-    wt_buf *WT_OWNED WT_NULLABLE *out);
+    wt_error *WT_NULLABLE error WT_NOESCAPE);
 
 /* ---- wt_stream. ---- */
 
@@ -963,6 +977,12 @@ WT_API wt_status wt_session_get_connection_stats(
     wt_connection_stats *out WT_NOESCAPE,
     size_t out_size);
 
+/* Fills in `out`, a `wt_pool_stats` of `out_size` bytes. */
+WT_API wt_status wt_engine_get_pool_stats(
+    wt_engine engine,
+    wt_pool_stats *out WT_NOESCAPE,
+    size_t out_size);
+
 /* Fills in `out`, a `wt_server_stats` of `out_size` bytes. */
 WT_API wt_status wt_server_get_stats(
     wt_server server,
@@ -971,14 +991,15 @@ WT_API wt_status wt_server_get_stats(
 
 /* The server's metrics as Prometheus text, in a buffer of one item. Each
  * name starts with `prefix`, or with `webtransport_` if that is empty.
+ * Null if it fails.
  */
-WT_API wt_status wt_server_prometheus(
+WT_API wt_buf *WT_OWNED WT_NULLABLE wt_server_prometheus(
     wt_server server,
     const uint8_t *WT_NULLABLE WT_COUNTED_BY(prefix_len) prefix WT_NOESCAPE,
     size_t prefix_len,
     const wt_label *WT_NULLABLE WT_COUNTED_BY(label_count) labels WT_NOESCAPE,
     size_t label_count,
-    wt_buf *WT_OWNED WT_NULLABLE *out);
+    wt_error *WT_NULLABLE error WT_NOESCAPE);
 
 /* ---- One datagram to many sessions of a server. ---- */
 
@@ -1002,16 +1023,16 @@ WT_API wt_status wt_server_mirror_datagram(
 
 /* Takes the session tickets that connects with this `trust` collected, for
  * `server_name` or, if that is empty, for every server. It gives a buffer
- * with a token for `wt_engine_import_tickets`, or null if there are none.
+ * with a token for `wt_engine_import_tickets`. Null, with `WT_OK` in
+ * `error`, if there are none.
  * The tickets stay in this process, in memory: a token means nothing to
  * another engine or after a restart.
  */
-WT_API wt_status wt_engine_export_tickets(
+WT_API wt_buf *WT_OWNED WT_NULLABLE wt_engine_export_tickets(
     wt_engine engine,
     const wt_client_trust *WT_NULLABLE trust WT_NOESCAPE,
     const uint8_t *WT_NULLABLE WT_COUNTED_BY(server_name_len) server_name WT_NOESCAPE,
     size_t server_name_len,
-    wt_buf *WT_OWNED WT_NULLABLE *out,
     wt_error *WT_NULLABLE error WT_NOESCAPE);
 
 /* Gives tickets back for connects with this `trust` to use. `imported` is

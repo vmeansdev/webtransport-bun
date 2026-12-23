@@ -289,17 +289,22 @@ fn structure(out: &mut String, item: &syn::ItemStruct) {
         writeln!(out, "typedef struct {name} {name};\n").unwrap();
         return;
     }
-    writeln!(out, "typedef struct {name} {{").unwrap();
     let fields: Vec<(String, Type)> = item
         .fields
         .iter()
         .map(|f| (f.ident.as_ref().unwrap().to_string(), f.ty.clone()))
         .collect();
+    writeln!(out, "typedef struct {name} {{").unwrap();
     for (at, field) in item.fields.iter().enumerate() {
         comment(out, "    ", &docs(&field.attrs));
         let (name, ty) = &fields[at];
-        let count = count_of(ty, fields.get(at + 1));
-        let line = declare(ty, name, is_pointer(ty), count);
+        // Whoever fills it in keeps what it points to alive.
+        let lent = if matches!(ty, Type::Ptr(_)) {
+            "WT_LENT "
+        } else {
+            ""
+        };
+        let line = declare(ty, &format!("{lent}{name}"), is_pointer(ty), None);
         writeln!(out, "    {line};").unwrap();
     }
     writeln!(out, "}} {name};\n").unwrap();
@@ -316,7 +321,7 @@ fn alias(out: &mut String, item: &syn::ItemType) {
         let params: Vec<_> = params.collect();
         writeln!(
             out,
-            "typedef void (*{})({});\n",
+            "typedef void (*WT_NULLABLE {})({});\n",
             item.ident,
             params.join(", ")
         )
@@ -336,22 +341,22 @@ const PROLOGUE: &str = r#"#include <stdbool.h>
  * bounds and null. They mean nothing to other compilers.
  */
 #ifndef WT_OWNED
-#if defined(__has_feature)
-#if __has_feature(safe_c)
-#define WT_SAFE_C 1
-#endif
-#endif
-#ifdef WT_SAFE_C
+#ifdef __SAFE_C__
 #include <safec.h>
 #define WT_OWNED _Owned
+#define WT_LENT _Unchecked
 #define WT_NULLABLE _Nullable
 #define WT_NOESCAPE _Noescape
 #define WT_COUNTED_BY(n) __counted_by(n)
+/* Moves an owned pointer out of a struct. */
+#define WT_TAKE(place) _Take(place)
 #else
 #define WT_OWNED
+#define WT_LENT
 #define WT_NULLABLE
 #define WT_NOESCAPE
 #define WT_COUNTED_BY(n)
+#define WT_TAKE(place) (place)
 #endif
 #endif
 

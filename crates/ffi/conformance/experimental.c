@@ -168,7 +168,7 @@ static void pacer(void) {
     OK(wt_experimental_server_mirror_reports(p.server, reports, 4, &count));
     CHECK(count == 1 && strcmp(reports[0].session_id, info.id) == 0);
     EXPECT(reports[0].status, WT_E_SESSION_CLOSED);
-    OK(wt_experimental_pacer_stats(mark, &stats));
+    stats = wt_experimental_pacer_stats(mark);
     CHECK(wt_buf_count(stats) == 1 && wt_buf_size(stats) > 2);
     wt_buf_release(stats);
     OK(wt_session_release(gone));
@@ -184,17 +184,16 @@ static void process(void) {
     CHECK(strstr(error.detail, "CADANCE") != NULL);
     OK(wt_experimental_set_knob(TEXT("WEBTRANSPORT_NATIVE_SEND_PATH_DIAGNOSTICS"), TEXT("maybe"),
                                 &error));
-    OK(wt_experimental_send_path_diagnostics(NULL, 0, &out, &error));
+    out = wt_experimental_send_path_diagnostics(NULL, 0, &error);
     CHECK(wt_buf_size(out) > 2);
     wt_buf_release(out);
-    EXPECT(wt_experimental_send_path_diagnostics(TEXT("lunch"), &out, &error),
-           WT_E_INVALID_ARGUMENT);
-    CHECK(out == NULL);
+    CHECK(wt_experimental_send_path_diagnostics(TEXT("lunch"), &error) == NULL);
+    EXPECT(error.code, WT_E_INVALID_ARGUMENT);
     /* The knob's value is no good, and somebody should know. */
-    OK(wt_experimental_read_reports(&out));
+    out = wt_experimental_read_reports();
     CHECK(out != NULL && wt_buf_count(out) >= 1);
     wt_buf_release(out);
-    OK(wt_experimental_read_reports(&out));
+    out = wt_experimental_read_reports();
     CHECK(out == NULL);
 }
 

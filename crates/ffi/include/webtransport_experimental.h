@@ -79,7 +79,7 @@ typedef struct wt_experimental_sink_record {
     uint64_t timestamp_ns;
     /* Where in the stream the record begins. */
     uint64_t stream_offset;
-    const uint8_t *WT_NULLABLE WT_COUNTED_BY(data_len) data;
+    const uint8_t *WT_NULLABLE WT_LENT data;
     size_t data_len;
 } wt_experimental_sink_record;
 
@@ -124,7 +124,7 @@ typedef struct wt_experimental_mirror_report {
 typedef struct wt_experimental_reflect_match {
     uint32_t offset;
     uint32_t reserved;
-    const uint8_t *WT_NULLABLE WT_COUNTED_BY(data_len) data;
+    const uint8_t *WT_NULLABLE WT_LENT data;
     size_t data_len;
 } wt_experimental_reflect_match;
 
@@ -146,9 +146,9 @@ typedef struct wt_experimental_reflect_rule {
     uint32_t min_length;
     uint32_t reply_length;
     uint32_t reserved;
-    const wt_experimental_reflect_match *WT_NULLABLE WT_COUNTED_BY(match_count) matches;
+    const wt_experimental_reflect_match *WT_NULLABLE WT_LENT matches;
     size_t match_count;
-    const wt_experimental_reflect_edit *WT_NULLABLE WT_COUNTED_BY(edit_count) edits;
+    const wt_experimental_reflect_edit *WT_NULLABLE WT_LENT edits;
     size_t edit_count;
 } wt_experimental_reflect_rule;
 
@@ -237,9 +237,7 @@ WT_API uint32_t wt_experimental_pacer_mark(void);
 /* The pacer's counters as JSON, which may change in any version: since
  * the process began and, if `mark` is not 0, since that mark.
  */
-WT_API wt_status wt_experimental_pacer_stats(
-    uint32_t mark,
-    wt_buf *WT_OWNED WT_NULLABLE *out);
+WT_API wt_buf *WT_OWNED WT_NULLABLE wt_experimental_pacer_stats(uint32_t mark);
 
 /* ---- The datagram reflector: replies a server sends without the application. ---- */
 
@@ -268,16 +266,16 @@ WT_API wt_status wt_experimental_set_knob(
  * text each: a knob it cannot use, a bug it caught. Null if there is
  * nothing. The oldest of more than 256 are lost.
  */
-WT_API wt_status wt_experimental_read_reports(wt_buf *WT_OWNED WT_NULLABLE *out);
+WT_API wt_buf *WT_OWNED WT_NULLABLE wt_experimental_read_reports(void);
 
 /* The send path's timings as JSON, which may change in any version. They
  * are off without `WEBTRANSPORT_NATIVE_SEND_PATH_DIAGNOSTICS`. A `phase`
- * that is not empty begins that phase of the measurement.
+ * that is not empty begins that phase of the measurement. Null if it
+ * fails.
  */
-WT_API wt_status wt_experimental_send_path_diagnostics(
+WT_API wt_buf *WT_OWNED WT_NULLABLE wt_experimental_send_path_diagnostics(
     const uint8_t *WT_NULLABLE WT_COUNTED_BY(phase_len) phase WT_NOESCAPE,
     size_t phase_len,
-    wt_buf *WT_OWNED WT_NULLABLE *out,
     wt_error *WT_NULLABLE error WT_NOESCAPE);
 
 #ifdef __cplusplus

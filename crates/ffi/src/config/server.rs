@@ -73,7 +73,8 @@ pub struct wt_server_config {
     /// The flags below are 0 or 1. This one makes a certificate up when none
     /// is given. For development: no client trusts it by itself.
     pub self_signed: u8,
-    /// Shares the port with other servers that also set this. Linux only.
+    /// Shares the port with other servers that also set this. Refused on
+    /// Windows; only Linux spreads connections over them.
     pub reuse_port: u8,
     /// Reports events to `wt_engine_read_log`.
     pub log: u8,

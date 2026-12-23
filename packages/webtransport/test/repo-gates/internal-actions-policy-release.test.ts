@@ -1283,6 +1283,7 @@ describe("GitHub Actions release policy", () => {
 			"test",
 			"macos-rust-checks",
 			"c-api",
+			"c-api-threads",
 			"linux-rust-checks",
 			"windows-forks",
 			"wasm",

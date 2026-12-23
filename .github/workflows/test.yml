@@ -1122,12 +1122,49 @@ jobs:
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
         with:
           bun-version: "1.5.0"
+      - name: ABI promise
+        run: bun scripts/check-c-abi.ts
+      - name: Safe C over the headers and the example
+        run: bun scripts/check-safe-c.ts
       - name: C program against the library
         env:
           ASAN_OPTIONS: detect_leaks=1
         run: bun scripts/test-c-api.ts --sanitize=address,undefined
       - name: Completion queue model
         run: cargo test --locked -p webtransport-ffi --lib --features model model_tests
+
+  c-api-threads:
+    name: C interface under the thread sanitizer
+    # The same C program, with the library and Rust's own instrumented too.
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@4cda84d5c5c54efe2404f9d843567869ab1699d4 # stable action resolved 2026-07-21
+        with:
+          toolchain: 1.100.1
+      - name: Cache cargo downloads
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ~/.cargo/git/db
+          key: cargo-c-api-v1-${{ hashFiles('**/Cargo.lock', 'rust-toolchain.toml', '.github/release-toolchain.json') }}
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version: "1.5.0"
+      - name: C program under the thread sanitizer
+        run: |
+          rustup component add rust-src
+          bun scripts/test-c-api.ts --sanitize=thread
 
   linux-rust-checks:
     name: Linux Rust fmt/clippy/test gates
@@ -1777,7 +1814,7 @@ jobs:
     # Joins the per-lane command records into the two artifacts the
     # cross-platform-matrix and runtime-consumers claims are fetched from
     # (`bun scripts/release-evidence.ts fetch --run <this run> --artifact ...`).
-    needs: [test, macos-rust-checks, c-api, linux-rust-checks, windows-forks, wasm, wasm-i686, linux-old-distro-smoke, package-consumers]
+    needs: [test, macos-rust-checks, c-api, c-api-threads, linux-rust-checks, windows-forks, wasm, wasm-i686, linux-old-distro-smoke, package-consumers]
     # A skipped required check counts as passing on a pull request.
     if: always()
     runs-on: ubuntu-24.04

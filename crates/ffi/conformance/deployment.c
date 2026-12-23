@@ -98,8 +98,8 @@ static void moved_tickets(void) {
     uint8_t imported = 9;
     size_t len;
     wt_error error;
-    wt_buf *token = NULL;
-    wt_buf *none = NULL;
+    wt_buf *token;
+    wt_buf *none;
     wt_server_config server;
     wt_client_config client;
     setup(&p);
@@ -108,15 +108,18 @@ static void moved_tickets(void) {
     server.early_data = WT_EARLY_DATA_CONFIRMED;
     client.enable_0rtt = 1;
     p.server = listen_on(&p, &server);
-    OK(wt_engine_export_tickets(p.engine, client.trust, NULL, 0, &none, &error));
+    none = wt_engine_export_tickets(p.engine, client.trust, NULL, 0, &error);
+    OK(error.code);
     CHECK(none == NULL);
     once(&p, &client, WT_ZERO_RTT_OFF);
     once(&p, &client, WT_ZERO_RTT_CONFIRMED);
 
-    OK(wt_engine_export_tickets(p.engine, client.trust, NULL, 0, &token, &error));
+    token = wt_engine_export_tickets(p.engine, client.trust, NULL, 0, &error);
+    OK(error.code);
     CHECK(token != NULL);
     once(&p, &client, WT_ZERO_RTT_OFF);
-    OK(wt_engine_export_tickets(p.engine, client.trust, NULL, 0, &none, &error));
+    none = wt_engine_export_tickets(p.engine, client.trust, NULL, 0, &error);
+    OK(error.code);
     wt_buf_release(none);
 
     const uint8_t *text = wt_buf_item(token, 0, &len);
@@ -126,8 +129,8 @@ static void moved_tickets(void) {
     OK(wt_engine_import_tickets(p.engine, client.trust, text, len, &imported, &error));
     CHECK(imported == 0);
     wt_buf_release(token);
-    EXPECT(wt_engine_export_tickets(p.engine, client.trust, TEXT("not a name"), &none, &error),
-           WT_E_INVALID_ARGUMENT);
+    CHECK(!wt_engine_export_tickets(p.engine, client.trust, TEXT("not a name"), &error));
+    EXPECT(error.code, WT_E_INVALID_ARGUMENT);
     teardown(&p);
 }
 

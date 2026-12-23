@@ -38,6 +38,7 @@ nav:
       - Deployment and scale-out: scenarios/deployment.md
   - Routing by connection ID: quic-lb.md
   - Native stream sink (RFC): RFC_STREAM_SINK.md
+  - C API: C_API.md
   - Metrics: METRICS.md
   - Test Plan: TESTPLAN.md
   - CI / Release: CI.md

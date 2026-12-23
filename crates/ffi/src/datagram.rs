@@ -2,7 +2,7 @@
 
 use crate::buffer::{Held, wt_buf};
 use crate::config::wt_str;
-use crate::fault::{Fault, WT_E_SESSION_CLOSED, WT_E_WOULD_BLOCK};
+use crate::fault::{Fault, WT_E_SESSION_CLOSED, WT_E_WOULD_BLOCK, gives, wt_error};
 use crate::queue::{Gift, Outcome, submit, wt_cq, wt_op};
 use crate::raw::{self, Out, export, required};
 use crate::session::{get, wt_session};
@@ -99,10 +99,9 @@ export! {
     }
 
     /// Takes the datagrams that are there, up to `max` of them and 256.
-    /// `WT_E_WOULD_BLOCK` if there are none.
-    fn wt_session_try_read_datagrams(session: wt_session, max: u32, out: Out<'_, Option<Box<wt_buf>>>) {
-        let out = required(out)?;
-        out.write(None);
+    /// Null, with `WT_E_WOULD_BLOCK` in `error`, if there are none.
+    fn wt_session_try_read_datagrams(session: wt_session, max: u32, error: Out<'_, wt_error>) -> Option<Box<wt_buf>> {
+        gives(error, || {
         let session = get(session)?;
         batch(max as usize)?;
         // A read that is dropped before it is done has taken nothing.
@@ -112,10 +111,8 @@ export! {
             Poll::Pending if session.0.is_closed() => Err(Fault::bare(WT_E_SESSION_CLOSED)),
             Poll::Pending => Err(Fault::bare(WT_E_WOULD_BLOCK)),
             Poll::Ready(None) => Err(Fault::bare(WT_E_SESSION_CLOSED)),
-            Poll::Ready(Some(all)) => {
-                out.write(Some(received(all)));
-                Ok(())
-            }
+            Poll::Ready(Some(all)) => Ok(Some(received(all))),
         }
+        })
     }
 }

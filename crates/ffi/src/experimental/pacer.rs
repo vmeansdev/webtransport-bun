@@ -122,10 +122,8 @@ export! {
 
     /// The pacer's counters as JSON, which may change in any version: since
     /// the process began and, if `mark` is not 0, since that mark.
-    fn wt_experimental_pacer_stats(mark: u32, out: Out<'_, Option<Box<wt_buf>>>) {
-        let out = required(out)?;
+    fn wt_experimental_pacer_stats(mark: u32) -> Option<Box<wt_buf>> {
         let stats = egress_pacer::stats_json((mark != 0).then_some(mark));
-        out.write(Some(Box::new(wt_buf::new(Held::Texts(vec![stats])))));
-        Ok(())
+        Some(Box::new(wt_buf::new(Held::Texts(vec![stats]))))
     }
 }

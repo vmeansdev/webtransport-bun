@@ -221,7 +221,7 @@ const MOST_OPERATIONS: u32 = 1 << 20;
 
 export! {
     /// Makes a queue for up to `capacity` operations, from 1 to 1048576, that
-    /// are pending or not yet collected. `wake` may be null.
+    /// are pending or not yet collected. `wake_fn` may be null.
     fn wt_cq_new(engine: wt_engine, capacity: u32, wake_fn: wt_wake_fn, wake_context: *mut c_void, out: Out<'_, wt_cq>) {
         let engine = handles::get::<EngineObject>(engine)?;
         let out = required(out)?;

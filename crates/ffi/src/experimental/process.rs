@@ -1,8 +1,8 @@
 //! Tuning and diagnostics of the whole process.
 
 use crate::buffer::{Held, wt_buf};
-use crate::fault::{Fault, explained, wt_error};
-use crate::raw::{self, Out, export, required};
+use crate::fault::{Fault, explained, gives, wt_error};
+use crate::raw::{self, Out, export};
 use parking_lot::Mutex;
 use std::collections::{BTreeMap, VecDeque};
 use webtransport_core::process::{KNOBS, ProcessConfig, configure};
@@ -53,28 +53,24 @@ export! {
     /// Takes what the library wants to tell whoever runs the process, one
     /// text each: a knob it cannot use, a bug it caught. Null if there is
     /// nothing. The oldest of more than 256 are lost.
-    fn wt_experimental_read_reports(out: Out<'_, Option<Box<wt_buf>>>) {
-        let out = required(out)?;
+    fn wt_experimental_read_reports() -> Option<Box<wt_buf>> {
         let taken: Vec<_> = std::mem::take(&mut *REPORTS.lock()).into();
         let some = !taken.is_empty();
-        out.write(some.then(|| Box::new(wt_buf::new(Held::Texts(taken)))));
-        Ok(())
+        some.then(|| Box::new(wt_buf::new(Held::Texts(taken))))
     }
 
     /// The send path's timings as JSON, which may change in any version. They
     /// are off without `WEBTRANSPORT_NATIVE_SEND_PATH_DIAGNOSTICS`. A `phase`
-    /// that is not empty begins that phase of the measurement.
-    fn wt_experimental_send_path_diagnostics(phase: *const u8, phase_len: usize, out: Out<'_, Option<Box<wt_buf>>>, error: Out<'_, wt_error>) {
-        explained(error, || {
-            let out = required(out)?;
-            out.write(None);
+    /// that is not empty begins that phase of the measurement. Null if it
+    /// fails.
+    fn wt_experimental_send_path_diagnostics(phase: *const u8, phase_len: usize, error: Out<'_, wt_error>) -> Option<Box<wt_buf>> {
+        gives(error, || {
             install();
             // SAFETY: the header's contract for `phase`.
             let phase = unsafe { raw::text(phase, phase_len) }?;
             let phase = (!phase.is_empty()).then_some(phase);
             let json = send_path_diagnostics::control(phase).map_err(Fault::invalid)?;
-            out.write(Some(Box::new(wt_buf::new(Held::Texts(vec![json])))));
-            Ok(())
+            Ok(Some(Box::new(wt_buf::new(Held::Texts(vec![json])))))
         })
     }
 }

@@ -1,5 +1,6 @@
 //! Status numbers and `wt_error`.
 
+use crate::buffer::wt_buf;
 use crate::raw::Out;
 use std::mem::MaybeUninit;
 use webtransport_core::error::{WtCode, WtError};
@@ -177,6 +178,9 @@ impl NoValue for bool {
 impl NoValue for () {
     const NO_VALUE: Self = ();
 }
+impl<T> NoValue for Option<Box<T>> {
+    const NO_VALUE: Self = None;
+}
 impl<T> NoValue for *const T {
     const NO_VALUE: Self = std::ptr::null();
 }
@@ -194,6 +198,24 @@ pub(crate) fn explained(
     contained(body)
         .and_then(|done| done)
         .map_err(|fault| fault.describe(error))
+}
+
+/// Runs a call that gives a buffer or null. `error` tells a failure from
+/// having nothing to give, so it is always filled in.
+pub(crate) fn gives(
+    error: Out<'_, wt_error>,
+    body: impl FnOnce() -> Result<Option<Box<wt_buf>>, Fault>,
+) -> Option<Box<wt_buf>> {
+    match contained(body).and_then(|done| done) {
+        Ok(buf) => {
+            init(error, wt_error::NONE);
+            buf
+        }
+        Err(fault) => {
+            fault.describe(error);
+            None
+        }
+    }
 }
 
 /// Writes a struct's defaults, for the `_init` functions.
