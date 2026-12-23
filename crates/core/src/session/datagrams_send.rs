@@ -141,10 +141,10 @@ pub(crate) fn try_send_datagram_on_state(
 /// one word this contract sells. A caller that wants the schedule asks for it by
 /// name through `send_datagram_mirror_paced_for_owner`, whose envelope reports
 /// admission and never says `sent` at all.
-pub fn send_datagram_mirror_for_owner(
+pub fn send_datagram_mirror_for_owner<T: AsRef<str>>(
     sessions: &SessionRegistry,
     owner_server_id: u64,
-    targets: &[String],
+    targets: &[T],
     payload: &[u8],
     metrics: &crate::server_metrics::ServerMetrics,
 ) -> crate::datagram_mirror::MirrorOutcome {
@@ -160,7 +160,7 @@ pub fn send_datagram_mirror_for_owner(
     );
     crate::datagram_mirror::fan_out(targets.len(), |index| {
         let Some(state) =
-            sessions.get_datagram_send_state_for_owner(&targets[index], owner_server_id)
+            sessions.get_datagram_send_state_for_owner(targets[index].as_ref(), owner_server_id)
         else {
             return Err(SendRefusal::SessionClosed);
         };

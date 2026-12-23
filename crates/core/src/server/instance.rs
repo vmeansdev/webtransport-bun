@@ -1,7 +1,9 @@
 //! A running server, as its owner holds it.
 
 use super::*;
+use crate::datagram_mirror::MirrorOutcome;
 use crate::engine::EngineRef;
+use crate::session::send_datagram_mirror_for_owner;
 use crate::{LogEvent, SessionEvent};
 use std::sync::Mutex;
 use tokio::sync::mpsc;
@@ -45,6 +47,13 @@ impl Server {
 
     pub fn runtime(&self) -> &tokio::runtime::Handle {
         &self.runtime
+    }
+
+    /// Sends one datagram to many sessions of this server, by id, without
+    /// waiting for any of them.
+    pub fn mirror_datagram<T: AsRef<str>>(&self, targets: &[T], payload: &[u8]) -> MirrorOutcome {
+        let sessions = &self.engine.sessions;
+        send_datagram_mirror_for_owner(sessions, self.id, targets, payload, &self.metrics)
     }
 
     pub fn metrics_snapshot(&self) -> WtResult<crate::metrics::ServerMetricsSnapshot> {

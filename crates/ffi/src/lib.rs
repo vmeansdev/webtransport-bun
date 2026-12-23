@@ -16,6 +16,7 @@ pub mod engine;
 pub mod fault;
 pub mod handles;
 pub mod log;
+pub mod mirror;
 pub mod queue;
 pub mod raw;
 pub mod request;
@@ -25,6 +26,7 @@ pub mod session;
 pub mod stats;
 pub mod stream;
 mod sync;
+pub mod vault;
 
 /// Major version in the upper 16 bits, minor in the lower.
 pub const WT_ABI_VERSION: u32 = 1 << 16;

@@ -65,7 +65,10 @@ wt_server listen_on(pair *p, const wt_server_config *config) {
 
 void insecure(wt_client_config *config) {
     wt_client_config_init(config);
-    config->trust.trust = WT_TRUST_INSECURE;
+    static wt_client_trust any;
+    wt_client_trust_init(&any);
+    any.trust = WT_TRUST_INSECURE;
+    config->trust = &any;
 }
 
 wt_op connect_to(pair *p, wt_server server, const char *path,
@@ -145,6 +148,7 @@ int main(int argc, char **argv) {
         {"datagrams", test_datagrams}, {"streams", test_streams},
         {"requests", test_requests}, {"certificates", test_certificates},
         {"endings", test_endings},   {"threads", test_threads},
+        {"deployment", test_deployment},
     };
     for (size_t i = 0; i < sizeof groups / sizeof *groups; i++) {
         if (argc > 1 && strcmp(argv[1], groups[i].name) != 0) {

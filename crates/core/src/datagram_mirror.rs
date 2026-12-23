@@ -24,7 +24,7 @@
 /// `packages/webtransport/src/native/datagrams/datagram-mirror.ts` holds the only other copy and
 /// `packages/webtransport/test/native/datagrams/native-datagram-mirror.test.ts` asserts the two
 /// agree and that no third has appeared.
-pub(crate) const DATAGRAM_MIRROR_MAX: u32 = 10_000;
+pub const DATAGRAM_MIRROR_MAX: u32 = 10_000;
 
 /// Why one target did not take the payload.
 ///
@@ -35,7 +35,7 @@ pub(crate) const DATAGRAM_MIRROR_MAX: u32 = 10_000;
 /// against this list.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[repr(u8)]
-pub(crate) enum MirrorFailure {
+pub enum MirrorFailure {
     /// Target is not in this server's registry: unknown, already reaped, or
     /// owned by another server in this process. From this server's point of
     /// view those are the same thing.
@@ -82,6 +82,18 @@ pub struct MirrorOutcome {
 }
 
 impl MirrorOutcome {
+    /// The targets that did not take the payload, by index, and why.
+    pub fn failures(&self) -> impl Iterator<Item = (usize, MirrorFailure)> + '_ {
+        let known = |code: &u8| match code {
+            1 => MirrorFailure::SessionClosed,
+            2 => MirrorFailure::QueueFull,
+            3 => MirrorFailure::WouldBlock,
+            _ => MirrorFailure::TooManyTargets,
+        };
+        let codes = self.codes.iter().map(known);
+        self.failed.iter().map(|index| *index as usize).zip(codes)
+    }
+
     fn record(&mut self, index: usize, failure: MirrorFailure) {
         self.failed.push(index as u32);
         self.codes.push(failure as u8);

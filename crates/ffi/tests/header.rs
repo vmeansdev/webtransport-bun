@@ -453,12 +453,15 @@ const STABLE: &[&str] = &[
     "config/client",
     "config/server",
     "config/tls",
+    "config/trust",
     "session",
     "datagram",
     "stream",
     "server",
     "request",
     "stats",
+    "mirror",
+    "vault",
 ];
 
 fn check(file: &str, made: &str) {

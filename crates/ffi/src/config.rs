@@ -4,10 +4,12 @@
 mod client;
 mod server;
 mod tls;
+mod trust;
 
 pub use client::*;
 pub use server::*;
 pub use tls::*;
+pub use trust::*;
 
 use crate::fault::{Fault, init};
 use crate::raw::{self, Out, export};

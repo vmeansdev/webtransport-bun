@@ -51,24 +51,27 @@ static void trust(void) {
     uint8_t wrong[32] = {0};
     wt_server_config server;
     wt_client_config client;
+    wt_client_trust anchor;
     wt_server_config_init(&server);
     server.host = str("127.0.0.1");
     server.cert_pem = str(cert);
     server.key_pem = str(key);
     wt_client_config_init(&client);
     CHECK(with(&server, &client) == WT_E_TLS);
-    client.trust.trust = WT_TRUST_CA;
-    client.trust.ca_pem = str(cert);
+    client.trust = &anchor;
+    wt_client_trust_init(&anchor);
+    anchor.trust = WT_TRUST_CA;
+    anchor.ca_pem = str(cert);
     OK(with(&server, &client));
-    client.trust.ca_pem = str(other);
+    anchor.ca_pem = str(other);
     CHECK(with(&server, &client) == WT_E_TLS);
 
-    wt_client_config_init(&client);
-    client.trust.trust = WT_TRUST_PINNED;
-    client.trust.certificate_hashes = (const uint8_t *)pin;
-    client.trust.certificate_hash_count = 1;
+    wt_client_trust_init(&anchor);
+    anchor.trust = WT_TRUST_PINNED;
+    anchor.certificate_hashes = (const uint8_t *)pin;
+    anchor.certificate_hash_count = 1;
     OK(with(&server, &client));
-    client.trust.certificate_hashes = wrong;
+    anchor.certificate_hashes = wrong;
     CHECK(with(&server, &client) == WT_E_TLS);
     free(cert);
     free(key);
@@ -87,6 +90,7 @@ static void rotation(void) {
     wt_server_stats stats;
     wt_server_config server;
     wt_client_config client;
+    wt_client_trust anchor;
     setup(&p);
     wt_server_config_init(&server);
     server.host = str("127.0.0.1");
@@ -94,8 +98,10 @@ static void rotation(void) {
     server.key_pem = str(key);
     p.server = listen_on(&p, &server);
     wt_client_config_init(&client);
-    client.trust.trust = WT_TRUST_CA;
-    client.trust.ca_pem = str(next_cert);
+    wt_client_trust_init(&anchor);
+    client.trust = &anchor;
+    anchor.trust = WT_TRUST_CA;
+    anchor.ca_pem = str(next_cert);
     client.server_name = str("two.test");
 
     /* The name gets a certificate of its own; the default one stays. */

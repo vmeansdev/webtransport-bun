@@ -80,5 +80,6 @@ void test_requests(void);
 void test_certificates(void);
 void test_endings(void);
 void test_threads(void);
+void test_deployment(void);
 
 #endif

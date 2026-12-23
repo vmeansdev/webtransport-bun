@@ -107,15 +107,6 @@ extern "C" {
 #define WT_CONGESTION_DEFAULT 0u
 #define WT_CONGESTION_THROUGHPUT 1u
 #define WT_CONGESTION_LOW_LATENCY 2u
-/* Trusts the certificate authorities of the operating system. */
-#define WT_TRUST_PLATFORM 0u
-/* Trusts the authorities in `ca_pem` and those of the operating system. */
-#define WT_TRUST_CA 1u
-/* Trusts the certificates whose SHA-256 is in `certificate_hashes` alone.
- */
-#define WT_TRUST_PINNED 2u
-/* Trusts any certificate. For tests: it gives no protection at all. */
-#define WT_TRUST_INSECURE 3u
 /* Refuses 0-RTT data. */
 #define WT_EARLY_DATA_OFF 0u
 /* Takes it, and shows a request once its handshake is confirmed. */
@@ -128,6 +119,15 @@ extern "C" {
 #define WT_UNKNOWN_SNI_REJECT 1u
 /* Answers it with the default certificate. */
 #define WT_UNKNOWN_SNI_DEFAULT 2u
+/* Trusts the certificate authorities of the operating system. */
+#define WT_TRUST_PLATFORM 0u
+/* Trusts the authorities in `ca_pem` and those of the operating system. */
+#define WT_TRUST_CA 1u
+/* Trusts the certificates whose SHA-256 is in `certificate_hashes` alone.
+ */
+#define WT_TRUST_PINNED 2u
+/* Trusts any certificate. For tests: it gives no protection at all. */
+#define WT_TRUST_INSECURE 3u
 /* No 0-RTT was used. */
 #define WT_ZERO_RTT_OFF 0u
 /* The handshake is not confirmed: what arrives may be a replay. */
@@ -142,6 +142,8 @@ extern "C" {
 #define WT_REJECT_NOT_FOUND 404u
 /* HTTP 429. */
 #define WT_REJECT_TOO_MANY_REQUESTS 429u
+/* The most sessions one mirror call sends to. */
+#define WT_DATAGRAM_MIRROR_MAX 10000u
 
 /* 0, or the number of one error. A number is never given to another error.
  */
@@ -325,19 +327,6 @@ typedef struct wt_completion {
     wt_error error;
 } wt_completion;
 
-/* Whom a client trusts. A field that does not belong to `trust` must be
- * empty.
- */
-typedef struct wt_client_trust {
-    /* A `WT_TRUST_` value. */
-    uint32_t trust;
-    uint32_t reserved;
-    wt_str ca_pem;
-    /* 32 bytes for each of `certificate_hash_count` hashes. */
-    const uint8_t *WT_NULLABLE WT_COUNTED_BY(certificate_hash_count) certificate_hashes;
-    size_t certificate_hash_count;
-} wt_client_trust;
-
 /* Routes packets among the sockets of a shared port by their QUIC-LB server
  * id, with BPF objects the operator pinned. Linux only.
  */
@@ -356,6 +345,19 @@ typedef struct wt_sni_cert {
     wt_str cert_pem;
     wt_str key_pem;
 } wt_sni_cert;
+
+/* Whom a client trusts. A field that does not belong to `trust` must be
+ * empty.
+ */
+typedef struct wt_client_trust {
+    uint32_t struct_size;
+    /* A `WT_TRUST_` value. */
+    uint32_t trust;
+    wt_str ca_pem;
+    /* 32 bytes for each of `certificate_hash_count` hashes. */
+    const uint8_t *WT_NULLABLE WT_COUNTED_BY(certificate_hash_count) certificate_hashes;
+    size_t certificate_hash_count;
+} wt_client_trust;
 
 /* What a client asked for. The strings live until the request is released.
  */
@@ -429,7 +431,8 @@ typedef struct wt_client_config {
     uint32_t struct_size;
     /* A `WT_CONGESTION_` value. */
     uint32_t congestion_control;
-    wt_client_trust trust;
+    /* Null for `WT_TRUST_PLATFORM`. */
+    const wt_client_trust *WT_NULLABLE trust;
     /* The name to ask for and to check the certificate against, if it is not
      * the one in the URL.
      */
@@ -659,6 +662,11 @@ WT_API void wt_server_config_init(wt_server_config *config WT_NOESCAPE);
 
 /* Fills in an update that changes nothing. */
 WT_API void wt_tls_update_init(wt_tls_update *update WT_NOESCAPE);
+
+/* ---- wt_client_trust. ---- */
+
+/* Fills in the defaults: `WT_TRUST_PLATFORM`. */
+WT_API void wt_client_trust_init(wt_client_trust *trust WT_NOESCAPE);
 
 /* ---- wt_session: connecting, closing and what a session says about itself. ---- */
 
@@ -971,6 +979,51 @@ WT_API wt_status wt_server_prometheus(
     const wt_label *WT_NULLABLE WT_COUNTED_BY(label_count) labels WT_NOESCAPE,
     size_t label_count,
     wt_buf *WT_OWNED WT_NULLABLE *out);
+
+/* ---- One datagram to many sessions of a server. ---- */
+
+/* Sends one datagram to many sessions of the server and waits for none of
+ * them. `sent` is how many took it. `statuses`, if not null, has room for
+ * `target_count` entries and gets the outcome of each. A session that is
+ * closed or belongs to another server is `WT_E_SESSION_CLOSED`, one that
+ * is behind is `WT_E_WOULD_BLOCK`. The call takes time in proportion to
+ * its targets.
+ */
+WT_API wt_status wt_server_mirror_datagram(
+    wt_server server,
+    const wt_session *WT_NULLABLE WT_COUNTED_BY(target_count) targets WT_NOESCAPE,
+    size_t target_count,
+    const uint8_t *WT_NULLABLE WT_COUNTED_BY(len) data WT_NOESCAPE,
+    size_t len,
+    wt_status *statuses WT_NOESCAPE,
+    size_t *sent WT_NOESCAPE);
+
+/* ---- Moving the tickets that 0-RTT connects need. ---- */
+
+/* Takes the session tickets that connects with this `trust` collected, for
+ * `server_name` or, if that is empty, for every server. It gives a buffer
+ * with a token for `wt_engine_import_tickets`, or null if there are none.
+ * The tickets stay in this process, in memory: a token means nothing to
+ * another engine or after a restart.
+ */
+WT_API wt_status wt_engine_export_tickets(
+    wt_engine engine,
+    const wt_client_trust *trust WT_NOESCAPE,
+    const uint8_t *WT_NULLABLE WT_COUNTED_BY(server_name_len) server_name WT_NOESCAPE,
+    size_t server_name_len,
+    wt_buf *WT_OWNED WT_NULLABLE *out,
+    wt_error *WT_NULLABLE error WT_NOESCAPE);
+
+/* Gives tickets back for connects with this `trust` to use. `imported` is
+ * 0 if the token was used before or is unknown.
+ */
+WT_API wt_status wt_engine_import_tickets(
+    wt_engine engine,
+    const wt_client_trust *trust WT_NOESCAPE,
+    const uint8_t *WT_NULLABLE WT_COUNTED_BY(token_len) token WT_NOESCAPE,
+    size_t token_len,
+    uint8_t *imported WT_NOESCAPE,
+    wt_error *WT_NULLABLE error WT_NOESCAPE);
 
 #ifdef __cplusplus
 }

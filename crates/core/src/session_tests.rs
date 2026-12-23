@@ -970,7 +970,7 @@ async fn a_payload_over_the_path_maximum_is_refused_and_the_session_keeps_sendin
     let mirror = send_datagram_mirror_for_owner(
         crate::session_registry::for_tests(),
         owner,
-        &[id.into()],
+        &[id.to_string()],
         &over,
         &session.metrics,
     );

@@ -102,14 +102,7 @@ impl ServerHandle {
         // (a SharedArrayBuffer view from a Worker) cannot hand targets
         // different bytes. Keep the copy.
         let payload = payload.as_ref().to_vec();
-        crate::session::send_datagram_mirror_for_owner(
-            crate::host::sessions(),
-            self.core.server.id,
-            &targets,
-            &payload,
-            &self.core.server.metrics,
-        )
-        .into()
+        self.core.server.mirror_datagram(&targets, &payload).into()
     }
 
     #[napi(js_name = "setDatagramReflector")]

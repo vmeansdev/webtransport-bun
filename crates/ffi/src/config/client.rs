@@ -1,62 +1,9 @@
 //! `wt_client_config`.
 
-use super::{WT_CONGESTION_DEFAULT, congestion, given, wt_limits, wt_str};
+use super::{WT_CONGESTION_DEFAULT, congestion, given, wt_client_trust, wt_limits, wt_str};
 use crate::fault::{Fault, init};
 use crate::raw::{self, Out, export, flag};
-use webtransport_core::client::{ClientConfig, ClientTimeouts, ClientTrust};
-
-/// Trusts the certificate authorities of the operating system.
-pub const WT_TRUST_PLATFORM: u32 = 0;
-/// Trusts the authorities in `ca_pem` and those of the operating system.
-pub const WT_TRUST_CA: u32 = 1;
-/// Trusts the certificates whose SHA-256 is in `certificate_hashes` alone.
-pub const WT_TRUST_PINNED: u32 = 2;
-/// Trusts any certificate. For tests: it gives no protection at all.
-pub const WT_TRUST_INSECURE: u32 = 3;
-
-/// Whom a client trusts. A field that does not belong to `trust` must be
-/// empty.
-#[repr(C)]
-#[derive(Clone, Copy)]
-pub struct wt_client_trust {
-    /// A `WT_TRUST_` value.
-    pub trust: u32,
-    pub reserved: u32,
-    pub ca_pem: wt_str,
-    /// 32 bytes for each of `certificate_hash_count` hashes.
-    pub certificate_hashes: *const u8,
-    pub certificate_hash_count: usize,
-}
-
-impl wt_client_trust {
-    pub(crate) const PLATFORM: Self = Self {
-        trust: WT_TRUST_PLATFORM,
-        reserved: 0,
-        ca_pem: wt_str::EMPTY,
-        certificate_hashes: std::ptr::null(),
-        certificate_hash_count: 0,
-    };
-
-    /// # Safety
-    /// Its pointers are what the header says they are.
-    pub(crate) unsafe fn to_core(self) -> Result<ClientTrust, Fault> {
-        // SAFETY: the same contract.
-        let ca = unsafe { self.ca_pem.some() }?;
-        let hashes = self.certificate_hashes.cast::<[u8; 32]>();
-        // SAFETY: the same contract; an array of bytes has no alignment.
-        let pins = unsafe { raw::array(hashes, self.certificate_hash_count) }?;
-        match (self.trust, ca, pins) {
-            (WT_TRUST_PLATFORM, None, []) => Ok(ClientTrust::Platform),
-            (WT_TRUST_INSECURE, None, []) => Ok(ClientTrust::Insecure),
-            (WT_TRUST_CA, Some(pem), []) => Ok(ClientTrust::CaRoots(pem)),
-            (WT_TRUST_PINNED, None, [_, ..]) => Ok(ClientTrust::Pinned(pins.to_vec())),
-            (0..=WT_TRUST_INSECURE, ..) => Err(Fault::invalid(
-                "trust needs its own field, and only that one, to be set",
-            )),
-            _ => Err(Fault::invalid("trust is not a WT_TRUST_ value")),
-        }
-    }
-}
+use webtransport_core::client::{ClientConfig, ClientTimeouts};
 
 /// How a client connects.
 #[repr(C)]
@@ -65,7 +12,8 @@ pub struct wt_client_config {
     pub struct_size: u32,
     /// A `WT_CONGESTION_` value.
     pub congestion_control: u32,
-    pub trust: wt_client_trust,
+    /// Null for `WT_TRUST_PLATFORM`.
+    pub trust: *const wt_client_trust,
     /// The name to ask for and to check the certificate against, if it is not
     /// the one in the URL.
     pub server_name: wt_str,
@@ -92,7 +40,7 @@ impl wt_client_config {
     const DEFAULT: Self = Self {
         struct_size: size_of::<Self>() as u32,
         congestion_control: WT_CONGESTION_DEFAULT,
-        trust: wt_client_trust::PLATFORM,
+        trust: std::ptr::null(),
         server_name: wt_str::EMPTY,
         limits: std::ptr::null(),
         qpack_max_table_capacity: 0,
@@ -133,7 +81,7 @@ impl ClientSetup {
             limits: limits.to_core()?,
             timeouts,
             // SAFETY: the same contract.
-            trust: unsafe { own.trust.to_core() }?,
+            trust: unsafe { wt_client_trust::read(own.trust) }?,
             // SAFETY: the same contract.
             server_name: unsafe { own.server_name.some() }?,
             allow_pooling: flag(own.allow_pooling, "allow_pooling")?,
