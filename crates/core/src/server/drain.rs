@@ -78,6 +78,11 @@ impl CloseDrainTiming {
 /// only a live driver can. So `close()` does not wait for this.
 pub(crate) const ENDPOINT_LINGER: Duration = Duration::from_secs(5);
 
+/// The witness sees the last owner of the socket let go, and the descriptor is
+/// closed by what that owner does next, on its thread. quinn's socket type has
+/// no hook for the moment after, so give it this long.
+const DESCRIPTOR_CLOSE: Duration = Duration::from_millis(10);
+
 pub const SOCKET_HELD_LOG: &str =
     "server close: the UDP socket was still held after the drain; close resolved without it";
 
@@ -218,6 +223,9 @@ async fn wait_for_socket_release(
             return;
         }
         tokio::time::sleep(timing.poll_interval).await;
+    }
+    if metrics.udp_socket.was_bound() {
+        tokio::time::sleep(DESCRIPTOR_CLOSE).await;
     }
 }
 

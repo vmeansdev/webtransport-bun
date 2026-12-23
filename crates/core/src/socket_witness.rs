@@ -29,12 +29,17 @@ impl SocketWitness {
         self.held().push(Held::Token(Arc::downgrade(token)));
     }
 
-    /// True once everything recorded is gone; also before anything was bound.
+    /// True once everything recorded was let go of; also before anything was
+    /// bound. A socket's descriptor closes an instant after that.
     pub(crate) fn released(&self) -> bool {
         self.held().iter().all(|held| match held {
             Held::Socket(weak) => weak.strong_count() == 0,
             Held::Token(weak) => weak.strong_count() == 0,
         })
+    }
+
+    pub(crate) fn was_bound(&self) -> bool {
+        !self.held().is_empty()
     }
 
     // Weak handles stay valid whatever a panicking holder left half done.
