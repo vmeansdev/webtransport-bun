@@ -281,7 +281,7 @@ behaviour stays the same.
 | FIN or reset on early close | `stream-send.ts` | Closing with unsent data resets |
 | Late connect and close-before-connect | `client-connect.ts` | A dropped or cancelled connect closes the session it produced |
 | Server close | `server-close.ts`, `server-dispatcher.ts` | Repeated close calls share one result; late sessions close with 3993 |
-| Prometheus text | `native/server/prometheus.ts` | Optional function over the snapshot |
+| Prometheus text | `native/server/prometheus.ts` | Optional function over the snapshot. The TypeScript formatter stays: it also renders WASM snapshots on hosts with no addon |
 
 Staying in TypeScript: the W3C facade, the idle-stream warning and the `sendOrder` scheduler.
 The warning depends on whether the application is waiting on a JS stream. The scheduler orders writes
@@ -384,7 +384,7 @@ find problems early; the release soaks in phase 6 are separate.
 | 4.2 | Session-end and FIN/reset rules. |
 | 4.3 | Cancel-safe connect, and shared server close. |
 | 4.4 | Request metadata and accept/reject (§5.4), automatic in N-API. |
-| 4.5 | Prometheus text. |
+| 4.5 | Prometheus text in the core. The TypeScript formatter stays (§6.2) and a parity test holds the two to the same bytes. |
 | 4.6 | Delete the replaced TypeScript, including text matching in `error-helpers.ts`. |
 
 Each step adds core tests, switches the TypeScript caller, and only then removes the old code.

@@ -114,6 +114,7 @@ mod napi_error;
 pub mod native_memory;
 pub(crate) mod options_json;
 pub mod payload_buffer;
+pub mod prometheus_napi;
 mod promise_napi;
 pub mod read_group;
 pub mod server_napi;
