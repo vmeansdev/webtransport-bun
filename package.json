@@ -53,6 +53,7 @@
 		"bench:regress": "bun tools/bench/bench-regress.ts",
 		"test:scripts": "bun test scripts/",
 		"test:c-api": "bun scripts/test-c-api.ts",
+		"package:c": "bun scripts/package-c-library.ts",
 		"test:c-interop": "bun run build:native && bun scripts/test-c-api.ts --interop",
 		"check:c-abi": "bun scripts/check-c-abi.ts",
 		"check:safe-c": "bun scripts/check-safe-c.ts",

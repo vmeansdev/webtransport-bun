@@ -5,6 +5,29 @@ call C. `webtransport_experimental.h` holds what may still change between minor 
 generated from `crates/ffi`, and their comments are the reference for each function. This page has
 the rules that hold for all of them. [`examples/c/echo.c`](../examples/c/echo.c) is a whole program.
 
+## Getting it
+
+Each release has an archive per platform, `webtransport-c-<platform>.tar.gz`, for macOS (arm64 and
+x64), Linux x64 with glibc 2.28 or later, and Windows x64. It holds the headers, the shared and the
+static library, and the files for CMake and, outside Windows, pkg-config:
+
+```cmake
+find_package(webtransport CONFIG REQUIRED) # with the archive's directory in CMAKE_PREFIX_PATH
+target_link_libraries(app PRIVATE webtransport::webtransport) # or webtransport::static
+```
+
+```bash
+export PKG_CONFIG_PATH=<directory>/lib/pkgconfig
+cc app.c $(pkg-config --cflags --libs webtransport)
+```
+
+The shared library is found at run time by its major ABI version, `libwebtransport.so.1` or
+`@rpath/libwebtransport.1.dylib`. A Windows program that links the static library defines
+`WT_STATIC`, which the CMake target does. Two Rust static libraries in one program can clash, so
+prefer the shared one when there may be another.
+
+From a checkout, `bun run package:c` makes the archive for your machine in `dist/c`.
+
 ## Calls
 
 - Every function may be called from any thread. Only `wt_cq_wait` blocks.

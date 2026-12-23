@@ -127,6 +127,7 @@ jobs:
       contents: read
     with:
       ref: ${{ needs.resolve.outputs.commit }}
+      version: ${{ needs.resolve.outputs.version }}
 
   package:
     name: Package and smoke the channel tarball
